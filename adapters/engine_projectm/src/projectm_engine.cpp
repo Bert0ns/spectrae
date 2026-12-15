@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 #include <projectM-4/projectM.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -15,6 +16,9 @@
 
 namespace spectrae::adapters::engine_projectm {
 namespace {
+
+constexpr double kMinFps = 1.0;
+constexpr double kMaxFps = 1000.0;
 
 float finite_or_zero(float value) {
   return std::isfinite(value) ? value : 0.0F;
@@ -117,7 +121,8 @@ bool ProjectMEngine::load_preset(const ports::PresetRef& preset,
   }
   Impl& s = *impl_;
   s.ensure_created();
-  const bool smooth = transition.duration_seconds > 0.0;
+  const bool smooth =
+      std::isfinite(transition.duration_seconds) && transition.duration_seconds > 0.0;
   if (smooth) {
     projectm_set_soft_cut_duration(s.handle, transition.duration_seconds);
   }
@@ -139,10 +144,13 @@ void ProjectMEngine::render_frame(const core::FrameTime& time, const ports::Rend
     s.width = target.width;
     s.height = target.height;
   }
-  if (time.delta_seconds > 0.0) {
-    projectm_set_fps(s.handle, static_cast<std::int32_t>(std::lround(1.0 / time.delta_seconds)));
+  if (std::isfinite(time.delta_seconds) && time.delta_seconds > 0.0) {
+    const double fps = std::clamp(1.0 / time.delta_seconds, kMinFps, kMaxFps);
+    projectm_set_fps(s.handle, static_cast<std::int32_t>(std::lround(fps)));
   }
-  projectm_set_frame_time(s.handle, time.seconds);
+  // libprojectM reads its wall clock for negative frame times, so never pass one.
+  projectm_set_frame_time(s.handle,
+                          std::isfinite(time.seconds) ? std::max(0.0, time.seconds) : 0.0);
   projectm_opengl_render_frame_fbo(s.handle, target.framebuffer);
   check_gl("ProjectMEngine::render_frame");
 }

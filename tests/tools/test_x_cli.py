@@ -336,6 +336,175 @@ class XCliTest(unittest.TestCase):
             self.assertLessEqual(len(lines), 10)
             self.assertIn("gallery: fail", lines[0])
 
+    def test_run_triage_skips_on_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(X, "OUT_DIR", Path(tmp)):
+            rc, payload, lines = X.run_triage("windows-msvc", system_name="Windows")
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["status"], "skipped")
+        self.assertIn("triage: skipped", lines[0])
+
+    def test_run_triage_skips_when_projectm_is_off(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(X, "OUT_DIR", Path(tmp)),
+            mock.patch.object(X, "load_preset_info", return_value=(Path(tmp) / "build", None)),
+        ):
+            rc, payload, lines = X.run_triage("linux-debug", ensure_build=False, system_name="Linux")
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["status"], "skipped")
+        self.assertIn("SPECTRAE_ENABLE_PROJECTM=OFF", lines[0])
+
+    def test_extract_zip_cached_reuses_extraction(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = Path(tmp) / "presets.zip"
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                archive.writestr("pack/a.milk", "[preset00]\n")
+            dest = Path(tmp) / "cache"
+            X.extract_zip_cached(zip_path, dest)
+            self.assertTrue((dest / "pack" / "a.milk").is_file())
+
+            (dest / "pack" / "a.milk").unlink()
+            X.extract_zip_cached(zip_path, dest)
+            self.assertFalse((dest / "pack" / "a.milk").exists(), "unchanged zip is not re-extracted")
+
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                archive.writestr("pack/b.milk", "[preset00]\n" * 4)
+            X.extract_zip_cached(zip_path, dest)
+            self.assertTrue((dest / "pack" / "b.milk").is_file())
+
+    def test_run_triage_extracts_assets_and_summarizes_manifest(self) -> None:
+        import json
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir()
+            with zipfile.ZipFile(root / "assets" / "presets.zip", "w") as archive:
+                archive.writestr("pack/a.milk", "[preset00]\n")
+            with zipfile.ZipFile(root / "assets" / "textures.zip", "w") as archive:
+                archive.writestr("textures/clouds.jpg", "jpg")
+            build_dir = root / "build"
+            triage_bin = build_dir / "tools" / "spectrae_triage"
+            triage_bin.parent.mkdir(parents=True)
+            triage_bin.write_text("", encoding="utf-8")
+            out_dir = root / "out"
+            manifest = {
+                "version": 1,
+                "generated_by": "spectrae_triage",
+                "counts": {"tv_safe": 1, "desktop_only": 1, "blocked": 2},
+                "presets": [
+                    {"id": "a", "tier": "tv-safe", "reason": ""},
+                    {"id": "b", "tier": "desktop-only", "reason": ""},
+                    {"id": "c", "tier": "blocked", "reason": "load failed"},
+                    {"id": "d", "tier": "blocked", "reason": "frozen: no motion between frames"},
+                ],
+            }
+            recorded: dict[str, object] = {}
+
+            def fake_run(cmd, env=None, **_kwargs):
+                recorded["cmd"] = cmd
+                recorded["env"] = env
+                out = Path(cmd[cmd.index("--out") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(manifest), encoding="utf-8")
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok\n")
+
+            with (
+                mock.patch.object(X, "REPO_ROOT", root),
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.dict(X.os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_triage("linux-debug", limit=30, seed=42, system_name="Linux")
+
+            cmd = recorded["cmd"]
+            env = recorded["env"]
+            assert isinstance(cmd, list) and isinstance(env, dict)
+            self.assertEqual(rc, 0)
+            self.assertEqual(cmd[0], str(triage_bin))
+            presets_dir = Path(cmd[cmd.index("--presets-dir") + 1])
+            self.assertTrue((presets_dir / "pack" / "a.milk").is_file())
+            self.assertTrue(presets_dir.is_relative_to(out_dir / "triage" / "cache"))
+            textures_dir = Path(cmd[cmd.index("--textures-dir") + 1])
+            self.assertTrue((textures_dir / "textures" / "clouds.jpg").is_file())
+            self.assertEqual(cmd[cmd.index("--limit") + 1], "30")
+            self.assertEqual(cmd[cmd.index("--seed") + 1], "42")
+            self.assertEqual(
+                Path(cmd[cmd.index("--timings-out") + 1]), out_dir / "triage" / "timings.json"
+            )
+            self.assertEqual(env.get("LIBGL_ALWAYS_SOFTWARE"), "1")
+            self.assertEqual(env.get("LP_NUM_THREADS"), "0")
+            self.assertNotIn("DISPLAY", env)
+            self.assertNotIn("WAYLAND_DISPLAY", env)
+            self.assertEqual(payload["counts"], manifest["counts"])
+            self.assertEqual(payload["blocked_reasons"], {"load failed": 1, "frozen": 1})
+            self.assertIn("tv-safe=1, desktop-only=1, blocked=2", lines[0])
+            self.assertTrue((out_dir / "triage.json").is_file())
+            self.assertLessEqual(len(lines), 10)
+
+    def test_run_triage_removes_stale_outputs_when_binary_fails(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir()
+            with zipfile.ZipFile(root / "assets" / "presets.zip", "w") as archive:
+                archive.writestr("pack/a.milk", "[preset00]\n")
+            build_dir = root / "build"
+            triage_bin = build_dir / "tools" / "spectrae_triage"
+            triage_bin.parent.mkdir(parents=True)
+            triage_bin.write_text("", encoding="utf-8")
+            out_dir = root / "out"
+            (out_dir / "triage").mkdir(parents=True)
+            manifest_path = out_dir / "triage" / "manifest.json"
+            timings_path = out_dir / "triage" / "timings.json"
+            manifest_path.write_text(
+                '{"version": 1, "counts": {"tv_safe": 9}, "presets": []}', encoding="utf-8"
+            )
+            timings_path.write_text("{}", encoding="utf-8")
+            recorded: dict[str, object] = {}
+
+            def fake_run(cmd, env=None, **_kwargs):
+                recorded["env"] = env
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=1, stdout="spectrae_triage error: boom\n"
+                )
+
+            with (
+                mock.patch.object(X, "REPO_ROOT", root),
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.dict(X.os.environ, {"LP_NUM_THREADS": "4"}),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_triage("linux-debug", system_name="Linux")
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["status"], "fail")
+            self.assertEqual(payload["counts"], {})
+            self.assertFalse(manifest_path.exists())
+            self.assertFalse(timings_path.exists())
+            self.assertIn("boom", "\n".join(lines))
+            env = recorded["env"]
+            assert isinstance(env, dict)
+            self.assertEqual(env.get("LP_NUM_THREADS"), "4", "a caller's LP_NUM_THREADS wins")
+
+    def test_triage_rejects_negative_limit_and_seed(self) -> None:
+        parser = X.build_parser()
+        self.assertEqual(parser.parse_args(["triage", "--limit", "20", "--seed", "0"]).limit, 20)
+        for flag in ("--limit", "--seed"):
+            with (
+                self.subTest(flag=flag),
+                mock.patch("sys.stderr"),
+                self.assertRaises(SystemExit),
+            ):
+                parser.parse_args(["triage", flag, "-1"])
+
     def test_cmd_check_runs_all_steps_including_gallery(self) -> None:
         captured: dict[str, object] = {}
 

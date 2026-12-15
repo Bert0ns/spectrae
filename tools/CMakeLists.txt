@@ -39,4 +39,38 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
       spectrae_adapter_engine_native
       spectrae_warnings
   )
+  target_compile_definitions(spectrae_react PRIVATE
+    SPECTRAE_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    SPECTRAE_HAS_PROJECTM=$<BOOL:${SPECTRAE_ENABLE_PROJECTM}>
+  )
+  if(SPECTRAE_ENABLE_PROJECTM)
+    target_link_libraries(spectrae_react PRIVATE spectrae_adapter_engine_projectm)
+  endif()
+endif()
+
+# Triage tier rules and manifest writer: pure C++, unit-tested on every platform.
+add_library(spectrae_triage_lib STATIC
+  triage/triage.cpp
+)
+target_include_directories(spectrae_triage_lib PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/triage/include
+)
+target_link_libraries(spectrae_triage_lib
+  PUBLIC spectrae_core
+  PRIVATE spectrae_warnings
+)
+
+if(SPECTRAE_ENABLE_PROJECTM)
+  add_executable(spectrae_triage
+    triage/main.cpp
+  )
+  target_link_libraries(spectrae_triage
+    PRIVATE
+      spectrae_triage_lib
+      spectrae_core
+      spectrae_ports
+      spectrae_adapter_engine_projectm
+      spectrae_adapter_render_gl
+      spectrae_warnings
+  )
 endif()

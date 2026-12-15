@@ -45,8 +45,10 @@ public:
   // submitted before libprojectM exists (before the first load_preset or render_frame) is dropped.
   void submit_audio(const core::AudioFrame& frame) override;
   // Returns false if the path is empty or missing, or projectM fails to parse the preset. A
-  // non-zero transition duration cross-fades; zero is a hard cut.
+  // positive, finite transition duration cross-fades; anything else is a hard cut.
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  // Negative or non-finite time.seconds renders as 0. A non-finite or non-positive delta_seconds
+  // keeps the previous FPS; otherwise 1 / delta_seconds is clamped to [1, 1000] FPS.
   // Throws std::runtime_error if libprojectM cannot be created or a GL call fails.
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;

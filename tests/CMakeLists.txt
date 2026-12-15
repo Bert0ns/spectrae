@@ -9,6 +9,7 @@ add_executable(spectrae_unit_tests
   unit/test_session_director.cpp
   unit/test_preset_manifest.cpp
   unit/test_ui_layout.cpp
+  unit/test_triage_classifier.cpp
 )
 
 target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -20,6 +21,7 @@ target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_app
   spectrae_adapter_preset_manifest
   spectrae_ui
+  spectrae_triage_lib
   Catch2::Catch2WithMain
 )
 

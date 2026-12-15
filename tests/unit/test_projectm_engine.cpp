@@ -32,6 +32,7 @@ constexpr std::size_t kFrames = 60;
 
 const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pulse.milk";
 const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
+const std::string kFpsBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_fps_border.milk";
 
 HeadlessEglContext& context() {
   static HeadlessEglContext ctx;
@@ -199,6 +200,63 @@ TEST_CASE("ProjectMEngine follows target resizes", "[projectm]") {
   const ImageBuffer image = fbo.read_pixels();
   CHECK(image.width == 64);
   CHECK_FALSE(image.is_all_black());
+}
+
+// libprojectM falls back to its wall clock for negative frame times, so invalid FrameTime values
+// must clamp to 0 and leave the FPS alone. Wall-clock time would make the two runs differ.
+TEST_CASE("ProjectMEngine clamps negative and non-finite frame times", "[projectm]") {
+  constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  auto run = [&](const std::vector<core::FrameTime>& times) {
+    context().make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    ProjectMEngine engine;
+    REQUIRE(engine.load_preset(preset(kShaderGlow), {}));
+    REQUIRE(engine.load_preset(preset(kBassPulse), {kNaN}));
+    std::vector<ImageBuffer> frames;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+      engine.submit_audio(
+          {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+      engine.render_frame(times[i], fbo.target());
+      frames.push_back(fbo.read_pixels());
+    }
+    return frames;
+  };
+
+  const std::vector<core::FrameTime> invalid{
+      {-5.0, -1.0, 1}, {kNaN, kNaN, 2}, {-kInf, kInf, 3}, {kInf, 0.0, 4}, {-0.5, -1e-9, 5}};
+  const std::vector<core::FrameTime> zero(invalid.size(), core::FrameTime{0.0, 0.0, 0});
+  const std::vector<ImageBuffer> first = run(invalid);
+  const std::vector<ImageBuffer> second = run(invalid);
+  const std::vector<ImageBuffer> reference = run(zero);
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    INFO("frame " << i);
+    CHECK(first[i].rgba == second[i].rgba);
+    CHECK(first[i].rgba == reference[i].rgba);
+  }
+}
+
+// FPS derived from delta_seconds is clamped to [1, 1000] instead of overflowing or reaching 0.
+// The fixture's border color follows the preset's `fps` variable.
+TEST_CASE("ProjectMEngine clamps the FPS derived from delta_seconds", "[projectm]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  auto run = [&](double delta) {
+    context().make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    ProjectMEngine engine;
+    REQUIRE(engine.load_preset(preset(kFpsBorder), {}));
+    for (std::size_t i = 0; i < 10; ++i) {
+      engine.submit_audio(
+          {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+      engine.render_frame({static_cast<double>(i) / 60.0, delta, i}, fbo.target());
+    }
+    return fbo.read_pixels();
+  };
+  CHECK(run(1e-12).rgba == run(1e-3).rgba);
+  CHECK(run(1e6).rgba == run(1.0).rgba);
+  // The two clamp ends render differently, so the checks above are not vacuous.
+  CHECK(run(1e-3).rgba != run(1.0).rgba);
 }
 
 TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {
