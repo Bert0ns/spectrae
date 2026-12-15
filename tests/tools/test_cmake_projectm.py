@@ -54,6 +54,21 @@ class ProjectMSourcesPresentTest(unittest.TestCase):
         )
         self.assertIn('CMAKE_CONFIGURE_DEPENDS "${_projectm_patch}"', text)
 
+    def test_debug_o2_leaves_debug_flags_and_sanitizers_alone(self) -> None:
+        text = (REPO_ROOT / "adapters" / "engine_projectm" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        # Setting CMAKE_C_FLAGS_DEBUG before libprojectM enables C would drop its default -g.
+        self.assertNotIn("CMAKE_C_FLAGS_DEBUG", text)
+        self.assertNotIn("CMAKE_CXX_FLAGS_DEBUG", text)
+        self.assertIn('NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize"', text)
+        self.assertIn('add_compile_options("$<$<CONFIG:Debug>:-O2>")', text)
+        # Spectrae's adapter target must exist before -O2 is added, so it keeps -O0.
+        self.assertLess(
+            text.index("add_library(spectrae_adapter_engine_projectm"),
+            text.index("add_compile_options("),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

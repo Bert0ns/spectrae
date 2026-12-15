@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -161,7 +162,14 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
 // "milk:<path>" and "<path>.milk" are MilkDrop presets rendered by ProjectMEngine (when built
 // with libprojectM); every other id names a NativeShaderEngine preset.
 bool is_milk_preset(std::string_view preset_id) {
-  return preset_id.starts_with("milk:") || preset_id.ends_with(".milk");
+  if (preset_id.starts_with("milk:")) {
+    return true;
+  }
+  constexpr std::string_view kExt = ".milk";
+  return preset_id.size() >= kExt.size() &&
+         std::equal(kExt.begin(), kExt.end(), preset_id.end() - kExt.size(), [](char a, char b) {
+           return std::tolower(static_cast<unsigned char>(b)) == a;
+         });
 }
 
 spectrae::ports::PresetRef preset_ref(std::string_view preset_id) {

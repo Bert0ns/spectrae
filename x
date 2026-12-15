@@ -684,7 +684,7 @@ def run_react(
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["EGL_LOG_LEVEL"] = "fatal"
     # Tiny targets render faster without llvmpipe's rasterizer threads; pixels are identical.
-    env["LP_NUM_THREADS"] = "0"
+    env.setdefault("LP_NUM_THREADS", "0")
 
     proc = subprocess.run(
         cmd,
@@ -779,6 +779,7 @@ def run_triage(
 ) -> tuple[int, dict[str, Any], list[str]]:
     sys_name = system_name if system_name is not None else platform.system()
     manifest_path = out_path if out_path is not None else OUT_DIR / "triage" / "manifest.json"
+    timings_path = OUT_DIR / "triage" / "timings.json"
 
     def skipped(reason: str) -> tuple[int, dict[str, Any], list[str]]:
         payload: dict[str, Any] = {
@@ -831,6 +832,8 @@ def run_triage(
         str(presets_dir),
         "--out",
         str(manifest_path),
+        "--timings-out",
+        str(timings_path),
         "--limit",
         str(limit),
         "--seed",
@@ -844,7 +847,12 @@ def run_triage(
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["EGL_LOG_LEVEL"] = "fatal"
     # Tiny targets render faster without llvmpipe's rasterizer threads; pixels are identical.
-    env["LP_NUM_THREADS"] = "0"
+    env.setdefault("LP_NUM_THREADS", "0")
+
+    # A failed run must not leave an earlier run's outputs behind to be read as its result.
+    for stale in (manifest_path, timings_path):
+        if stale.is_file():
+            stale.unlink()
 
     start = time.monotonic()
     proc = subprocess.run(
@@ -890,13 +898,14 @@ def run_triage(
         "blocked_reasons": dict(reasons),
         "duration_s": duration_s,
         "manifest": _rel_path(manifest_path),
+        "timings": _rel_path(timings_path),
         "log": _rel_path(log_path),
     }
     report_path = write_json("triage", payload)
 
     lines = [
         f"triage: {status} ({summary}, {duration_s:.2f}s)",
-        f"manifest: {_rel_path(manifest_path)}",
+        f"manifest: {_rel_path(manifest_path)} (advisory timings: {_rel_path(timings_path)})",
         f"report: {_rel_path(report_path)}",
         f"log: {_rel_path(log_path)}",
     ]
@@ -1211,6 +1220,16 @@ def cmd_stub(name: str, milestone: str) -> int:
     return 2
 
 
+def _non_negative_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="./x", description="Spectrae build and verification CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1237,8 +1256,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_react.add_argument("--preset", help="CMake preset name")
     p_triage = sub.add_parser("triage", help="Render assets/presets.zip and write a tiered manifest")
     p_triage.add_argument("--preset", help="CMake preset name")
-    p_triage.add_argument("--limit", type=int, default=0, help="Presets to sample (0 = all)")
-    p_triage.add_argument("--seed", type=int, default=1, help="Sampling seed used with --limit")
+    p_triage.add_argument(
+        "--limit", type=_non_negative_int, default=0, help="Presets to sample (0 = all)"
+    )
+    p_triage.add_argument(
+        "--seed", type=_non_negative_int, default=1, help="Sampling seed used with --limit"
+    )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
     sub.add_parser("android", help="Build Android/Fire TV APK (M4)")
     sub.add_parser("hw", help="Run batched wireless ADB hardware selftests (M4)")

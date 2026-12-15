@@ -47,19 +47,17 @@ set(ENABLE_DEBUG_POSTFIX OFF)
 set(ENABLE_INSTALL OFF)
 set(BUILD_TESTING OFF)
 set(BUILD_DOCS OFF)
+# Created before the -O2 below so Spectrae's own adapter code keeps Debug flags as configured.
+add_library(spectrae_adapter_engine_projectm STATIC src/projectm_engine.cpp)
+
 # Debug builds still optimize libprojectM: unoptimized, its frames take about 1.5x longer on
-# llvmpipe, which pushes ./x react past its time budget. Spectrae code keeps -O0.
-set(_spectrae_c_flags_debug "${CMAKE_C_FLAGS_DEBUG}")
-set(_spectrae_cxx_flags_debug "${CMAKE_CXX_FLAGS_DEBUG}")
-if(NOT MSVC)
-  string(APPEND CMAKE_C_FLAGS_DEBUG " -O2")
-  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+# llvmpipe, which pushes ./x react past its time budget. add_compile_options() only reaches targets
+# created after it in this directory, i.e. libprojectM, and leaves CMAKE_<LANG>_FLAGS_DEBUG (-g)
+# alone. Sanitizer builds keep their flags untouched so reports stay readable.
+if(NOT MSVC AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  add_compile_options("$<$<CONFIG:Debug>:-O2>")
 endif()
 add_subdirectory("${_projectm_patched}" "${CMAKE_BINARY_DIR}/_deps/projectm-build" EXCLUDE_FROM_ALL)
-set(CMAKE_C_FLAGS_DEBUG "${_spectrae_c_flags_debug}")
-set(CMAKE_CXX_FLAGS_DEBUG "${_spectrae_cxx_flags_debug}")
-
-add_library(spectrae_adapter_engine_projectm STATIC src/projectm_engine.cpp)
 
 target_include_directories(spectrae_adapter_engine_projectm PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include

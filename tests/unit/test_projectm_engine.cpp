@@ -32,6 +32,7 @@ constexpr std::size_t kFrames = 60;
 
 const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pulse.milk";
 const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
+const std::string kFpsBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_fps_border.milk";
 
 HeadlessEglContext& context() {
   static HeadlessEglContext ctx;
@@ -237,13 +238,14 @@ TEST_CASE("ProjectMEngine clamps negative and non-finite frame times", "[project
 }
 
 // FPS derived from delta_seconds is clamped to [1, 1000] instead of overflowing or reaching 0.
+// The fixture's border color follows the preset's `fps` variable.
 TEST_CASE("ProjectMEngine clamps the FPS derived from delta_seconds", "[projectm]") {
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   auto run = [&](double delta) {
     context().make_current();
     OffscreenFramebuffer fbo(kWidth, kHeight);
     ProjectMEngine engine;
-    REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+    REQUIRE(engine.load_preset(preset(kFpsBorder), {}));
     for (std::size_t i = 0; i < 10; ++i) {
       engine.submit_audio(
           {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
@@ -253,6 +255,8 @@ TEST_CASE("ProjectMEngine clamps the FPS derived from delta_seconds", "[projectm
   };
   CHECK(run(1e-12).rgba == run(1e-3).rgba);
   CHECK(run(1e6).rgba == run(1.0).rgba);
+  // The two clamp ends render differently, so the checks above are not vacuous.
+  CHECK(run(1e-3).rgba != run(1.0).rgba);
 }
 
 TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {

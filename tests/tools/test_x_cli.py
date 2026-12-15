@@ -398,7 +398,7 @@ class XCliTest(unittest.TestCase):
                     {"id": "a", "tier": "tv-safe", "reason": ""},
                     {"id": "b", "tier": "desktop-only", "reason": ""},
                     {"id": "c", "tier": "blocked", "reason": "load failed"},
-                    {"id": "d", "tier": "blocked", "reason": "too slow: 70.000 ms > 60.000 ms"},
+                    {"id": "d", "tier": "blocked", "reason": "frozen: no motion between frames"},
                 ],
             }
             recorded: dict[str, object] = {}
@@ -433,15 +433,77 @@ class XCliTest(unittest.TestCase):
             self.assertTrue((textures_dir / "textures" / "clouds.jpg").is_file())
             self.assertEqual(cmd[cmd.index("--limit") + 1], "30")
             self.assertEqual(cmd[cmd.index("--seed") + 1], "42")
+            self.assertEqual(
+                Path(cmd[cmd.index("--timings-out") + 1]), out_dir / "triage" / "timings.json"
+            )
             self.assertEqual(env.get("LIBGL_ALWAYS_SOFTWARE"), "1")
             self.assertEqual(env.get("LP_NUM_THREADS"), "0")
             self.assertNotIn("DISPLAY", env)
             self.assertNotIn("WAYLAND_DISPLAY", env)
             self.assertEqual(payload["counts"], manifest["counts"])
-            self.assertEqual(payload["blocked_reasons"], {"load failed": 1, "too slow": 1})
+            self.assertEqual(payload["blocked_reasons"], {"load failed": 1, "frozen": 1})
             self.assertIn("tv-safe=1, desktop-only=1, blocked=2", lines[0])
             self.assertTrue((out_dir / "triage.json").is_file())
             self.assertLessEqual(len(lines), 10)
+
+    def test_run_triage_removes_stale_outputs_when_binary_fails(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir()
+            with zipfile.ZipFile(root / "assets" / "presets.zip", "w") as archive:
+                archive.writestr("pack/a.milk", "[preset00]\n")
+            build_dir = root / "build"
+            triage_bin = build_dir / "tools" / "spectrae_triage"
+            triage_bin.parent.mkdir(parents=True)
+            triage_bin.write_text("", encoding="utf-8")
+            out_dir = root / "out"
+            (out_dir / "triage").mkdir(parents=True)
+            manifest_path = out_dir / "triage" / "manifest.json"
+            timings_path = out_dir / "triage" / "timings.json"
+            manifest_path.write_text(
+                '{"version": 1, "counts": {"tv_safe": 9}, "presets": []}', encoding="utf-8"
+            )
+            timings_path.write_text("{}", encoding="utf-8")
+            recorded: dict[str, object] = {}
+
+            def fake_run(cmd, env=None, **_kwargs):
+                recorded["env"] = env
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=1, stdout="spectrae_triage error: boom\n"
+                )
+
+            with (
+                mock.patch.object(X, "REPO_ROOT", root),
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.dict(X.os.environ, {"LP_NUM_THREADS": "4"}),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_triage("linux-debug", system_name="Linux")
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["status"], "fail")
+            self.assertEqual(payload["counts"], {})
+            self.assertFalse(manifest_path.exists())
+            self.assertFalse(timings_path.exists())
+            self.assertIn("boom", "\n".join(lines))
+            env = recorded["env"]
+            assert isinstance(env, dict)
+            self.assertEqual(env.get("LP_NUM_THREADS"), "4", "a caller's LP_NUM_THREADS wins")
+
+    def test_triage_rejects_negative_limit_and_seed(self) -> None:
+        parser = X.build_parser()
+        self.assertEqual(parser.parse_args(["triage", "--limit", "20", "--seed", "0"]).limit, 20)
+        for flag in ("--limit", "--seed"):
+            with (
+                self.subTest(flag=flag),
+                mock.patch("sys.stderr"),
+                self.assertRaises(SystemExit),
+            ):
+                parser.parse_args(["triage", flag, "-1"])
 
     def test_cmd_check_runs_all_steps_including_gallery(self) -> None:
         captured: dict[str, object] = {}
