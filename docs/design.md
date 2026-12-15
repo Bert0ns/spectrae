@@ -48,6 +48,7 @@ See [ADR-0001](adr/0001-cpp20-sdl3-native-host.md) and [ADR-0002](adr/0002-proje
   - `loadPreset(PresetRef, Transition)`
   - `capabilities()`
 - An early minimal `adapters/engine_native/` (a clean GLSL spectrum visualizer) implements the same `IVisualizerEngine` contract so the interface stays engine-agnostic.
+- `adapters/render_gl/` provides a surfaceless EGL + OpenGL ES 3.0 context and an offscreen RGBA8 FBO with top-down readback and a dependency-free PNG writer, so tests and tools render on Mesa `llvmpipe` without a display server. CMake enables it (`SPECTRAE_ENABLE_HEADLESS_EGL`) when EGL and GLESv2 are found; Windows builds only the portable image and PNG code.
 - **Adaptive resolution governor:** the engine renders into an internal FBO whose scale (for example 540p to 1080p) and per-vertex mesh size adjust from rolling p95 GPU frame time, then blits to the native swapchain.
 - **Offline preset triage:** `tools/triage/` renders the raw `.milk` archive (`assets/presets.zip`) headlessly on `llvmpipe`, checks shader compilation, blank or blown-out frames, NaN pixels, and render cost, and writes a curated `manifest.json` classifying presets as `tv-safe`, `desktop-only`, or `blocked`. The app ships only the curated manifest and allowlisted presets.
 

@@ -16,3 +16,23 @@ target_link_libraries(spectrae_unit_tests PRIVATE
 
 include(Catch)
 catch_discover_tests(spectrae_unit_tests)
+
+# Rendering tests. The PNG and image tests build everywhere; the GPU tests need headless EGL and
+# force Mesa's llvmpipe so pixels are identical on every machine.
+add_executable(spectrae_render_tests unit/test_image_png.cpp)
+target_link_libraries(spectrae_render_tests PRIVATE
+  spectrae_warnings
+  spectrae_adapter_render_gl
+  Catch2::Catch2WithMain
+)
+if(SPECTRAE_ENABLE_HEADLESS_EGL)
+  target_sources(spectrae_render_tests PRIVATE unit/test_headless_render.cpp)
+  target_include_directories(spectrae_render_tests PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
+  target_link_libraries(spectrae_render_tests PRIVATE
+    spectrae_adapter_engine_native
+    ${SPECTRAE_GLESV2_LIBRARY}
+  )
+endif()
+catch_discover_tests(spectrae_render_tests
+  PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
+)

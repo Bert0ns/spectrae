@@ -1,0 +1,210 @@
+#include "adapters/render_gl/image_buffer.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace spectrae {
+namespace {
+
+using adapters::render_gl::ImageBuffer;
+
+ImageBuffer solid(std::uint32_t width, std::uint32_t height, std::uint8_t r, std::uint8_t g,
+                  std::uint8_t b) {
+  ImageBuffer img{width, height, {}};
+  for (std::uint32_t i = 0; i < width * height; ++i) {
+    img.rgba.insert(img.rgba.end(), {r, g, b, 255});
+  }
+  return img;
+}
+
+std::uint32_t read_be32(std::span<const std::uint8_t> bytes, std::size_t offset) {
+  return (std::uint32_t{bytes[offset]} << 24U) | (std::uint32_t{bytes[offset + 1]} << 16U) |
+         (std::uint32_t{bytes[offset + 2]} << 8U) | std::uint32_t{bytes[offset + 3]};
+}
+
+// Bitwise CRC-32, independent of the table-driven encoder under test.
+std::uint32_t reference_crc32(std::span<const std::uint8_t> bytes) {
+  std::uint32_t crc = 0xFFFFFFFFU;
+  for (const std::uint8_t byte : bytes) {
+    crc ^= byte;
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc >> 1U) ^ (0xEDB88320U & (0U - (crc & 1U)));
+    }
+  }
+  return crc ^ 0xFFFFFFFFU;
+}
+
+struct Chunk {
+  std::string type;
+  std::vector<std::uint8_t> data;
+};
+
+// Splits a PNG into chunks, checking the signature and every chunk CRC along the way.
+std::vector<Chunk> parse_chunks(std::span<const std::uint8_t> png) {
+  const std::vector<std::uint8_t> signature{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  REQUIRE(png.size() >= signature.size());
+  REQUIRE(std::vector<std::uint8_t>(png.begin(), png.begin() + 8) == signature);
+  std::vector<Chunk> chunks;
+  std::size_t pos = 8;
+  while (pos < png.size()) {
+    REQUIRE(pos + 12 <= png.size());
+    const std::uint32_t length = read_be32(png, pos);
+    REQUIRE(pos + 12 + length <= png.size());
+    const auto type_and_data = png.subspan(pos + 4, 4 + std::size_t{length});
+    REQUIRE(read_be32(png, pos + 8 + length) == reference_crc32(type_and_data));
+    chunks.push_back({std::string(type_and_data.begin(), type_and_data.begin() + 4),
+                      {type_and_data.begin() + 4, type_and_data.end()}});
+    pos += 12 + std::size_t{length};
+  }
+  return chunks;
+}
+
+// Inflates a zlib stream made only of stored blocks and checks its Adler-32.
+std::vector<std::uint8_t> inflate_stored(std::span<const std::uint8_t> zlib) {
+  REQUIRE(zlib.size() >= 6);
+  REQUIRE((zlib[0] & 0x0FU) == 8); // CM = deflate.
+  REQUIRE(((std::uint32_t{zlib[0]} << 8U) | zlib[1]) % 31 == 0);
+  std::vector<std::uint8_t> out;
+  std::size_t pos = 2;
+  bool final_block = false;
+  while (!final_block) {
+    REQUIRE(pos + 5 <= zlib.size());
+    final_block = (zlib[pos] & 1U) != 0;
+    REQUIRE((zlib[pos] >> 1U) == 0); // BTYPE = stored.
+    const std::size_t len = zlib[pos + 1] | (std::size_t{zlib[pos + 2]} << 8U);
+    const std::size_t nlen = zlib[pos + 3] | (std::size_t{zlib[pos + 4]} << 8U);
+    REQUIRE((len ^ nlen) == 0xFFFF);
+    REQUIRE(pos + 5 + len <= zlib.size());
+    out.insert(out.end(), zlib.begin() + static_cast<std::ptrdiff_t>(pos + 5),
+               zlib.begin() + static_cast<std::ptrdiff_t>(pos + 5 + len));
+    pos += 5 + len;
+  }
+  REQUIRE(pos + 4 == zlib.size());
+  std::uint32_t a = 1;
+  std::uint32_t b = 0;
+  for (const std::uint8_t byte : out) {
+    a = (a + byte) % 65521U;
+    b = (b + a) % 65521U;
+  }
+  REQUIRE(read_be32(zlib, pos) == ((b << 16U) | a));
+  return out;
+}
+
+TEST_CASE("ImageBuffer metrics", "[render][image]") {
+  const ImageBuffer black = solid(4, 3, 0, 0, 0);
+  const ImageBuffer white = solid(4, 3, 255, 255, 255);
+
+  CHECK(black.is_all_black());
+  CHECK_FALSE(black.has_nonzero_variance());
+  CHECK(black.mean_luminance() == Catch::Approx(0.0));
+  CHECK(white.mean_luminance() == Catch::Approx(1.0));
+  CHECK_FALSE(white.is_all_black());
+  CHECK(mean_abs_diff(black, white) == Catch::Approx(1.0));
+  CHECK(mean_abs_diff(white, white) == Catch::Approx(0.0));
+
+  ImageBuffer one_red = black;
+  one_red.rgba[0] = 255;
+  CHECK_FALSE(one_red.is_all_black());
+  CHECK(one_red.has_nonzero_variance());
+  // Rec. 709 luma of pure red is 0.2126, spread over 12 pixels.
+  CHECK(one_red.mean_luminance() == Catch::Approx(0.2126 / 12.0));
+
+  // Alpha never counts as signal.
+  ImageBuffer transparent = black;
+  transparent.rgba[3] = 0;
+  CHECK(transparent.is_all_black());
+  CHECK(mean_abs_diff(black, transparent) == Catch::Approx(0.0));
+
+  CHECK_THROWS_AS(mean_abs_diff(black, solid(3, 4, 0, 0, 0)), std::invalid_argument);
+}
+
+TEST_CASE("encode_png writes a valid RGBA8 PNG", "[render][image][png]") {
+  ImageBuffer img = solid(3, 2, 10, 20, 30);
+  img.rgba[0] = 200;                 // Top-left red.
+  img.rgba[(1 * 3 + 2) * 4 + 3] = 7; // Bottom-right alpha.
+
+  const std::vector<std::uint8_t> png = adapters::render_gl::encode_png(img);
+  const std::vector<Chunk> chunks = parse_chunks(png);
+
+  REQUIRE(chunks.size() >= 3);
+  REQUIRE(chunks.front().type == "IHDR");
+  REQUIRE(chunks.back().type == "IEND");
+  REQUIRE(chunks.back().data.empty());
+
+  const std::vector<std::uint8_t>& ihdr = chunks.front().data;
+  REQUIRE(ihdr.size() == 13);
+  CHECK(read_be32(ihdr, 0) == 3);
+  CHECK(read_be32(ihdr, 4) == 2);
+  CHECK(ihdr[8] == 8);  // Bit depth.
+  CHECK(ihdr[9] == 6);  // Truecolor with alpha.
+  CHECK(ihdr[10] == 0); // Compression.
+  CHECK(ihdr[11] == 0); // Filter.
+  CHECK(ihdr[12] == 0); // No interlace.
+
+  std::vector<std::uint8_t> zlib;
+  for (const Chunk& chunk : chunks) {
+    if (chunk.type == "IDAT") {
+      zlib.insert(zlib.end(), chunk.data.begin(), chunk.data.end());
+    }
+  }
+  const std::vector<std::uint8_t> raw = inflate_stored(zlib);
+
+  // Each row is a filter byte (0 = None) followed by the RGBA pixels, top row first.
+  std::vector<std::uint8_t> expected;
+  for (std::uint32_t y = 0; y < img.height; ++y) {
+    expected.push_back(0);
+    const auto row = img.rgba.begin() + static_cast<std::ptrdiff_t>(y * img.width * 4);
+    expected.insert(expected.end(), row, row + static_cast<std::ptrdiff_t>(img.width * 4));
+  }
+  CHECK(raw == expected);
+}
+
+TEST_CASE("encode_png splits large images into several stored blocks", "[render][image][png]") {
+  // 200 * 100 * 4 + 100 filter bytes = 80100 bytes, more than one 65535-byte stored block.
+  const ImageBuffer img = solid(200, 100, 1, 2, 3);
+  const std::vector<std::uint8_t> png = adapters::render_gl::encode_png(img);
+  std::vector<std::uint8_t> zlib;
+  for (const Chunk& chunk : parse_chunks(png)) {
+    if (chunk.type == "IDAT") {
+      zlib.insert(zlib.end(), chunk.data.begin(), chunk.data.end());
+    }
+  }
+  CHECK(inflate_stored(zlib).size() == 80100);
+}
+
+TEST_CASE("encode_png rejects a buffer whose size does not match its dimensions",
+          "[render][image][png]") {
+  ImageBuffer img = solid(2, 2, 0, 0, 0);
+  img.rgba.pop_back();
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(img), std::invalid_argument);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(ImageBuffer{}), std::invalid_argument);
+}
+
+TEST_CASE("write_png_file writes the encoded bytes", "[render][image][png]") {
+  const ImageBuffer img = solid(5, 4, 9, 8, 7);
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "spectrae_test_image_png.png";
+  REQUIRE(adapters::render_gl::write_png_file(path, img));
+
+  std::ifstream file(path, std::ios::binary);
+  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),
+                                        std::istreambuf_iterator<char>()};
+  file.close();
+  std::filesystem::remove(path);
+  CHECK(bytes == adapters::render_gl::encode_png(img));
+
+  CHECK_FALSE(adapters::render_gl::write_png_file(path / "missing_dir" / "x.png", img));
+}
+
+} // namespace
+} // namespace spectrae

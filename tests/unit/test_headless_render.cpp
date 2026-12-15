@@ -1,0 +1,221 @@
+#include "adapters/engine_native/native_shader_engine.hpp"
+#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/image_buffer.hpp"
+#include "core/clock.hpp"
+#include "core/wav.hpp"
+
+#include <GLES3/gl3.h>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace spectrae {
+namespace {
+
+using adapters::engine_native::NativeShaderEngine;
+using adapters::render_gl::HeadlessEglContext;
+using adapters::render_gl::ImageBuffer;
+using adapters::render_gl::OffscreenFramebuffer;
+
+constexpr std::uint32_t kWidth = 160;
+constexpr std::uint32_t kHeight = 90;
+constexpr std::uint32_t kRate = 48000;
+constexpr std::size_t kSamplesPerFrame = kRate / 60 * 2; // One 60 FPS frame of stereo PCM.
+constexpr std::size_t kFrames = 60;
+
+// One context for the whole test binary: EGL displays are process-wide anyway.
+HeadlessEglContext& context() {
+  static HeadlessEglContext ctx;
+  return ctx;
+}
+
+ports::PresetRef preset(std::string_view id) {
+  return {std::string(id), ""};
+}
+
+struct Run {
+  std::vector<ImageBuffer> frames;
+
+  // Mean frame-to-frame change over the run.
+  [[nodiscard]] double motion() const {
+    double sum = 0.0;
+    for (std::size_t i = 1; i < frames.size(); ++i) {
+      sum += mean_abs_diff(frames[i - 1], frames[i]);
+    }
+    return sum / static_cast<double>(frames.size() - 1);
+  }
+
+  [[nodiscard]] double luminance() const {
+    double sum = 0.0;
+    for (const ImageBuffer& frame : frames) {
+      sum += frame.mean_luminance();
+    }
+    return sum / static_cast<double>(frames.size());
+  }
+};
+
+// Feeds `wav` one video frame at a time into a fresh engine and reads back every frame.
+Run render_run(const core::WavData& wav,
+               std::string_view preset_id = NativeShaderEngine::kSpectrumBars) {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  NativeShaderEngine engine;
+  REQUIRE(engine.load_preset(preset(preset_id), {}));
+  core::FixedStepClock clock;
+  const std::span<const float> pcm(wav.samples);
+  Run run;
+  for (std::size_t i = 0; i < kFrames; ++i) {
+    engine.submit_audio({pcm.subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+    engine.render_frame(clock.advance(), fbo.target());
+    run.frames.push_back(fbo.read_pixels());
+  }
+  return run;
+}
+
+TEST_CASE("HeadlessEglContext runs OpenGL ES 3.0 on Mesa llvmpipe without a display",
+          "[render][egl]") {
+  // CTest sets LIBGL_ALWAYS_SOFTWARE=1 so every machine renders with the same rasterizer.
+  const std::string renderer = context().renderer();
+  INFO("GL_RENDERER: " << renderer);
+  CHECK(renderer.find("llvmpipe") != std::string::npos);
+}
+
+TEST_CASE("OffscreenFramebuffer reads back top row first", "[render][egl]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(4, 2);
+  const ports::RenderTarget target = fbo.target();
+  REQUIRE(target.framebuffer != 0);
+  CHECK(target.width == 4);
+  CHECK(target.height == 2);
+
+  // GL row 0 is the bottom: paint it red and the top row blue.
+  glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0, 0, 4, 1);
+  glClearColor(1.0F, 0.0F, 0.0F, 1.0F);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glScissor(0, 1, 4, 1);
+  glClearColor(0.0F, 0.0F, 1.0F, 1.0F);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glDisable(GL_SCISSOR_TEST);
+
+  const ImageBuffer image = fbo.read_pixels();
+  REQUIRE(image.width == 4);
+  REQUIRE(image.height == 2);
+  REQUIRE(image.rgba.size() == 4 * 2 * 4);
+  const std::vector<std::uint8_t> blue{0, 0, 255, 255};
+  const std::vector<std::uint8_t> red{255, 0, 0, 255};
+  CHECK(std::vector<std::uint8_t>(image.rgba.begin(), image.rgba.begin() + 4) == blue);
+  CHECK(std::vector<std::uint8_t>(image.rgba.end() - 4, image.rgba.end()) == red);
+
+  fbo.resize(8, 6);
+  CHECK(fbo.target().width == 8);
+  CHECK(fbo.target().height == 6);
+  CHECK(fbo.read_pixels().rgba.size() == 8 * 6 * 4);
+}
+
+TEST_CASE("NativeShaderEngine reports its capabilities", "[render][engine]") {
+  NativeShaderEngine engine;
+  const ports::EngineCapabilities caps = engine.capabilities();
+  CHECK(caps.name == "native");
+  CHECK_FALSE(caps.supports_milkdrop_presets);
+  CHECK_FALSE(caps.supports_mesh_size);
+}
+
+TEST_CASE("NativeShaderEngine renders a tone as a non-black, non-flat frame", "[render][engine]") {
+  for (const std::string_view id :
+       {NativeShaderEngine::kSpectrumBars, NativeShaderEngine::kRadialWave}) {
+    INFO("preset: " << id);
+    const Run run = render_run(core::generate_sine({kRate, 2, 1.0}, 440.0), id);
+    const ImageBuffer& last = run.frames.back();
+    CHECK_FALSE(last.is_all_black());
+    CHECK(last.has_nonzero_variance());
+  }
+}
+
+TEST_CASE("NativeShaderEngine output is bit-exact for identical input", "[render][engine]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  const Run first = render_run(clicks);
+  const Run second = render_run(clicks);
+  REQUIRE(first.frames.size() == second.frames.size());
+  for (std::size_t i = 0; i < first.frames.size(); ++i) {
+    INFO("frame " << i);
+    REQUIRE(first.frames[i].rgba == second.frames[i].rgba);
+  }
+
+  // Rendering the same FrameTime again does not advance anything.
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  NativeShaderEngine engine;
+  engine.submit_audio({std::span(clicks.samples).first(kSamplesPerFrame), kRate, 2});
+  const core::FrameTime time{0.5, 1.0 / 60.0, 30};
+  engine.render_frame(time, fbo.target());
+  const ImageBuffer once = fbo.read_pixels();
+  engine.render_frame(time, fbo.target());
+  CHECK(fbo.read_pixels().rgba == once.rgba);
+}
+
+TEST_CASE("NativeShaderEngine switches presets and rejects unknown ids", "[render][engine]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  NativeShaderEngine engine;
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.1}, 440.0);
+  engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+  const core::FrameTime time{1.0, 1.0 / 60.0, 60};
+
+  engine.render_frame(time, fbo.target()); // Default preset: spectrum bars.
+  const ImageBuffer bars = fbo.read_pixels();
+
+  CHECK_FALSE(engine.load_preset(preset("milk:unknown"), {}));
+  engine.render_frame(time, fbo.target());
+  CHECK(fbo.read_pixels().rgba == bars.rgba);
+
+  REQUIRE(engine.load_preset(preset(NativeShaderEngine::kRadialWave), {1.0}));
+  engine.render_frame(time, fbo.target());
+  const ImageBuffer radial = fbo.read_pixels();
+  CHECK(mean_abs_diff(bars, radial) > 0.01);
+
+  REQUIRE(engine.load_preset(preset(NativeShaderEngine::kSpectrumBars), {}));
+  engine.render_frame(time, fbo.target());
+  CHECK(fbo.read_pixels().rgba == bars.rgba);
+}
+
+TEST_CASE("NativeShaderEngine reacts to audio far more than to silence",
+          "[render][engine][react]") {
+  const Run silence = render_run(core::generate_silence({kRate, 2, 1.0}));
+  const Run clicks = render_run(core::generate_click_track({kRate, 2, 1.0}, 120.0));
+  const Run tone = render_run(core::generate_sine({kRate, 2, 1.0}, 440.0));
+
+  INFO("motion silence=" << silence.motion() << " clicks=" << clicks.motion());
+  INFO("luminance silence=" << silence.luminance() << " tone=" << tone.luminance());
+  CHECK_FALSE(silence.frames.back().is_all_black());
+  CHECK(clicks.motion() > 10.0 * silence.motion());
+  CHECK(tone.luminance() > 1.5 * silence.luminance());
+}
+
+TEST_CASE("NativeShaderEngine treats non-finite PCM as silence", "[render][engine]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  const core::FrameTime time{0.25, 1.0 / 60.0, 15};
+
+  NativeShaderEngine silent;
+  const std::vector<float> zeros(kSamplesPerFrame, 0.0F);
+  silent.submit_audio({zeros, kRate, 2});
+  silent.render_frame(time, fbo.target());
+  const ImageBuffer expected = fbo.read_pixels();
+
+  NativeShaderEngine poisoned;
+  std::vector<float> bad(kSamplesPerFrame, std::numeric_limits<float>::quiet_NaN());
+  bad[1] = std::numeric_limits<float>::infinity();
+  poisoned.submit_audio({bad, kRate, 2});
+  poisoned.render_frame(time, fbo.target());
+  CHECK(fbo.read_pixels().rgba == expected.rgba);
+}
+
+} // namespace
+} // namespace spectrae
