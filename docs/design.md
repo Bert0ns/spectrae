@@ -42,7 +42,7 @@ Spectrae uses C++20 (`namespace spectrae`) in a strict ports-and-adapters layout
 See [ADR-0001](adr/0001-cpp20-sdl3-native-host.md) and [ADR-0002](adr/0002-projectm-isolation-and-milkdrop-strategy.md).
 
 - `SDL3` owns the native window and GL/GLES context directly. There is no UI-framework texture bridge and no per-frame OpenGL state save/restore wrapper (which caused the stalls in the `legacy` Flutter prototype).
-- `ProjectMEngine` lives strictly inside `adapters/engine_projectm/`, links `libprojectM` v4.x from a pinned git submodule as a dynamic LGPL-2.1 library, and exposes only `IVisualizerEngine`:
+- `ProjectMEngine` lives strictly inside `adapters/engine_projectm/`, links `libprojectM` v4.1.8 from a pinned git submodule (`third_party/projectm`) as a dynamic LGPL-2.1 library, and exposes only `IVisualizerEngine`. CMake applies `third_party/patches/projectm-v4.1.8-deterministic-fbo.patch` to a copy in the build tree, which adds FBO targets, injected frame time, and `srand()`-seeded randomness (see ADR-0002). `SPECTRAE_ENABLE_PROJECTM` turns it on when headless EGL is available and the submodule is checked out:
   - `submitAudio(AudioSpan)`
   - `renderFrame(FrameTime, TargetFbo)`
   - `loadPreset(PresetRef, Transition)`

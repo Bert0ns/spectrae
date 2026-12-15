@@ -1,0 +1,159 @@
+#include "adapters/engine_projectm/projectm_engine.hpp"
+
+#include <GLES3/gl3.h>
+#include <projectM-4/projectM.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace spectrae::adapters::engine_projectm {
+namespace {
+
+float finite_or_zero(float value) {
+  return std::isfinite(value) ? value : 0.0F;
+}
+
+void drain_gl_errors() {
+  while (glGetError() != GL_NO_ERROR) {
+  }
+}
+
+void check_gl(const char* what) {
+  const GLenum error = glGetError();
+  if (error != GL_NO_ERROR) {
+    throw std::runtime_error(std::format("GL: {} failed (error {:#x})", what, error));
+  }
+}
+
+} // namespace
+
+struct ProjectMEngine::Impl {
+  ProjectMConfig config;
+  projectm_handle handle = nullptr;
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  bool load_failed = false;
+  std::vector<float> pcm; // Scratch: sanitized mono or stereo samples.
+
+  explicit Impl(ProjectMConfig cfg) : config(std::move(cfg)) {}
+
+  ~Impl() {
+    if (handle != nullptr) {
+      projectm_destroy(handle);
+    }
+  }
+
+  Impl(const Impl&) = delete;
+  Impl& operator=(const Impl&) = delete;
+
+  static void on_load_failed(const char* /*filename*/, const char* /*message*/, void* user_data) {
+    static_cast<Impl*>(user_data)->load_failed = true;
+  }
+
+  // Needs a current GLES 3.0 context.
+  void ensure_created() {
+    if (handle != nullptr) {
+      return;
+    }
+    std::srand(config.rng_seed);
+    handle = projectm_create();
+    if (handle == nullptr) {
+      throw std::runtime_error("ProjectMEngine: projectm_create failed (no current GLES context?)");
+    }
+    projectm_set_preset_locked(handle, true);
+    projectm_set_hard_cut_enabled(handle, false);
+    projectm_set_mesh_size(handle, config.mesh_width, config.mesh_height);
+    projectm_set_preset_switch_failed_event_callback(handle, &Impl::on_load_failed, this);
+    if (!config.texture_search_paths.empty()) {
+      std::vector<const char*> paths;
+      paths.reserve(config.texture_search_paths.size());
+      for (const std::string& path : config.texture_search_paths) {
+        paths.push_back(path.c_str());
+      }
+      projectm_set_texture_search_paths(handle, paths.data(), paths.size());
+    }
+  }
+};
+
+ProjectMEngine::ProjectMEngine(ProjectMConfig config)
+    : impl_(std::make_unique<Impl>(std::move(config))) {}
+
+ProjectMEngine::~ProjectMEngine() = default;
+
+ports::EngineCapabilities ProjectMEngine::capabilities() const {
+  return {"projectm", true, true};
+}
+
+void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
+  Impl& s = *impl_;
+  if (s.handle == nullptr || frame.channels == 0 || frame.interleaved_pcm.size() < frame.channels) {
+    return;
+  }
+  const std::size_t in_channels = frame.channels;
+  const std::size_t out_channels = in_channels == 1 ? 1 : 2;
+  const std::size_t samples = frame.interleaved_pcm.size() / in_channels;
+  s.pcm.resize(samples * out_channels);
+  for (std::size_t i = 0; i < samples; ++i) {
+    for (std::size_t c = 0; c < out_channels; ++c) {
+      s.pcm[i * out_channels + c] = finite_or_zero(frame.interleaved_pcm[i * in_channels + c]);
+    }
+  }
+  projectm_pcm_add_float(s.handle, s.pcm.data(), static_cast<unsigned int>(samples),
+                         out_channels == 1 ? PROJECTM_MONO : PROJECTM_STEREO);
+}
+
+bool ProjectMEngine::load_preset(const ports::PresetRef& preset,
+                                 const ports::Transition& transition) {
+  std::error_code ec;
+  if (preset.path.empty() || !std::filesystem::is_regular_file(preset.path, ec)) {
+    return false;
+  }
+  Impl& s = *impl_;
+  s.ensure_created();
+  const bool smooth = transition.duration_seconds > 0.0;
+  if (smooth) {
+    projectm_set_soft_cut_duration(s.handle, transition.duration_seconds);
+  }
+  s.load_failed = false;
+  std::srand(s.config.rng_seed);
+  projectm_load_preset_file(s.handle, preset.path.c_str(), smooth);
+  return !s.load_failed;
+}
+
+void ProjectMEngine::render_frame(const core::FrameTime& time, const ports::RenderTarget& target) {
+  if (target.width == 0 || target.height == 0) {
+    return;
+  }
+  Impl& s = *impl_;
+  s.ensure_created();
+  drain_gl_errors();
+  if (target.width != s.width || target.height != s.height) {
+    projectm_set_window_size(s.handle, target.width, target.height);
+    s.width = target.width;
+    s.height = target.height;
+  }
+  if (time.delta_seconds > 0.0) {
+    projectm_set_fps(s.handle, static_cast<std::int32_t>(std::lround(1.0 / time.delta_seconds)));
+  }
+  projectm_set_frame_time(s.handle, time.seconds);
+  projectm_opengl_render_frame_fbo(s.handle, target.framebuffer);
+  check_gl("ProjectMEngine::render_frame");
+}
+
+void ProjectMEngine::set_mesh_size(std::uint32_t width, std::uint32_t height) {
+  Impl& s = *impl_;
+  s.config.mesh_width = width;
+  s.config.mesh_height = height;
+  if (s.handle != nullptr) {
+    projectm_set_mesh_size(s.handle, width, height);
+  }
+}
+
+} // namespace spectrae::adapters::engine_projectm

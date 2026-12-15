@@ -51,6 +51,19 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL AND NOT _spectrae_egl_default)
                       "libGLESv2 (sudo apt install -y libegl1-mesa-dev libgles2-mesa-dev)")
 endif()
 
+# libprojectM v4 (LGPL-2.1, shared library) behind adapters/engine_projectm. Needs the GLES 3.0 stack
+# and the pinned submodule (git submodule update --init --recursive). Windows stays off until the
+# desktop host wires desktop OpenGL (M3).
+set(_spectrae_projectm_default OFF)
+if(SPECTRAE_ENABLE_HEADLESS_EGL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/projectm/CMakeLists.txt")
+  set(_spectrae_projectm_default ON)
+endif()
+option(SPECTRAE_ENABLE_PROJECTM "Build the libprojectM engine adapter" ${_spectrae_projectm_default})
+if(SPECTRAE_ENABLE_PROJECTM AND NOT _spectrae_projectm_default)
+  message(FATAL_ERROR "SPECTRAE_ENABLE_PROJECTM needs SPECTRAE_ENABLE_HEADLESS_EGL and the "
+                      "third_party/projectm submodule (git submodule update --init --recursive)")
+endif()
+
 add_library(spectrae_warnings INTERFACE)
 target_compile_features(spectrae_warnings INTERFACE cxx_std_20)
 if(MSVC)

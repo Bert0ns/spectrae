@@ -1,0 +1,216 @@
+#include "adapters/engine_projectm/projectm_engine.hpp"
+#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/image_buffer.hpp"
+#include "contract/visualizer_engine_contract.hpp"
+#include "core/clock.hpp"
+#include "core/wav.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace spectrae {
+namespace {
+
+using adapters::engine_projectm::ProjectMConfig;
+using adapters::engine_projectm::ProjectMEngine;
+using adapters::render_gl::HeadlessEglContext;
+using adapters::render_gl::ImageBuffer;
+using adapters::render_gl::OffscreenFramebuffer;
+
+constexpr std::uint32_t kWidth = 160;
+constexpr std::uint32_t kHeight = 90;
+constexpr std::uint32_t kRate = 48000;
+constexpr std::size_t kSamplesPerFrame = kRate / 60 * 2; // One 60 FPS frame of stereo PCM.
+constexpr std::size_t kFrames = 60;
+
+const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pulse.milk";
+const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
+
+HeadlessEglContext& context() {
+  static HeadlessEglContext ctx;
+  return ctx;
+}
+
+ports::PresetRef preset(const std::string& path) {
+  return {path, path};
+}
+
+struct Run {
+  std::vector<ImageBuffer> frames;
+
+  [[nodiscard]] double motion() const {
+    double sum = 0.0;
+    for (std::size_t i = 1; i < frames.size(); ++i) {
+      sum += mean_abs_diff(frames[i - 1], frames[i]);
+    }
+    return sum / static_cast<double>(frames.size() - 1);
+  }
+};
+
+// Feeds `wav` one video frame at a time into a fresh engine and reads back every frame.
+Run render_run(const core::WavData& wav, const std::string& preset_path = kBassPulse,
+               ProjectMConfig config = {}) {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  ProjectMEngine engine(std::move(config));
+  REQUIRE(engine.load_preset(preset(preset_path), {}));
+  core::FixedStepClock clock;
+  const std::span<const float> pcm(wav.samples);
+  Run run;
+  for (std::size_t i = 0; i < kFrames; ++i) {
+    engine.submit_audio({pcm.subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+    engine.render_frame(clock.advance(), fbo.target());
+    run.frames.push_back(fbo.read_pixels());
+  }
+  return run;
+}
+
+TEST_CASE("ProjectMEngine reports its capabilities", "[projectm]") {
+  ProjectMEngine engine;
+  const ports::EngineCapabilities caps = engine.capabilities();
+  CHECK(caps.name == "projectm");
+  CHECK(caps.supports_milkdrop_presets);
+  CHECK(caps.supports_mesh_size);
+}
+
+TEST_CASE("ProjectMEngine satisfies the IVisualizerEngine contract", "[projectm][contract]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  ProjectMEngine engine;
+  contract::run_visualizer_engine_contract(engine, preset(kBassPulse),
+                                           preset(SPECTRAE_FIXTURES_DIR "/presets/missing.milk"),
+                                           fbo.target());
+}
+
+TEST_CASE("ProjectMEngine loads .milk presets and rejects missing ones", "[projectm]") {
+  context().make_current();
+  ProjectMEngine engine;
+  CHECK_FALSE(engine.load_preset(preset(""), {}));
+  CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/missing.milk"), {}));
+  CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets"), {}));
+  CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/README.md"), {}));
+  CHECK(engine.load_preset(preset(kBassPulse), {}));
+  CHECK(engine.load_preset(preset(kShaderGlow), {0.5}));
+}
+
+TEST_CASE("ProjectMEngine renders presets as non-black, non-flat frames", "[projectm]") {
+  for (const std::string& path : {kBassPulse, kShaderGlow}) {
+    INFO("preset: " << path);
+    const Run run = render_run(core::generate_sine({kRate, 2, 1.0}, 110.0), path);
+    const ImageBuffer& last = run.frames.back();
+    CHECK_FALSE(last.is_all_black());
+    CHECK(last.has_nonzero_variance());
+  }
+}
+
+TEST_CASE("ProjectMEngine output is bit-exact for identical input", "[projectm]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  for (const std::string& path : {kBassPulse, kShaderGlow}) {
+    INFO("preset: " << path);
+    const Run first = render_run(clicks, path);
+    const Run second = render_run(clicks, path);
+    REQUIRE(first.frames.size() == second.frames.size());
+    for (std::size_t i = 0; i < first.frames.size(); ++i) {
+      INFO("frame " << i);
+      REQUIRE(first.frames[i].rgba == second.frames[i].rgba);
+    }
+  }
+}
+
+TEST_CASE("ProjectMEngine cross-fades deterministically", "[projectm]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  auto run = [&] {
+    context().make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    ProjectMEngine engine;
+    REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+    core::FixedStepClock clock;
+    std::vector<ImageBuffer> frames;
+    for (std::size_t i = 0; i < kFrames; ++i) {
+      if (i == 10) {
+        REQUIRE(engine.load_preset(preset(kShaderGlow), {0.5}));
+      }
+      engine.submit_audio(
+          {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+      engine.render_frame(clock.advance(), fbo.target());
+      frames.push_back(fbo.read_pixels());
+    }
+    return frames;
+  };
+  const std::vector<ImageBuffer> first = run();
+  const std::vector<ImageBuffer> second = run();
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    INFO("frame " << i);
+    REQUIRE(first[i].rgba == second[i].rgba);
+  }
+}
+
+TEST_CASE("ProjectMEngine reacts to a click track far more than to silence", "[projectm][react]") {
+  const Run silence = render_run(core::generate_silence({kRate, 2, 1.0}));
+  const Run clicks = render_run(core::generate_click_track({kRate, 2, 1.0}, 120.0));
+  INFO("motion silence=" << silence.motion() << " clicks=" << clicks.motion());
+  INFO("last-frame diff=" << mean_abs_diff(silence.frames.back(), clicks.frames.back()));
+  CHECK(clicks.motion() > 2.0 * silence.motion());
+  CHECK(mean_abs_diff(silence.frames.back(), clicks.frames.back()) > 0.01);
+}
+
+TEST_CASE("ProjectMEngine applies mesh size before and after creation", "[projectm]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  ProjectMEngine engine;
+  engine.set_mesh_size(16, 12);
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  core::FixedStepClock clock;
+  for (std::size_t i = 0; i < 10; ++i) {
+    if (i == 5) {
+      engine.set_mesh_size(64, 48);
+    }
+    engine.submit_audio(
+        {std::span(tone.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+    engine.render_frame(clock.advance(), fbo.target());
+  }
+  CHECK_FALSE(fbo.read_pixels().is_all_black());
+}
+
+TEST_CASE("ProjectMEngine follows target resizes", "[projectm]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  ProjectMEngine engine;
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  core::FixedStepClock clock;
+  for (std::size_t i = 0; i < 10; ++i) {
+    if (i == 5) {
+      CHECK_FALSE(fbo.read_pixels().is_all_black());
+      fbo.resize(64, 64);
+    }
+    engine.submit_audio(
+        {std::span(tone.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+    engine.render_frame(clock.advance(), fbo.target());
+  }
+  const ImageBuffer image = fbo.read_pixels();
+  CHECK(image.width == 64);
+  CHECK_FALSE(image.is_all_black());
+}
+
+TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {
+  const Run silent = render_run(core::generate_silence({kRate, 2, 1.0}));
+
+  std::vector<float> bad(kSamplesPerFrame * kFrames, std::numeric_limits<float>::quiet_NaN());
+  bad[1] = std::numeric_limits<float>::infinity();
+  core::WavData poisoned;
+  poisoned.samples = std::move(bad);
+  const Run run = render_run(poisoned);
+  CHECK(run.frames.back().rgba == silent.frames.back().rgba);
+}
+
+} // namespace
+} // namespace spectrae

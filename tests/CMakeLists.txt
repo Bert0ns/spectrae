@@ -57,3 +57,22 @@ endif()
 catch_discover_tests(spectrae_render_tests
   PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
 )
+
+# libprojectM tests render real .milk fixtures on llvmpipe; a separate binary keeps the LGPL
+# shared library out of the other test executables.
+if(SPECTRAE_ENABLE_PROJECTM)
+  add_executable(spectrae_projectm_tests unit/test_projectm_engine.cpp)
+  target_compile_definitions(spectrae_projectm_tests PRIVATE
+    SPECTRAE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures"
+  )
+  target_include_directories(spectrae_projectm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(spectrae_projectm_tests PRIVATE
+    spectrae_warnings
+    spectrae_adapter_engine_projectm
+    spectrae_adapter_render_gl
+    Catch2::Catch2WithMain
+  )
+  catch_discover_tests(spectrae_projectm_tests
+    PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
+  )
+endif()
