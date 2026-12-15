@@ -395,8 +395,8 @@ int main(int argc, char** argv) {
                                    click_metrics->max_motion > kMinClickMaxMotion;
       report.beat_lag = react::compute_best_beat_lag(click_metrics->per_frame_motion, beat_frames,
                                                      kMaxBeatLagSearch);
-      report.beat_lag_ok =
-          report.beat_lag.best_lag <= opts.max_beat_lag && report.beat_lag.best_correlation > 0.0;
+      report.beat_lag_ok = report.beat_lag.best_lag <= opts.max_beat_lag &&
+                           report.beat_lag.best_correlation >= react::kMinBeatCorrelation;
 
       report.passed =
           report.sanity_ok && report.ratios_ok && report.click_non_frozen_ok && report.beat_lag_ok;

@@ -128,6 +128,31 @@ TEST_CASE("ImageBuffer metrics", "[render][image]") {
   CHECK_THROWS_AS(mean_abs_diff(black, solid(3, 4, 0, 0, 0)), std::invalid_argument);
 }
 
+TEST_CASE("ImageBuffer metrics and encode_png reject mismatched sizes and overflow dimensions",
+          "[render][image][png]") {
+  const ImageBuffer mismatched{2, 2, {0, 0, 0, 255}};
+  CHECK_THROWS_AS(mismatched.mean_luminance(), std::invalid_argument);
+  CHECK_THROWS_AS(mismatched.is_all_black(), std::invalid_argument);
+  CHECK_THROWS_AS(mismatched.has_nonzero_variance(), std::invalid_argument);
+  CHECK_THROWS_AS(mean_abs_diff(mismatched, solid(2, 2, 0, 0, 0)), std::invalid_argument);
+  CHECK_THROWS_AS(mean_abs_diff(mismatched, mismatched), std::invalid_argument);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(mismatched), std::invalid_argument);
+
+  const ImageBuffer overflow32{65536, 65536, {}};
+  CHECK_THROWS_AS(overflow32.mean_luminance(), std::invalid_argument);
+  CHECK_THROWS_AS(overflow32.is_all_black(), std::invalid_argument);
+  CHECK_THROWS_AS(overflow32.has_nonzero_variance(), std::invalid_argument);
+  CHECK_THROWS_AS(mean_abs_diff(overflow32, overflow32), std::invalid_argument);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(overflow32), std::invalid_argument);
+
+  const ImageBuffer over_png_limit{23171, 23170, {}};
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(over_png_limit), std::invalid_argument);
+
+  const ImageBuffer overflow64{0xFFFFFFFFU, 0xFFFFFFFFU, {}};
+  CHECK_THROWS_AS(overflow64.mean_luminance(), std::invalid_argument);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(overflow64), std::invalid_argument);
+}
+
 TEST_CASE("encode_png writes a valid RGBA8 PNG", "[render][image][png]") {
   ImageBuffer img = solid(3, 2, 10, 20, 30);
   img.rgba[0] = 200;                 // Top-left red.

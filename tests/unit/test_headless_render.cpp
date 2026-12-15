@@ -119,6 +119,44 @@ TEST_CASE("OffscreenFramebuffer reads back top row first", "[render][egl]") {
   CHECK(fbo.read_pixels().rgba.size() == 8 * 6 * 4);
 }
 
+TEST_CASE("OffscreenFramebuffer preserves state on resize error, drains GL errors, and ignores "
+          "scissor on clear",
+          "[render][egl]") {
+  context().make_current();
+  while (glGetError() != GL_NO_ERROR) {
+  }
+
+  // Scissor must not block the initial clear, and its enabled state must be preserved.
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0, 0, 1, 1);
+  OffscreenFramebuffer fbo(8, 6);
+  CHECK(glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE);
+  glDisable(GL_SCISSOR_TEST);
+
+  const ImageBuffer cleared = fbo.read_pixels();
+  REQUIRE(cleared.rgba.size() == 8 * 6 * 4);
+  for (std::size_t i = 0; i < cleared.rgba.size(); i += 4) {
+    REQUIRE(cleared.rgba[i + 0] == 0);
+    REQUIRE(cleared.rgba[i + 1] == 0);
+    REQUIRE(cleared.rgba[i + 2] == 0);
+    REQUIRE(cleared.rgba[i + 3] == 255);
+  }
+
+  // Failed resize preserves old dimensions/attachments and drains all queued GL errors.
+  GLint max_tex = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+  const auto oversized = static_cast<std::uint32_t>(max_tex) + 1U;
+  CHECK_THROWS(fbo.resize(oversized, oversized));
+  CHECK(glGetError() == GL_NO_ERROR);
+  CHECK(fbo.target().width == 8);
+  CHECK(fbo.target().height == 6);
+  CHECK(fbo.read_pixels().rgba.size() == 8 * 6 * 4);
+
+  CHECK_THROWS(fbo.resize(0, 6));
+  CHECK(fbo.target().width == 8);
+  CHECK(fbo.target().height == 6);
+}
+
 TEST_CASE("NativeShaderEngine reports its capabilities", "[render][engine]") {
   NativeShaderEngine engine;
   const ports::EngineCapabilities caps = engine.capabilities();

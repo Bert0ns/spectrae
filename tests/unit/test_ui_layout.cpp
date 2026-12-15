@@ -174,6 +174,33 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   CHECK(ui::contrast_ratio({255, 255, 255, 255}, {0, 0, 0, 255}) == Catch::Approx(21.0F));
   CHECK(ui::contrast_ratio({128, 128, 128, 255}, {128, 128, 128, 255}) == Catch::Approx(1.0F));
 
+  // WCAG 2.1 mid-grey boundary on white: #767676 >= 4.5:1 passes, #777777 < 4.5:1 fails.
+  const ColorRgba white{255, 255, 255, 255};
+  const ColorRgba grey_pass{0x76, 0x76, 0x76, 255};
+  const ColorRgba grey_fail{0x77, 0x77, 0x77, 255};
+  CHECK(ui::contrast_ratio(grey_pass, white) >= 4.5F);
+  CHECK(ui::contrast_ratio(grey_fail, white) < 4.5F);
+
+  LayoutResult pass_layout = make_valid_layout(ui::desktop_viewport(), InputMode::Pointer);
+  for (WidgetBox& w : pass_layout.widgets) {
+    if (w.id == "tier_badge") {
+      w.fg_rgba = grey_pass;
+      w.bg_rgba = white;
+    }
+  }
+  CHECK(ui::lint_layout(pass_layout).contrast_ratio_ok);
+
+  LayoutResult fail_layout = make_valid_layout(ui::desktop_viewport(), InputMode::Pointer);
+  for (WidgetBox& w : fail_layout.widgets) {
+    if (w.id == "tier_badge") {
+      w.fg_rgba = grey_fail;
+      w.bg_rgba = white;
+    }
+  }
+  const LintReport grey_fail_report = ui::lint_layout(fail_layout);
+  CHECK_FALSE(grey_fail_report.contrast_ratio_ok);
+  CHECK(has_rule(grey_fail_report, LintRule::ContrastRatio));
+
   LayoutResult layout = make_valid_layout(ui::desktop_viewport(), InputMode::Pointer);
   REQUIRE(ui::lint_layout(layout).passed());
 
@@ -186,6 +213,58 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   const LintReport report = ui::lint_layout(layout);
   CHECK_FALSE(report.contrast_ratio_ok);
   CHECK(has_rule(report, LintRule::ContrastRatio));
+}
+
+TEST_CASE("Portrait mobile DPad layout connects 3x2 controls and drawer items",
+          "[ui][dpad][lint]") {
+  const LayoutResult closed = make_valid_layout(ui::mobile_viewport(), InputMode::DPad);
+  const LintReport closed_report = ui::lint_layout(closed);
+  CHECK(closed_report.focus_reachability_ok);
+  CHECK(closed_report.passed());
+
+  const std::array<DPadKey, 3> grid_seq{DPadKey::Down, DPadKey::Right, DPadKey::Up};
+  CHECK(ui::apply_dpad_sequence(closed, "prev", grid_seq) == "play_pause_lock");
+
+  UiState drawer_state{
+      .overlay_visible = true,
+      .preset_name = "Preset A",
+      .preset_tier = "TV-SAFE",
+      .is_favorite = false,
+      .is_locked = false,
+      .audio_source_label = "AUDIO: TEST",
+      .audio_status_banner = "",
+      .fps = 60.0F,
+      .internal_scale = 1.0F,
+      .preset_drawer_open = true,
+      .drawer_presets = {"Preset A", "Preset B"},
+      .focused_id = "prev",
+  };
+  const LayoutResult open =
+      ui::compute_layout(drawer_state, ui::mobile_viewport(), InputMode::DPad);
+  const LintReport open_report = ui::lint_layout(open);
+  CHECK(open_report.focus_reachability_ok);
+  CHECK(open_report.passed());
+
+  const std::array<DPadKey, 1> up_key{DPadKey::Up};
+  CHECK(ui::apply_dpad_sequence(open, "prev", up_key).rfind("drawer_item_", 0) == 0);
+  const std::array<DPadKey, 2> up_back{DPadKey::Up, DPadKey::Back};
+  CHECK(ui::apply_dpad_sequence(open, "prev", up_back) == "presets_drawer");
+
+  LayoutResult broken = closed;
+  broken.widgets.push_back(WidgetBox{
+      .id = "orphan_mobile_btn",
+      .label = "ORPHAN",
+      .rect = {100.0F, 500.0F, 240.0F, 150.0F},
+      .fg_rgba = {248, 250, 252, 255},
+      .bg_rgba = {30, 41, 59, 255},
+      .focusable = true,
+      .touch_target = true,
+      .text_width_px = 100.0F,
+      .available_text_width_px = 200.0F,
+  });
+  const LintReport broken_report = ui::lint_layout(broken);
+  CHECK_FALSE(broken_report.focus_reachability_ok);
+  CHECK(has_rule(broken_report, LintRule::FocusReachability));
 }
 
 TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items", "[ui][dpad]") {
