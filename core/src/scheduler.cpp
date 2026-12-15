@@ -1,0 +1,85 @@
+#include "core/scheduler.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace spectrae::core {
+namespace {
+
+constexpr std::size_t kMaxHistory = 64;
+
+} // namespace
+
+Scheduler::Scheduler(const PresetCatalog& catalog, SchedulerConfig config, std::uint64_t seed)
+    : catalog_(catalog), config_(config), rng_(seed) {}
+
+std::optional<PresetChange> Scheduler::update(const FrameTime& time) {
+  now_seconds_ = time.seconds;
+  if (current_.empty()) {
+    return next();
+  }
+  if (locked_ || now_seconds_ - last_switch_seconds_ < config_.auto_advance_seconds) {
+    return std::nullopt;
+  }
+  return next();
+}
+
+std::optional<PresetChange> Scheduler::next() {
+  std::optional<std::string> id = pick();
+  if (!id) {
+    return std::nullopt;
+  }
+  if (!current_.empty()) {
+    history_.push_back(current_);
+    if (history_.size() > kMaxHistory) {
+      history_.erase(history_.begin());
+    }
+  }
+  return switch_to(std::move(*id));
+}
+
+std::optional<PresetChange> Scheduler::previous() {
+  while (!history_.empty()) {
+    std::string id = std::move(history_.back());
+    history_.pop_back();
+    const PresetMetadata* preset = catalog_.find(id);
+    if (preset != nullptr && is_eligible(*preset, config_.max_tier)) {
+      return switch_to(std::move(id));
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> Scheduler::pick() {
+  std::vector<const PresetMetadata*> candidates = catalog_.eligible_for_tier(config_.max_tier);
+  if (candidates.size() > 1) {
+    std::erase_if(candidates, [this](const PresetMetadata* p) { return p->id == current_; });
+  }
+  if (candidates.empty()) {
+    return std::nullopt;
+  }
+
+  const auto weight = [this](const PresetMetadata* p) {
+    return p->favorite ? config_.favorite_weight : 1.0F;
+  };
+  float total = 0.0F;
+  for (const PresetMetadata* candidate : candidates) {
+    total += weight(candidate);
+  }
+  float target = rng_.next_unit_float() * total;
+  for (const PresetMetadata* candidate : candidates) {
+    target -= weight(candidate);
+    if (target < 0.0F) {
+      return candidate->id;
+    }
+  }
+  return candidates.back()->id; // Float rounding left a sliver past the last weight.
+}
+
+PresetChange Scheduler::switch_to(std::string id) {
+  current_ = std::move(id);
+  last_switch_seconds_ = now_seconds_;
+  return PresetChange{current_, config_.transition_seconds};
+}
+
+} // namespace spectrae::core
