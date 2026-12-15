@@ -1,0 +1,241 @@
+#include "app/director.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <span>
+#include <utility>
+
+namespace spectrae::app {
+namespace {
+
+constexpr std::size_t kMaxAudioFramesPerStep = 4096;
+constexpr std::size_t kMaxPresetLoadAttempts = 8;
+
+std::uint64_t resolve_seed(ports::IRng* rng, std::uint64_t fallback_seed) {
+  return rng != nullptr ? rng->next_u64() : fallback_seed;
+}
+
+} // namespace
+
+Director::Director(ports::IAudioSource* audio_source, ports::IVisualizerEngine* engine,
+                   ports::IPresetRepository* repository, ports::IFrameSink* frame_sink,
+                   ports::IRng* rng, DirectorConfig config)
+    : audio_source_(audio_source), engine_(engine), repository_(repository),
+      frame_sink_(frame_sink),
+      scheduler_(catalog_, config.scheduler, resolve_seed(rng, config.seed)),
+      analyzer_(config.fft_size), governor_(config.governor),
+      audio_chunk_frames_(
+          std::clamp<std::size_t>(config.audio_chunk_frames, 1U, kMaxAudioFramesPerStep)) {
+  if (repository_ != nullptr) {
+    for (core::PresetMetadata& preset : repository_->list_presets()) {
+      catalog_.add(std::move(preset));
+    }
+  }
+  refresh_device_info();
+}
+
+void Director::refresh_device_info() {
+  if (audio_source_ != nullptr) {
+    const ports::AudioSourceInfo info = audio_source_->info();
+    audio_sample_rate_ = info.sample_rate;
+    audio_channels_ = std::max<std::uint32_t>(info.channels, 1U);
+    const std::size_t max_samples =
+        kMaxAudioFramesPerStep * static_cast<std::size_t>(audio_channels_);
+    if (audio_scratch_.size() < max_samples) {
+      audio_scratch_.resize(max_samples);
+    }
+  }
+  if (engine_ != nullptr) {
+    supports_mesh_size_ = engine_->capabilities().supports_mesh_size;
+  }
+}
+
+StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget& output_target,
+                          double observed_gpu_ms, std::span<const std::uint8_t> rendered_rgba) {
+  StepResult result{};
+
+  if (audio_source_ != nullptr) {
+    const std::size_t channels = static_cast<std::size_t>(audio_channels_);
+    std::size_t desired_frames = audio_chunk_frames_;
+    if (time.delta_seconds > 0.0 && audio_sample_rate_ > 0U) {
+      const double exact = static_cast<double>(audio_sample_rate_) * time.delta_seconds;
+      desired_frames =
+          std::clamp<std::size_t>(static_cast<std::size_t>(std::max(1.0, std::floor(exact + 0.5))),
+                                  1U, kMaxAudioFramesPerStep);
+    }
+    const std::size_t desired_samples = desired_frames * channels;
+    const std::size_t read_samples =
+        audio_source_->read(std::span<float>(audio_scratch_.data(), desired_samples));
+    result.audio_samples_consumed = read_samples;
+    if (read_samples > 0) {
+      const core::AudioFrame frame{std::span<const float>(audio_scratch_.data(), read_samples),
+                                   audio_sample_rate_, audio_channels_};
+      analyzer_.process(frame);
+      if (engine_ != nullptr) {
+        engine_->submit_audio(frame);
+      }
+    }
+  }
+
+  if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
+    result.preset_loaded = apply_preset_change(*change);
+  }
+
+  const ResolutionDecision decision = (observed_gpu_ms > 0.0)
+                                          ? governor_.observe(static_cast<float>(observed_gpu_ms))
+                                          : governor_.current();
+  result.resolution = decision;
+  result.mesh_updated = sync_mesh_size(decision);
+
+  ports::RenderTarget internal_target = output_target;
+  if (output_target.width > 0U && output_target.height > 0U) {
+    const Dimensions dims =
+        governor_.compute_internal_dimensions(output_target.width, output_target.height);
+    internal_target.width = dims.width;
+    internal_target.height = dims.height;
+  }
+
+  if (engine_ != nullptr) {
+    engine_->render_frame(time, internal_target);
+  }
+  if (frame_sink_ != nullptr && internal_target.width > 0U && internal_target.height > 0U) {
+    const std::size_t expected_bytes = static_cast<std::size_t>(internal_target.width) *
+                                       static_cast<std::size_t>(internal_target.height) * 4U;
+    if (rendered_rgba.size() == expected_bytes) {
+      frame_sink_->consume(
+          time, ports::FrameImage{internal_target.width, internal_target.height, rendered_rgba});
+    }
+  }
+
+  return result;
+}
+
+bool Director::next_preset() {
+  const std::optional<core::PresetChange> change = scheduler_.next();
+  if (!change) {
+    return false;
+  }
+  return apply_preset_change(*change);
+}
+
+bool Director::previous_preset() {
+  const std::optional<core::PresetChange> change = scheduler_.previous();
+  if (!change) {
+    return false;
+  }
+  return apply_preset_change(*change, /*fallback_to_previous=*/true);
+}
+
+bool Director::toggle_favorite() {
+  const core::PresetMetadata* preset = current_preset();
+  if (preset == nullptr) {
+    return false;
+  }
+  const std::string id = preset->id;
+  const bool next_favorite = !preset->favorite;
+  const bool banned = preset->banned;
+  if (!catalog_.set_favorite(id, next_favorite)) {
+    return false;
+  }
+  if (repository_ != nullptr && !repository_->save_preference(id, next_favorite, banned)) {
+    return false;
+  }
+  return true;
+}
+
+bool Director::ban_current() {
+  const core::PresetMetadata* preset = current_preset();
+  if (preset == nullptr) {
+    return false;
+  }
+  const std::string id = preset->id;
+  const bool favorite = preset->favorite;
+  if (!catalog_.set_banned(id, true)) {
+    return false;
+  }
+  const bool saved = (repository_ == nullptr) || repository_->save_preference(id, favorite, true);
+  if (!next_preset()) {
+    active_preset_id_.clear();
+  }
+  return saved;
+}
+
+bool Director::toggle_lock() {
+  const bool next_locked = !scheduler_.locked();
+  scheduler_.set_locked(next_locked);
+  return next_locked;
+}
+
+bool Director::is_locked() const {
+  return scheduler_.locked();
+}
+
+const core::PresetMetadata* Director::current_preset() const {
+  if (active_preset_id_.empty()) {
+    return nullptr;
+  }
+  return catalog_.find(active_preset_id_);
+}
+
+const core::SpectrumSnapshot& Director::latest_spectrum() const {
+  return analyzer_.snapshot();
+}
+
+ResolutionDecision Director::latest_resolution() const {
+  return governor_.current();
+}
+
+const core::PresetCatalog& Director::catalog() const {
+  return catalog_;
+}
+
+std::uint64_t Director::presets_loaded() const {
+  return presets_loaded_;
+}
+
+bool Director::try_load_single(const core::PresetChange& change) {
+  const core::PresetMetadata* preset = catalog_.find(change.preset_id);
+  if (preset == nullptr) {
+    return false;
+  }
+  if (engine_ != nullptr) {
+    const ports::PresetRef ref{preset->id, preset->path};
+    const ports::Transition transition{change.transition_seconds};
+    if (!engine_->load_preset(ref, transition)) {
+      return false;
+    }
+  }
+  active_preset_id_ = preset->id;
+  ++presets_loaded_;
+  return true;
+}
+
+bool Director::apply_preset_change(const core::PresetChange& initial_change,
+                                   bool fallback_to_previous) {
+  std::optional<core::PresetChange> current_change = initial_change;
+  for (std::size_t attempt = 0; attempt < kMaxPresetLoadAttempts && current_change; ++attempt) {
+    if (try_load_single(*current_change)) {
+      return true;
+    }
+    // Exclude broken presets in memory so the scheduler advances rather than getting stuck.
+    catalog_.set_banned(current_change->preset_id, true);
+    current_change = fallback_to_previous ? scheduler_.previous() : scheduler_.next();
+  }
+  return false;
+}
+
+bool Director::sync_mesh_size(const ResolutionDecision& decision) {
+  if (engine_ == nullptr || !supports_mesh_size_) {
+    return false;
+  }
+  if (decision.mesh_w == last_mesh_w_ && decision.mesh_h == last_mesh_h_) {
+    return false;
+  }
+  engine_->set_mesh_size(decision.mesh_w, decision.mesh_h);
+  last_mesh_w_ = decision.mesh_w;
+  last_mesh_h_ = decision.mesh_h;
+  return true;
+}
+
+} // namespace spectrae::app
