@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <optional>
 #include <vector>
 
 namespace spectrae {
@@ -154,6 +156,31 @@ TEST_CASE("WavFileSource streams a file in whole-frame chunks", "[ports][wav]") 
   source->rewind();
   REQUIRE(source->read(chunk) == 100);
   REQUIRE_FALSE(ports::WavFileSource::open("does/not/exist.wav").has_value());
+}
+
+TEST_CASE("WAV PCM16 encoding maps non-finite samples to silence", "[core][wav]") {
+  const core::WavData wav{48000,
+                          1,
+                          {std::numeric_limits<float>::quiet_NaN(),
+                           std::numeric_limits<float>::infinity(),
+                           -std::numeric_limits<float>::infinity(), 0.5F}};
+  const std::optional<core::WavData> decoded =
+      core::parse_wav_bytes(core::encode_wav(wav, core::WavSampleFormat::Pcm16));
+  REQUIRE(decoded.has_value());
+  REQUIRE(decoded->samples.size() == 4);
+  REQUIRE(decoded->samples[0] == 0.0F);
+  REQUIRE(decoded->samples[1] == 0.0F);
+  REQUIRE(decoded->samples[2] == 0.0F);
+  REQUIRE(decoded->samples[3] == Catch::Approx(0.5).margin(0.001));
+}
+
+TEST_CASE("MemoryAudioSource finishes despite unaligned trailing samples", "[ports]") {
+  ports::MemoryAudioSource source(core::WavData{48000, 2, {0.1F, 0.2F, 0.3F, 0.4F, 0.5F}});
+  std::array<float, 8> chunk{};
+  REQUIRE_FALSE(source.finished());
+  REQUIRE(source.read(chunk) == 4);
+  REQUIRE(source.finished()); // One stray sample is not a whole stereo frame.
+  REQUIRE(source.read(chunk) == 0);
 }
 
 } // namespace

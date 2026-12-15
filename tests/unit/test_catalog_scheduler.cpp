@@ -198,5 +198,31 @@ TEST_CASE("Scheduler previous walks back through history", "[core][scheduler]") 
   REQUIRE(scheduler.current() == played[1]);
 }
 
+TEST_CASE("Scheduler does not stack duplicates of the only preset in history",
+          "[core][scheduler]") {
+  core::PresetCatalog catalog;
+  catalog.add({"solo", "Solo", "s.milk", PresetTier::TvSafe});
+  core::Scheduler scheduler(catalog, {}, 3);
+  for (int i = 0; i < 5; ++i) {
+    REQUIRE(scheduler.next()->preset_id == "solo");
+  }
+  REQUIRE_FALSE(scheduler.previous().has_value());
+}
+
+TEST_CASE("Scheduler treats a negative favorite weight as zero", "[core][scheduler]") {
+  core::PresetCatalog catalog;
+  core::PresetMetadata fav{"fav", "Fav", "f.milk", PresetTier::TvSafe};
+  fav.favorite = true;
+  catalog.add(fav);
+  catalog.add({"plain", "Plain", "p.milk", PresetTier::TvSafe});
+  core::SchedulerConfig config;
+  config.favorite_weight = -5.0F;
+  for (std::uint64_t seed = 0; seed < 20; ++seed) {
+    core::Scheduler scheduler(catalog, config, seed);
+    REQUIRE(scheduler.next()->preset_id ==
+            "plain"); // The favorite has zero weight on a first pick.
+  }
+}
+
 } // namespace
 } // namespace spectrae

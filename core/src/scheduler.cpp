@@ -29,7 +29,7 @@ std::optional<PresetChange> Scheduler::next() {
   if (!id) {
     return std::nullopt;
   }
-  if (!current_.empty()) {
+  if (!current_.empty() && *id != current_) {
     history_.push_back(current_);
     if (history_.size() > kMaxHistory) {
       history_.erase(history_.begin());
@@ -60,7 +60,7 @@ std::optional<std::string> Scheduler::pick() {
   }
 
   const auto weight = [this](const PresetMetadata* p) {
-    return p->favorite ? config_.favorite_weight : 1.0F;
+    return p->favorite ? std::max(config_.favorite_weight, 0.0F) : 1.0F;
   };
   float total = 0.0F;
   for (const PresetMetadata* candidate : candidates) {

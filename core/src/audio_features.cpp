@@ -1,6 +1,7 @@
 #include "core/audio_features.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <numbers>
@@ -60,10 +61,13 @@ AudioAnalyzer::AudioAnalyzer(std::size_t fft_size) {
 }
 
 const SpectrumSnapshot& AudioAnalyzer::process(const AudioFrame& frame) {
-  push_mono(frame);
   snapshot_.beat_detected = false;
   snapshot_.beat_energy = 0.0F;
-  if (mono_.empty() || frame.sample_rate == 0) {
+  if (frame.sample_rate == 0 || frame.interleaved_pcm.empty()) {
+    return snapshot_;
+  }
+  push_mono(frame);
+  if (mono_.empty()) {
     return snapshot_;
   }
 
@@ -101,7 +105,8 @@ void AudioAnalyzer::push_mono(const AudioFrame& frame) {
   for (std::size_t i = 0; i < frames; ++i) {
     float sum = 0.0F;
     for (std::size_t c = 0; c < channels; ++c) {
-      sum += frame.interleaved_pcm[i * channels + c];
+      const float s = frame.interleaved_pcm[i * channels + c];
+      sum += std::isfinite(s) ? s : 0.0F; // NaN/Inf would poison the running energy average.
     }
     mono_[i] = sum / static_cast<float>(channels);
   }
@@ -160,9 +165,10 @@ void AudioAnalyzer::detect_beat(float block_energy, double block_seconds) {
         if (intervals_.size() > kMaxIntervals) {
           intervals_.erase(intervals_.begin());
         }
-        std::vector<double> sorted = intervals_;
-        const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
-        std::nth_element(sorted.begin(), middle, sorted.end());
+        std::array<double, kMaxIntervals> sorted{};
+        const auto last = std::copy(intervals_.begin(), intervals_.end(), sorted.begin());
+        const auto middle = sorted.begin() + (last - sorted.begin()) / 2;
+        std::nth_element(sorted.begin(), middle, last);
         snapshot_.estimated_bpm = static_cast<float>(60.0 / *middle);
       }
     }

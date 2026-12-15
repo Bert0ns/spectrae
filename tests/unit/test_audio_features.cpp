@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -127,6 +128,43 @@ TEST_CASE("AudioAnalyzer is deterministic and resettable", "[core][audio]") {
   a.reset();
   REQUIRE(a.snapshot().rms == 0.0F);
   REQUIRE(beat_frames(a, noise) == beats_a);
+}
+
+TEST_CASE("AudioAnalyzer ignores non-finite samples and still detects beats",
+          "[core][audio][beat]") {
+  core::AudioAnalyzer analyzer;
+  std::vector<float> bad(kFramesPerVideoFrame * 2, 0.25F);
+  bad[0] = std::numeric_limits<float>::quiet_NaN();
+  bad[10] = std::numeric_limits<float>::infinity();
+  bad[11] = -std::numeric_limits<float>::infinity();
+  const core::SpectrumSnapshot& poisoned = analyzer.process({bad, kRate, 2});
+  REQUIRE(std::isfinite(poisoned.rms));
+  REQUIRE(std::isfinite(poisoned.bass));
+  REQUIRE(std::isfinite(poisoned.mid));
+  REQUIRE(std::isfinite(poisoned.treble));
+  REQUIRE(std::isfinite(poisoned.beat_energy));
+  REQUIRE(std::all_of(poisoned.magnitudes.begin(), poisoned.magnitudes.end(),
+                      [](float m) { return std::isfinite(m); }));
+
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 10.0}, 120.0);
+  const std::vector<std::size_t> beats = beat_frames(analyzer, clicks);
+  REQUIRE(beats.size() >= 18);
+  REQUIRE(analyzer.snapshot().estimated_bpm == Catch::Approx(120.0).margin(5.0));
+  REQUIRE(std::isfinite(analyzer.snapshot().beat_energy));
+}
+
+TEST_CASE("AudioAnalyzer leaves its window untouched when the sample rate is zero",
+          "[core][audio]") {
+  core::AudioAnalyzer analyzer(1024);
+  const core::WavData loud = core::generate_sine({kRate, 1, 0.1}, 440.0, 1.0F);
+  analyzer.process({loud.samples, 0, 1});
+
+  core::AudioAnalyzer fresh(1024);
+  const std::vector<float> silence(100, 0.0F);
+  const core::SpectrumSnapshot& after = analyzer.process({silence, kRate, 1});
+  const core::SpectrumSnapshot& expected = fresh.process({silence, kRate, 1});
+  REQUIRE(after.magnitudes == expected.magnitudes);
+  REQUIRE(after.rms == 0.0F);
 }
 
 } // namespace

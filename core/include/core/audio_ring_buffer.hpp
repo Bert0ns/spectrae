@@ -52,12 +52,19 @@ public:
     return count;
   }
 
+  // Samples ready to pop. Exact when called from the consumer thread; a lower bound when called
+  // from the producer thread. Call from the producer or consumer thread only.
   [[nodiscard]] std::size_t available_read() const {
-    return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire);
+    const std::size_t tail = tail_.load(std::memory_order_acquire);
+    const std::size_t head = head_.load(std::memory_order_acquire);
+    return head - tail;
   }
 
+  // Free slots for push. Exact when called from the producer thread; a lower bound when called
+  // from the consumer thread. Call from the producer or consumer thread only.
   [[nodiscard]] std::size_t available_write() const {
-    return capacity() - available_read();
+    const std::size_t used = available_read();
+    return used >= capacity() ? 0 : capacity() - used;
   }
 
   [[nodiscard]] std::size_t capacity() const {

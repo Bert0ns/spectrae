@@ -51,7 +51,8 @@ public:
   }
 
   [[nodiscard]] bool finished() const {
-    return position_ >= data_.samples.size();
+    // Fewer than one whole frame left: unaligned trailing samples are never readable.
+    return data_.samples.size() - position_ < std::max<std::uint32_t>(data_.channels, 1);
   }
 
   void rewind() {

@@ -139,7 +139,7 @@ std::vector<std::byte> encode_wav(const WavData& wav, WavSampleFormat format) {
   put_le(out, data_size, 4);
   for (const float sample : wav.samples) {
     if (pcm16) {
-      const float clamped = std::clamp(sample, -1.0F, 1.0F);
+      const float clamped = std::isfinite(sample) ? std::clamp(sample, -1.0F, 1.0F) : 0.0F;
       const auto value = static_cast<std::int16_t>(std::lround(clamped * 32767.0F));
       put_le(out, static_cast<std::uint16_t>(value), 2);
     } else {
