@@ -47,6 +47,13 @@ TARGET_LINK_RE = re.compile(r"target_link_libraries\s*\(([^)]*)\)", re.DOTALL | 
 CMAKE_TARGET_TOKEN_RE = re.compile(r"\bspectrae_([a-z0-9_]+)\b")
 
 
+def _rel_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def write_json(name: str, payload: dict[str, Any]) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / f"{name}.json"
@@ -564,6 +571,163 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
     return (0 if ok else 1), payload, lines
 
 
+def find_react_binary(build_dir: Path, config: str | None) -> Path | None:
+    candidates = [build_dir / "tools" / "spectrae_react"]
+    if config:
+        candidates.insert(0, build_dir / "tools" / config / "spectrae_react")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _format_preset_line(preset: dict[str, Any]) -> str:
+    ratios = {f["name"]: f.get("motion_ratio", 0.0) for f in preset.get("fixtures", [])}
+    parts = [
+        f"{label}={ratios[name]:.1f}x"
+        for name, label in (
+            ("click_120bpm", "click"),
+            ("bass_drop", "bass"),
+            ("pink_noise", "pink"),
+            ("freq_sweep", "sweep"),
+        )
+        if name in ratios
+    ]
+    lag = preset.get("best_beat_lag", "?")
+    return f"  {preset.get('id', '?')}: {preset.get('status', '?')} ({', '.join(parts)}, lag={lag})"
+
+
+def run_react(
+    preset: str,
+    ensure_build: bool = True,
+    system_name: str | None = None,
+) -> tuple[int, dict[str, Any], list[str]]:
+    sys_name = system_name if system_name is not None else platform.system()
+    if sys_name == "Windows":
+        payload: dict[str, Any] = {
+            "command": "react",
+            "status": "skipped",
+            "preset": preset,
+            "summary": "headless EGL unavailable on Windows",
+            "reason": "headless EGL unavailable on Windows",
+        }
+        report_path = write_json("react", payload)
+        return (
+            0,
+            payload,
+            [
+                "react: skipped (headless EGL unavailable on Windows)",
+                f"report: {_rel_path(report_path)}",
+            ],
+        )
+
+    build_dir, config = load_preset_info(preset)
+    react_bin = find_react_binary(build_dir, config)
+    if react_bin is None and ensure_build:
+        build_rc, _bp, build_lines = run_build(preset, default_jobs())
+        if build_rc != 0:
+            payload = {
+                "command": "react",
+                "status": "fail",
+                "preset": preset,
+                "summary": "build failed",
+            }
+            report_path = write_json("react", payload)
+            return (
+                1,
+                payload,
+                ["react: fail (build failed)", f"report: {_rel_path(report_path)}", *build_lines[2:5]],
+            )
+        react_bin = find_react_binary(build_dir, config)
+
+    if react_bin is None:
+        msg = f"spectrae_react not found under {build_dir}; run ./x build --preset {preset} first\n"
+        log_path = write_log("react", msg)
+        payload = {
+            "command": "react",
+            "status": "fail",
+            "preset": preset,
+            "summary": "missing spectrae_react binary",
+            "log": _rel_path(log_path),
+        }
+        report_path = write_json("react", payload)
+        return (
+            1,
+            payload,
+            [
+                "react: fail (missing spectrae_react binary)",
+                f"report: {_rel_path(report_path)}",
+                f"log: {_rel_path(log_path)}",
+            ],
+        )
+
+    react_out_dir = OUT_DIR / "react"
+    prefix = throttle_prefix(include_ionice=False, system_name=sys_name)
+    cmd = [*prefix, str(react_bin), "--out-dir", _rel_path(react_out_dir)]
+    env = os.environ.copy()
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["EGL_LOG_LEVEL"] = "fatal"
+
+    proc = subprocess.run(
+        cmd,
+        cwd=REPO_ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    output = f"$ {' '.join(cmd)}\n{proc.stdout or ''}"
+    log_path = write_log("react", output)
+
+    metrics: dict[str, Any] = {}
+    metrics_path = react_out_dir / "react_metrics.json"
+    if metrics_path.is_file():
+        try:
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            metrics = {}
+
+    ok = proc.returncode == 0 and metrics.get("status") == "ok"
+    status = "ok" if ok else "fail"
+    presets = metrics.get("presets", [])
+    max_lag = max((int(p.get("best_beat_lag", 0)) for p in presets), default=0)
+    summary = (
+        f"{len(presets)} presets, max_lag={max_lag}"
+        if presets
+        else ("passed" if ok else f"failed (rc={proc.returncode})")
+    )
+
+    payload = {
+        "command": "react",
+        "status": status,
+        "preset": preset,
+        "returncode": proc.returncode,
+        "summary": summary,
+        "renderer": metrics.get("renderer", ""),
+        "config": metrics.get("config", {}),
+        "presets": presets,
+        "log": _rel_path(log_path),
+    }
+    report_path = write_json("react", payload)
+
+    lines = [
+        f"react: {status} ({summary})",
+        f"report: {_rel_path(report_path)}",
+        f"log: {_rel_path(log_path)}",
+    ]
+    for p in presets[:4]:
+        lines.append(_format_preset_line(p))
+    for p in presets[:2]:
+        if p.get("filmstrip") and len(lines) < 10:
+            lines.append(f"  filmstrip: {p['filmstrip']}")
+    if not ok and len(lines) < 10:
+        lines.extend(_tail_lines(output, limit=10 - len(lines)))
+    return (0 if ok else 1), payload, lines
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     jobs = args.jobs if args.jobs is not None else default_jobs()
@@ -575,6 +739,13 @@ def cmd_build(args: argparse.Namespace) -> int:
 def cmd_test(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     rc, _payload, lines = run_test(preset, args.filter)
+    emit_summary(lines)
+    return rc
+
+
+def cmd_react(args: argparse.Namespace) -> int:
+    preset = args.preset or default_preset()
+    rc, _payload, lines = run_react(preset)
     emit_summary(lines)
     return rc
 
@@ -631,14 +802,33 @@ def cmd_check(_args: argparse.Namespace) -> int:
             }
         )
 
-    for step in ("gallery", "react"):
+    react_lines: list[str] = []
+    if build_rc == 0:
+        react_rc, react_payload, react_lines = run_react(preset, ensure_build=False)
         results.append(
             {
-                "step": step,
-                "status": "pending",
-                "detail": "awaiting M1 harness",
+                "step": "react",
+                "status": react_payload["status"],
+                "detail": react_payload["summary"],
             }
         )
+    else:
+        react_rc = 1
+        results.append(
+            {
+                "step": "react",
+                "status": "skipped",
+                "detail": "build failed",
+            }
+        )
+
+    results.append(
+        {
+            "step": "gallery",
+            "status": "pending",
+            "detail": "awaiting M1 harness",
+        }
+    )
 
     failed = [r for r in results if r["status"] == "fail"]
     status = "ok" if not failed else "fail"
@@ -657,7 +847,11 @@ def cmd_check(_args: argparse.Namespace) -> int:
     ]
     for r in results[:7]:
         lines.append(f"  {r['step']}: {r['status']} ({r['detail']})")
-    tail_source = build_lines[3:] if build_rc != 0 else (test_lines[3:] if test_rc != 0 else [])
+    tail_source = (
+        build_lines[3:]
+        if build_rc != 0
+        else (test_lines[3:] if test_rc != 0 else (react_lines[3:] if react_rc != 0 else []))
+    )
     if tail_source and len(lines) < 10:
         lines.extend(tail_source[: 10 - len(lines)])
     emit_summary(lines)
@@ -702,7 +896,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--filter", help="CTest regex filter (-R)")
 
     sub.add_parser("gallery", help="Render headless UI gallery and layout lints (M1)")
-    sub.add_parser("react", help="Run headless audio-reactivity checks (M1)")
+    p_react = sub.add_parser("react", help="Run headless audio-reactivity checks")
+    p_react.add_argument("--preset", help="CMake preset name")
     sub.add_parser("android", help="Build Android/Fire TV APK (M4)")
     sub.add_parser("hw", help="Run batched wireless ADB hardware selftests (M4)")
     sub.add_parser("dev", help="Developer device convenience helpers (M4)")
@@ -722,10 +917,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_build(args)
     if args.command == "test":
         return cmd_test(args)
+    if args.command == "react":
+        return cmd_react(args)
 
     milestones = {
         "gallery": "M1",
-        "react": "M1",
         "android": "M4",
         "hw": "M4",
         "dev": "M4",
