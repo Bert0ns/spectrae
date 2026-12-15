@@ -1,0 +1,4 @@
+add_library(spectrae_ports INTERFACE)
+
+target_include_directories(spectrae_ports INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(spectrae_ports INTERFACE spectrae_core)

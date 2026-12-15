@@ -1,0 +1,10 @@
+add_library(spectrae_core STATIC
+  src/audio_features.cpp
+  src/preset_catalog.cpp
+  src/scheduler.cpp
+  src/wav.cpp
+)
+
+target_include_directories(spectrae_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(spectrae_core PUBLIC cxx_std_20)
+target_link_libraries(spectrae_core PRIVATE spectrae_warnings)
