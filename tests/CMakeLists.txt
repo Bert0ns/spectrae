@@ -10,6 +10,7 @@ add_executable(spectrae_unit_tests
   unit/test_preset_manifest.cpp
   unit/test_ui_layout.cpp
   unit/test_triage_classifier.cpp
+  unit/test_android_audio_source.cpp
 )
 
 target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -20,6 +21,7 @@ target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_ports
   spectrae_app
   spectrae_adapter_preset_manifest
+  spectrae_audio_android
   spectrae_ui
   spectrae_triage_lib
   Catch2::Catch2WithMain
@@ -31,12 +33,14 @@ endif()
 
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp
+  contract/test_audio_android_contract.cpp
 )
 
 target_link_libraries(spectrae_contract_tests PRIVATE
   spectrae_warnings
   spectrae_core
   spectrae_ports
+  spectrae_audio_android
   Catch2::Catch2WithMain
 )
 if(TARGET spectrae_audio_pulse)

@@ -1,5 +1,6 @@
 add_subdirectory(preset_manifest)
 add_subdirectory(render_gl)
+add_subdirectory(audio_android)
 if(UNIX AND NOT APPLE AND NOT ANDROID)
   add_subdirectory(audio_pulse)
 endif()
