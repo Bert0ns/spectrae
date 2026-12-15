@@ -121,12 +121,18 @@ TEST_CASE("AdaptiveResolutionGovernor rounds internal dimensions to even values 
   REQUIRE(full.height == 1080U);
 
   const auto odd = governor.compute_internal_dimensions(129, 131);
+  REQUIRE(odd.width == 128U);
+  REQUIRE(odd.height == 130U);
   REQUIRE(odd.width % 2 == 0U);
   REQUIRE(odd.height % 2 == 0U);
 
   const auto tiny = governor.compute_internal_dimensions(32, 16);
-  REQUIRE(tiny.width == 64U);
-  REQUIRE(tiny.height == 64U);
+  REQUIRE(tiny.width == 32U);
+  REQUIRE(tiny.height == 16U);
+
+  const auto empty = governor.compute_internal_dimensions(0, 0);
+  REQUIRE(empty.width == 0U);
+  REQUIRE(empty.height == 0U);
 
   // Step down to 0.50x.
   for (int i = 0; i < 10; ++i) {
@@ -137,12 +143,49 @@ TEST_CASE("AdaptiveResolutionGovernor rounds internal dimensions to even values 
   REQUIRE(half.width == 960U);
   REQUIRE(half.height == 540U);
 
-  // Non-finite and negative inputs are sanitized rather than poisoning p95.
+  // Non-finite and negative inputs are skipped rather than poisoning p95.
   governor.reset();
+  governor.observe(12.0F);
   governor.observe(std::numeric_limits<float>::quiet_NaN());
+  governor.observe(std::numeric_limits<float>::infinity());
+  governor.observe(-std::numeric_limits<float>::infinity());
   governor.observe(-5.0F);
   REQUIRE(std::isfinite(governor.current().p95_ms));
-  REQUIRE(governor.current().p95_ms == Catch::Approx(0.0F));
+  REQUIRE(governor.current().p95_ms == Catch::Approx(12.0F));
+}
+
+TEST_CASE("AdaptiveResolutionGovernor prevents oscillation under quadratic pixel fill-rate",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.low_watermark_ms = 11.5F;
+  cfg.high_watermark_ms = 15.0F;
+  cfg.down_hold_frames = 5;
+  cfg.up_hold_frames = 10;
+  cfg.cooldown_frames = 3;
+  app::AdaptiveResolutionGovernor governor(cfg);
+
+  // At base_ms = 20.0: 1.0 -> 20ms (>15), 0.875 -> 15.3125ms (>15), 0.75 -> 11.25ms (<11.5).
+  // Projected load at 0.875 is 15.3125ms >= 15.0ms, so governor must settle at 0.75 without
+  // bouncing.
+  const float base_ms = 20.0F;
+  for (int i = 0; i < 120; ++i) {
+    const float scale = governor.current().scale;
+    governor.observe(base_ms * scale * scale);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.75F));
+
+  for (int i = 0; i < 500; ++i) {
+    const float scale = governor.current().scale;
+    const auto decision = governor.observe(base_ms * scale * scale);
+    REQUIRE(decision.scale == Catch::Approx(0.75F));
+  }
+
+  // When GPU load drops so projected load at higher scales fits under high_watermark_ms, recover.
+  for (int i = 0; i < 300; ++i) {
+    const float scale = governor.current().scale;
+    governor.observe(8.0F * scale * scale);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(1.00F));
 }
 
 } // namespace

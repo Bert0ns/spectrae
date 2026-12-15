@@ -13,6 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace spectrae::app {
@@ -40,8 +42,19 @@ public:
            ports::IPresetRepository* repository = nullptr, ports::IFrameSink* frame_sink = nullptr,
            ports::IRng* rng = nullptr, DirectorConfig config = {});
 
+  Director(const Director&) = delete;
+  Director& operator=(const Director&) = delete;
+  Director(Director&&) = delete;
+  Director& operator=(Director&&) = delete;
+
+  // Refreshes cached audio source info and engine capabilities outside the per-frame render path.
+  void refresh_device_info();
+
+  // Executes one deterministic frame step. app/ performs no GL readback itself; callers may pass
+  // rendered_rgba (tightly packed RGBA8 matching internal target dimensions) to forward to
+  // IFrameSink, otherwise IFrameSink::consume is not called.
   StepResult step(const core::FrameTime& time, const ports::RenderTarget& output_target,
-                  double observed_gpu_ms = 0.0);
+                  double observed_gpu_ms = 0.0, std::span<const std::uint8_t> rendered_rgba = {});
 
   bool next_preset();
   bool previous_preset();
@@ -57,7 +70,9 @@ public:
   [[nodiscard]] std::uint64_t presets_loaded() const;
 
 private:
-  bool apply_preset_change(const core::PresetChange& change);
+  bool try_load_single(const core::PresetChange& change);
+  bool apply_preset_change(const core::PresetChange& initial_change,
+                           bool fallback_to_previous = false);
   bool sync_mesh_size(const ResolutionDecision& decision);
 
   ports::IAudioSource* audio_source_ = nullptr;
@@ -71,7 +86,11 @@ private:
   AdaptiveResolutionGovernor governor_;
 
   std::size_t audio_chunk_frames_ = 1024;
+  std::uint32_t audio_sample_rate_ = 48000U;
+  std::uint32_t audio_channels_ = 2U;
+  bool supports_mesh_size_ = false;
   std::vector<float> audio_scratch_;
+  std::string active_preset_id_;
   std::uint32_t last_mesh_w_ = 0;
   std::uint32_t last_mesh_h_ = 0;
   std::uint64_t presets_loaded_ = 0;

@@ -25,10 +25,15 @@ MeshDimensions mesh_for_scale(float scale) {
 }
 
 std::uint32_t scale_even_dimension(std::uint32_t output_dim, float scale) {
+  if (output_dim < 2U) {
+    return output_dim;
+  }
+  const std::uint32_t max_even = output_dim & ~1U;
+  const std::uint32_t min_even = std::min(max_even, kMinInternalDimension);
   const double scaled = static_cast<double>(output_dim) * static_cast<double>(scale);
   const auto rounded = static_cast<std::uint32_t>(std::max(0.0, std::floor(scaled + 0.5)));
   const std::uint32_t even = (rounded + 1U) & ~1U;
-  return std::max(kMinInternalDimension, even);
+  return std::clamp(even, min_even, max_even);
 }
 
 } // namespace
@@ -38,6 +43,7 @@ AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : 
   const float max_scale = std::clamp(config_.max_scale, min_scale, kScaleSteps.back());
   config_.min_scale = min_scale;
   config_.max_scale = max_scale;
+  config_.low_watermark_ms = std::min(config_.low_watermark_ms, config_.high_watermark_ms);
 
   min_step_index_ = 0;
   while (min_step_index_ + 1 < kScaleSteps.size() && kScaleSteps[min_step_index_] < min_scale) {
@@ -51,8 +57,10 @@ AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : 
 }
 
 ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
-  const float sanitized = (std::isfinite(frame_ms) && frame_ms >= 0.0F) ? frame_ms : 0.0F;
-  window_[write_index_] = sanitized;
+  if (!std::isfinite(frame_ms) || frame_ms < 0.0F) {
+    return current();
+  }
+  window_[write_index_] = frame_ms;
   write_index_ = (write_index_ + 1) % kWindowSize;
   if (count_ < kWindowSize) {
     ++count_;
@@ -83,16 +91,30 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
       over_frames_ = 0;
     }
   } else if (p95_ms_ < config_.low_watermark_ms) {
-    ++under_frames_;
-    over_frames_ = 0;
-    if (under_frames_ >= up_hold) {
-      if (step_index_ < max_step_index_) {
-        ++step_index_;
-        cooldown_remaining_ = config_.cooldown_frames;
-        count_ = 0;
-        write_index_ = 0;
+    if (step_index_ < max_step_index_) {
+      const float current_scale = kScaleSteps[step_index_];
+      const float next_scale = kScaleSteps[step_index_ + 1U];
+      const float ratio = next_scale / current_scale;
+      // Pixel fill-rate scales roughly quadratically with render scale; avoid stepping into load
+      // that would immediately breach the high watermark and oscillate.
+      const float projected_ms = p95_ms_ * ratio * ratio;
+      if (projected_ms < config_.high_watermark_ms) {
+        ++under_frames_;
+        over_frames_ = 0;
+        if (under_frames_ >= up_hold) {
+          ++step_index_;
+          cooldown_remaining_ = config_.cooldown_frames;
+          count_ = 0;
+          write_index_ = 0;
+          under_frames_ = 0;
+        }
+      } else {
+        under_frames_ = 0;
+        over_frames_ = 0;
       }
+    } else {
       under_frames_ = 0;
+      over_frames_ = 0;
     }
   } else {
     over_frames_ = 0;
@@ -131,8 +153,8 @@ float AdaptiveResolutionGovernor::compute_p95() const {
   }
   std::array<float, kWindowSize> scratch{};
   std::copy_n(window_.begin(), count_, scratch.begin());
-  const auto rank = static_cast<std::size_t>(std::ceil(0.95 * static_cast<double>(count_)));
-  const std::size_t index = std::min(rank > 0 ? rank - 1 : 0, count_ - 1);
+  const std::size_t rank = (count_ * 95U + 99U) / 100U;
+  const std::size_t index = std::min(rank > 0U ? rank - 1U : 0U, count_ - 1U);
   std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(index),
                    scratch.begin() + static_cast<std::ptrdiff_t>(count_));
   return scratch[index];

@@ -4,6 +4,7 @@
 #include "ports/i_clock.hpp"
 
 #include <cstdint>
+#include <span>
 
 namespace spectrae::app {
 
@@ -22,22 +23,26 @@ public:
           ports::IPresetRepository* repository = nullptr, ports::IFrameSink* frame_sink = nullptr,
           ports::IRng* rng = nullptr, DirectorConfig config = {});
 
+  Session(const Session&) = delete;
+  Session& operator=(const Session&) = delete;
+  Session(Session&&) = delete;
+  Session& operator=(Session&&) = delete;
+
   bool start();
   void stop();
   [[nodiscard]] bool is_running() const;
 
-  bool tick(double dt_seconds, const ports::RenderTarget& output_target,
-            double observed_gpu_ms = 0.0);
-  bool tick(const ports::RenderTarget& output_target, double observed_gpu_ms = 0.0);
+  // Advances the injected clock once and steps the director. app/ performs no GL readback itself;
+  // callers may pass rendered_rgba (tightly packed RGBA8 matching internal target dimensions) to
+  // forward to IFrameSink.
+  bool tick(const ports::RenderTarget& output_target, double observed_gpu_ms = 0.0,
+            std::span<const std::uint8_t> rendered_rgba = {});
 
   [[nodiscard]] SessionStats stats() const;
   [[nodiscard]] Director& director();
   [[nodiscard]] const Director& director() const;
 
 private:
-  bool tick_with_time(core::FrameTime time, const ports::RenderTarget& output_target,
-                      double observed_gpu_ms);
-
   ports::IClock& clock_;
   Director director_;
   bool running_ = false;

@@ -22,7 +22,6 @@ struct ResolutionDecision {
 };
 
 struct GovernorConfig {
-  float target_frame_ms = 16.67F;
   float high_watermark_ms = 15.0F;
   float low_watermark_ms = 11.5F;
   float min_scale = 0.50F;

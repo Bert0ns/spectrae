@@ -41,9 +41,11 @@ inline void run_visualizer_engine_contract(ports::IVisualizerEngine& engine,
   // Loading an invalid preset returns false and leaves the engine able to render.
   REQUIRE_FALSE(engine.load_preset(invalid_preset, ports::Transition{0.0}));
 
-  // Mesh size updates are accepted without crashing.
-  engine.set_mesh_size(24U, 18U);
-  engine.set_mesh_size(48U, 36U);
+  // Mesh size updates are accepted without crashing when supported.
+  if (caps.supports_mesh_size) {
+    engine.set_mesh_size(24U, 18U);
+    engine.set_mesh_size(48U, 36U);
+  }
 
   // Sequential deterministic frame rendering succeeds.
   core::FixedStepClock clock(1.0 / 60.0);

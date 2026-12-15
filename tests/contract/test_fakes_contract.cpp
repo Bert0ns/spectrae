@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace spectrae {
@@ -30,6 +31,14 @@ TEST_CASE("NullVisualizerEngine satisfies the IVisualizerEngine contract", "[con
   contract::NullVisualizerEngine engine;
   contract::run_visualizer_engine_contract(engine, ports::PresetRef{"p1", "presets/p1.milk"},
                                            ports::PresetRef{"bad", "invalid"});
+}
+
+TEST_CASE("NullVisualizerEngine without mesh support skips mesh updates in contract",
+          "[contract][engine]") {
+  contract::NullVisualizerEngine engine(false);
+  contract::run_visualizer_engine_contract(engine, ports::PresetRef{"p1", "presets/p1.milk"},
+                                           ports::PresetRef{"bad", "invalid"});
+  REQUIRE(engine.mesh_updates().empty());
 }
 
 } // namespace
