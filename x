@@ -789,6 +789,9 @@ def run_gallery(
         )
 
     gallery_out_dir = out_dir if out_dir is not None else (OUT_DIR / "gallery")
+    manifest_path = gallery_out_dir / "manifest.json"
+    if manifest_path.is_file():
+        manifest_path.unlink()
     prefix = throttle_prefix(include_ionice=False, system_name=sys_name)
     cmd = [*prefix, str(gallery_bin), "--out-dir", _rel_path(gallery_out_dir)]
     proc = subprocess.run(
@@ -803,7 +806,6 @@ def run_gallery(
     log_path = write_log("gallery", output)
 
     manifest: dict[str, Any] = {}
-    manifest_path = gallery_out_dir / "manifest.json"
     if manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -818,7 +820,7 @@ def run_gallery(
         manifest.get("contact_sheet", _rel_path(gallery_out_dir / "contact_sheet.png"))
     )
     summary = (
-        f"{entry_count} scenesxviewports, {violation_count} violations"
+        f"{entry_count} entries, {violation_count} violations"
         if manifest
         else ("passed" if ok else f"failed (rc={proc.returncode})")
     )
@@ -988,6 +990,16 @@ def cmd_check(_args: argparse.Namespace) -> int:
     ]
     for r in results[:7]:
         lines.append(f"  {r['step']}: {r['status']} ({r['detail']})")
+    gallery_fail_tail: list[str] = []
+    if gallery_rc != 0:
+        gallery_fail_tail = [
+            line for line in gallery_lines if line.lstrip().startswith("FAIL [")
+        ]
+        if not gallery_fail_tail:
+            gallery_fail_tail = [
+                line for line in gallery_lines[5:] if not line.lstrip().startswith("$ ")
+            ] or gallery_lines[3:]
+
     tail_source = (
         build_lines[3:]
         if build_rc != 0
@@ -997,7 +1009,7 @@ def cmd_check(_args: argparse.Namespace) -> int:
             else (
                 react_lines[3:]
                 if react_rc != 0
-                else (gallery_lines[3:] if gallery_rc != 0 else [])
+                else gallery_fail_tail
             )
         )
     )

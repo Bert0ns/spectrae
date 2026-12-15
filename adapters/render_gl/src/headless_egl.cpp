@@ -8,9 +8,11 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace spectrae::adapters::render_gl {
 namespace {
@@ -35,11 +37,39 @@ bool has_extension(const char* extensions, std::string_view name) {
 }
 
 void check_gl(const char* what) {
-  const GLenum error = glGetError();
-  if (error != GL_NO_ERROR) {
-    throw std::runtime_error(std::format("GL: {} failed (error {:#x})", what, error));
+  const GLenum first = glGetError();
+  if (first == GL_NO_ERROR) {
+    return;
   }
+  std::string errors = std::format("{:#x}", first);
+  for (int i = 0; i < 64; ++i) {
+    const GLenum next = glGetError();
+    if (next == GL_NO_ERROR) {
+      break;
+    }
+    errors += std::format(", {:#x}", next);
+  }
+  throw std::runtime_error(std::format("GL: {} failed (error {})", what, errors));
 }
+
+struct ScissorDisableGuard {
+  GLboolean was_enabled = GL_FALSE;
+
+  ScissorDisableGuard() : was_enabled(glIsEnabled(GL_SCISSOR_TEST)) {
+    if (was_enabled == GL_TRUE) {
+      glDisable(GL_SCISSOR_TEST);
+    }
+  }
+
+  ~ScissorDisableGuard() {
+    if (was_enabled == GL_TRUE) {
+      glEnable(GL_SCISSOR_TEST);
+    }
+  }
+
+  ScissorDisableGuard(const ScissorDisableGuard&) = delete;
+  ScissorDisableGuard& operator=(const ScissorDisableGuard&) = delete;
+};
 
 // Mesa's surfaceless platform needs no X11, Wayland, or GPU device node.
 EGLDisplay open_display() {
@@ -145,9 +175,25 @@ std::string HeadlessEglContext::renderer() const {
 }
 
 struct OffscreenFramebuffer::Impl {
-  GLuint framebuffer = 0;
-  GLuint color = 0;
-  GLuint depth_stencil = 0;
+  struct Resources {
+    GLuint framebuffer = 0;
+    GLuint color = 0;
+    GLuint depth_stencil = 0;
+
+    ~Resources() {
+      if (framebuffer != 0) {
+        glDeleteFramebuffers(1, &framebuffer);
+      }
+      if (depth_stencil != 0) {
+        glDeleteRenderbuffers(1, &depth_stencil);
+      }
+      if (color != 0) {
+        glDeleteTextures(1, &color);
+      }
+    }
+  };
+
+  Resources res;
   std::uint32_t width = 0;
   std::uint32_t height = 0;
 
@@ -155,54 +201,62 @@ struct OffscreenFramebuffer::Impl {
     if (new_width == 0 || new_height == 0) {
       throw std::invalid_argument("OffscreenFramebuffer: size must be non-zero");
     }
-    width = new_width;
-    height = new_height;
-    const auto w = static_cast<GLsizei>(width);
-    const auto h = static_cast<GLsizei>(height);
+    constexpr auto kMaxDim = static_cast<std::uint32_t>(std::numeric_limits<GLsizei>::max());
+    if (new_width > kMaxDim || new_height > kMaxDim) {
+      throw std::invalid_argument("OffscreenFramebuffer: size exceeds GLsizei range");
+    }
+    const auto w = static_cast<GLsizei>(new_width);
+    const auto h = static_cast<GLsizei>(new_height);
 
-    glBindTexture(GL_TEXTURE_2D, color);
+    Resources next;
+    glGenFramebuffers(1, &next.framebuffer);
+    glGenTextures(1, &next.color);
+    glGenRenderbuffers(1, &next.depth_stencil);
+
+    glBindTexture(GL_TEXTURE_2D, next.color);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    glBindRenderbuffer(GL_RENDERBUFFER, depth_stencil);
+    glBindRenderbuffer(GL_RENDERBUFFER, next.depth_stencil);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, next.framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, next.color, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                              depth_stencil);
+                              next.depth_stencil);
+    check_gl("OffscreenFramebuffer allocation");
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
       throw std::runtime_error("GL: offscreen framebuffer is incomplete");
     }
-    // New storage is undefined; start from opaque black so readback is deterministic.
-    glViewport(0, 0, w, h);
-    glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    check_gl("OffscreenFramebuffer allocation");
-  }
+    {
+      // New storage is undefined; start from opaque black without scissor clipping.
+      ScissorDisableGuard scissor_guard;
+      glViewport(0, 0, w, h);
+      glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
+      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+      check_gl("OffscreenFramebuffer clear");
+    }
 
-  ~Impl() {
-    glDeleteFramebuffers(1, &framebuffer);
-    glDeleteRenderbuffers(1, &depth_stencil);
-    glDeleteTextures(1, &color);
+    std::swap(res.framebuffer, next.framebuffer);
+    std::swap(res.color, next.color);
+    std::swap(res.depth_stencil, next.depth_stencil);
+    width = new_width;
+    height = new_height;
   }
 };
 
 OffscreenFramebuffer::OffscreenFramebuffer(std::uint32_t width, std::uint32_t height)
     : impl_(std::make_unique<Impl>()) {
-  glGenFramebuffers(1, &impl_->framebuffer);
-  glGenTextures(1, &impl_->color);
-  glGenRenderbuffers(1, &impl_->depth_stencil);
   impl_->allocate(width, height);
 }
 
 OffscreenFramebuffer::~OffscreenFramebuffer() = default;
 
 ports::RenderTarget OffscreenFramebuffer::target() const {
-  return {impl_->framebuffer, impl_->width, impl_->height};
+  return {impl_->res.framebuffer, impl_->width, impl_->height};
 }
 
 void OffscreenFramebuffer::resize(std::uint32_t width, std::uint32_t height) {
@@ -215,7 +269,7 @@ ImageBuffer OffscreenFramebuffer::read_pixels() const {
                     std::vector<std::uint8_t>(row_bytes * impl_->height)};
   std::vector<std::uint8_t> bottom_up(image.rgba.size());
 
-  glBindFramebuffer(GL_FRAMEBUFFER, impl_->framebuffer);
+  glBindFramebuffer(GL_FRAMEBUFFER, impl_->res.framebuffer);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, static_cast<GLsizei>(impl_->width), static_cast<GLsizei>(impl_->height),
                GL_RGBA, GL_UNSIGNED_BYTE, bottom_up.data());

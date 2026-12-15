@@ -225,14 +225,16 @@ class XCliTest(unittest.TestCase):
                 "total_lint_violations": 0,
                 "contact_sheet": "out/gallery/contact_sheet.png",
             }
-            (gallery_dir / "manifest.json").write_text(
-                __import__("json").dumps(manifest), encoding="utf-8"
-            )
+            manifest_path = gallery_dir / "manifest.json"
+            manifest_path.write_text('{"status": "stale", "entry_count": 99}', encoding="utf-8")
 
             recorded_cmd: list[str] = []
+            manifest_existed_before_run: list[bool] = []
 
             def fake_run(cmd, **_kwargs):
                 recorded_cmd.extend(cmd)
+                manifest_existed_before_run.append(manifest_path.exists())
+                manifest_path.write_text(__import__("json").dumps(manifest), encoding="utf-8")
                 return subprocess.CompletedProcess(
                     args=cmd, returncode=0, stdout="spectrae_gallery: ok\n"
                 )
@@ -245,13 +247,52 @@ class XCliTest(unittest.TestCase):
             ):
                 rc, payload, lines = X.run_gallery("linux-debug", system_name="Linux")
 
+            self.assertEqual(manifest_existed_before_run, [False])
             self.assertEqual(rc, 0)
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(payload["entry_count"], 15)
             self.assertEqual(payload["violation_count"], 0)
+            self.assertIn("15 entries, 0 violations", lines[0])
             self.assertEqual(recorded_cmd[:4], ["nice", "-n", "15", str(gallery_bin)])
             self.assertLessEqual(len(lines), 10)
             self.assertIn("gallery: ok", lines[0])
+
+    def test_run_gallery_ignores_stale_manifest_when_binary_fails_without_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            build_dir = tmp_path / "build"
+            gallery_bin = build_dir / "tools" / "spectrae_gallery"
+            gallery_bin.parent.mkdir(parents=True)
+            gallery_bin.write_text("", encoding="utf-8")
+
+            out_dir = tmp_path / "out"
+            gallery_dir = out_dir / "gallery"
+            gallery_dir.mkdir(parents=True)
+            manifest_path = gallery_dir / "manifest.json"
+            manifest_path.write_text(
+                '{"status": "ok", "entry_count": 15, "total_lint_violations": 0}',
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.object(
+                    X.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        args=[], returncode=2, stdout="spectrae_gallery error: boom\n"
+                    ),
+                ),
+            ):
+                rc, payload, lines = X.run_gallery("linux-debug", system_name="Linux")
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["status"], "fail")
+            self.assertEqual(payload["entry_count"], 0)
+            self.assertFalse(manifest_path.exists())
+            self.assertIn("boom", "\n".join(lines))
 
     def test_run_gallery_fails_on_lint_violations(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,21 +311,22 @@ class XCliTest(unittest.TestCase):
                 "total_lint_violations": 2,
                 "contact_sheet": "out/gallery/contact_sheet.png",
             }
-            (gallery_dir / "manifest.json").write_text(
-                __import__("json").dumps(manifest), encoding="utf-8"
-            )
+
+            def fake_fail_run(cmd, **_kwargs):
+                (gallery_dir / "manifest.json").write_text(
+                    __import__("json").dumps(manifest), encoding="utf-8"
+                )
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=1,
+                    stdout="spectrae_gallery: fail entries=15 violations=2\n  FAIL [s/tv] tv_overscan (x): breach\n",
+                )
 
             with (
                 mock.patch.object(X, "OUT_DIR", out_dir),
                 mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
                 mock.patch.object(X, "throttle_prefix", return_value=[]),
-                mock.patch.object(
-                    X.subprocess,
-                    "run",
-                    return_value=subprocess.CompletedProcess(
-                        args=[], returncode=1, stdout="FAIL tv_overscan\n"
-                    ),
-                ),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_fail_run),
             ):
                 rc, payload, lines = X.run_gallery("windows-msvc", system_name="Windows")
 
@@ -325,7 +367,7 @@ class XCliTest(unittest.TestCase):
                 "run_gallery",
                 return_value=(
                     0,
-                    {"status": "ok", "summary": "15 scenesxviewports, 0 violations"},
+                    {"status": "ok", "summary": "15 entries, 0 violations"},
                     ["gallery: ok"],
                 ),
             ),
@@ -338,6 +380,109 @@ class XCliTest(unittest.TestCase):
         steps = {s["step"]: s["status"] for s in captured["payload"]["steps"]}  # type: ignore[index]
         self.assertEqual(steps["react"], "ok")
         self.assertEqual(steps["gallery"], "ok")
+
+    def test_cmd_check_surfaces_gallery_fail_lines_within_budget(self) -> None:
+        emitted: list[str] = []
+
+        def fake_emit(lines: list[str]) -> None:
+            emitted.extend(lines)
+
+        gallery_fail_lines = [
+            "gallery: fail (15 entries, 1 violations)",
+            "contact_sheet: out/gallery/contact_sheet.png",
+            "manifest: out/gallery/manifest.json",
+            "report: out/gallery.json",
+            "log: out/gallery.log",
+            "$ nice -n 15 build/linux-debug/tools/spectrae_gallery --out-dir out/gallery",
+            "spectrae_gallery: fail entries=15 violations=1",
+            "  FAIL [overlay_default/tv] tv_overscan (brand_title): outside safe area",
+        ]
+
+        with (
+            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(
+                X,
+                "run_build",
+                return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_test",
+                return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_react",
+                return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_gallery",
+                return_value=(
+                    1,
+                    {"status": "fail", "summary": "15 entries, 1 violations"},
+                    gallery_fail_lines,
+                ),
+            ),
+            mock.patch.object(X, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
+            mock.patch.object(X, "emit_summary", side_effect=fake_emit),
+        ):
+            rc = X.cmd_check(argparse.Namespace())
+
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(len(emitted), 10)
+        self.assertTrue(any("FAIL [overlay_default/tv]" in line for line in emitted))
+
+    def test_cmd_check_gallery_fallback_skips_command_echo_line(self) -> None:
+        emitted: list[str] = []
+
+        gallery_fail_lines = [
+            "gallery: fail (failed (rc=2))",
+            "contact_sheet: out/gallery/contact_sheet.png",
+            "manifest: out/gallery/manifest.json",
+            "report: out/gallery.json",
+            "log: out/gallery.log",
+            "$ nice -n 15 build/linux-debug/tools/spectrae_gallery --out-dir out/gallery",
+            "spectrae_gallery error: boom",
+        ]
+
+        with (
+            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(
+                X,
+                "run_build",
+                return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_test",
+                return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_react",
+                return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_gallery",
+                return_value=(
+                    1,
+                    {"status": "fail", "summary": "failed (rc=2)"},
+                    gallery_fail_lines,
+                ),
+            ),
+            mock.patch.object(X, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
+            mock.patch.object(X, "emit_summary", side_effect=emitted.extend),
+        ):
+            rc = X.cmd_check(argparse.Namespace())
+
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(len(emitted), 10)
+        self.assertTrue(any("spectrae_gallery error: boom" in line for line in emitted))
+        self.assertFalse(any(line.lstrip().startswith("$ ") for line in emitted))
 
 
 if __name__ == "__main__":

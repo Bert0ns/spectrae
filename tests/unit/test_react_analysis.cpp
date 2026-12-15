@@ -1,15 +1,19 @@
+#include "ports/i_audio_source.hpp"
 #include "tools/react/react_analysis.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace spectrae {
@@ -71,6 +75,9 @@ TEST_CASE("compute_best_beat_lag detects exact and delayed beat spikes", "[react
   const std::vector<double> flat_motion(150, 0.05);
   const BeatLagResult res_flat = compute_best_beat_lag(flat_motion, beats, 4);
   CHECK(res_flat.best_correlation == Catch::Approx(0.0));
+  CHECK(tools::react::kMinBeatCorrelation == Catch::Approx(0.5));
+  CHECK(res0.best_correlation >= tools::react::kMinBeatCorrelation);
+  CHECK(res_flat.best_correlation < tools::react::kMinBeatCorrelation);
 }
 
 TEST_CASE("sample_even_indices spreads samples across the frame range", "[react][analysis]") {
@@ -115,24 +122,52 @@ TEST_CASE("stitch_horizontal_filmstrip combines frames left-to-right", "[react][
   CHECK_THROWS_AS(stitch_horizontal_filmstrip({}), std::invalid_argument);
 }
 
+struct UniqueTempDir {
+  std::filesystem::path path;
+
+  explicit UniqueTempDir(const std::string& prefix) {
+    static std::atomic<unsigned long long> counter{0};
+    std::random_device rd;
+    const auto base = std::filesystem::temp_directory_path();
+    for (;;) {
+      const auto candidate =
+          base / (prefix + std::to_string(rd()) + "_" + std::to_string(counter.fetch_add(1)));
+      if (std::filesystem::create_directory(candidate)) {
+        path = candidate;
+        break;
+      }
+    }
+  }
+
+  ~UniqueTempDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+
+  UniqueTempDir(const UniqueTempDir&) = delete;
+  UniqueTempDir& operator=(const UniqueTempDir&) = delete;
+};
+
 TEST_CASE("write_react_fixtures produces deterministic WAVs that round-trip via WavFileSource",
           "[react][fixtures]") {
   const auto specs = default_fixture_specs();
   REQUIRE(specs.size() == 5);
 
-  const std::filesystem::path dir_a =
-      std::filesystem::temp_directory_path() / "spectrae_react_fixtures_a";
-  const std::filesystem::path dir_b =
-      std::filesystem::temp_directory_path() / "spectrae_react_fixtures_b";
-  std::filesystem::remove_all(dir_a);
-  std::filesystem::remove_all(dir_b);
+  UniqueTempDir dir_a("spectrae_react_fixtures_a_");
+  UniqueTempDir dir_b("spectrae_react_fixtures_b_");
 
-  const auto paths_a = write_react_fixtures(dir_a, 60);
-  const auto paths_b = write_react_fixtures(dir_b, 60);
+  constexpr std::uint32_t kFrames = 60;
+  constexpr std::uint32_t kRate = 48000;
+  constexpr std::uint32_t kChannels = 2;
+  constexpr std::size_t kExpectedSamples = std::size_t{kRate} * kChannels;
+
+  const auto paths_a = write_react_fixtures(dir_a.path, kFrames, kRate, kChannels);
+  const auto paths_b = write_react_fixtures(dir_b.path, kFrames, kRate, kChannels);
   REQUIRE(paths_a.size() == 5);
   REQUIRE(paths_b.size() == 5);
 
   for (std::size_t i = 0; i < paths_a.size(); ++i) {
+    INFO("fixture=" << specs[i].name);
     std::ifstream fa(paths_a[i], std::ios::binary);
     std::ifstream fb(paths_b[i], std::ios::binary);
     const std::vector<char> bytes_a{std::istreambuf_iterator<char>(fa),
@@ -140,11 +175,28 @@ TEST_CASE("write_react_fixtures produces deterministic WAVs that round-trip via 
     const std::vector<char> bytes_b{std::istreambuf_iterator<char>(fb),
                                     std::istreambuf_iterator<char>()};
     CHECK(bytes_a == bytes_b);
-    CHECK(core::read_wav_file(paths_a[i]).has_value());
-  }
 
-  std::filesystem::remove_all(dir_a);
-  std::filesystem::remove_all(dir_b);
+    auto source = ports::WavFileSource::open(paths_a[i]);
+    REQUIRE(source.has_value());
+    CHECK(source->info().sample_rate == kRate);
+    CHECK(source->info().channels == kChannels);
+
+    std::vector<float> chunk(1600);
+    std::size_t total_samples = 0;
+    bool has_nonzero = false;
+    while (!source->finished()) {
+      const std::size_t n = source->read(chunk);
+      REQUIRE(n > 0);
+      total_samples += n;
+      for (std::size_t s = 0; s < n; ++s) {
+        if (chunk[s] != 0.0F) {
+          has_nonzero = true;
+        }
+      }
+    }
+    CHECK(total_samples == kExpectedSamples);
+    CHECK(has_nonzero == specs[i].expect_active);
+  }
 
   CHECK(slugify_preset("native:spectrum_bars") == "native_spectrum_bars");
 }

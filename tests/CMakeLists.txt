@@ -7,6 +7,7 @@ add_executable(spectrae_unit_tests
   unit/test_wav.cpp
   unit/test_governor.cpp
   unit/test_session_director.cpp
+  unit/test_preset_manifest.cpp
   unit/test_ui_layout.cpp
 )
 
@@ -17,6 +18,7 @@ target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_core
   spectrae_ports
   spectrae_app
+  spectrae_adapter_preset_manifest
   spectrae_ui
   Catch2::Catch2WithMain
 )

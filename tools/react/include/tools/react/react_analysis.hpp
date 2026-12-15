@@ -13,6 +13,8 @@
 
 namespace spectrae::tools::react {
 
+inline constexpr double kMinBeatCorrelation = 0.5;
+
 struct BeatLagResult {
   std::size_t best_lag = 0;
   double best_correlation = 0.0;
