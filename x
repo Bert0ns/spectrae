@@ -48,6 +48,14 @@ CPP_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".mm
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
 PROJECTM_RE = re.compile(r"(^|/|\\)projectM(-4)?(/|\\|$)|^projectm\.h$", re.IGNORECASE)
 PULSE_RE = re.compile(r"(^|/|\\)pulse(/|\\)", re.IGNORECASE)
+WASAPI_RE = re.compile(
+    r"(^|/|\\)(miniaudio\.h|audioclient\.h|mmdeviceapi\.h)$|(^|/|\\)miniaudio(/|\\)",
+    re.IGNORECASE,
+)
+WASAPI_PUBLIC_HEADER_RE = re.compile(
+    r"(^|/|\\)(miniaudio\.h|windows\.h|audioclient\.h|mmdeviceapi\.h)$|(^|/|\\)miniaudio(/|\\)",
+    re.IGNORECASE,
+)
 TARGET_LINK_RE = re.compile(r"target_link_libraries\s*\(([^)]*)\)", re.DOTALL | re.IGNORECASE)
 CMAKE_TARGET_TOKEN_RE = re.compile(r"\bspectrae_([a-z0-9_]+)\b")
 FORMAT_DIAG_RE = re.compile(r"^(.+?):\d+:\d+:\s*(?:error|warning):")
@@ -256,6 +264,33 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                         )
                         continue
 
+                    # Strict miniaudio / WASAPI isolation outside adapters/audio_wasapi and
+                    # in public headers under adapters/audio_wasapi/include/.
+                    in_wasapi_adapter = src_mod == "adapters" and src_adapter == "audio_wasapi"
+                    in_wasapi_public_include = (
+                        in_wasapi_adapter and len(rel.parts) > 2 and rel.parts[2] == "include"
+                    )
+                    if in_wasapi_public_include and WASAPI_PUBLIC_HEADER_RE.search(inc):
+                        violations.append(
+                            {
+                                "file": rel.as_posix(),
+                                "line": lineno,
+                                "rule": "wasapi-isolation",
+                                "message": f"WASAPI/miniaudio header '{inc}' is forbidden in public headers under adapters/audio_wasapi/include",
+                            }
+                        )
+                        continue
+                    if not in_wasapi_adapter and WASAPI_RE.search(inc):
+                        violations.append(
+                            {
+                                "file": rel.as_posix(),
+                                "line": lineno,
+                                "rule": "wasapi-isolation",
+                                "message": f"WASAPI/miniaudio header '{inc}' is forbidden outside adapters/audio_wasapi",
+                            }
+                        )
+                        continue
+
                     inc_parts = Path(inc).parts
                     if not inc_parts:
                         continue
@@ -314,6 +349,17 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                                 "line": text[: block.start()].count("\n") + 1,
                                 "rule": "pulse-isolation",
                                 "message": "linking libpulse is forbidden outside adapters/audio_pulse",
+                            }
+                        )
+                    if re.search(r"\bminiaudio\b", body, re.IGNORECASE) and not (
+                        src_mod == "adapters" and src_adapter == "audio_wasapi"
+                    ):
+                        violations.append(
+                            {
+                                "file": rel.as_posix(),
+                                "line": text[: block.start()].count("\n") + 1,
+                                "rule": "wasapi-isolation",
+                                "message": "linking miniaudio is forbidden outside adapters/audio_wasapi",
                             }
                         )
                     tokens = CMAKE_TARGET_TOKEN_RE.findall(body)

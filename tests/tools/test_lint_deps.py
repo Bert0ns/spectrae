@@ -115,6 +115,39 @@ class LintDepsTest(unittest.TestCase):
             self.assertIn("projectm-isolation", rules)
             self.assertIn("cmake-boundary", rules)
 
+    def test_rejects_wasapi_and_miniaudio_leaks_and_allows_pimpl_src(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "adapters/audio_wasapi/include/adapters/audio_wasapi/wasapi_audio_source.hpp",
+                '#pragma once\n#include "ports/i_audio_source.hpp"\n',
+            )
+            self._write(
+                root,
+                "adapters/audio_wasapi/src/wasapi_audio_source.cpp",
+                '#include "adapters/audio_wasapi/wasapi_audio_source.hpp"\n'
+                '#include "core/audio_ring_buffer.hpp"\n'
+                "#include <miniaudio.h>\n",
+            )
+            self.assertEqual(X.scan_dependencies(root), [])
+
+            self._write(root, "app/leak_wasapi.cpp", "#include <miniaudio.h>\n")
+            self._write(root, "hosts/desktop/leak_wasapi.cpp", "#include <audioclient.h>\n")
+            self._write(
+                root,
+                "adapters/audio_wasapi/include/adapters/audio_wasapi/bad_pub.hpp",
+                "#include <windows.h>\n#include <miniaudio.h>\n",
+            )
+            self._write(
+                root,
+                "app/CMakeLists.txt",
+                "target_link_libraries(spectrae_app PRIVATE miniaudio)\n",
+            )
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 5)
+            self.assertTrue(all(v["rule"] == "wasapi-isolation" for v in violations))
+
 
 if __name__ == "__main__":
     unittest.main()

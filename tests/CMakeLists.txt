@@ -30,6 +30,10 @@ if(TARGET spectrae_audio_pulse)
   target_sources(spectrae_unit_tests PRIVATE unit/test_pulse_audio_source.cpp)
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_audio_pulse)
 endif()
+if(TARGET spectrae_audio_wasapi)
+  target_sources(spectrae_unit_tests PRIVATE unit/test_wasapi_audio_source.cpp)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_audio_wasapi)
+endif()
 
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp
@@ -46,6 +50,10 @@ target_link_libraries(spectrae_contract_tests PRIVATE
 if(TARGET spectrae_audio_pulse)
   target_sources(spectrae_contract_tests PRIVATE contract/test_audio_pulse_contract.cpp)
   target_link_libraries(spectrae_contract_tests PRIVATE spectrae_audio_pulse)
+endif()
+if(TARGET spectrae_audio_wasapi)
+  target_sources(spectrae_contract_tests PRIVATE contract/test_audio_wasapi_contract.cpp)
+  target_link_libraries(spectrae_contract_tests PRIVATE spectrae_audio_wasapi)
 endif()
 
 include(Catch)
