@@ -229,7 +229,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                     ):
                         violations.append(
                             {
-                                "file": str(rel),
+                                "file": rel.as_posix(),
                                 "line": lineno,
                                 "rule": "projectm-isolation",
                                 "message": f"projectM header '{inc}' is forbidden outside adapters/engine_projectm",
@@ -243,7 +243,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                     ):
                         violations.append(
                             {
-                                "file": str(rel),
+                                "file": rel.as_posix(),
                                 "line": lineno,
                                 "rule": "pulse-isolation",
                                 "message": f"PulseAudio header '{inc}' is forbidden outside adapters/audio_pulse",
@@ -267,7 +267,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                         ):
                             violations.append(
                                 {
-                                    "file": str(rel),
+                                    "file": rel.as_posix(),
                                     "line": lineno,
                                     "rule": "no-cross-adapter",
                                     "message": f"adapter '{src_adapter}' cannot include '{inc}'",
@@ -278,7 +278,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                     if dst_mod not in ALLOWED_DEPS[src_mod]:
                         violations.append(
                             {
-                                "file": str(rel),
+                                "file": rel.as_posix(),
                                 "line": lineno,
                                 "rule": "module-boundary",
                                 "message": f"module '{src_mod}' cannot include '{inc}' (allowed: {sorted(ALLOWED_DEPS[src_mod])})",
@@ -294,7 +294,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                     ):
                         violations.append(
                             {
-                                "file": str(rel),
+                                "file": rel.as_posix(),
                                 "line": text[: block.start()].count("\n") + 1,
                                 "rule": "projectm-isolation",
                                 "message": "linking projectM is forbidden outside adapters/engine_projectm",
@@ -305,7 +305,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                     ) and not (src_mod == "adapters" and src_adapter == "audio_pulse"):
                         violations.append(
                             {
-                                "file": str(rel),
+                                "file": rel.as_posix(),
                                 "line": text[: block.start()].count("\n") + 1,
                                 "rule": "pulse-isolation",
                                 "message": "linking libpulse is forbidden outside adapters/audio_pulse",
@@ -324,7 +324,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                         if dst_mod not in ALLOWED_DEPS[src_mod]:
                             violations.append(
                                 {
-                                    "file": str(rel),
+                                    "file": rel.as_posix(),
                                     "line": text[: block.start()].count("\n") + 1,
                                     "rule": "cmake-boundary",
                                     "message": f"module '{src_mod}' cannot link 'spectrae_{tok}'",
