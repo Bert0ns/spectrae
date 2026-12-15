@@ -1,5 +1,23 @@
-# Visual Music
+# Spectrae
 
-Music visualizer built on projectM. Being rebuilt from scratch.
+Real-time, audio-reactive music visualizer targeting Linux, Windows, Android, and Fire TV. Built in C++20 with SDL3 and an isolated `libprojectM` v4 adapter for MilkDrop `.milk` preset compatibility.
 
 The previous Flutter prototype lives on the `legacy` branch.
+
+## Documentation
+
+- [Design document](docs/design.md): architecture, platform scope, verification pyramid, and milestones.
+- [Architecture Decision Records](docs/adr/):
+  - [ADR-0001](docs/adr/0001-cpp20-sdl3-native-host.md): C++20 core with SDL3 native host
+  - [ADR-0002](docs/adr/0002-projectm-isolation-and-milkdrop-strategy.md): `libprojectM` v4 isolation and MilkDrop strategy
+  - [ADR-0003](docs/adr/0003-audio-capture-and-platform-fallbacks.md): cross-platform audio capture and fallback policy
+  - [ADR-0004](docs/adr/0004-autonomous-ai-verification-and-tooling.md): autonomous AI verification pyramid and tooling
+- [Agent guidelines](AGENTS.md): coding standards, checks, skills, and workflow rules.
+
+## Quick start
+
+```bash
+./x doctor      # Verify local toolchains and print fixes for missing tools
+./x lint-deps   # Check module include and CMake dependency boundaries
+./x check       # Run the local PR verification gate
+```

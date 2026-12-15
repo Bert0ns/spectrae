@@ -1,0 +1,25 @@
+# Build and command outputs
+out/
+build/
+cmake-build-*/
+vcpkg_installed/
+.cache/
+
+# Android / Gradle
+hosts/android/.gradle/
+hosts/android/build/
+hosts/android/*/build/
+hosts/android/local.properties
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

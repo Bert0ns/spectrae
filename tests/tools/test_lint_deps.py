@@ -1,0 +1,103 @@
+"""Unit tests for ./x lint-deps module boundary checks."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_x_module():
+    loader = importlib.machinery.SourceFileLoader("spectrae_x", str(REPO_ROOT / "x"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+X = load_x_module()
+
+
+class LintDepsTest(unittest.TestCase):
+    def _write(self, root: Path, rel: str, content: str) -> None:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def test_allows_valid_layer_dependencies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root, "core/clock.hpp", "#pragma once\n")
+            self._write(root, "ports/engine.hpp", '#include "core/clock.hpp"\n')
+            self._write(
+                root,
+                "app/session.cpp",
+                '#include "core/clock.hpp"\n#include "ports/engine.hpp"\n',
+            )
+            self._write(
+                root,
+                "adapters/engine_projectm/projectm_engine.cpp",
+                '#include "ports/engine.hpp"\n#include <projectM-4/projectM.h>\n',
+            )
+            self._write(
+                root,
+                "ui/overlay.cpp",
+                '#include "app/session.hpp"\n#include "ports/engine.hpp"\n',
+            )
+            self._write(
+                root,
+                "hosts/desktop/main.cpp",
+                '#include "adapters/engine_projectm/projectm_engine.hpp"\n#include "ui/overlay.hpp"\n',
+            )
+            self.assertEqual(X.scan_dependencies(root), [])
+
+    def test_rejects_core_depending_on_ports_or_app(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root, "core/bad.cpp", '#include "ports/engine.hpp"\n')
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0]["rule"], "module-boundary")
+
+    def test_rejects_cross_adapter_includes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "adapters/engine_native/bad.cpp",
+                '#include "adapters/engine_projectm/projectm_engine.hpp"\n',
+            )
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0]["rule"], "no-cross-adapter")
+
+    def test_rejects_projectm_headers_outside_engine_projectm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root, "app/leak.cpp", "#include <projectM-4/projectM.h>\n")
+            self._write(root, "hosts/desktop/leak.cpp", '#include "projectM-4/projectM.h"\n')
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 2)
+            self.assertTrue(all(v["rule"] == "projectm-isolation" for v in violations))
+
+    def test_rejects_cmake_boundary_and_projectm_link_violations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "app/CMakeLists.txt",
+                "target_link_libraries(spectrae_app PRIVATE spectrae_ui projectM)\n",
+            )
+            violations = X.scan_dependencies(root)
+            rules = {v["rule"] for v in violations}
+            self.assertIn("projectm-isolation", rules)
+            self.assertIn("cmake-boundary", rules)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,80 @@
+# Agent guidelines
+
+AI coding agents write most of this repo. Read this first.
+
+## Ground rules
+
+- English only: code, identifiers, comments, docs, commits, and issues.
+- Read [`docs/design.md`](docs/design.md) before starting. If a change contradicts it, update `docs/design.md` and the matching ADR in `docs/adr/` in the same PR.
+- Keep everything headless and agent-operable: no interactive prompts, zero external costs, free OSS dependencies and GitHub Actions only.
+- Prefer `adb.exe` over `adb` from WSL when available.
+
+## Workflow: spec, issues, pull requests
+
+1. Define or update the spec in [`docs/design.md`](docs/design.md) (and `docs/adr/`).
+2. Break the spec into small, trackable GitHub issues.
+3. Open **one PR per issue** and link it (`Closes #<n>`). Never open a PR without a GitHub issue.
+4. In T3 Code, run each issue in its own top-level thread in a worktree (not a subagent). Reviews and review-fix checks can run as delegated tasks.
+
+## Architecture rules
+
+- Name: **Spectrae**, C++ namespace: `spectrae`, Android id: `io.github.bert0ns.spectrae`.
+- Enforce module boundaries (`core`, `ports`, `app`, `adapters`, `ui`, `hosts`) with `./x lint-deps`.
+- Keep `libprojectM` headers strictly inside `adapters/engine_projectm/`, linked dynamically (LGPL-2.1 `.so`/`.dll`). Never use projectM's playlist library; `core/` owns catalog and scheduler.
+- No wall-clock or global audio reads in `core/`, `app/`, or `adapters/engine_*`. Always inject `IClock`, `IRng`, and `IAudioSource`.
+- Limit Android Kotlin (`hosts/android/`) to permissions, foreground service, audio capture, and the JNI ring-buffer bridge. Keep all other logic in C++20.
+- Stay store-compliant by default (`MediaProjection` consent + `foregroundServiceType=mediaProjection` on API 34+). Keep `adb appops` helpers under `./x dev` only.
+
+## Checks
+
+Run checks through `./x` (at most 10 summary lines; full logs and JSON in `out/`). Run targeted checks while iterating, and `./x check` before opening a PR.
+
+- `./x doctor`: verify toolchains and print fix commands.
+- `./x lint-deps`: verify module include and CMake link boundaries.
+- `./x build [--preset <name>]`: build C++ targets with `CMakePresets.json` and local caches.
+- `./x test [--filter <pattern>]`: run deterministic unit and contract tests.
+- `./x gallery`: render headless UI gallery (desktop, mobile, TV) and run layout lints.
+- `./x react`: verify headless audio reactivity and frame sanity against fixtures.
+- `./x check`: full local PR gate (`lint-deps`, format, `build`, `test`, `gallery`, `react`).
+- `./x hw [phone|firetv|all]`: batched hardware selftests over ADB. PRs touching `hosts/android/`, `adapters/audio_android/`, JNI, or GPU backends get the `needs-hw` label.
+
+## Skills
+
+Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skills/`), pinned in [`skills-lock.json`](skills-lock.json) from [Bert0ns/agent-skills](https://github.com/Bert0ns/agent-skills). Update via `npx skills update -p`; never edit in place.
+
+- Start and discovery: `using-agent-skills`, `caveman` (low-token responses).
+- Design and planning: `idea-refine`, `grilling` / `grill-me`, `system-design-docs`.
+- Implementation: `tdd`, `ponytail`, `deslop`, `unslop`.
+- Review and audits: `code-review`, `ui-council`, `improve-codebase-architecture`, `distributed-code-audit`, `thermo-nuclear-code-quality-review`.
+
+## Model routing
+
+| Tier | Models | Use for |
+|---|---|---|
+| Light | Haiku 5.5 high, Codex Luna high | Mechanical edits, formatting, build script tweaks, trivial fixes, quick lookups |
+| Workers | Sonnet 5.5 high, Gemini 4 Hydrogen high | Features, fixes, audio/preset adapters, UI scenes, tests, docs |
+| Strong | Opus 5.5 medium/high, Gemini 4 Neon medium/high | Engine isolation, adaptive resolution, lock-free ring buffer, GL/GLES backend, JNI capture, design decisions, perf work, worker escalations |
+
+- Give simpler worker tasks to Gemini 4 Hydrogen high than Sonnet 5.5 high. Use Opus 5.5 medium for moderate logic and real-device debugging; use Opus 5.5 high or Gemini 4 Neon for the hardest work.
+- Run `code-review` with a different model (and provider when possible) at the tier matching the change. Updating `docs/design.md` alone takes a worker; new design decisions take a strong model; re-checking review fixes takes a worker.
+
+## Commits and pull requests
+
+Commit subjects and PR titles must match `commit-format`: `type(scope): subject` (<= 72 chars, imperative, lowercase after colon, no trailing period, `!` before `:` for breaking changes).
+
+- Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
+- Scopes: `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `desktop`, `android`, `triage`, `tools`, `skills` (omit if repo-wide).
+- Body: explain why, follow `unslop`, and reference the GitHub issue. Every commit in a PR must match the format.
+- Never add AI Co-Authored-By trailers to commits.
+
+## Layout
+
+- `core/`: pure C++20 domain (`AudioFeatures`, `Clock`, `Rng`, `PresetCatalog`, `Scheduler`).
+- `ports/`: interface headers only (`IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `IFrameSink`, `IClock`).
+- `app/`: use cases (`Session`, `Director`), depends on `core/` and `ports/`.
+- `adapters/`: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `render_gl/`.
+- `ui/`: UI state, layout, gallery scenes, depends on `app/` and `ports/`.
+- `hosts/`: composition roots (`desktop/`, `android/`).
+- `tools/`: offline CLIs (`triage/`, `golden/`).
+- `tests/`: `unit/`, `contract/`, `golden/`, `tools/`.
+- `fixtures/`, `assets/`, `third_party/`, `docs/{design.md,adr/}`, `x`.

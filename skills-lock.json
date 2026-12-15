@@ -1,0 +1,110 @@
+{
+  "skills": {
+    "caveman": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "b51af74aacdadbc3c2d6bb79f05db58dc521854b87f7ffabd48faf286a81ed31",
+      "skillPath": "skills/caveman/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "code-review": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "1bcd7a01fbe7aac807def8ae9248b2c30ee8ccf0c4b66971de1b2f44eb8fcd9f",
+      "skillPath": "skills/code-review/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "deslop": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "104e1041830c5ad58da3805289a77dbba4eee7dd96d4547b3eaeecbd761618d8",
+      "skillPath": "skills/deslop/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "distributed-code-audit": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "4918f68bca378ca1b1e94ebfab7da6ff74eb010f5d3b4981c18ec177c58637f4",
+      "skillPath": "skills/distributed-code-audit/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "grill-me": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "ab1acb9fbd9eaee03da254abb8a8de228d1e7a07475fe959da4a5eefa34ea4b9",
+      "skillPath": "skills/grill-me/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "grilling": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
+      "skillPath": "skills/grilling/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "idea-refine": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "f93acea3b4a197e2fda976bc9b7aa1aafedfd819fe190c7b33e70eaf745820fb",
+      "skillPath": "skills/idea-refine/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "improve-codebase-architecture": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "ba3c687d1f7e318ce14494332edac52d2ee8acc79ed5026b2772ee2fbc4212d3",
+      "skillPath": "skills/improve-codebase-architecture/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "ponytail": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "56d72677aca02689ac89bd48734e8c19b40ab86716d1257eaf5f1238b43cda6b",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "system-design-docs": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "ba2b7c8c3d47befe7a7bf62fcb674fdb9f9e4eb6d72267fd51ef8c73c23fbfa4",
+      "skillPath": "skills/system-design-docs/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "tdd": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "bffd3030bb0bf970d839dbff3e643492a45932d2a33e61edc8f193f4f69159a1",
+      "skillPath": "skills/tdd/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "thermo-nuclear-code-quality-review": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "705eb32106f0fec9c9e9b4afccb6156f17f6e8829368e54cd5b53f10e4374340",
+      "skillPath": "skills/thermo-nuclear-code-quality-review/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "ui-council": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "0b7e4d758afb2066f9d62f5b0977d5a6b79ab835a2b428f9cc08b7dd820bd341",
+      "skillPath": "skills/ui-council/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "unslop": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "4bbcb6719a8f0f6f7fb46752e1c360791d7758a837708e300a06fc7d6907938c",
+      "skillPath": "skills/unslop/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    },
+    "using-agent-skills": {
+      "commit": "2ae2a3761fa89c4b2a05f79f023e8240a972d044",
+      "computedHash": "824ac341b9c932ad8ccf93d5c030bee203d48731087e590e9a92ba71fce448e0",
+      "skillPath": "skills/using-agent-skills/SKILL.md",
+      "source": "Bert0ns/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

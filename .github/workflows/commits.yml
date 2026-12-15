@@ -1,0 +1,49 @@
+name: commits
+
+# No path filter and no branch filter: this job can be a required check.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the PR title and every commit subject
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          format='^(feat|fix|docs|test|refactor|perf|build|ci|chore)(\((core|ports|app|engine|audio|render|ui|desktop|android|triage|tools|skills)\))?!?: [a-z](.*[^.])?$'
+          skip='^(Merge (pull request #[0-9]+ from |branch |remote-tracking branch )|Revert ")'
+          bad=0
+          check() {
+            grep -Eq "$skip" <<<"$2" && return
+            if ! grep -Eq "$format" <<<"$2" || [ "${#2}" -gt 72 ]; then
+              echo "::error::$1 does not follow 'type(scope): subject' (lowercase, no final period, at most 72 characters): $2"
+              bad=1
+            fi
+          }
+          check "PR title" "$TITLE"
+          while IFS= read -r subject; do
+            check "Commit" "$subject"
+          done < <(git log --format=%s "$BASE..$HEAD")
+          exit "$bad"
+      - name: Reject AI Co-Authored-By trailers in commit bodies
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          trailer='Co-Authored-By:.*(claude|anthropic|gemini|openai|copilot|cursor)'
+          if git log --format=%B "$BASE..$HEAD" | grep -Eiq "$trailer"; then
+            echo "::error::Remove AI Co-Authored-By trailers from commit messages (see AGENTS.md)."
+            git log --format='%h %s' -i --grep="$trailer" --regexp-ignore-case --extended-regexp "$BASE..$HEAD" || true
+            exit 1
+          fi

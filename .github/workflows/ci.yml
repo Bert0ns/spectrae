@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libegl1-mesa-dev libgles2-mesa-dev
+      - name: Verify toolchain
+        run: ./x doctor
+      - name: Run local check gate
+        run: ./x check
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run dependency and tool checks on Windows
+        shell: pwsh
+        run: python x check
