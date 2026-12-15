@@ -1,0 +1,59 @@
+#pragma once
+
+#include "ports/i_visualizer_engine.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace spectrae::adapters::engine_projectm {
+
+struct ProjectMConfig {
+  // Seeds every random value libprojectM draws (hue offsets, noise textures, shader rand, the
+  // expression rand()). Reapplied before each preset load, so a preset looks the same no matter
+  // what played before it.
+  std::uint32_t rng_seed = 1;
+  // Per-vertex mesh resolution; projectM clamps it to [8, 300] and rounds odd values up.
+  std::uint32_t mesh_width = 48;
+  std::uint32_t mesh_height = 32;
+  // Directories searched for the textures presets sample by name.
+  std::vector<std::string> texture_search_paths;
+};
+
+// Renders MilkDrop .milk presets through libprojectM v4 (patched for FBO targets, injected frame
+// time, and seedable randomness; see third_party/patches). projectM's own preset rotation is
+// locked: presets change only through load_preset().
+//
+// libprojectM is created on the first load_preset() or render_frame(), so the render thread's
+// GLES 3.0 context must be current for every call except capabilities(), submit_audio(), and
+// set_mesh_size(), and for destruction. Output depends only on the submitted PCM, the FrameTime
+// sequence, the presets, the seed, and the target size. Unlike NativeShaderEngine, every
+// render_frame() advances the preset's feedback buffers.
+//
+// libprojectM draws its randomness from the C library rand(), so this engine calls std::srand().
+// Do not drive two engines on interleaved threads.
+class ProjectMEngine final : public ports::IVisualizerEngine {
+public:
+  explicit ProjectMEngine(ProjectMConfig config = {});
+  ~ProjectMEngine() override;
+  ProjectMEngine(const ProjectMEngine&) = delete;
+  ProjectMEngine& operator=(const ProjectMEngine&) = delete;
+
+  [[nodiscard]] ports::EngineCapabilities capabilities() const override;
+  // Mono and stereo pass through; extra channels are dropped. Non-finite samples become 0. Audio
+  // submitted before libprojectM exists (before the first load_preset or render_frame) is dropped.
+  void submit_audio(const core::AudioFrame& frame) override;
+  // Returns false if the path is empty or missing, or projectM fails to parse the preset. A
+  // non-zero transition duration cross-fades; zero is a hard cut.
+  bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  // Throws std::runtime_error if libprojectM cannot be created or a GL call fails.
+  void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
+  void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace spectrae::adapters::engine_projectm

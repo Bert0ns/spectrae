@@ -1,0 +1,46 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=2
+PSVERSION_COMP=2
+[preset00]
+fDecay=0.960000
+fGammaAdj=1.500000
+nWaveMode=0
+bAdditiveWaves=1
+bMaximizeWaveColor=1
+fWaveAlpha=0.900000
+fWaveScale=1.000000
+zoom=1.020000
+warp=0.200000
+wave_r=1.000000
+wave_g=0.600000
+wave_b=0.200000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.010000
+ob_a=0.000000
+ib_size=0.010000
+ib_a=0.000000
+per_frame_1=wave_r = 0.6 + 0.4*sin(time);
+per_frame_2=zoom = 1.0 + 0.05*bass;
+shapecode_0_enabled=1
+shapecode_0_sides=6
+shapecode_0_additive=1
+shapecode_0_rad=0.100000
+shapecode_0_r=1.000000
+shapecode_0_g=0.500000
+shapecode_0_b=0.000000
+shapecode_0_a=0.800000
+shape_0_per_frame1=rad = 0.08 + 0.1*bass;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    float2 drift = float2(sin(time*0.3), cos(time*0.2)) * 0.002;
+warp_4=`    ret = tex2D(sampler_main, uv + drift).xyz * 0.97;
+warp_5=`    ret += 0.01 * float3(0.4, 0.2, 0.6) * bass_att;
+warp_6=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    ret = tex2D(sampler_main, uv).xyz;
+comp_4=`    ret = ret * (0.7 + 0.3 * mid) + 0.2 * GetBlur1(uv);
+comp_5=`    ret += 0.04 * float3(uv.x, 0.3, uv.y);
+comp_6=`}

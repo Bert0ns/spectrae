@@ -31,6 +31,19 @@ Before locking v1 preset packaging, M0 must verify on `libprojectM` v4.1.x:
 - Frame hitch duration from synchronous shader compilation on preset switch, and mitigation via preloading.
 - Mesh-size CPU cost and 720p internal resolution frame times on real Fire TV hardware.
 
+## Milestone 0 results (v4.1.8, 2026-12-15)
+
+The submodule pins the `v4.1.8` tag. `third_party/patches/projectm-v4.1.8-deterministic-fbo.patch` is applied to a copy in the build tree, so the submodule stays pristine.
+
+- **FBO rendering and frame time:** v4.1.x has neither `projectm_opengl_render_frame_fbo` nor `projectm_set_frame_time`. Both exist only on upstream `master` (unreleased 4.2). `TimeKeeper` reads `high_resolution_clock` (including once in its constructor) and preset transitions read `system_clock`. The patch backports both functions with upstream's signatures, drives transitions from the frame time as `master` does, and removes the constructor's clock read.
+- **RNG seeding:** randomness came from `std::random_device` (hue offsets, transition values, transition and random-texture choice), `system_clock` (noise textures), `srand(time(nullptr))` (shader `rand_preset`/`rand_frame`), and a process-global Mersenne Twister in projectm-eval (`rand()` in expressions). Output depended on the start time and on what had run earlier in the process. The patch draws all of these from C `rand()` and drops `srand(time)`. `ProjectMEngine` calls `std::srand(seed)` before creating projectM and before each preset load. Two engines fed the same PCM and `FrameTime` sequence produce bit-identical frames on llvmpipe, cross-fades included.
+- **Surfaceless FBO bug:** `BlurTexture::Update` saves the bound framebuffer after resizing its own FBO, which leaves framebuffer 0 bound, so custom shapes and waves draw to framebuffer 0. With a window surface this is a one-frame glitch. Without one it raises `GL_INVALID_FRAMEBUFFER_OPERATION`, which hit 157 of 200 sampled presets (every one that uses blur). The patch saves the binding first.
+- **HLSL to GLSL under `ENABLE_GLES`:** in a seeded sample of 200 presets from `assets/presets.zip` on llvmpipe, 199 loaded and 4 composite shaders failed HLSL parsing. projectM replaces failed shaders with its default shader and reports nothing through the C API (only `MILKDROP_PRESET_DEBUG` builds log it), so `tools/triage/` needs a hook to count fallbacks.
+- **Preset switch hitch:** `projectm_load_preset_file` parses and compiles shaders synchronously: p50 21 ms, p95 42 ms, max 258 ms on llvmpipe at 320x180. Preloading needs a further patch or upstream support.
+- **Not measured yet:** mesh-size CPU cost and 720p frame time on Fire TV hardware (`./x hw`, M4 and M5).
+
+This is the small pinned patch allowed above, so no `NativeShaderEngine` trigger fires. Moving to upstream 4.2 should shrink the patch to the RNG and blur hunks.
+
 ## Consequences
 
 - Immediate, verifiable compatibility with thousands of community `.milk` presets.

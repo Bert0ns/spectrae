@@ -1,0 +1,639 @@
+diff --git a/src/api/include/projectM-4/parameters.h b/src/api/include/projectM-4/parameters.h
+index 2d9c70c89..7891eaf63 100644
+--- a/src/api/include/projectM-4/parameters.h
++++ b/src/api/include/projectM-4/parameters.h
+@@ -187,6 +187,23 @@ PROJECTM_EXPORT void projectm_get_mesh_size(projectm_handle instance, size_t* wi
+  */
+ PROJECTM_EXPORT void projectm_set_fps(projectm_handle instance, int32_t fps);
+ 
++/**
++ * @brief Sets the time used to render the next frame instead of the system clock.
++ * Set a negative value to switch back to the system clock.
++ * <p>All randomness in libprojectM is drawn from the C library rand(), so call srand() before
++ * projectm_create() and before loading a preset to get reproducible frames.</p>
++ * @param instance The projectM instance handle.
++ * @param seconds_since_first_frame Fractional seconds since rendering the first frame.
++ */
++PROJECTM_EXPORT void projectm_set_frame_time(projectm_handle instance, double seconds_since_first_frame);
++
++/**
++ * @brief Returns the time used to render the last frame, in seconds since the first frame.
++ * @param instance The projectM instance handle.
++ * @return The last frame time in seconds.
++ */
++PROJECTM_EXPORT double projectm_get_last_frame_time(projectm_handle instance);
++
+ /**
+  * @brief Returns the current/average frames per second.
+  *
+diff --git a/src/api/include/projectM-4/render_opengl.h b/src/api/include/projectM-4/render_opengl.h
+index 0a061f765..cae6d49e5 100644
+--- a/src/api/include/projectM-4/render_opengl.h
++++ b/src/api/include/projectM-4/render_opengl.h
+@@ -41,6 +41,14 @@ extern "C" {
+  */
+ PROJECTM_EXPORT void projectm_opengl_render_frame(projectm_handle instance);
+ 
++/**
++ * @brief Renders a single frame into a user-defined framebuffer object.
++ * The FBO must be complete and sized like the viewport set with projectm_set_window_size().
++ * @param instance The projectM instance handle.
++ * @param framebuffer_object_id The OpenGL FBO ID to render into. 0 is the default framebuffer.
++ */
++PROJECTM_EXPORT void projectm_opengl_render_frame_fbo(projectm_handle instance, uint32_t framebuffer_object_id);
++
+ #ifdef __cplusplus
+ } // extern "C"
+ #endif
+diff --git a/src/libprojectM/MilkdropPreset/BlurTexture.cpp b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
+index daa1033d2..453aa5c8c 100644
+--- a/src/libprojectM/MilkdropPreset/BlurTexture.cpp
++++ b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
+@@ -106,6 +106,13 @@ void BlurTexture::Update(const Renderer::Texture& sourceTexture, const PerFrameC
+         return;
+     }
+ 
++    // Remember previously bound framebuffer. AllocateTextures() may resize the blur framebuffer,
++    // which binds framebuffer 0.
++    GLint origReadFramebuffer;
++    GLint origDrawFramebuffer;
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &origReadFramebuffer);
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &origDrawFramebuffer);
++
+     AllocateTextures(sourceTexture);
+ 
+     unsigned int const passes = static_cast<int>(m_blurLevel) * 2;
+@@ -133,12 +140,6 @@ void BlurTexture::Update(const Renderer::Texture& sourceTexture, const PerFrameC
+     scale[2] = 1.0f / (tempMax - tempMin);
+     bias[2] = -tempMin * scale[2];
+ 
+-    // Remember previously bound framebuffer
+-    GLint origReadFramebuffer;
+-    GLint origDrawFramebuffer;
+-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &origReadFramebuffer);
+-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &origDrawFramebuffer);
+-
+     m_blurFramebuffer.Bind(0);
+ 
+     glBlendFunc(GL_ONE, GL_ZERO);
+diff --git a/src/libprojectM/MilkdropPreset/PresetState.cpp b/src/libprojectM/MilkdropPreset/PresetState.cpp
+index 7ff872a55..21a44da2f 100644
+--- a/src/libprojectM/MilkdropPreset/PresetState.cpp
++++ b/src/libprojectM/MilkdropPreset/PresetState.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <glm/gtc/matrix_transform.hpp>
+ 
++#include <cstdlib>
+ #include <random>
+ 
+ namespace libprojectM {
+@@ -22,8 +23,7 @@ PresetState::PresetState()
+     texturedShader.CompileProgram(staticShaders->GetTexturedDrawVertexShader(),
+                                   staticShaders->GetTexturedDrawFragmentShader());
+ 
+-    std::random_device randomDevice;
+-    std::mt19937 randomGenerator(randomDevice());
++    std::mt19937 randomGenerator(static_cast<std::mt19937::result_type>(rand()));
+     std::uniform_int_distribution<> distrib(0, std::numeric_limits<int>::max());
+ 
+     hueRandomOffsets[0] = static_cast<float>(distrib(randomGenerator) % 64841L) * 0.01f;
+diff --git a/src/libprojectM/ProjectM.cpp b/src/libprojectM/ProjectM.cpp
+index 88fa014ba..664697616 100644
+--- a/src/libprojectM/ProjectM.cpp
++++ b/src/libprojectM/ProjectM.cpp
+@@ -90,7 +90,7 @@ void ProjectM::ResetTextures()
+     m_textureManager = std::make_unique<Renderer::TextureManager>(m_textureSearchPaths);
+ }
+ 
+-void ProjectM::RenderFrame()
++void ProjectM::RenderFrame(uint32_t targetFramebufferObject /*= 0*/)
+ {
+     // Don't render if window area is zero.
+     if (m_windowWidth == 0 || m_windowHeight == 0)
+@@ -150,7 +150,7 @@ void ProjectM::RenderFrame()
+ 
+     if (m_transition != nullptr && m_transitioningPreset != nullptr)
+     {
+-        if (m_transition->IsDone())
++        if (m_transition->IsDone(m_timeKeeper->GetFrameTime()))
+         {
+             m_activePreset = std::move(m_transitioningPreset);
+             m_transitioningPreset.reset();
+@@ -166,21 +166,23 @@ void ProjectM::RenderFrame()
+     // ToDo: Call the to-be-implemented render method in Renderer
+     m_activePreset->RenderFrame(audioData, renderContext);
+ 
+-    // ToDo: Allow external apps to provide a custom target framebuffer.
+-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(targetFramebufferObject));
+     glViewport(0, 0, renderContext.viewportSizeX, renderContext.viewportSizeY);
+ 
+ #ifdef USE_GLES
+     // On WebGL2 / Chrome ANGLE, the default framebuffer's draw buffer must
+     // be explicitly set to GL_BACK after preset rendering, which may leave
+     // per-FBO draw buffer state that leaks into FBO 0 on some drivers.
+-    GLenum backBuf = GL_BACK;
+-    glDrawBuffers(1, &backBuf);
++    if (targetFramebufferObject == 0)
++    {
++        GLenum backBuf = GL_BACK;
++        glDrawBuffers(1, &backBuf);
++    }
+ #endif
+ 
+     if (m_transition != nullptr && m_transitioningPreset != nullptr)
+     {
+-        m_transition->Draw(*m_activePreset, *m_transitioningPreset, renderContext, audioData);
++        m_transition->Draw(*m_activePreset, *m_transitioningPreset, renderContext, audioData, m_timeKeeper->GetFrameTime());
+     }
+     else
+     {
+@@ -211,9 +213,6 @@ void ProjectM::Initialize()
+ 
+     m_presetFactoryManager->initialize();
+ 
+-    /* Set the seed to the current time in seconds */
+-    srand(time(nullptr));
+-
+     LoadIdlePreset();
+ 
+     m_timeKeeper->StartPreset();
+@@ -264,7 +263,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
+     {
+         m_transitioningPreset = std::move(preset);
+         m_timeKeeper->StartSmoothing();
+-        m_transition = std::make_unique<Renderer::PresetTransition>(m_transitionShaderManager->RandomTransition(), m_softCutDuration);
++        m_transition = std::make_unique<Renderer::PresetTransition>(m_transitionShaderManager->RandomTransition(), m_softCutDuration, m_timeKeeper->GetFrameTime());
+     }
+ }
+ 
+@@ -436,6 +435,16 @@ void ProjectM::TouchDestroyAll()
+     // UNIMPLEMENTED
+ }
+ 
++void ProjectM::SetFrameTime(double secondsSinceStart)
++{
++    m_timeKeeper->SetFrameTime(secondsSinceStart);
++}
++
++double ProjectM::GetFrameTime()
++{
++    return m_timeKeeper->GetFrameTime();
++}
++
+ auto ProjectM::GetRenderContext() -> Renderer::RenderContext
+ {
+     Renderer::RenderContext ctx{};
+diff --git a/src/libprojectM/ProjectM.hpp b/src/libprojectM/ProjectM.hpp
+index b84e29335..76770ed11 100644
+--- a/src/libprojectM/ProjectM.hpp
++++ b/src/libprojectM/ProjectM.hpp
+@@ -101,7 +101,20 @@ public:
+ 
+     void ResetTextures();
+ 
+-    void RenderFrame();
++    void RenderFrame(uint32_t targetFramebufferObject = 0);
++
++    /**
++     * @brief Sets a user-specified time for rendering the next frame
++     * Negative values will make projectM use the system clock instead.
++     * @param secondsSinceStart Fractional seconds since rendering the first frame.
++     */
++    void SetFrameTime(double secondsSinceStart);
++
++    /**
++     * @brief Gets the time of the last frame rendered.
++     * @return Seconds elapsed rendering the last frame since starting projectM.
++     */
++    double GetFrameTime();
+ 
+     void SetBeatSensitivity(float sensitivity);
+ 
+diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWrapper.cpp
+index d58f1231e..00a67970e 100644
+--- a/src/libprojectM/ProjectMCWrapper.cpp
++++ b/src/libprojectM/ProjectMCWrapper.cpp
+@@ -171,6 +171,24 @@ void projectm_opengl_render_frame(projectm_handle instance)
+     projectMInstance->RenderFrame();
+ }
+ 
++void projectm_opengl_render_frame_fbo(projectm_handle instance, uint32_t framebuffer_object_id)
++{
++    auto projectMInstance = handle_to_instance(instance);
++    projectMInstance->RenderFrame(framebuffer_object_id);
++}
++
++void projectm_set_frame_time(projectm_handle instance, double seconds_since_first_frame)
++{
++    auto projectMInstance = handle_to_instance(instance);
++    projectMInstance->SetFrameTime(seconds_since_first_frame);
++}
++
++double projectm_get_last_frame_time(projectm_handle instance)
++{
++    auto projectMInstance = handle_to_instance(instance);
++    return projectMInstance->GetFrameTime();
++}
++
+ void projectm_set_beat_sensitivity(projectm_handle instance, float sensitivity)
+ {
+     auto projectMInstance = handle_to_instance(instance);
+diff --git a/src/libprojectM/Renderer/MilkdropNoise.cpp b/src/libprojectM/Renderer/MilkdropNoise.cpp
+index bb742d3b0..45bfb77f7 100644
+--- a/src/libprojectM/Renderer/MilkdropNoise.cpp
++++ b/src/libprojectM/Renderer/MilkdropNoise.cpp
+@@ -2,7 +2,7 @@
+ 
+ #include "projectM-opengl.h"
+ 
+-#include <chrono>
++#include <cstdlib>
+ #include <random>
+ 
+ namespace libprojectM {
+@@ -108,7 +108,7 @@ auto MilkdropNoise::GetPreferredInternalFormat() -> int
+ 
+ auto MilkdropNoise::generate2D(int size, int zoomFactor) -> std::vector<uint32_t>
+ {
+-    uint32_t randomSeed = static_cast<uint32_t>(std::chrono::system_clock::now().time_since_epoch().count());
++    uint32_t randomSeed = static_cast<uint32_t>(rand());
+     std::default_random_engine randomGenerator(randomSeed);
+     std::uniform_int_distribution<int> randomDistribution(0, INT32_MAX);
+ 
+@@ -195,7 +195,7 @@ auto MilkdropNoise::generate2D(int size, int zoomFactor) -> std::vector<uint32_t
+ 
+ auto MilkdropNoise::generate3D(int size, int zoomFactor) -> std::vector<uint32_t>
+ {
+-    uint32_t randomSeed = static_cast<uint32_t>(std::chrono::system_clock::now().time_since_epoch().count());
++    uint32_t randomSeed = static_cast<uint32_t>(rand());
+     std::default_random_engine randomGenerator(randomSeed);
+     std::uniform_int_distribution<int> randomDistribution(0, INT32_MAX);
+ 
+diff --git a/src/libprojectM/Renderer/PresetTransition.cpp b/src/libprojectM/Renderer/PresetTransition.cpp
+index 2a27f0021..4add134c4 100644
+--- a/src/libprojectM/Renderer/PresetTransition.cpp
++++ b/src/libprojectM/Renderer/PresetTransition.cpp
+@@ -5,17 +5,20 @@
+ #include <array>
+ #include <cmath>
+ #include <cstddef>
++#include <cstdlib>
+ 
+ namespace libprojectM {
+ namespace Renderer {
+ 
+ constexpr double PI = 3.14159265358979323846;
+ 
+-PresetTransition::PresetTransition(const std::shared_ptr<Shader>& transitionShader, double durationSeconds)
++PresetTransition::PresetTransition(const std::shared_ptr<Shader>& transitionShader, double durationSeconds, double transitionStartTime)
+     : m_transitionShader(transitionShader)
+     , m_durationSeconds(durationSeconds)
++    , m_transitionStartTime(transitionStartTime)
++    , m_lastFrameTime(transitionStartTime)
+ {
+-    std::mt19937 rand32(m_randomDevice());
++    std::mt19937 rand32(static_cast<std::mt19937::result_type>(rand()));
+     m_staticRandomValues = {rand32(), rand32(), rand32(), rand32()};
+ 
+     RenderItem::Init();
+@@ -33,28 +36,27 @@ void PresetTransition::InitVertexAttrib()
+     glBufferData(GL_ARRAY_BUFFER, sizeof(points), points.data(), GL_STATIC_DRAW);
+ }
+ 
+-auto PresetTransition::IsDone() const -> bool
++auto PresetTransition::IsDone(double currentFrameTime) const -> bool
+ {
+-    const auto secondsSinceStart = std::chrono::duration<double>(std::chrono::system_clock::now() - m_transitionStartTime).count();
++    const auto secondsSinceStart = currentFrameTime - m_transitionStartTime;
+     return m_durationSeconds <= 0.0 || secondsSinceStart >= m_durationSeconds;
+ }
+ 
+ void PresetTransition::Draw(const Preset& oldPreset,
+                             const Preset& newPreset,
+                             const RenderContext& context,
+-                            const libprojectM::Audio::FrameAudioData& audioData)
++                            const libprojectM::Audio::FrameAudioData& audioData,
++                            double currentFrameTime)
+ {
+-    using namespace std::chrono_literals;
+-
+     if (m_transitionShader == nullptr)
+     {
+         return;
+     }
+ 
+-    std::mt19937 rand32(m_randomDevice());
++    std::mt19937 rand32(static_cast<std::mt19937::result_type>(rand()));
+ 
+     // Calculate progress values
+-    const auto secondsSinceStart = std::chrono::duration<double>(std::chrono::system_clock::now() - m_transitionStartTime).count();
++    const auto secondsSinceStart = currentFrameTime - m_transitionStartTime;
+ 
+     // If duration is zero,
+     double linearProgress{1.0};
+@@ -81,7 +83,7 @@ void PresetTransition::Draw(const Preset& oldPreset,
+                                                             m_durationSeconds});
+ 
+     m_transitionShader->SetUniformFloat2("timeParams", {secondsSinceStart,
+-                                                        std::chrono::duration<float>(std::chrono::system_clock::now() - m_lastFrameTime).count()});
++                                                        static_cast<float>(currentFrameTime - m_lastFrameTime)});
+ 
+     m_transitionShader->SetUniformInt4("iRandStatic", m_staticRandomValues);
+ 
+@@ -130,7 +132,7 @@ void PresetTransition::Draw(const Preset& oldPreset,
+     Shader::Unbind();
+ 
+     // Update last frame time.
+-    m_lastFrameTime = std::chrono::system_clock::now();
++    m_lastFrameTime = currentFrameTime;
+ }
+ 
+ } // namespace Renderer
+diff --git a/src/libprojectM/Renderer/PresetTransition.hpp b/src/libprojectM/Renderer/PresetTransition.hpp
+index 2623324a7..74d5825b3 100644
+--- a/src/libprojectM/Renderer/PresetTransition.hpp
++++ b/src/libprojectM/Renderer/PresetTransition.hpp
+@@ -22,7 +22,7 @@ class PresetTransition : public RenderItem
+ public:
+     PresetTransition() = delete;
+ 
+-    explicit PresetTransition(const std::shared_ptr<Shader>& transitionShader, double durationSeconds);
++    explicit PresetTransition(const std::shared_ptr<Shader>& transitionShader, double durationSeconds, double transitionStartTime);
+ 
+     void InitVertexAttrib() override;
+ 
+@@ -30,7 +30,7 @@ public:
+      * @brief Returns true if the transition is done.
+      * @return false if the transition is still in progress, true if it's done.
+      */
+-    auto IsDone() const -> bool;
++    auto IsDone(double currentFrameTime) const -> bool;
+ 
+     /**
+      * @brief Updates the transition variables and renders the shader quad to the current FBO.
+@@ -42,7 +42,8 @@ public:
+     void Draw(const Preset& oldPreset,
+               const Preset& newPreset,
+               const RenderContext& context,
+-              const libprojectM::Audio::FrameAudioData& audioData);
++              const libprojectM::Audio::FrameAudioData& audioData,
++              double currentFrameTime);
+ 
+ private:
+     std::vector<std::string> m_noiseTextureNames{"noise_lq",
+@@ -59,13 +60,11 @@ private:
+     std::shared_ptr<Shader> m_transitionShader;                                                       //!< The compiled shader used for this transition.
+     std::shared_ptr<Sampler> m_presetSampler{std::make_shared<Sampler>(GL_CLAMP_TO_EDGE, GL_LINEAR)}; //!< Sampler for preset textures. Uses bilinear interpolation and no repeat.
+ 
+-    double m_durationSeconds{3.0};                                                                              //!< Transition duration in seconds.
+-    std::chrono::time_point<std::chrono::system_clock> m_transitionStartTime{std::chrono::system_clock::now()}; //!< Start time of this transition. Duration is measured from this point.
+-    std::chrono::time_point<std::chrono::system_clock> m_lastFrameTime{std::chrono::system_clock::now()};       //!< Time when the previous frame was rendered.
++    double m_durationSeconds{3.0};  //!< Transition duration in seconds.
++    double m_transitionStartTime{}; //!< Start time of this transition. Duration is measured from this point.
++    double m_lastFrameTime{};       //!< Time when the previous frame was rendered.
+ 
+     glm::ivec4 m_staticRandomValues{}; //!< Four random integers, remaining static during the whole transition.
+-
+-    std::random_device m_randomDevice; //!< Seed for the random number generator
+ };
+ 
+ } // namespace Renderer
+diff --git a/src/libprojectM/Renderer/TextureManager.cpp b/src/libprojectM/Renderer/TextureManager.cpp
+index 9def56c93..1e1bf951f 100644
+--- a/src/libprojectM/Renderer/TextureManager.cpp
++++ b/src/libprojectM/Renderer/TextureManager.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <cstdlib>
+ #include <random>
+ #include <vector>
+ 
+@@ -236,8 +237,7 @@ auto TextureManager::GetRandomTexture(const std::string& randomName) -> TextureS
+ {
+     std::string selectedFilename;
+ 
+-    std::random_device rndDevice;
+-    std::default_random_engine rndEngine(rndDevice());
++    std::default_random_engine rndEngine(static_cast<std::default_random_engine::result_type>(rand()));
+ 
+     ScanTextures();
+ 
+diff --git a/src/libprojectM/Renderer/TransitionShaderManager.cpp b/src/libprojectM/Renderer/TransitionShaderManager.cpp
+index 28ea1fbc2..81726783b 100644
+--- a/src/libprojectM/Renderer/TransitionShaderManager.cpp
++++ b/src/libprojectM/Renderer/TransitionShaderManager.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "BuiltInTransitionsResources.hpp"
+ 
++#include <cstdlib>
+ #include <iostream>
+ 
+ namespace libprojectM {
+@@ -14,7 +15,7 @@ TransitionShaderManager::TransitionShaderManager()
+                            CompileTransitionShader(kTransitionShaderBuiltInSweepGlsl330),
+                            CompileTransitionShader(kTransitionShaderBuiltInWarpGlsl330),
+                            CompileTransitionShader(kTransitionShaderBuiltInZoomBlurGlsl330)})
+-    , m_mersenneTwister(m_randomDevice())
++    , m_mersenneTwister(static_cast<std::mt19937::result_type>(rand()))
+ {
+ }
+ 
+diff --git a/src/libprojectM/Renderer/TransitionShaderManager.hpp b/src/libprojectM/Renderer/TransitionShaderManager.hpp
+index cc5c3b0ed..ee8858084 100644
+--- a/src/libprojectM/Renderer/TransitionShaderManager.hpp
++++ b/src/libprojectM/Renderer/TransitionShaderManager.hpp
+@@ -30,7 +30,6 @@ private:
+ 
+     std::vector<std::shared_ptr<Shader>> m_transitionShaders; //!< Currently loaded and compiled transition shaders.
+ 
+-    std::random_device m_randomDevice; //!< Seed for the random number generator
+     std::mt19937 m_mersenneTwister; //!< Random engine to select shader
+ };
+ 
+diff --git a/src/libprojectM/TimeKeeper.cpp b/src/libprojectM/TimeKeeper.cpp
+index 612b0ab33..888621945 100644
+--- a/src/libprojectM/TimeKeeper.cpp
++++ b/src/libprojectM/TimeKeeper.cpp
+@@ -11,14 +11,28 @@ TimeKeeper::TimeKeeper(double presetDuration, double smoothDuration, double hard
+     , m_softCutDuration(smoothDuration)
+     , m_hardCutDuration(hardcutDuration)
+ {
+-    UpdateTimers();
++}
++
++void TimeKeeper::SetFrameTime(double secondsSinceStart)
++{
++    m_userSpecifiedTime = secondsSinceStart;
++}
++
++double TimeKeeper::GetFrameTime() const
++{
++    return m_currentTime;
+ }
+ 
+ void TimeKeeper::UpdateTimers()
+ {
+-    auto currentTime = std::chrono::high_resolution_clock::now();
++    double currentFrameTime{m_userSpecifiedTime};
++
++    if (m_userSpecifiedTime < 0.0)
++    {
++        auto currentTime = std::chrono::high_resolution_clock::now();
++        currentFrameTime = std::chrono::duration<double>(currentTime - m_startTime).count();
++    }
+ 
+-    double currentFrameTime = std::chrono::duration<double>(currentTime - m_startTime).count();
+     m_secondsSinceLastFrame = currentFrameTime - m_currentTime;
+     m_currentTime = currentFrameTime;
+     m_presetFrameA++;
+diff --git a/src/libprojectM/TimeKeeper.hpp b/src/libprojectM/TimeKeeper.hpp
+index 23d17df6c..29b5d60ca 100644
+--- a/src/libprojectM/TimeKeeper.hpp
++++ b/src/libprojectM/TimeKeeper.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <chrono>
++#include <cstdlib>
+ #include <random>
+ 
+ namespace libprojectM {
+@@ -11,6 +12,19 @@ class TimeKeeper
+ public:
+     TimeKeeper(double presetDuration, double smoothDuration, double hardcutDuration, double easterEgg);
+ 
++    /**
++     * @brief Sets a custom time value to use instead of the system time.
++     * If less than zero, the system time will be used instead.
++     * @param secondsSinceStart Fractional seconds since rendering the first frame.
++     */
++    void SetFrameTime(double secondsSinceStart);
++
++    /**
++     * @brief Gets the time of the last frame rendered.
++     * @return Seconds elapsed rendering the last frame since starting projectM.
++     */
++    double GetFrameTime() const;
++
+     void UpdateTimers();
+ 
+     void StartPreset();
+@@ -90,8 +104,9 @@ private:
+     /* The first ticks value of the application */
+     std::chrono::high_resolution_clock::time_point m_startTime{std::chrono::high_resolution_clock::now()};
+ 
+-    std::random_device m_randomDevice{};
+-    std::mt19937 m_randomGenerator{m_randomDevice()};
++    std::mt19937 m_randomGenerator{static_cast<std::mt19937::result_type>(rand())};
++
++    double m_userSpecifiedTime{-1.0}; //!< User-specified run time. If >= 0.0, it is used instead of the system clock.
+ 
+     double m_secondsSinceLastFrame{};
+ 
+diff --git a/vendor/projectm-eval/projectm-eval/TreeFunctions.c b/vendor/projectm-eval/projectm-eval/TreeFunctions.c
+index ddd1d82..cc01e88 100644
+--- a/vendor/projectm-eval/projectm-eval/TreeFunctions.c
++++ b/vendor/projectm-eval/projectm-eval/TreeFunctions.c
+@@ -9,6 +9,7 @@
+ #include <math.h>
+ #include <assert.h>
+ #include <stdint.h>
++#include <stdlib.h>
+ 
+ #if PRJM_F_SIZE == 4
+ typedef int32_t PRJM_EVAL_I;
+@@ -139,79 +140,12 @@ static prjm_eval_function_def_t intrinsic_function_table[] = {
+ #define assign_ret_ref(ref) \
+     (*ret_val) = ref
+ 
+-/* Used in genrand_int32 */
+-#define N 624
+-#define M 397
+-#define MATRIX_A 0x9908b0dfUL   /* constant vector a */
+-#define UPPER_MASK 0x80000000UL /* most significant w-r bits */
+-#define LOWER_MASK 0x7fffffffUL /* least significant r bits */
+-
+ void prjm_eval_intrinsic_functions(prjm_eval_intrinsic_function_list_ptr list, uint32_t* count)
+ {
+     *count = sizeof(intrinsic_function_table) / sizeof(prjm_eval_function_def_t);
+     *list = intrinsic_function_table;
+ }
+ 
+-/* This is Milkdrop's original rand() implementation. */
+-static uint32_t prjm_eval_genrand_int32(void)
+-{
+-    uint32_t y;
+-    static uint32_t mag01[2] = { 0x0UL, MATRIX_A };
+-    /* mag01[x] = x * MATRIX_A  for x=0,1 */
+-
+-    static uint32_t mt[N]; /* the array for the state vector  */
+-    static int32_t mti; /* mti==N+1 means mt[N] is not initialized */
+-
+-
+-    if (!mti)
+-    {
+-        uint32_t s = 0x4141f00d; // Initial Mersenne Twister seed
+-        mt[0] = s & 0xffffffffUL;
+-        for (mti = 1; mti < N; mti++)
+-        {
+-            mt[mti] =
+-                (1812433253UL * (mt[mti - 1] ^ (mt[mti - 1] >> 30)) + mti);
+-
+-            /* See Knuth TAOCP Vol2. 3rd Ed. P.106 for multiplier. */
+-            /* In the previous versions, MSBs of the seed affect   */
+-            /* only MSBs of the array mt[].                        */
+-            /* 2002/01/09 modified by Makoto Matsumoto             */
+-            mt[mti] &= 0xffffffffUL;
+-            /* for >32 bit machines */
+-        }
+-    }
+-
+-    if (mti >= N)
+-    { /* generate N words at one time */
+-        int32_t kk;
+-
+-        for (kk = 0; kk < N - M; kk++)
+-        {
+-            y = (mt[kk] & UPPER_MASK) | (mt[kk + 1] & LOWER_MASK);
+-            mt[kk] = mt[kk + M] ^ (y >> 1) ^ mag01[y & 0x1UL];
+-        }
+-        for (; kk < N - 1; kk++)
+-        {
+-            y = (mt[kk] & UPPER_MASK) | (mt[kk + 1] & LOWER_MASK);
+-            mt[kk] = mt[kk + (M - N)] ^ (y >> 1) ^ mag01[y & 0x1UL];
+-        }
+-        y = (mt[N - 1] & UPPER_MASK) | (mt[0] & LOWER_MASK);
+-        mt[N - 1] = mt[M - 1] ^ (y >> 1) ^ mag01[y & 0x1UL];
+-
+-        mti = 0;
+-    }
+-
+-    y = mt[mti++];
+-
+-    /* Tempering */
+-    y ^= (y >> 11);
+-    y ^= (y << 7) & 0x9d2c5680UL;
+-    y ^= (y << 15) & 0xefc60000UL;
+-    y ^= (y >> 18);
+-
+-    return y;
+-}
+-
+ /* Variable and constant access */
+ prjm_eval_function_decl(const)
+ {
+@@ -1167,7 +1101,8 @@ prjm_eval_function_decl(rand)
+         rand_max = 1.;
+     }
+ 
+-    assign_ret_val((PRJM_EVAL_F) (prjm_eval_genrand_int32() * (1.0 / (double) 0xFFFFFFFF) * rand_max));
++    /* Drawn from the C library rand() so hosts can make presets reproducible with srand(). */
++    assign_ret_val((PRJM_EVAL_F) (rand() * (1.0 / ((double) RAND_MAX + 1.0)) * rand_max));
+ }
+ 
+ prjm_eval_function_decl(invsqrt)
