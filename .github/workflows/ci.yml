@@ -18,7 +18,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev
+          sudo apt-get install -y ninja-build pkg-config clang-format libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev
       - name: Cache FetchContent dependencies
         uses: actions/cache@v4
         with:
@@ -37,7 +37,7 @@ jobs:
       - name: Print failure logs
         if: failure()
         run: |
-          for f in out/build.log out/test.log out/react.log out/react.json out/gallery.log out/gallery.json out/check.json; do
+          for f in out/format.log out/format.json out/build.log out/test.log out/react.log out/react.json out/gallery.log out/gallery.json out/check.json; do
             if [ -f "$f" ]; then
               echo "=== $f ==="
               cat "$f"
