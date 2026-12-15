@@ -15,6 +15,7 @@ AI coding agents write most of this repo. Read this first.
 2. Break the spec into small, trackable GitHub issues.
 3. Open **one PR per issue** and link it (`Closes #<n>`). Never open a PR without a GitHub issue.
 4. In T3 Code, run each issue in its own top-level thread in a worktree (not a subagent). Reviews and review-fix checks can run as delegated tasks.
+   - Concurrency sweet spot (measured on the workstation): up to 3 parallel implementation worktrees on disjoint modules, plus 1–2 read-only review/merge agents. All builds go through `./x`, which serializes them with `flock`, caps jobs, and uses the shared `ccache`.
 
 ## Architecture rules
 
