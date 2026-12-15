@@ -1,3 +1,17 @@
+add_executable(spectrae_gallery
+  gallery/main.cpp
+)
+
+target_link_libraries(spectrae_gallery
+  PRIVATE
+    spectrae_ui
+    spectrae_core
+    spectrae_ports
+    spectrae_app
+    spectrae_adapter_render_gl
+    spectrae_warnings
+)
+
 add_library(spectrae_react_lib STATIC
   react/react_analysis.cpp
 )

@@ -51,10 +51,27 @@ class LintDepsTest(unittest.TestCase):
             )
             self._write(
                 root,
+                "tools/gallery/main.cpp",
+                '#include "ui/layout.hpp"\n#include "adapters/render_gl/image_buffer.hpp"\n',
+            )
+            self._write(
+                root,
                 "hosts/desktop/main.cpp",
                 '#include "adapters/engine_projectm/projectm_engine.hpp"\n#include "ui/overlay.hpp"\n',
             )
             self.assertEqual(X.scan_dependencies(root), [])
+
+    def test_rejects_ui_depending_on_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "ui/bad.cpp",
+                '#include "adapters/render_gl/image_buffer.hpp"\n',
+            )
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0]["rule"], "module-boundary")
 
     def test_rejects_core_depending_on_ports_or_app(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

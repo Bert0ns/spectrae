@@ -206,7 +206,95 @@ class XCliTest(unittest.TestCase):
             self.assertLessEqual(len(lines), 10)
             self.assertIn("react: ok", lines[0])
 
-    def test_cmd_check_runs_react_and_leaves_only_gallery_pending(self) -> None:
+    def test_run_gallery_executes_and_summarizes_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            build_dir = tmp_path / "build"
+            gallery_bin = build_dir / "tools" / "spectrae_gallery"
+            gallery_bin.parent.mkdir(parents=True)
+            gallery_bin.write_text("", encoding="utf-8")
+
+            out_dir = tmp_path / "out"
+            gallery_dir = out_dir / "gallery"
+            gallery_dir.mkdir(parents=True)
+            manifest = {
+                "status": "ok",
+                "scene_count": 5,
+                "viewport_count": 3,
+                "entry_count": 15,
+                "total_lint_violations": 0,
+                "contact_sheet": "out/gallery/contact_sheet.png",
+            }
+            (gallery_dir / "manifest.json").write_text(
+                __import__("json").dumps(manifest), encoding="utf-8"
+            )
+
+            recorded_cmd: list[str] = []
+
+            def fake_run(cmd, **_kwargs):
+                recorded_cmd.extend(cmd)
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=0, stdout="spectrae_gallery: ok\n"
+                )
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=["nice", "-n", "15"]),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_gallery("linux-debug", system_name="Linux")
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["entry_count"], 15)
+            self.assertEqual(payload["violation_count"], 0)
+            self.assertEqual(recorded_cmd[:4], ["nice", "-n", "15", str(gallery_bin)])
+            self.assertLessEqual(len(lines), 10)
+            self.assertIn("gallery: ok", lines[0])
+
+    def test_run_gallery_fails_on_lint_violations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            build_dir = tmp_path / "build"
+            gallery_bin = build_dir / "tools" / "spectrae_gallery.exe"
+            gallery_bin.parent.mkdir(parents=True)
+            gallery_bin.write_text("", encoding="utf-8")
+
+            out_dir = tmp_path / "out"
+            gallery_dir = out_dir / "gallery"
+            gallery_dir.mkdir(parents=True)
+            manifest = {
+                "status": "fail",
+                "entry_count": 15,
+                "total_lint_violations": 2,
+                "contact_sheet": "out/gallery/contact_sheet.png",
+            }
+            (gallery_dir / "manifest.json").write_text(
+                __import__("json").dumps(manifest), encoding="utf-8"
+            )
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.object(
+                    X.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        args=[], returncode=1, stdout="FAIL tv_overscan\n"
+                    ),
+                ),
+            ):
+                rc, payload, lines = X.run_gallery("windows-msvc", system_name="Windows")
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["status"], "fail")
+            self.assertEqual(payload["violation_count"], 2)
+            self.assertLessEqual(len(lines), 10)
+            self.assertIn("gallery: fail", lines[0])
+
+    def test_cmd_check_runs_all_steps_including_gallery(self) -> None:
         captured: dict[str, object] = {}
 
         def fake_write_json(name: str, payload: dict[str, object]) -> Path:
@@ -232,6 +320,15 @@ class XCliTest(unittest.TestCase):
                 "run_react",
                 return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
             ),
+            mock.patch.object(
+                X,
+                "run_gallery",
+                return_value=(
+                    0,
+                    {"status": "ok", "summary": "15 scenesxviewports, 0 violations"},
+                    ["gallery: ok"],
+                ),
+            ),
             mock.patch.object(X, "write_json", side_effect=fake_write_json),
             mock.patch.object(X, "emit_summary"),
         ):
@@ -240,7 +337,7 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         steps = {s["step"]: s["status"] for s in captured["payload"]["steps"]}  # type: ignore[index]
         self.assertEqual(steps["react"], "ok")
-        self.assertEqual(steps["gallery"], "pending")
+        self.assertEqual(steps["gallery"], "ok")
 
 
 if __name__ == "__main__":

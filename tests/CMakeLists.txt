@@ -7,6 +7,7 @@ add_executable(spectrae_unit_tests
   unit/test_wav.cpp
   unit/test_governor.cpp
   unit/test_session_director.cpp
+  unit/test_ui_layout.cpp
 )
 
 target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -16,6 +17,7 @@ target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_core
   spectrae_ports
   spectrae_app
+  spectrae_ui
   Catch2::Catch2WithMain
 )
 
