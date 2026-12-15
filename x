@@ -8,6 +8,7 @@ structured results to out/<command>.json.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import platform
@@ -15,8 +16,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:
+    import fcntl
+except ImportError:  # Windows does not ship fcntl.
+    fcntl = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parent
 OUT_DIR = REPO_ROOT / "out"
@@ -44,6 +51,13 @@ def write_json(name: str, payload: dict[str, Any]) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / f"{name}.json"
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def write_log(name: str, content: str) -> Path:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"{name}.log"
+    path.write_text(content, encoding="utf-8")
     return path
 
 
@@ -105,7 +119,6 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         ("clang-format", ["clang-format", "--version"], False, "sudo apt install -y clang-format"),
         ("clang-tidy", ["clang-tidy", "--version"], False, "sudo apt install -y clang-tidy"),
         ("ccache", ["ccache", "--version"], False, "sudo apt install -y ccache"),
-        ("vcpkg", ["vcpkg", "version"], False, "git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh"),
         ("ffmpeg", ["ffmpeg", "-version"], False, "sudo apt install -y ffmpeg"),
     ]:
         ok, detail = probe_cmd(cmd)
@@ -329,6 +342,243 @@ def run_tool_unit_tests() -> tuple[bool, str]:
     return proc.returncode == 0, tail
 
 
+def default_preset(system_name: str | None = None) -> str:
+    sys_name = system_name if system_name is not None else platform.system()
+    return "windows-msvc" if sys_name == "Windows" else "linux-debug"
+
+
+def default_jobs(cpu_count: int | None = None) -> int:
+    count = os.cpu_count() if cpu_count is None else cpu_count
+    effective = count if (count is not None and count > 0) else 2
+    return min(3, max(2, effective // 2))
+
+
+def throttle_prefix(include_ionice: bool = False, system_name: str | None = None) -> list[str]:
+    sys_name = system_name if system_name is not None else platform.system()
+    if sys_name != "Linux":
+        return []
+    prefix: list[str] = []
+    if include_ionice and shutil.which("ionice"):
+        prefix.extend(["ionice", "-c", "3"])
+    if shutil.which("nice"):
+        prefix.extend(["nice", "-n", "15"])
+    return prefix
+
+
+@contextmanager
+def acquire_build_lock(lock_path: Path | None = None) -> Iterator[None]:
+    path = lock_path or (Path.home() / ".cache" / "spectrae-build.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        yield
+        return
+    with path.open("a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def load_preset_info(preset: str) -> tuple[Path, str | None]:
+    build_dir = REPO_ROOT / "build" / preset
+    config: str | None = None
+    presets_path = REPO_ROOT / "CMakePresets.json"
+    if not presets_path.is_file():
+        return build_dir, config
+    try:
+        data = json.loads(presets_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return build_dir, config
+
+    for item in data.get("configurePresets", []):
+        if item.get("name") == preset and item.get("binaryDir"):
+            raw = str(item["binaryDir"]).replace("${sourceDir}", str(REPO_ROOT))
+            build_dir = Path(raw)
+            break
+    for item in data.get("buildPresets", []):
+        if item.get("name") == preset:
+            config = item.get("configuration") or config
+            break
+    return build_dir, config
+
+
+def _tail_lines(text: str, limit: int = 4) -> list[str]:
+    non_empty = [line.rstrip() for line in text.splitlines() if line.strip()]
+    return non_empty[-limit:]
+
+
+def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
+    if jobs < 1:
+        jobs = 1
+    build_dir, config = load_preset_info(preset)
+    prefix = throttle_prefix(include_ionice=True)
+    configure_cmd = [*prefix, "cmake", "--preset", preset]
+    build_cmd = [*prefix, "cmake", "--build", "--preset", preset]
+    if config:
+        build_cmd.extend(["--config", config])
+    build_cmd.extend(["--parallel", str(jobs)])
+
+    start = time.monotonic()
+    log_sections: list[str] = []
+    configure_rc = 1
+    build_rc: int | None = None
+
+    with acquire_build_lock():
+        proc_cfg = subprocess.run(
+            configure_cmd,
+            cwd=REPO_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        configure_rc = proc_cfg.returncode
+        log_sections.append(f"$ {' '.join(configure_cmd)}\n{proc_cfg.stdout or ''}")
+
+        if configure_rc == 0:
+            proc_bld = subprocess.run(
+                build_cmd,
+                cwd=REPO_ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            build_rc = proc_bld.returncode
+            log_sections.append(f"$ {' '.join(build_cmd)}\n{proc_bld.stdout or ''}")
+
+    duration_s = round(time.monotonic() - start, 2)
+    full_log = "\n".join(log_sections)
+    log_path = write_log("build", full_log)
+    ok = configure_rc == 0 and build_rc == 0
+    status = "ok" if ok else "fail"
+    payload: dict[str, Any] = {
+        "command": "build",
+        "status": status,
+        "preset": preset,
+        "jobs": jobs,
+        "config": config,
+        "build_dir": str(build_dir),
+        "configure_rc": configure_rc,
+        "build_rc": build_rc,
+        "duration_s": duration_s,
+        "log": str(log_path.relative_to(REPO_ROOT)),
+    }
+    report_path = write_json("build", payload)
+
+    lines = [
+        f"build: {status} (preset={preset}, jobs={jobs}, {duration_s:.2f}s)",
+        f"report: {report_path.relative_to(REPO_ROOT)}",
+        f"log: {log_path.relative_to(REPO_ROOT)}",
+    ]
+    if not ok:
+        lines.extend(_tail_lines(full_log, limit=4))
+    return (0 if ok else 1), payload, lines
+
+
+def _extract_ctest_summary(output: str, returncode: int) -> str:
+    for line in output.splitlines():
+        stripped = line.strip()
+        if "tests passed," in stripped or "No tests were found" in stripped:
+            return stripped
+    return "passed" if returncode == 0 else f"failed (rc={returncode})"
+
+
+def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str, Any], list[str]]:
+    build_dir, config = load_preset_info(preset)
+    if not build_dir.is_dir():
+        msg = f"build directory not found: {build_dir}; run ./x build --preset {preset} first\n"
+        log_path = write_log("test", msg)
+        payload: dict[str, Any] = {
+            "command": "test",
+            "status": "fail",
+            "preset": preset,
+            "filter": test_filter,
+            "build_dir": str(build_dir),
+            "returncode": 1,
+            "summary": "missing build directory",
+            "duration_s": 0.0,
+            "log": str(log_path.relative_to(REPO_ROOT)),
+        }
+        report_path = write_json("test", payload)
+        lines = [
+            f"test: fail (preset={preset}, missing build dir)",
+            f"report: {report_path.relative_to(REPO_ROOT)}",
+            f"log: {log_path.relative_to(REPO_ROOT)}",
+        ]
+        return 1, payload, lines
+
+    prefix = throttle_prefix(include_ionice=False)
+    ctest_cmd = [
+        *prefix,
+        "ctest",
+        "--test-dir",
+        str(build_dir),
+        "--output-on-failure",
+        "--no-tests=error",
+        "--parallel",
+        "2",
+    ]
+    if config:
+        ctest_cmd.extend(["-C", config])
+    if test_filter:
+        ctest_cmd.extend(["-R", test_filter])
+
+    start = time.monotonic()
+    proc = subprocess.run(
+        ctest_cmd,
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    duration_s = round(time.monotonic() - start, 2)
+    output = f"$ {' '.join(ctest_cmd)}\n{proc.stdout or ''}"
+    log_path = write_log("test", output)
+    ok = proc.returncode == 0
+    status = "ok" if ok else "fail"
+    summary = _extract_ctest_summary(proc.stdout or "", proc.returncode)
+    payload = {
+        "command": "test",
+        "status": status,
+        "preset": preset,
+        "filter": test_filter,
+        "config": config,
+        "build_dir": str(build_dir),
+        "returncode": proc.returncode,
+        "summary": summary,
+        "duration_s": duration_s,
+        "log": str(log_path.relative_to(REPO_ROOT)),
+    }
+    report_path = write_json("test", payload)
+
+    lines = [
+        f"test: {status} (preset={preset}, {summary}, {duration_s:.2f}s)",
+        f"report: {report_path.relative_to(REPO_ROOT)}",
+        f"log: {log_path.relative_to(REPO_ROOT)}",
+    ]
+    if not ok:
+        lines.extend(_tail_lines(output, limit=4))
+    return (0 if ok else 1), payload, lines
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    preset = args.preset or default_preset()
+    jobs = args.jobs if args.jobs is not None else default_jobs()
+    rc, _payload, lines = run_build(preset, jobs)
+    emit_summary(lines)
+    return rc
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    preset = args.preset or default_preset()
+    rc, _payload, lines = run_test(preset, args.filter)
+    emit_summary(lines)
+    return rc
+
+
 def cmd_check(_args: argparse.Namespace) -> int:
     results: list[dict[str, Any]] = []
 
@@ -350,13 +600,43 @@ def cmd_check(_args: argparse.Namespace) -> int:
         }
     )
 
-    has_cmake = (REPO_ROOT / "CMakePresets.json").exists()
-    for step in ("build", "test", "gallery", "react"):
+    preset = default_preset()
+    jobs = default_jobs()
+    build_rc, build_payload, build_lines = run_build(preset, jobs)
+    results.append(
+        {
+            "step": "build",
+            "status": build_payload["status"],
+            "detail": f"{preset} -j{jobs} ({build_payload['duration_s']:.2f}s)",
+        }
+    )
+
+    test_lines: list[str] = []
+    if build_rc == 0:
+        test_rc, test_payload, test_lines = run_test(preset, None)
+        results.append(
+            {
+                "step": "test",
+                "status": test_payload["status"],
+                "detail": test_payload["summary"],
+            }
+        )
+    else:
+        test_rc = 1
+        results.append(
+            {
+                "step": "test",
+                "status": "skipped",
+                "detail": "build failed",
+            }
+        )
+
+    for step in ("gallery", "react"):
         results.append(
             {
                 "step": step,
-                "status": "pending" if not has_cmake else "skipped",
-                "detail": "awaiting M1 CMakePresets.json scaffold" if not has_cmake else "run directly",
+                "status": "pending",
+                "detail": "awaiting M1 harness",
             }
         )
 
@@ -377,6 +657,9 @@ def cmd_check(_args: argparse.Namespace) -> int:
     ]
     for r in results[:7]:
         lines.append(f"  {r['step']}: {r['status']} ({r['detail']})")
+    tail_source = build_lines[3:] if build_rc != 0 else (test_lines[3:] if test_rc != 0 else [])
+    if tail_source and len(lines) < 10:
+        lines.extend(tail_source[: 10 - len(lines)])
     emit_summary(lines)
     return 0 if not failed else 1
 
@@ -409,8 +692,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("--root", help="Optional root directory to scan (used by tests)")
 
     sub.add_parser("check", help="Run the local PR verification gate")
-    sub.add_parser("build", help="Build C++ targets via CMakePresets.json (M1)")
-    sub.add_parser("test", help="Run C++ unit and contract tests (M1)")
+
+    p_build = sub.add_parser("build", help="Build C++ targets via CMakePresets.json")
+    p_build.add_argument("--preset", help="CMake configure/build preset name")
+    p_build.add_argument("--jobs", type=int, help="Parallel compile jobs (default: throttled)")
+
+    p_test = sub.add_parser("test", help="Run C++ unit and contract tests via CTest")
+    p_test.add_argument("--preset", help="CMake preset name")
+    p_test.add_argument("--filter", help="CTest regex filter (-R)")
+
     sub.add_parser("gallery", help="Render headless UI gallery and layout lints (M1)")
     sub.add_parser("react", help="Run headless audio-reactivity checks (M1)")
     sub.add_parser("android", help="Build Android/Fire TV APK (M4)")
@@ -428,10 +718,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_lint_deps(args)
     if args.command == "check":
         return cmd_check(args)
+    if args.command == "build":
+        return cmd_build(args)
+    if args.command == "test":
+        return cmd_test(args)
 
     milestones = {
-        "build": "M1",
-        "test": "M1",
         "gallery": "M1",
         "react": "M1",
         "android": "M4",
