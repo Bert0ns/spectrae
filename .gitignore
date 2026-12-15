@@ -4,6 +4,7 @@ build/
 cmake-build-*/
 vcpkg_installed/
 .cache/
+fixtures/audio/*.wav
 
 # Android / Gradle
 hosts/android/.gradle/

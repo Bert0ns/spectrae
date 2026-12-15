@@ -36,10 +36,14 @@ catch_discover_tests(spectrae_contract_tests)
 
 # Rendering tests. The PNG and image tests build everywhere; the GPU tests need headless EGL and
 # force Mesa's llvmpipe so pixels are identical on every machine.
-add_executable(spectrae_render_tests unit/test_image_png.cpp)
+add_executable(spectrae_render_tests
+  unit/test_image_png.cpp
+  unit/test_react_analysis.cpp
+)
 target_link_libraries(spectrae_render_tests PRIVATE
   spectrae_warnings
   spectrae_adapter_render_gl
+  spectrae_react_lib
   Catch2::Catch2WithMain
 )
 if(SPECTRAE_ENABLE_HEADLESS_EGL)

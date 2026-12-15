@@ -127,6 +127,121 @@ class XCliTest(unittest.TestCase):
         names = [item["name"] for item in checks]  # type: ignore[index]
         self.assertNotIn("vcpkg", names)
 
+    def test_run_react_skips_on_windows(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_write_json(name: str, payload: dict[str, object]) -> Path:
+            captured["name"] = name
+            captured["payload"] = payload
+            return REPO_ROOT / "out" / f"{name}.json"
+
+        with mock.patch.object(X, "write_json", side_effect=fake_write_json):
+            rc, payload, lines = X.run_react("windows-msvc", system_name="Windows")
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured["name"], "react")
+        self.assertEqual(payload["status"], "skipped")
+        self.assertIn("headless EGL unavailable on Windows", lines[0])
+        self.assertLessEqual(len(lines), 10)
+
+    def test_run_react_executes_headless_on_linux_and_summarizes_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            build_dir = tmp_path / "build"
+            react_bin = build_dir / "tools" / "spectrae_react"
+            react_bin.parent.mkdir(parents=True)
+            react_bin.write_text("", encoding="utf-8")
+
+            out_dir = tmp_path / "out"
+            react_dir = out_dir / "react"
+            react_dir.mkdir(parents=True)
+            metrics = {
+                "status": "ok",
+                "renderer": "llvmpipe",
+                "config": {"frames": 300, "min_motion_ratio": 5.0, "max_beat_lag": 2},
+                "presets": [
+                    {
+                        "id": "native:spectrum_bars",
+                        "status": "ok",
+                        "filmstrip": "out/react/filmstrip_native_spectrum_bars.png",
+                        "best_beat_lag": 0,
+                        "best_beat_correlation": 0.978,
+                        "fixtures": [
+                            {"name": "silence", "motion_ratio": 1.0},
+                            {"name": "click_120bpm", "motion_ratio": 59.7},
+                            {"name": "bass_drop", "motion_ratio": 35.8},
+                        ],
+                    }
+                ],
+            }
+            (react_dir / "react_metrics.json").write_text(
+                __import__("json").dumps(metrics), encoding="utf-8"
+            )
+
+            recorded_cmd: list[str] = []
+            recorded_env: dict[str, str] = {}
+
+            def fake_run(cmd, env=None, **_kwargs):
+                recorded_cmd.extend(cmd)
+                if env:
+                    recorded_env.update(env)
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="spectrae_react: ok\n")
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(X, "throttle_prefix", return_value=["nice", "-n", "15"]),
+                mock.patch.dict(X.os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_react("linux-debug", system_name="Linux")
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["presets"], metrics["presets"])
+            self.assertEqual(recorded_cmd[:4], ["nice", "-n", "15", str(react_bin)])
+            self.assertEqual(recorded_env.get("LIBGL_ALWAYS_SOFTWARE"), "1")
+            self.assertNotIn("DISPLAY", recorded_env)
+            self.assertNotIn("WAYLAND_DISPLAY", recorded_env)
+            self.assertLessEqual(len(lines), 10)
+            self.assertIn("react: ok", lines[0])
+
+    def test_cmd_check_runs_react_and_leaves_only_gallery_pending(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_write_json(name: str, payload: dict[str, object]) -> Path:
+            if name == "check":
+                captured["payload"] = payload
+            return REPO_ROOT / "out" / f"{name}.json"
+
+        with (
+            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(
+                X,
+                "run_build",
+                return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_test",
+                return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_react",
+                return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
+            ),
+            mock.patch.object(X, "write_json", side_effect=fake_write_json),
+            mock.patch.object(X, "emit_summary"),
+        ):
+            rc = X.cmd_check(argparse.Namespace())
+
+        self.assertEqual(rc, 0)
+        steps = {s["step"]: s["status"] for s in captured["payload"]["steps"]}  # type: ignore[index]
+        self.assertEqual(steps["react"], "ok")
+        self.assertEqual(steps["gallery"], "pending")
+
 
 if __name__ == "__main__":
     unittest.main()
