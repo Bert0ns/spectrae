@@ -5,9 +5,23 @@ add_executable(spectrae_unit_tests
   unit/test_audio_features.cpp
   unit/test_catalog_scheduler.cpp
   unit/test_wav.cpp
+  unit/test_governor.cpp
+  unit/test_session_director.cpp
 )
 
 target_link_libraries(spectrae_unit_tests PRIVATE
+  spectrae_warnings
+  spectrae_core
+  spectrae_ports
+  spectrae_app
+  Catch2::Catch2WithMain
+)
+
+add_executable(spectrae_contract_tests
+  contract/test_fakes_contract.cpp
+)
+
+target_link_libraries(spectrae_contract_tests PRIVATE
   spectrae_warnings
   spectrae_core
   spectrae_ports
@@ -16,6 +30,7 @@ target_link_libraries(spectrae_unit_tests PRIVATE
 
 include(Catch)
 catch_discover_tests(spectrae_unit_tests)
+catch_discover_tests(spectrae_contract_tests)
 
 # Rendering tests. The PNG and image tests build everywhere; the GPU tests need headless EGL and
 # force Mesa's llvmpipe so pixels are identical on every machine.

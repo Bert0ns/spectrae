@@ -1,0 +1,149 @@
+#include "app/adaptive_resolution_governor.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <limits>
+
+namespace spectrae {
+namespace {
+
+TEST_CASE("AdaptiveResolutionGovernor computes exact p95 over a rolling 60-frame window",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.min_scale = 1.00F;
+  cfg.max_scale = 1.00F;
+  app::AdaptiveResolutionGovernor governor(cfg);
+  for (int i = 1; i <= 60; ++i) {
+    governor.observe(static_cast<float>(i));
+  }
+  // 95th percentile of 1..60 is the 57th value (57.0).
+  REQUIRE(governor.current().p95_ms == Catch::Approx(57.0F));
+
+  // Pushing 60 frames of 8.0 ms evicts all older values.
+  for (int i = 0; i < 60; ++i) {
+    governor.observe(8.0F);
+  }
+  REQUIRE(governor.current().p95_ms == Catch::Approx(8.0F));
+}
+
+TEST_CASE("AdaptiveResolutionGovernor steps down under sustained load and clamps at min_scale",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.down_hold_frames = 10;
+  cfg.cooldown_frames = 5;
+  app::AdaptiveResolutionGovernor governor(cfg);
+
+  REQUIRE(governor.current().scale == Catch::Approx(1.00F));
+  REQUIRE(governor.current().mesh_tier == app::MeshTier::High);
+  REQUIRE(governor.current().mesh_w == 48U);
+  REQUIRE(governor.current().mesh_h == 36U);
+
+  // 9 frames over watermark is not enough to trigger a step down.
+  for (int i = 0; i < 9; ++i) {
+    governor.observe(18.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(1.00F));
+
+  // 10th frame triggers step down to 0.875 and Medium mesh.
+  governor.observe(18.0F);
+  REQUIRE(governor.current().scale == Catch::Approx(0.875F));
+  REQUIRE(governor.current().mesh_tier == app::MeshTier::Medium);
+  REQUIRE(governor.current().mesh_w == 36U);
+  REQUIRE(governor.current().mesh_h == 27U);
+
+  // Sustained load eventually reaches min_scale (0.50) and Low mesh, then clamps.
+  for (int i = 0; i < 200; ++i) {
+    governor.observe(22.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.50F));
+  REQUIRE(governor.current().mesh_tier == app::MeshTier::Low);
+  REQUIRE(governor.current().mesh_w == 24U);
+  REQUIRE(governor.current().mesh_h == 18U);
+}
+
+TEST_CASE("AdaptiveResolutionGovernor steps up slowly after recovery and clamps at max_scale",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.down_hold_frames = 5;
+  cfg.up_hold_frames = 20;
+  cfg.cooldown_frames = 5;
+  app::AdaptiveResolutionGovernor governor(cfg);
+
+  // Force down to 0.50.
+  for (int i = 0; i < 120; ++i) {
+    governor.observe(20.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.50F));
+
+  // Recover with 6.0 ms frames; window must flush first, then step up gradually to 1.0.
+  for (int i = 0; i < 400; ++i) {
+    governor.observe(6.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(1.00F));
+  REQUIRE(governor.current().mesh_tier == app::MeshTier::High);
+}
+
+TEST_CASE("AdaptiveResolutionGovernor does not oscillate inside the hysteresis band",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.low_watermark_ms = 11.5F;
+  cfg.high_watermark_ms = 15.0F;
+  cfg.down_hold_frames = 10;
+  cfg.up_hold_frames = 10;
+  cfg.cooldown_frames = 5;
+  app::AdaptiveResolutionGovernor governor(cfg);
+
+  // Step down once to 0.875 so both directions are possible.
+  for (int i = 0; i < 10; ++i) {
+    governor.observe(18.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.875F));
+
+  // Feed borderline frame times inside [11.5, 15.0] for 300 frames: scale must never flip.
+  for (int i = 0; i < 300; ++i) {
+    const float borderline = (i % 2 == 0) ? 12.0F : 14.5F;
+    const auto decision = governor.observe(borderline);
+    REQUIRE(decision.scale == Catch::Approx(0.875F));
+  }
+}
+
+TEST_CASE("AdaptiveResolutionGovernor rounds internal dimensions to even values >= 64",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.down_hold_frames = 1;
+  cfg.cooldown_frames = 0;
+  app::AdaptiveResolutionGovernor governor(cfg);
+
+  const auto full = governor.compute_internal_dimensions(1920, 1080);
+  REQUIRE(full.width == 1920U);
+  REQUIRE(full.height == 1080U);
+
+  const auto odd = governor.compute_internal_dimensions(129, 131);
+  REQUIRE(odd.width % 2 == 0U);
+  REQUIRE(odd.height % 2 == 0U);
+
+  const auto tiny = governor.compute_internal_dimensions(32, 16);
+  REQUIRE(tiny.width == 64U);
+  REQUIRE(tiny.height == 64U);
+
+  // Step down to 0.50x.
+  for (int i = 0; i < 10; ++i) {
+    governor.observe(25.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.50F));
+  const auto half = governor.compute_internal_dimensions(1920, 1080);
+  REQUIRE(half.width == 960U);
+  REQUIRE(half.height == 540U);
+
+  // Non-finite and negative inputs are sanitized rather than poisoning p95.
+  governor.reset();
+  governor.observe(std::numeric_limits<float>::quiet_NaN());
+  governor.observe(-5.0F);
+  REQUIRE(std::isfinite(governor.current().p95_ms));
+  REQUIRE(governor.current().p95_ms == Catch::Approx(0.0F));
+}
+
+} // namespace
+} // namespace spectrae

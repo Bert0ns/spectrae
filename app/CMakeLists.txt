@@ -1,0 +1,15 @@
+add_library(spectrae_app STATIC
+  src/adaptive_resolution_governor.cpp
+  src/director.cpp
+  src/session.cpp
+)
+
+target_include_directories(spectrae_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(spectrae_app PUBLIC cxx_std_20)
+target_link_libraries(spectrae_app
+  PUBLIC
+    spectrae_core
+    spectrae_ports
+  PRIVATE
+    spectrae_warnings
+)
