@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -56,7 +57,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::array<Viewport, 3> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 5);
+  REQUIRE(scenes.size() == 6);
 
   for (const SceneSpec& scene : scenes) {
     for (const Viewport& vp : viewports) {
@@ -68,6 +69,9 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
       CHECK(eval.lint.touch_target_size_ok);
       CHECK(eval.lint.contrast_ratio_ok);
       CHECK(eval.lint.passed());
+      if (!scene.state.overlay_visible) {
+        continue;
+      }
       CHECK_FALSE(eval.layout.widgets.empty());
       CHECK_FALSE(eval.layout.draw_list.rects.empty());
       CHECK_FALSE(eval.layout.draw_list.texts.empty());
@@ -321,6 +325,133 @@ TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][ras
     }
   }
   CHECK(any_diff);
+}
+
+TEST_CASE("fullscreen_pure draws no HUD on desktop, mobile, and TV", "[ui][gallery][overlay]") {
+  CHECK_FALSE(UiState{}.overlay_visible);
+  CHECK(UiState{}.fullscreen);
+
+  const std::vector<SceneSpec> scenes = ui::default_scenes();
+  const auto it = std::find_if(scenes.begin(), scenes.end(),
+                               [](const SceneSpec& s) { return s.id == "fullscreen_pure"; });
+  REQUIRE(it != scenes.end());
+
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const SceneEvaluation eval = ui::evaluate_scene(*it, vp);
+    CHECK(eval.layout.widgets.empty());
+    CHECK(eval.layout.focus_links.empty());
+    CHECK(eval.layout.draw_list.rects.empty());
+    CHECK(eval.layout.draw_list.texts.empty());
+    CHECK(eval.focus_chain.empty());
+    CHECK(eval.lint.violations.empty());
+  }
+}
+
+TEST_CASE("OverlayAutoHide reveals on activity and hides after the timeout", "[ui][overlay]") {
+  ui::OverlayAutoHide overlay;
+  CHECK(overlay.timeout_seconds() == 3.0);
+  CHECK_FALSE(overlay.is_visible());
+
+  overlay.on_user_activity();
+  CHECK(overlay.is_visible());
+  overlay.tick(2.0);
+  overlay.tick(0.5);
+  CHECK(overlay.is_visible());
+  overlay.on_user_activity(); // Restarts the timeout.
+  overlay.tick(2.5);
+  CHECK(overlay.is_visible());
+  overlay.tick(0.5);
+  CHECK_FALSE(overlay.is_visible());
+  overlay.tick(1.0);
+  CHECK_FALSE(overlay.is_visible());
+
+  overlay.toggle();
+  CHECK(overlay.is_visible());
+  overlay.toggle();
+  CHECK_FALSE(overlay.is_visible());
+}
+
+TEST_CASE("OverlayAutoHide stays up while the preset drawer is open", "[ui][overlay]") {
+  ui::OverlayAutoHide overlay;
+  overlay.tick(1.0, true);
+  CHECK_FALSE(overlay.is_visible()); // An open drawer never reveals a hidden overlay.
+
+  overlay.on_user_activity();
+  overlay.tick(60.0, true);
+  CHECK(overlay.is_visible());
+  overlay.tick(2.0); // The timeout restarts when the drawer closes.
+  CHECK(overlay.is_visible());
+  overlay.tick(1.0);
+  CHECK_FALSE(overlay.is_visible());
+
+  overlay.on_user_activity();
+  overlay.hide_now();
+  overlay.tick(1.0, true);
+  CHECK_FALSE(overlay.is_visible());
+}
+
+TEST_CASE("OverlayAutoHide ignores negative and NaN time", "[ui][overlay]") {
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+  ui::OverlayAutoHide overlay(1.0);
+  overlay.on_user_activity();
+  overlay.tick(0.5);
+  overlay.tick(-10.0);
+  overlay.tick(kNan);
+  CHECK(overlay.is_visible());
+  overlay.tick(0.5);
+  CHECK_FALSE(overlay.is_visible());
+
+  CHECK(ui::OverlayAutoHide(kNan).timeout_seconds() == 3.0);
+  CHECK(ui::OverlayAutoHide(-1.0).timeout_seconds() == 3.0);
+}
+
+TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme][raster]") {
+  const Viewport vp = ui::desktop_viewport();
+  const UiState state = ui::default_scenes().front().state;
+
+  ui::UiTheme theme = ui::default_dark_theme();
+  theme.accent_primary = {255, 0, 255, 255};
+  theme.focus_ring = {0, 255, 0, 255};
+  theme.corner_radius_desktop = 0.0F;
+  theme.border_width = 4.0F;
+
+  const LayoutResult dark = ui::compute_layout(state, vp, InputMode::DPad);
+  const LayoutResult custom = ui::compute_layout(state, vp, InputMode::DPad, theme);
+
+  // Same geometry, different style.
+  REQUIRE(custom.widgets.size() == dark.widgets.size());
+  for (std::size_t i = 0; i < custom.widgets.size(); ++i) {
+    CHECK(custom.widgets[i].id == dark.widgets[i].id);
+    CHECK(custom.widgets[i].rect.x == dark.widgets[i].rect.x);
+    CHECK(custom.widgets[i].rect.y == dark.widgets[i].rect.y);
+    CHECK(custom.widgets[i].rect.w == dark.widgets[i].rect.w);
+    CHECK(custom.widgets[i].rect.h == dark.widgets[i].rect.h);
+    CHECK(custom.widgets[i].corner_radius == 0.0F);
+  }
+  REQUIRE(custom.widgets.front().id == "brand_title");
+  CHECK(custom.widgets.front().bg_rgba.g == 0);
+  CHECK(custom.draw_list.rects.front().border_width == 4.0F);
+  CHECK(std::any_of(custom.draw_list.rects.begin(), custom.draw_list.rects.end(),
+                    [](const ui::DrawRectCmd& r) {
+                      return r.is_focus_ring && r.border_rgba.g == 255 && r.border_rgba.r == 0;
+                    }));
+
+  ui::RgbaImage dark_frame = ui::make_test_pattern(vp.width, vp.height);
+  ui::RgbaImage custom_frame = dark_frame;
+  ui::SoftwareOverlayRenderer dark_renderer(dark_frame);
+  ui::SoftwareOverlayRenderer custom_renderer(custom_frame, theme);
+  ui::IUiOverlayRenderer& renderer = custom_renderer;
+  dark_renderer.render_overlay(state, vp, InputMode::DPad);
+  renderer.render_overlay(state, vp, InputMode::DPad);
+  CHECK(dark_frame.rgba == ui::render_gallery_frame(dark).rgba);
+  CHECK(custom_frame.rgba == ui::render_gallery_frame(custom).rgba);
+  CHECK(custom_frame.rgba != dark_frame.rgba);
+
+  // A hidden overlay leaves the visualizer frame untouched.
+  const ui::RgbaImage before = custom_frame;
+  renderer.render_overlay(UiState{}, vp, InputMode::DPad);
+  CHECK(custom_frame.rgba == before.rgba);
 }
 
 } // namespace

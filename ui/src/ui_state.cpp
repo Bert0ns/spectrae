@@ -2,6 +2,43 @@
 
 namespace spectrae::ui {
 
+OverlayAutoHide::OverlayAutoHide(double timeout_seconds)
+    : timeout_seconds_(timeout_seconds >= 0.0 ? timeout_seconds : kDefaultTimeoutSeconds) {}
+
+void OverlayAutoHide::on_user_activity() {
+  visible_ = true;
+  idle_seconds_ = 0.0;
+}
+
+void OverlayAutoHide::hide_now() {
+  visible_ = false;
+  idle_seconds_ = 0.0;
+}
+
+void OverlayAutoHide::toggle() {
+  if (visible_) {
+    hide_now();
+  } else {
+    on_user_activity();
+  }
+}
+
+void OverlayAutoHide::tick(double dt_seconds, bool preset_drawer_open) {
+  if (!visible_) {
+    return;
+  }
+  if (preset_drawer_open) {
+    idle_seconds_ = 0.0;
+    return;
+  }
+  if (dt_seconds > 0.0) { // False for NaN.
+    idle_seconds_ += dt_seconds;
+  }
+  if (idle_seconds_ >= timeout_seconds_) {
+    hide_now();
+  }
+}
+
 Viewport desktop_viewport() {
   return Viewport{
       .name = "desktop",

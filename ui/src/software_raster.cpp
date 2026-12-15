@@ -419,4 +419,9 @@ void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::
   }
 }
 
+void SoftwareOverlayRenderer::render_overlay(const UiState& state, const Viewport& viewport,
+                                             InputMode mode) {
+  rasterize_draw_list(target_, compute_layout(state, viewport, mode, theme_).draw_list);
+}
+
 } // namespace spectrae::ui

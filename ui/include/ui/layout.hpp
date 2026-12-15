@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/theme.hpp"
 #include "ui/ui_state.hpp"
 
 #include <cstdint>
@@ -15,13 +16,6 @@ struct Rect {
   float y = 0.0F;
   float w = 0.0F;
   float h = 0.0F;
-};
-
-struct ColorRgba {
-  std::uint8_t r = 0;
-  std::uint8_t g = 0;
-  std::uint8_t b = 0;
-  std::uint8_t a = 255;
 };
 
 struct WidgetBox {
@@ -92,10 +86,12 @@ inline constexpr std::uint32_t kFontGlyphAdvance = 6;
 
 [[nodiscard]] float measure_text_width_px(std::string_view text, std::uint32_t pixel_scale);
 
-[[nodiscard]] DrawList build_draw_list(const LayoutResult& layout);
+[[nodiscard]] DrawList build_draw_list(const LayoutResult& layout,
+                                       const UiTheme& theme = default_dark_theme());
 
 [[nodiscard]] LayoutResult compute_layout(const UiState& state, const Viewport& viewport,
-                                          InputMode input_mode);
+                                          InputMode input_mode,
+                                          const UiTheme& theme = default_dark_theme());
 
 [[nodiscard]] std::string apply_dpad_sequence(const LayoutResult& layout, std::string initial_focus,
                                               std::span<const DPadKey> keys);

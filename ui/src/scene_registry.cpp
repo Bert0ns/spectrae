@@ -111,6 +111,20 @@ std::vector<SceneSpec> default_scenes() {
               },
           .dpad_sequence = {DPadKey::Right, DPadKey::Right, DPadKey::Ok},
       },
+      SceneSpec{
+          .id = "fullscreen_pure",
+          .description = "Pure full-screen visualization: no HUD, buttons, or draw commands",
+          .state =
+              UiState{
+                  .overlay_visible = false,
+                  .fullscreen = true,
+                  .preset_name = "Geiss - Cosmic Plasma",
+                  .preset_tier = "TV-SAFE",
+                  .audio_source_label = "AUDIO: PULSE MONITOR",
+                  .drawer_presets = sample_presets,
+              },
+          .dpad_sequence = {},
+      },
   };
 }
 
