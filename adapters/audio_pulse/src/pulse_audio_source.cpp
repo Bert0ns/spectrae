@@ -3,6 +3,7 @@
 #include "core/audio_ring_buffer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -74,7 +75,7 @@ public:
   static std::pair<std::unique_ptr<LibPulseSimpleStream>, std::string>
   open(const PulseAudioConfig& config) {
     pa_sample_spec spec{};
-    spec.format = PA_SAMPLE_FLOAT32LE;
+    spec.format = PA_SAMPLE_FLOAT32NE;
     spec.rate = config.sample_rate;
     spec.channels = static_cast<std::uint8_t>(config.channels);
 
@@ -98,7 +99,7 @@ public:
       return {nullptr, std::string("PulseAudioSource: pa_simple_new failed for '") + config.device +
                            "': " + (msg != nullptr ? msg : "unknown error")};
     }
-    return {std::unique_ptr<LibPulseSimpleStream>(new LibPulseSimpleStream(handle)), {}};
+    return {std::unique_ptr<LibPulseSimpleStream>(new LibPulseSimpleStream(handle)), std::string{}};
   }
 
   ~LibPulseSimpleStream() override {
@@ -146,6 +147,7 @@ private:
 struct PulseAudioSource::Impl {
   Impl(std::unique_ptr<IPulseStream> in_stream, PulseAudioConfig cfg)
       : info{cfg.device, cfg.sample_rate, cfg.channels}, chunk_frames(cfg.chunk_frames),
+        max_backlog_frames(cfg.max_backlog_frames),
         ring(cfg.ring_buffer_frames * static_cast<std::size_t>(cfg.channels)),
         stream(std::move(in_stream)) {}
 
@@ -201,8 +203,10 @@ struct PulseAudioSource::Impl {
         written = ring.push(std::span<const float>(scratch.data(), writable));
       }
       if (written < aligned) {
+        const std::size_t dropped = aligned - written;
         overruns.fetch_add(1U, std::memory_order_relaxed);
-        dropped_samples.fetch_add(aligned - written, std::memory_order_relaxed);
+        dropped_samples.fetch_add(dropped, std::memory_order_relaxed);
+        dropped_frames.fetch_add(dropped / ch, std::memory_order_relaxed);
       }
       if (written > 0U) {
         frames_captured.fetch_add(written / ch, std::memory_order_relaxed);
@@ -215,6 +219,7 @@ struct PulseAudioSource::Impl {
 
   const ports::AudioSourceInfo info;
   const std::size_t chunk_frames;
+  const std::size_t max_backlog_frames;
   core::AudioRingBuffer ring;
   std::unique_ptr<IPulseStream> stream;
 
@@ -232,6 +237,8 @@ struct PulseAudioSource::Impl {
   std::atomic<std::uint64_t> underruns{0};
   std::atomic<std::uint64_t> overruns{0};
   std::atomic<std::uint64_t> dropped_samples{0};
+  std::atomic<std::uint64_t> dropped_frames{0};
+  std::atomic<std::uint64_t> stale_dropped_frames{0};
   std::atomic<std::uint64_t> sanitized_samples{0};
 };
 
@@ -329,6 +336,8 @@ PulseAudioStats PulseAudioSource::stats() const noexcept {
       .underruns = impl_->underruns.load(std::memory_order_relaxed),
       .overruns = impl_->overruns.load(std::memory_order_relaxed),
       .dropped_samples = impl_->dropped_samples.load(std::memory_order_relaxed),
+      .dropped_frames = impl_->dropped_frames.load(std::memory_order_relaxed),
+      .stale_dropped_frames = impl_->stale_dropped_frames.load(std::memory_order_relaxed),
       .sanitized_samples = impl_->sanitized_samples.load(std::memory_order_relaxed),
   };
 }
@@ -342,6 +351,36 @@ std::size_t PulseAudioSource::read(std::span<float> out) {
   const std::size_t aligned_requested = (out.size() / ch) * ch;
   if (aligned_requested == 0U) {
     return 0U;
+  }
+
+  // Consumer-only backlog bounding: discard oldest whole frames beyond keep_frames to bound
+  // audio latency without violating single-producer single-consumer ring ownership.
+  if (impl_->max_backlog_frames > 0U) {
+    const std::size_t requested_frames = aligned_requested / ch;
+    const std::size_t keep_frames = std::max(requested_frames, impl_->max_backlog_frames);
+    const std::size_t available_frames = impl_->ring.available_read() / ch;
+    if (available_frames > keep_frames) {
+      std::size_t frames_to_discard = available_frames - keep_frames;
+      std::array<float, 512> discard_buf{};
+      const std::size_t chunk_samples = (discard_buf.size() / ch) * ch;
+      std::size_t discarded_samples_total = 0;
+      while (frames_to_discard > 0U && chunk_samples > 0U) {
+        const std::size_t batch_samples = std::min(frames_to_discard * ch, chunk_samples);
+        const std::size_t popped_discard =
+            impl_->ring.pop(std::span<float>(discard_buf.data(), batch_samples));
+        if (popped_discard == 0U) {
+          break;
+        }
+        discarded_samples_total += popped_discard;
+        frames_to_discard -= popped_discard / ch;
+      }
+      if (discarded_samples_total > 0U) {
+        const std::uint64_t discarded_frames = discarded_samples_total / ch;
+        impl_->stale_dropped_frames.fetch_add(discarded_frames, std::memory_order_relaxed);
+        impl_->dropped_frames.fetch_add(discarded_frames, std::memory_order_relaxed);
+        impl_->dropped_samples.fetch_add(discarded_samples_total, std::memory_order_relaxed);
+      }
+    }
   }
 
   const std::size_t popped = impl_->ring.pop(out.first(aligned_requested));

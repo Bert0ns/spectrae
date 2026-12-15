@@ -154,7 +154,41 @@ class XCliTest(unittest.TestCase):
         self.assertIn("libpulse-simple", checks)
         self.assertFalse(checks["libpulse-simple"]["required"])
         self.assertFalse(checks["libpulse-simple"]["ok"])
+        self.assertIn("pkg-config", checks["libpulse-simple"]["fix"])
         self.assertIn("libpulse-dev", checks["libpulse-simple"]["fix"])
+
+    def test_lint_deps_isolates_pulse_headers_to_audio_pulse_adapter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allowed = root / "adapters" / "audio_pulse" / "src" / "pulse_audio_source.cpp"
+            allowed.parent.mkdir(parents=True, exist_ok=True)
+            allowed.write_text("#include <pulse/simple.h>\n#include <pulse/error.h>\n", encoding="utf-8")
+
+            disallowed_app = root / "app" / "leak.cpp"
+            disallowed_app.parent.mkdir(parents=True, exist_ok=True)
+            disallowed_app.write_text("#include <pulse/simple.h>\n", encoding="utf-8")
+
+            disallowed_other_adapter = root / "adapters" / "render_gl" / "leak.cpp"
+            disallowed_other_adapter.parent.mkdir(parents=True, exist_ok=True)
+            disallowed_other_adapter.write_text('#include "pulse/error.h"\n', encoding="utf-8")
+
+            disallowed_cmake = root / "app" / "CMakeLists.txt"
+            disallowed_cmake.write_text(
+                "target_link_libraries(spectrae_app PRIVATE PkgConfig::SPECTRAE_PULSE_SIMPLE)\n",
+                encoding="utf-8",
+            )
+
+            violations = X.scan_dependencies(root)
+            self.assertEqual(len(violations), 3)
+            self.assertTrue(all(v["rule"] == "pulse-isolation" for v in violations))
+            self.assertEqual(
+                sorted(v["file"] for v in violations),
+                [
+                    "adapters/render_gl/leak.cpp",
+                    "app/CMakeLists.txt",
+                    "app/leak.cpp",
+                ],
+            )
 
     def test_run_react_skips_on_windows(self) -> None:
         captured: dict[str, object] = {}

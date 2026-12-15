@@ -43,6 +43,7 @@ TRACKED_MODULES = set(ALLOWED_DEPS.keys())
 CPP_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".mm"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
 PROJECTM_RE = re.compile(r"(^|/|\\)projectM(-4)?(/|\\|$)|^projectm\.h$", re.IGNORECASE)
+PULSE_RE = re.compile(r"(^|/|\\)pulse(/|\\)", re.IGNORECASE)
 TARGET_LINK_RE = re.compile(r"target_link_libraries\s*\(([^)]*)\)", re.DOTALL | re.IGNORECASE)
 CMAKE_TARGET_TOKEN_RE = re.compile(r"\bspectrae_([a-z0-9_]+)\b")
 
@@ -146,7 +147,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
             False,
             pulse_ok,
             f"libpulse-simple {pulse_ver}" if pulse_ok else "missing libpulse-simple (pkg-config)",
-            "sudo apt install -y libpulse-dev",
+            "sudo apt-get install -y pkg-config libpulse-dev",
         )
 
     adb_path = shutil.which("adb.exe") or shutil.which("adb")
@@ -236,6 +237,20 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                         )
                         continue
 
+                    # Strict libpulse isolation outside adapters/audio_pulse.
+                    if PULSE_RE.search(inc) and not (
+                        src_mod == "adapters" and src_adapter == "audio_pulse"
+                    ):
+                        violations.append(
+                            {
+                                "file": str(rel),
+                                "line": lineno,
+                                "rule": "pulse-isolation",
+                                "message": f"PulseAudio header '{inc}' is forbidden outside adapters/audio_pulse",
+                            }
+                        )
+                        continue
+
                     inc_parts = Path(inc).parts
                     if not inc_parts:
                         continue
@@ -283,6 +298,17 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                                 "line": text[: block.start()].count("\n") + 1,
                                 "rule": "projectm-isolation",
                                 "message": "linking projectM is forbidden outside adapters/engine_projectm",
+                            }
+                        )
+                    if re.search(
+                        r"\b(pulse(-simple)?|SPECTRAE_PULSE_SIMPLE)\b", body, re.IGNORECASE
+                    ) and not (src_mod == "adapters" and src_adapter == "audio_pulse"):
+                        violations.append(
+                            {
+                                "file": str(rel),
+                                "line": text[: block.start()].count("\n") + 1,
+                                "rule": "pulse-isolation",
+                                "message": "linking libpulse is forbidden outside adapters/audio_pulse",
                             }
                         )
                     tokens = CMAKE_TARGET_TOKEN_RE.findall(body)

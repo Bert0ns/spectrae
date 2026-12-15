@@ -29,7 +29,11 @@ jobs:
       - name: Verify toolchain
         run: ./x doctor
       - name: Run local check gate
-        run: ./x check
+        env:
+          SPECTRAE_REQUIRE_PULSE_SIMPLE: "ON"
+        run: |
+          ./x check
+          grep -q "SPECTRAE_HAVE_PULSE_SIMPLE=1" build/linux-debug/compile_commands.json
       - name: Print failure logs
         if: failure()
         run: |

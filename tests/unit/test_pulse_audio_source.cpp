@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <deque>
 #include <limits>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -259,6 +261,8 @@ TEST_CASE("PulseAudioSource counts ring-buffer overruns and preserves oldest who
   REQUIRE(st.samples_captured == 16U);
   REQUIRE(st.overruns >= 2U);
   REQUIRE(st.dropped_samples == 16U);
+  REQUIRE(st.dropped_frames == 8U);
+  REQUIRE(st.stale_dropped_frames == 0U);
 
   std::vector<float> out(32U, -1.0F);
   const std::size_t got = source.read(out);
@@ -266,6 +270,119 @@ TEST_CASE("PulseAudioSource counts ring-buffer overruns and preserves oldest who
   for (std::size_t i = 0; i < got; ++i) {
     REQUIRE(out[i] == static_cast<float>(i));
   }
+}
+
+TEST_CASE("PulseAudioSource bounds backlog latency and discards oldest stale frames",
+          "[audio][pulse]") {
+  {
+    auto owned_stream = std::make_unique<FakePulseStream>();
+    FakePulseStream* fake = owned_stream.get();
+
+    PulseAudioConfig cfg;
+    cfg.channels = 2U;
+    cfg.chunk_frames = 8U;
+    cfg.ring_buffer_frames = 128U;
+    cfg.max_backlog_frames = 16U;
+
+    PulseAudioSource source(std::move(owned_stream), cfg);
+
+    // Pre-buffer 64 stereo frames (128 samples) before the consumer calls read().
+    std::vector<float> samples(64U * 2U);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+      samples[i] = static_cast<float>(i);
+    }
+    fake->push_samples(std::move(samples));
+    REQUIRE(wait_until_captured(source, 128U));
+
+    // Requesting 8 frames keeps max(8, 16) = 16 frames, discarding the oldest 48 frames (96
+    // floats).
+    std::vector<float> first(16U, -1.0F);
+    REQUIRE(source.read(first) == 16U);
+    for (std::size_t i = 0; i < first.size(); ++i) {
+      REQUIRE(first[i] == static_cast<float>(96U + i));
+    }
+
+    const PulseAudioStats st = source.stats();
+    REQUIRE(st.stale_dropped_frames == 48U);
+    REQUIRE(st.dropped_frames == 48U);
+    REQUIRE(st.dropped_samples == 96U);
+    REQUIRE(st.overruns == 0U);
+    REQUIRE(st.underruns == 0U);
+
+    // Reading the remaining 8 buffered frames yields frames 56..63 without extra discards.
+    std::vector<float> second(16U, -1.0F);
+    REQUIRE(source.read(second) == 16U);
+    for (std::size_t i = 0; i < second.size(); ++i) {
+      REQUIRE(second[i] == static_cast<float>(112U + i));
+    }
+    REQUIRE(source.stats().stale_dropped_frames == 48U);
+  }
+
+  {
+    // When requested_frames exceeds max_backlog_frames, keep_frames honors requested_frames so the
+    // read completes without an underrun.
+    auto owned_stream = std::make_unique<FakePulseStream>();
+    FakePulseStream* fake = owned_stream.get();
+
+    PulseAudioConfig cfg;
+    cfg.channels = 2U;
+    cfg.chunk_frames = 8U;
+    cfg.ring_buffer_frames = 64U;
+    cfg.max_backlog_frames = 4U;
+
+    PulseAudioSource source(std::move(owned_stream), cfg);
+
+    std::vector<float> samples(32U * 2U);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+      samples[i] = static_cast<float>(i);
+    }
+    fake->push_samples(std::move(samples));
+    REQUIRE(wait_until_captured(source, 64U));
+
+    std::vector<float> out(24U, -1.0F); // 12 frames > max_backlog_frames (4)
+    REQUIRE(source.read(out) == 24U);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      REQUIRE(out[i] == static_cast<float>(40U + i));
+    }
+    const PulseAudioStats st = source.stats();
+    REQUIRE(st.stale_dropped_frames == 20U);
+    REQUIRE(st.dropped_frames == 20U);
+    REQUIRE(st.underruns == 0U);
+  }
+}
+
+TEST_CASE("PulseAudioSource max_backlog_frames = 0 preserves lossless FIFO reads",
+          "[audio][pulse]") {
+  auto owned_stream = std::make_unique<FakePulseStream>();
+  FakePulseStream* fake = owned_stream.get();
+
+  PulseAudioConfig cfg;
+  cfg.channels = 2U;
+  cfg.chunk_frames = 8U;
+  cfg.ring_buffer_frames = 128U;
+  cfg.max_backlog_frames = 0U;
+
+  PulseAudioSource source(std::move(owned_stream), cfg);
+
+  std::vector<float> samples(64U * 2U);
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    samples[i] = static_cast<float>(i);
+  }
+  fake->push_samples(std::move(samples));
+  REQUIRE(wait_until_captured(source, 128U));
+
+  for (std::size_t chunk = 0; chunk < 8U; ++chunk) {
+    std::vector<float> out(16U, -1.0F);
+    REQUIRE(source.read(out) == 16U);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      REQUIRE(out[i] == static_cast<float>(chunk * 16U + i));
+    }
+  }
+
+  const PulseAudioStats st = source.stats();
+  REQUIRE(st.stale_dropped_frames == 0U);
+  REQUIRE(st.dropped_frames == 0U);
+  REQUIRE(st.dropped_samples == 0U);
 }
 
 TEST_CASE("PulseAudioSource sanitizes non-finite PCM samples to zero", "[audio][pulse]") {
@@ -365,15 +482,27 @@ TEST_CASE("PulseAudioSource::create_live validates config and handles backend av
   REQUIRE_FALSE(bad_ch_res);
   REQUIRE_FALSE(bad_ch_res.error.empty());
 
-  PulseOpenResult res = PulseAudioSource::create_live();
+  PulseAudioConfig bad_device;
+  bad_device.device = "spectrae_nonexistent_pulse_device_xyz";
+  PulseOpenResult bad_dev_res = PulseAudioSource::create_live(bad_device);
+  REQUIRE_FALSE(bad_dev_res);
+  REQUIRE_FALSE(bad_dev_res.error.empty());
   if (!PulseAudioSource::is_live_backend_available()) {
-    REQUIRE_FALSE(res);
-    REQUIRE(res.error.find("libpulse-simple") != std::string::npos);
-  } else if (res) {
-    REQUIRE(res.source->info().name == kDefaultMonitorDevice);
-    res.source->stop();
-  } else {
-    REQUIRE_FALSE(res.error.empty());
+    REQUIRE(bad_dev_res.error.find("libpulse-simple") != std::string::npos);
+  }
+
+  const char* run_live_env = std::getenv("SPECTRAE_RUN_LIVE_PULSE_TEST");
+  if (run_live_env != nullptr && std::string_view(run_live_env) == "1") {
+    PulseOpenResult res = PulseAudioSource::create_live();
+    if (!PulseAudioSource::is_live_backend_available()) {
+      REQUIRE_FALSE(res);
+      REQUIRE(res.error.find("libpulse-simple") != std::string::npos);
+    } else if (res) {
+      REQUIRE(res.source->info().name == kDefaultMonitorDevice);
+      res.source->stop();
+    } else {
+      REQUIRE_FALSE(res.error.empty());
+    }
   }
 }
 

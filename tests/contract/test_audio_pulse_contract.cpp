@@ -89,6 +89,7 @@ TEST_CASE("PulseAudioSource satisfies the IAudioSource contract with stereo PCM"
   cfg.channels = 2U;
   cfg.chunk_frames = 256U;
   cfg.ring_buffer_frames = 1024U;
+  cfg.max_backlog_frames = 0U;
 
   PulseAudioSource source(std::make_unique<ContractFakePulseStream>(std::move(samples)), cfg);
   REQUIRE(wait_for_samples(source, 512U));
@@ -109,6 +110,7 @@ TEST_CASE("PulseAudioSource satisfies the IAudioSource contract when empty or mu
   tri_cfg.channels = 3U;
   tri_cfg.chunk_frames = 100U;
   tri_cfg.ring_buffer_frames = 256U;
+  tri_cfg.max_backlog_frames = 0U;
   PulseAudioSource tri_source(std::make_unique<ContractFakePulseStream>(std::move(tri_samples)),
                               tri_cfg);
   REQUIRE(wait_for_samples(tri_source, 300U));

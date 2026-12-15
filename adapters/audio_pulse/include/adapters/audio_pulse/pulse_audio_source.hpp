@@ -26,6 +26,9 @@ struct PulseAudioConfig {
   std::size_t chunk_frames = 512;
   // Minimum ring buffer capacity in frames (rounded up to a power-of-two sample count).
   std::size_t ring_buffer_frames = 8192;
+  // Maximum buffered frames retained before read() discards oldest stale frames
+  // (0 = unlimited/lossless).
+  std::size_t max_backlog_frames = 1024;
 };
 
 struct PulseAudioStats {
@@ -35,6 +38,8 @@ struct PulseAudioStats {
   std::uint64_t underruns = 0;
   std::uint64_t overruns = 0;
   std::uint64_t dropped_samples = 0;
+  std::uint64_t dropped_frames = 0;
+  std::uint64_t stale_dropped_frames = 0;
   std::uint64_t sanitized_samples = 0;
 };
 
@@ -48,7 +53,9 @@ public:
   // 0 on clean EOF/stop, or std::nullopt on stream error (writing a diagnostic to `error_message`).
   virtual std::optional<std::size_t> read(std::span<float> out, std::string& error_message) = 0;
 
-  // Thread-safe signal to unblock any in-flight read() when stopping capture.
+  // Thread-safe signal to stop capture. Custom/test streams may unblock an in-flight read()
+  // immediately; libpulse-simple's blocking pa_simple_read() completes its current chunk (or
+  // errors) before noticing the stop flag.
   virtual void request_stop() {}
 
   // Called before spawning the capture thread on start()/restart().
@@ -90,6 +97,8 @@ public:
   // Starts (or restarts) the capture thread. Idempotent if already running.
   bool start();
   // Signals the stream to stop and joins the capture thread. Idempotent if not running.
+  // Note: with libpulse-simple, an in-flight pa_simple_read() completes its current chunk (or
+  // errors) before the capture thread notices the stop flag and exits.
   void stop();
 
   [[nodiscard]] bool is_running() const noexcept;
