@@ -17,6 +17,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libegl1-mesa-dev libgles2-mesa-dev
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/spectrae-deps
+          key: ${{ runner.os }}-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-deps-
       - name: Verify toolchain
         run: ./x doctor
       - name: Run local check gate
@@ -26,6 +33,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Run dependency and tool checks on Windows
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/spectrae-deps
+          key: ${{ runner.os }}-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-deps-
+      - name: Run C++20 build and check gate on Windows
         shell: pwsh
         run: python x check
