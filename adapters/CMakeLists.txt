@@ -1,5 +1,8 @@
 add_subdirectory(preset_manifest)
 add_subdirectory(render_gl)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+  add_subdirectory(audio_pulse)
+endif()
 if(SPECTRAE_ENABLE_HEADLESS_EGL)
   add_subdirectory(engine_native)
 endif()

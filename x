@@ -140,12 +140,12 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
             "EGL/GLES3 headers found" if egl_ok else "missing EGL/GLES3 headers",
             "sudo apt install -y libegl1-mesa-dev libgles2-mesa-dev",
         )
-        pulse_ok = probe_header(["/usr/include/pulse/simple.h"])
+        pulse_ok, pulse_ver = probe_cmd(["pkg-config", "--modversion", "libpulse-simple"])
         add_check(
-            "libpulse-dev",
+            "libpulse-simple",
             False,
             pulse_ok,
-            "pulse/simple.h found" if pulse_ok else "missing pulse/simple.h",
+            f"libpulse-simple {pulse_ver}" if pulse_ok else "missing libpulse-simple (pkg-config)",
             "sudo apt install -y libpulse-dev",
         )
 

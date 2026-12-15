@@ -127,6 +127,35 @@ class XCliTest(unittest.TestCase):
         names = [item["name"] for item in checks]  # type: ignore[index]
         self.assertNotIn("vcpkg", names)
 
+    def test_doctor_libpulse_simple_is_optional_on_linux(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_probe_cmd(cmd: list[str]) -> tuple[bool, str]:
+            if cmd[0] == "pkg-config":
+                return False, ""
+            return True, "ok"
+
+        def fake_write_json(name: str, payload: dict[str, object]) -> Path:
+            captured["payload"] = payload
+            return REPO_ROOT / "out" / f"{name}.json"
+
+        with (
+            mock.patch.object(X.platform, "system", return_value="Linux"),
+            mock.patch.object(X, "probe_cmd", side_effect=fake_probe_cmd),
+            mock.patch.object(X, "probe_header", return_value=True),
+            mock.patch.object(X.shutil, "which", return_value="/usr/bin/adb"),
+            mock.patch.object(X, "write_json", side_effect=fake_write_json),
+            mock.patch.object(X, "emit_summary"),
+        ):
+            rc = X.cmd_doctor(argparse.Namespace())
+
+        self.assertEqual(rc, 0)
+        checks = {item["name"]: item for item in captured["payload"]["checks"]}  # type: ignore[index]
+        self.assertIn("libpulse-simple", checks)
+        self.assertFalse(checks["libpulse-simple"]["required"])
+        self.assertFalse(checks["libpulse-simple"]["ok"])
+        self.assertIn("libpulse-dev", checks["libpulse-simple"]["fix"])
+
     def test_run_react_skips_on_windows(self) -> None:
         captured: dict[str, object] = {}
 
