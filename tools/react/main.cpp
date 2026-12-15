@@ -1,9 +1,13 @@
 #include "adapters/engine_native/native_shader_engine.hpp"
+#if SPECTRAE_HAS_PROJECTM
+#include "adapters/engine_projectm/projectm_engine.hpp"
+#endif
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
 #include "core/audio_features.hpp"
 #include "core/clock.hpp"
 #include "ports/i_audio_source.hpp"
+#include "ports/i_visualizer_engine.hpp"
 #include "tools/react/react_analysis.hpp"
 
 #include <algorithm>
@@ -15,6 +19,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -45,7 +50,11 @@ struct CliOptions {
   std::uint32_t frames = 300;
   std::uint32_t width = 160;
   std::uint32_t height = 90;
-  std::string presets_csv = "native:spectrum_bars,native:radial_wave";
+  std::string presets_csv = "native:spectrum_bars,native:radial_wave"
+#if SPECTRAE_HAS_PROJECTM
+                            ",milk:fixtures/presets/spectrae_beat_flash.milk"
+#endif
+      ;
   double min_motion_ratio = 5.0;
   std::size_t max_beat_lag = 2;
 };
@@ -136,7 +145,8 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
     } else if (arg == "--help" || arg == "-h") {
       std::cout << "Usage: spectrae_react [--out-dir DIR] [--frames N] [--width W] [--height H]\n"
                    "                      [--presets CSV] [--write-fixtures DIR]\n"
-                   "                      [--min-motion-ratio R] [--max-beat-lag N]\n";
+                   "                      [--min-motion-ratio R] [--max-beat-lag N]\n"
+                   "Presets: native:<name>, or milk:<path> / <path>.milk (needs libprojectM)\n";
       return false;
     } else {
       throw std::invalid_argument("unknown argument: " + std::string(arg));
@@ -148,13 +158,43 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
   return true;
 }
 
+// "milk:<path>" and "<path>.milk" are MilkDrop presets rendered by ProjectMEngine (when built
+// with libprojectM); every other id names a NativeShaderEngine preset.
+bool is_milk_preset(std::string_view preset_id) {
+  return preset_id.starts_with("milk:") || preset_id.ends_with(".milk");
+}
+
+spectrae::ports::PresetRef preset_ref(std::string_view preset_id) {
+  if (!is_milk_preset(preset_id)) {
+    return {std::string(preset_id), ""};
+  }
+  std::filesystem::path path(preset_id.starts_with("milk:") ? preset_id.substr(5) : preset_id);
+  // Relative fixture paths also resolve from the source tree, so the tool runs from any directory.
+  if (path.is_relative() && !std::filesystem::exists(path)) {
+    path = std::filesystem::path(SPECTRAE_SOURCE_DIR) / path;
+  }
+  return {std::string(preset_id), path.string()};
+}
+
+std::unique_ptr<spectrae::ports::IVisualizerEngine> make_engine(std::string_view preset_id) {
+  if (is_milk_preset(preset_id)) {
+#if SPECTRAE_HAS_PROJECTM
+    return std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>();
+#else
+    throw std::invalid_argument("built without libprojectM, cannot render " +
+                                std::string(preset_id));
+#endif
+  }
+  return std::make_unique<NativeShaderEngine>();
+}
+
 FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
                            std::string_view preset_id, const react::FixtureSpec& spec,
                            const std::filesystem::path& wav_path, std::uint32_t frames,
                            std::vector<ImageBuffer>* filmstrip_frames) {
   ctx.make_current();
-  NativeShaderEngine engine;
-  if (!engine.load_preset({std::string(preset_id), ""}, {})) {
+  const std::unique_ptr<spectrae::ports::IVisualizerEngine> engine = make_engine(preset_id);
+  if (!engine->load_preset(preset_ref(preset_id), {})) {
     throw std::runtime_error("failed to load preset: " + std::string(preset_id));
   }
 
@@ -198,8 +238,8 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
       ++metrics.audio_beats_detected;
     }
 
-    engine.submit_audio(audio_frame);
-    engine.render_frame(clock.advance(), fbo.target());
+    engine->submit_audio(audio_frame);
+    engine->render_frame(clock.advance(), fbo.target());
     ImageBuffer current = fbo.read_pixels();
 
     const double lum = current.mean_luminance();

@@ -54,14 +54,18 @@ endif()
 # libprojectM v4 (LGPL-2.1, shared library) behind adapters/engine_projectm. Needs the GLES 3.0 stack
 # and the pinned submodule (git submodule update --init --recursive). Windows stays off until the
 # desktop host wires desktop OpenGL (M3).
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SpectraeProjectM.cmake")
+spectrae_projectm_sources_present("${CMAKE_CURRENT_SOURCE_DIR}/third_party/projectm"
+                                  _spectrae_projectm_sources)
 set(_spectrae_projectm_default OFF)
-if(SPECTRAE_ENABLE_HEADLESS_EGL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/projectm/CMakeLists.txt")
+if(SPECTRAE_ENABLE_HEADLESS_EGL AND _spectrae_projectm_sources)
   set(_spectrae_projectm_default ON)
 endif()
 option(SPECTRAE_ENABLE_PROJECTM "Build the libprojectM engine adapter" ${_spectrae_projectm_default})
 if(SPECTRAE_ENABLE_PROJECTM AND NOT _spectrae_projectm_default)
   message(FATAL_ERROR "SPECTRAE_ENABLE_PROJECTM needs SPECTRAE_ENABLE_HEADLESS_EGL and the "
-                      "third_party/projectm submodule (git submodule update --init --recursive)")
+                      "third_party/projectm submodule with vendor/projectm-eval "
+                      "(git submodule update --init --recursive)")
 endif()
 
 add_library(spectrae_warnings INTERFACE)

@@ -7,6 +7,8 @@ set(_projectm_source "${PROJECT_SOURCE_DIR}/third_party/projectm")
 set(_projectm_patch "${PROJECT_SOURCE_DIR}/third_party/patches/projectm-v4.1.8-deterministic-fbo.patch")
 set(_projectm_patched "${CMAKE_BINARY_DIR}/_deps/projectm-src")
 set(_projectm_stamp "${_projectm_patched}/.spectrae-patch-stamp")
+# Reconfigure when the patch changes, so the build tree copy is re-patched.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_projectm_patch}")
 
 execute_process(
   COMMAND "${GIT_EXECUTABLE}" -C "${_projectm_source}" rev-parse HEAD
@@ -45,7 +47,17 @@ set(ENABLE_DEBUG_POSTFIX OFF)
 set(ENABLE_INSTALL OFF)
 set(BUILD_TESTING OFF)
 set(BUILD_DOCS OFF)
+# Debug builds still optimize libprojectM: unoptimized, its frames take about 1.5x longer on
+# llvmpipe, which pushes ./x react past its time budget. Spectrae code keeps -O0.
+set(_spectrae_c_flags_debug "${CMAKE_C_FLAGS_DEBUG}")
+set(_spectrae_cxx_flags_debug "${CMAKE_CXX_FLAGS_DEBUG}")
+if(NOT MSVC)
+  string(APPEND CMAKE_C_FLAGS_DEBUG " -O2")
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+endif()
 add_subdirectory("${_projectm_patched}" "${CMAKE_BINARY_DIR}/_deps/projectm-build" EXCLUDE_FROM_ALL)
+set(CMAKE_C_FLAGS_DEBUG "${_spectrae_c_flags_debug}")
+set(CMAKE_CXX_FLAGS_DEBUG "${_spectrae_cxx_flags_debug}")
 
 add_library(spectrae_adapter_engine_projectm STATIC src/projectm_engine.cpp)
 
