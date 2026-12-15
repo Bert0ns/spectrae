@@ -30,7 +30,7 @@ Spectrae uses C++20 (`namespace spectrae`) in a strict ports-and-adapters layout
 | `ports/` | Pure abstract interfaces: `IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `IFrameSink`, `IClock`, `IRng` | `core/` |
 | `app/` | Application orchestration and use cases: `Session`, `Director`, adaptive resolution governor | `core/`, `ports/` |
 | `adapters/` | Concrete backends: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `render_gl/` | `core/`, `ports/` (and no cross-adapter includes) |
-| `ui/` | Pure UI state rendering, overlay controls, D-pad focus model, and headless gallery scenes | `core/`, `ports/`, `app/` |
+| `ui/` | Pure UI state, actions, themed overlay layout and renderer interface, D-pad focus model, and headless gallery scenes | `core/`, `ports/`, `app/` |
 | `hosts/` | Composition roots (`desktop/`, `android/`): window lifecycle, SDL3 loop, JNI wiring, concrete adapter assembly | Any module |
 | `tools/` | Offline CLI tools (`gallery/`, `react/`, `triage/`, `golden/`) | `core/`, `ports/`, `app/`, `adapters/`, `ui/` |
 | `tests/` | Unit tests (`unit/`), shared adapter contract suites (`contract/`), and headless visual tests (`golden/`) | Target under test plus test doubles |
@@ -59,6 +59,20 @@ See [ADR-0001](adr/0001-cpp20-sdl3-native-host.md) and [ADR-0002](adr/0002-proje
 
   `manifest.json` (schema version 1, read by `PresetManifestRepository`) holds `version`, `generated_by`, `counts` (`tv_safe`, `desktop_only`, `blocked`), and `presets` sorted by path, each with `id` (relative path without extension), `name`, `path` (relative to `--presets-dir`, forward slashes), `tier`, `complexity_score`, `mean_luminance`, `avg_motion`, and `reason` (empty unless blocked). Host timings are advisory and go to a separate file (`--timings-out`, `out/triage/timings.json` from `./x triage`): per preset `load_ms` (includes creating the projectM instance) and the median render-thread CPU `render_ms` over frames 1-29 (frame 0 pays for lazy shader compilation). `./x triage` deletes both files before each run, so a failed run never leaves stale output. `LP_NUM_THREADS` defaults to `0` (a caller's value wins), which renders these small targets faster with identical pixels. The app ships only the curated manifest and allowlisted presets.
 
+## UI presentation
+
+The visualization owns the whole screen. `UiState` defaults to `fullscreen = true` and `overlay_visible = false`, so no HUD or button is drawn until the user interacts.
+
+`ui::OverlayAutoHide` decides when the overlay is on screen. `on_user_activity()` shows it, `tick(dt_seconds, preset_drawer_open)` hides it after 3 seconds of inactivity (configurable), and `toggle()` or `hide_now()` hide it at once. An open preset drawer keeps a visible overlay on screen. Time only comes from `tick`, never from the wall clock. The host copies `is_visible()` into `UiState::overlay_visible` each frame.
+
+Hosts reach the overlay through three types, so its look can change without touching `core/`, `ports/`, `app/`, or `adapters/`:
+
+- `UiState`: what to show.
+- `UiAction`: what the user asked for. The host maps its input events to these.
+- `IUiOverlayRenderer`: draws the overlay for a `UiState` onto the target the implementation was built with. `SoftwareOverlayRenderer` rasterizes into an RGBA image; a GL or Dear ImGui renderer implements the same interface.
+
+The built-in layout takes its colors, corner radii, and stroke widths from `UiTheme` (`default_dark_theme()`). A new theme restyles it without layout changes; a different skin implements `IUiOverlayRenderer`.
+
 ## Audio capture and fallback policy
 
 See [ADR-0003](adr/0003-audio-capture-and-platform-fallbacks.md).
@@ -79,7 +93,7 @@ See [ADR-0004](adr/0004-autonomous-ai-verification-and-tooling.md).
 - **Deterministic core:** `core/`, `app/`, and engine adapters never read system wall-clock time or global audio devices. Fixed `FrameTime`, seeded `IRng`, and injected `WavFileSource` fixtures make rendering reproducible.
 - **Single CLI `./x`:** exposes `doctor`, `lint-deps`, `build`, `test`, `gallery`, `react`, `triage`, `check`, `android`, `hw`, and `dev`. Every command prints at most 10 summary lines and writes structured JSON to `out/`.
 - **Shared dependency cache and throttled builds:** CMake `FetchContent` pins Catch2, SDL3, and Dear ImGui in `SPECTRAE_DEPS_CACHE`, which defaults to `~/.cache/spectrae-deps` on POSIX and `%LOCALAPPDATA%/spectrae-deps` on Windows. Only version-keyed source directories live in the shared cache, while subbuild and build directories stay inside each build tree. `libprojectM` stays a pinned git submodule. On Linux, `./x build` caps parallel compile jobs to `min(3, max(2, cpu_count // 2))`, runs under `nice -n 15` and `ionice -c 3`, and serializes builds across worktrees with `flock` on `~/.cache/spectrae-build.lock`.
-- **Headless UI gallery (`./x gallery`):** renders every registered UI scene across Desktop (1280x720), Mobile portrait (1080x2400), and TV (1920x1080 with scripted D-pad focus) using the pure C++ software rasterizer over a frozen test pattern behind the overlay (cross-platform on Linux and Windows). Emits PNGs, a contact sheet, `manifest.json`, and automated lints (text overflow, 5% TV overscan safe area, focus reachability, touch target size at least 48dp, contrast ratio at least 4.5:1).
+- **Headless UI gallery (`./x gallery`):** renders every registered UI scene across Desktop (1280x720), Mobile portrait (1080x2400), and TV (1920x1080 with scripted D-pad focus) using the pure C++ software rasterizer over a frozen test pattern behind the overlay (cross-platform on Linux and Windows). The `fullscreen_pure` scene covers the default with the overlay hidden: no widgets and no draw commands. Emits PNGs, a contact sheet, `manifest.json`, and automated lints (text overflow, 5% TV overscan safe area, focus reachability, touch target size at least 48dp, contrast ratio at least 4.5:1).
 - **Headless reactivity gate (`./x react`):** generates deterministic 48 kHz stereo PCM16 WAV fixtures (`silence`, `click_120bpm`, `bass_drop`, `pink_noise`, `freq_sweep`) and reads them back through `WavFileSource` for 300 fixed 60 FPS frames per preset on Mesa `llvmpipe`. Verifies a motion-to-silence ratio of at least `5.0` across active fixtures against `max(avg_motion(silence), 1e-4)`, 120 BPM beat lag of at most `2` frames, zero all-black frames, zero non-finite metrics, and non-frozen output (`click_120bpm` average motion above `0.002` and peak motion above `0.02`). Covers the native presets and, when built with `SPECTRAE_ENABLE_PROJECTM`, the `fixtures/presets/spectrae_beat_flash.milk` fixture through `ProjectMEngine` (`spectrae_react --presets` treats `milk:<path>` and `*.milk` entries, any case, as MilkDrop presets). Defaults `LP_NUM_THREADS` to `0` (a caller's value wins), which renders these small targets faster with identical pixels. Emits `out/react.json` and a 10-frame filmstrip PNG per preset, and skips cleanly on Windows when headless EGL is disabled.
 - **Batched hardware selftests (`./x hw`):** default PRs run zero physical hardware checks. PRs touching `hosts/android/`, `adapters/audio_android/`, JNI, or render backends get the `needs-hw` label and run `./x hw` over wireless `adb.exe` with `--selftest`, collecting p50, p95, and p99 frame times, dropped frames, audio underruns, and screenshots.
 

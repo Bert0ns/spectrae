@@ -30,8 +30,56 @@ enum class DPadKey {
   Back,
 };
 
+// User intents a host maps its input events to.
+enum class UiAction {
+  ToggleOverlay,
+  HideOverlay,
+  ShowOverlay,
+  ToggleFullscreen,
+  NextPreset,
+  PrevPreset,
+  ToggleLock,
+  ToggleFavorite,
+  BanPreset,
+  TogglePresetDrawer,
+  SelectPreset,
+};
+
+// Decides when the overlay is on screen. Starts hidden. Time only comes from `tick`, so it is
+// deterministic.
+class OverlayAutoHide {
+public:
+  static constexpr double kDefaultTimeoutSeconds = 3.0;
+
+  // A negative or NaN timeout falls back to the default.
+  explicit OverlayAutoHide(double timeout_seconds = kDefaultTimeoutSeconds);
+
+  // Shows the overlay and restarts the inactivity timeout.
+  void on_user_activity();
+  void hide_now();
+  void toggle();
+
+  // Advances the inactivity time; negative or NaN `dt_seconds` counts as 0. An open preset drawer
+  // keeps a visible overlay on screen and restarts the timeout, but never reveals a hidden one.
+  void tick(double dt_seconds, bool preset_drawer_open = false);
+
+  [[nodiscard]] bool is_visible() const {
+    return visible_;
+  }
+  [[nodiscard]] double timeout_seconds() const {
+    return timeout_seconds_;
+  }
+
+private:
+  double timeout_seconds_;
+  double idle_seconds_ = 0.0;
+  bool visible_ = false;
+};
+
+// The default is the pure visualization: full screen with no HUD.
 struct UiState {
-  bool overlay_visible = true;
+  bool overlay_visible = false;
+  bool fullscreen = true; // Window mode for the host; layout does not depend on it.
   std::string preset_name;
   std::string preset_tier;
   bool is_favorite = false;

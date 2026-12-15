@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/i_ui_overlay_renderer.hpp"
 #include "ui/layout.hpp"
 
 #include <cstdint>
@@ -31,5 +32,18 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list);
                                          std::uint32_t dst_height);
 
 void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::uint32_t dst_y);
+
+// Rasterizes the overlay into `target`, which must outlive the renderer.
+class SoftwareOverlayRenderer final : public IUiOverlayRenderer {
+public:
+  explicit SoftwareOverlayRenderer(RgbaImage& target, UiTheme theme = default_dark_theme())
+      : target_(target), theme_(theme) {}
+
+  void render_overlay(const UiState& state, const Viewport& viewport, InputMode mode) override;
+
+private:
+  RgbaImage& target_;
+  UiTheme theme_;
+};
 
 } // namespace spectrae::ui

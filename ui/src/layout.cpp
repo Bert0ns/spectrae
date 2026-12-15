@@ -10,19 +10,6 @@
 namespace spectrae::ui {
 namespace {
 
-constexpr ColorRgba kPanelBg{15, 23, 42, 236};
-constexpr ColorRgba kCardBg{30, 41, 59, 240};
-constexpr ColorRgba kCardBorder{71, 85, 105, 255};
-constexpr ColorRgba kTextPrimary{248, 250, 252, 255};
-constexpr ColorRgba kTextSecondary{226, 232, 240, 255};
-constexpr ColorRgba kAccentCyan{56, 189, 248, 255};
-constexpr ColorRgba kAccentAmber{251, 191, 36, 255};
-constexpr ColorRgba kAccentRose{251, 113, 133, 255};
-constexpr ColorRgba kDangerBg{153, 27, 27, 245};
-constexpr ColorRgba kDangerBorder{248, 113, 113, 255};
-constexpr ColorRgba kDarkText{15, 23, 42, 255};
-constexpr ColorRgba kFocusRing{56, 189, 248, 255};
-
 std::string format_perf_label(float fps, float internal_scale) {
   char buf[48];
   const int rounded_fps = static_cast<int>(std::lround(fps));
@@ -81,7 +68,7 @@ float measure_text_width_px(std::string_view text, std::uint32_t pixel_scale) {
   return static_cast<float>(px);
 }
 
-DrawList build_draw_list(const LayoutResult& layout) {
+DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
   DrawList dl;
   dl.width = layout.viewport.width;
   dl.height = layout.viewport.height;
@@ -93,8 +80,9 @@ DrawList build_draw_list(const LayoutResult& layout) {
     if (!w.visible) {
       continue;
     }
-    const float border_w =
-        w.border_rgba.a > 0 ? (layout.viewport.density_scale >= 2.0F ? 2.0F : 1.5F) : 0.0F;
+    const float border_w = w.border_rgba.a == 0                    ? 0.0F
+                           : layout.viewport.density_scale >= 2.0F ? theme.border_width_hidpi
+                                                                   : theme.border_width;
     dl.rects.push_back(DrawRectCmd{
         .rect = w.rect,
         .fill_rgba = w.bg_rgba,
@@ -110,8 +98,9 @@ DrawList build_draw_list(const LayoutResult& layout) {
           .rect = {w.rect.x - expand, w.rect.y - expand, w.rect.w + 2.0F * expand,
                    w.rect.h + 2.0F * expand},
           .fill_rgba = {0, 0, 0, 0},
-          .border_rgba = kFocusRing,
-          .border_width = std::max(3.0F, 2.5F * layout.viewport.density_scale),
+          .border_rgba = theme.focus_ring,
+          .border_width = std::max(theme.focus_ring_min_width,
+                                   theme.focus_ring_width * layout.viewport.density_scale),
           .corner_radius = w.corner_radius + expand,
           .is_focus_ring = true,
       });
@@ -138,14 +127,15 @@ DrawList build_draw_list(const LayoutResult& layout) {
   return dl;
 }
 
-LayoutResult compute_layout(const UiState& state, const Viewport& viewport, InputMode input_mode) {
+LayoutResult compute_layout(const UiState& state, const Viewport& viewport, InputMode input_mode,
+                            const UiTheme& theme) {
   LayoutResult result;
   result.viewport = viewport;
   result.input_mode = input_mode;
   result.overlay_visible = state.overlay_visible;
 
   if (!state.overlay_visible || viewport.width == 0 || viewport.height == 0) {
-    result.draw_list = build_draw_list(result);
+    result.draw_list = build_draw_list(result, theme);
     return result;
   }
 
@@ -167,7 +157,9 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const float row_h = is_portrait ? 72.0F : (viewport.is_tv ? 64.0F : 44.0F);
   const float gap = is_portrait ? 16.0F : (viewport.is_tv ? 16.0F : 12.0F);
   const float pill_pad = is_portrait ? 20.0F : (viewport.is_tv ? 16.0F : 12.0F);
-  const float radius = is_portrait ? 16.0F : (viewport.is_tv ? 12.0F : 8.0F);
+  const float radius = is_portrait      ? theme.corner_radius_portrait
+                       : viewport.is_tv ? theme.corner_radius_tv
+                                        : theme.corner_radius_desktop;
 
   // Top Bar: Row 1 (Brand + Tier + Audio Source + Perf)
   const float brand_w = is_portrait ? 210.0F : (viewport.is_tv ? 210.0F : 140.0F);
@@ -177,27 +169,28 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const std::string perf_text = format_perf_label(state.fps, state.internal_scale);
 
   result.widgets.push_back(make_box("brand_title", "SPECTRAE", {safe_x, safe_y, brand_w, row_h},
-                                    kDarkText, kAccentCyan, kAccentCyan, false, false, true, true,
-                                    text_scale, pill_pad, radius));
+                                    theme.dark_text, theme.accent_primary, theme.accent_primary,
+                                    false, false, true, true, text_scale, pill_pad, radius));
 
   const float perf_x = safe_x + safe_w - perf_w;
   const float tier_x = perf_x - gap - tier_w;
 
   result.widgets.push_back(make_box("tier_badge", tier_text, {tier_x, safe_y, tier_w, row_h},
-                                    kTextPrimary, kCardBg, kCardBorder, false, false, false, true,
-                                    text_scale, pill_pad, radius));
+                                    theme.text_primary, theme.card_bg, theme.card_border, false,
+                                    false, false, true, text_scale, pill_pad, radius));
 
   if (!is_portrait) {
     const float audio_w = viewport.is_tv ? 480.0F : 340.0F;
     const float audio_x = tier_x - gap - audio_w;
-    result.widgets.push_back(make_box(
-        "audio_source", state.audio_source_label, {audio_x, safe_y, audio_w, row_h}, kTextSecondary,
-        kCardBg, kCardBorder, false, false, false, true, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box("audio_source", state.audio_source_label,
+                                      {audio_x, safe_y, audio_w, row_h}, theme.text_secondary,
+                                      theme.card_bg, theme.card_border, false, false, false, true,
+                                      text_scale, pill_pad, radius));
   }
 
   result.widgets.push_back(make_box("perf_pill", perf_text, {perf_x, safe_y, perf_w, row_h},
-                                    kTextSecondary, kCardBg, kCardBorder, false, false, false, true,
-                                    text_scale, pill_pad, radius));
+                                    theme.text_secondary, theme.card_bg, theme.card_border, false,
+                                    false, false, true, text_scale, pill_pad, radius));
 
   // Top Bar: Row 2 (Preset Title, plus Row 3 Audio Source on Portrait)
   float cur_y = safe_y + row_h + gap;
@@ -205,23 +198,25 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const std::string preset_label =
       state.preset_name.empty() ? "PRESET: (none)" : ("PRESET: " + state.preset_name);
   result.widgets.push_back(make_box("preset_title", preset_label, {safe_x, cur_y, title_w, row_h},
-                                    kTextPrimary, kPanelBg, kCardBorder, false, false, false, false,
-                                    text_scale, pill_pad, radius));
+                                    theme.text_primary, theme.panel_bg, theme.card_border, false,
+                                    false, false, false, text_scale, pill_pad, radius));
   cur_y += row_h + gap;
 
   if (is_portrait) {
-    result.widgets.push_back(make_box(
-        "audio_source", state.audio_source_label, {safe_x, cur_y, safe_w, row_h}, kTextSecondary,
-        kCardBg, kCardBorder, false, false, false, false, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box("audio_source", state.audio_source_label,
+                                      {safe_x, cur_y, safe_w, row_h}, theme.text_secondary,
+                                      theme.card_bg, theme.card_border, false, false, false, false,
+                                      text_scale, pill_pad, radius));
     cur_y += row_h + gap;
   }
 
   // Optional fallback / status warning banner.
   if (!state.audio_status_banner.empty()) {
     const float banner_w = is_portrait ? safe_w : title_w;
-    result.widgets.push_back(make_box(
-        "audio_banner", state.audio_status_banner, {safe_x, cur_y, banner_w, row_h}, kDarkText,
-        kAccentAmber, kAccentAmber, false, false, true, false, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box("audio_banner", state.audio_status_banner,
+                                      {safe_x, cur_y, banner_w, row_h}, theme.dark_text,
+                                      theme.accent_warning, theme.accent_warning, false, false,
+                                      true, false, text_scale, pill_pad, radius));
     cur_y += row_h + gap;
   }
   const float top_bar_bottom = cur_y - gap;
@@ -235,8 +230,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const float dock_y = safe_bottom - dock_h;
 
   result.widgets.push_back(make_box("transport_dock", "", {safe_x, dock_y, safe_w, dock_h},
-                                    kTextPrimary, kPanelBg, kCardBorder, false, false, false, true,
-                                    text_scale, dock_pad, radius));
+                                    theme.text_primary, theme.panel_bg, theme.card_border, false,
+                                    false, false, true, text_scale, dock_pad, radius));
 
   struct BtnDef {
     std::string id;
@@ -246,15 +241,15 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     ColorRgba active_fg;
   };
   const std::array<BtnDef, 6> buttons{{
-      {"prev", "< PREV", false, kAccentCyan, kDarkText},
-      {"play_pause_lock", state.is_locked ? "LOCKED" : "AUTO", state.is_locked, kAccentAmber,
-       kDarkText},
-      {"next", "NEXT >", false, kAccentCyan, kDarkText},
-      {"favorite", state.is_favorite ? "FAV [ON]" : "FAV", state.is_favorite, kAccentRose,
-       kDarkText},
-      {"ban", "BAN", false, kDangerBg, kTextPrimary},
+      {"prev", "< PREV", false, theme.accent_primary, theme.dark_text},
+      {"play_pause_lock", state.is_locked ? "LOCKED" : "AUTO", state.is_locked,
+       theme.accent_warning, theme.dark_text},
+      {"next", "NEXT >", false, theme.accent_primary, theme.dark_text},
+      {"favorite", state.is_favorite ? "FAV [ON]" : "FAV", state.is_favorite, theme.accent_favorite,
+       theme.dark_text},
+      {"ban", "BAN", false, theme.danger_bg, theme.text_primary},
       {"presets_drawer", state.preset_drawer_open ? "HIDE LIST" : "PRESETS",
-       state.preset_drawer_open, kAccentCyan, kDarkText},
+       state.preset_drawer_open, theme.accent_primary, theme.dark_text},
   }};
 
   const float inner_w = safe_w - 2.0F * dock_pad;
@@ -267,11 +262,12 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     const std::size_t col = is_portrait ? (i % 3U) : i;
     const float bx = safe_x + dock_pad + static_cast<float>(col) * (btn_w + btn_gap);
     const float by = dock_y + dock_pad + static_cast<float>(row) * (btn_h + btn_gap);
-    const ColorRgba bg =
-        buttons[i].active ? buttons[i].active_bg : (buttons[i].id == "ban" ? kDangerBg : kCardBg);
-    const ColorRgba fg = buttons[i].active ? buttons[i].active_fg : kTextPrimary;
+    const ColorRgba bg = buttons[i].active
+                             ? buttons[i].active_bg
+                             : (buttons[i].id == "ban" ? theme.danger_bg : theme.card_bg);
+    const ColorRgba fg = buttons[i].active ? buttons[i].active_fg : theme.text_primary;
     const ColorRgba border =
-        buttons[i].active ? bg : (buttons[i].id == "ban" ? kDangerBorder : kCardBorder);
+        buttons[i].active ? bg : (buttons[i].id == "ban" ? theme.danger_border : theme.card_border);
     result.widgets.push_back(make_box(buttons[i].id, buttons[i].label, {bx, by, btn_w, btn_h}, fg,
                                       bg, border, true, true, buttons[i].active, true, text_scale,
                                       10.0F, radius));
@@ -301,20 +297,21 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     const float drawer_y = drawer_bottom - drawer_h;
 
     result.widgets.push_back(make_box("preset_drawer", "", {drawer_x, drawer_y, drawer_w, drawer_h},
-                                      kTextPrimary, kPanelBg, kCardBorder, false, false, false,
-                                      false, text_scale, drawer_pad, radius));
+                                      theme.text_primary, theme.panel_bg, theme.card_border, false,
+                                      false, false, false, text_scale, drawer_pad, radius));
     result.widgets.push_back(make_box(
         "drawer_header", "PRESET LIST",
         {drawer_x + drawer_pad, drawer_y + drawer_pad, drawer_w - 2.0F * drawer_pad, header_h},
-        kAccentCyan, kPanelBg, {0, 0, 0, 0}, false, false, false, false, text_scale, 8.0F, radius));
+        theme.accent_primary, theme.panel_bg, {0, 0, 0, 0}, false, false, false, false, text_scale,
+        8.0F, radius));
 
     float item_y = drawer_y + drawer_pad + header_h + item_gap;
     for (std::size_t i = 0; i < count; ++i) {
       std::string item_id = "drawer_item_" + std::to_string(i);
       const bool is_current = (state.drawer_presets[i] == state.preset_name);
-      const ColorRgba bg = is_current ? kAccentCyan : kCardBg;
-      const ColorRgba fg = is_current ? kDarkText : kTextPrimary;
-      const ColorRgba border = is_current ? kAccentCyan : kCardBorder;
+      const ColorRgba bg = is_current ? theme.accent_primary : theme.card_bg;
+      const ColorRgba fg = is_current ? theme.dark_text : theme.text_primary;
+      const ColorRgba border = is_current ? theme.accent_primary : theme.card_border;
       result.widgets.push_back(
           make_box(item_id, state.drawer_presets[i],
                    {drawer_x + drawer_pad, item_y, drawer_w - 2.0F * drawer_pad, item_h}, fg, bg,
@@ -372,7 +369,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     result.focused_id = result.initial_focus_id;
   }
 
-  result.draw_list = build_draw_list(result);
+  result.draw_list = build_draw_list(result, theme);
   return result;
 }
 
