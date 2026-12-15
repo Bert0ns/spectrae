@@ -578,6 +578,11 @@ class XCliTest(unittest.TestCase):
 
         with (
             mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(
+                X,
+                "run_format",
+                return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
+            ),
             mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
                 X,
@@ -609,7 +614,10 @@ class XCliTest(unittest.TestCase):
             rc = X.cmd_check(argparse.Namespace())
 
         self.assertEqual(rc, 0)
+        step_names = [s["step"] for s in captured["payload"]["steps"]]  # type: ignore[index]
+        self.assertEqual(step_names[:2], ["lint-deps", "format"])
         steps = {s["step"]: s["status"] for s in captured["payload"]["steps"]}  # type: ignore[index]
+        self.assertEqual(steps["format"], "ok")
         self.assertEqual(steps["react"], "ok")
         self.assertEqual(steps["gallery"], "ok")
 
@@ -632,6 +640,11 @@ class XCliTest(unittest.TestCase):
 
         with (
             mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(
+                X,
+                "run_format",
+                return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
+            ),
             mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
                 X,
@@ -681,6 +694,11 @@ class XCliTest(unittest.TestCase):
 
         with (
             mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(
+                X,
+                "run_format",
+                return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
+            ),
             mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
                 X,
@@ -715,6 +733,218 @@ class XCliTest(unittest.TestCase):
         self.assertLessEqual(len(emitted), 10)
         self.assertTrue(any("spectrae_gallery error: boom" in line for line in emitted))
         self.assertFalse(any(line.lstrip().startswith("$ ") for line in emitted))
+
+    def test_discover_format_files_excludes_third_party_build_and_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = [
+                "adapters/a.cc",
+                "app/b.hpp",
+                "core/c.cpp",
+                "hosts/d.c",
+                "ports/e.h",
+                "tests/f.cpp",
+                "tools/g.hpp",
+                "ui/h.cpp",
+            ]
+            ignored = [
+                "third_party/ext.cpp",
+                "build/gen.cpp",
+                "out/artifact.hpp",
+                "hosts/android/build/generated.cpp",
+                "adapters/third_party/vendored.c",
+                "tests/out/scratch.h",
+                "docs/readme.md",
+                "core/CMakeLists.txt",
+            ]
+            for rel in expected + ignored:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+
+            discovered = [p.relative_to(root).as_posix() for p in X.discover_format_files(root)]
+            self.assertEqual(discovered, sorted(expected))
+
+    def test_run_format_passes_on_clean_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "out"
+            src = root / "core" / "clean.cpp"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text("int main() {\n  return 0;\n}\n", encoding="utf-8")
+            recorded_cmd: list[str] = []
+
+            def fake_run(cmd, **_kwargs):
+                recorded_cmd.extend(cmd)
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="")
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_format(root=root, system_name="Linux")
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["file_count"], 1)
+            self.assertEqual(payload["offending_files"], [])
+            self.assertEqual(
+                recorded_cmd[:4],
+                ["/usr/bin/clang-format", "--dry-run", "--Werror", "--style=file"],
+            )
+            self.assertIn("core/clean.cpp", recorded_cmd)
+            self.assertTrue((out_dir / "format.json").is_file())
+            self.assertIn("format: ok", lines[0])
+
+    def test_run_format_fails_on_unformatted_files_and_reports_them(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "out"
+            for rel in ("core/bad.cpp", "ui/also_bad.hpp"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("int x=1;\n", encoding="utf-8")
+
+            diag = (
+                "core/bad.cpp:1:6: error: code should be clang-formatted [-Wclang-format-violations]\n"
+                "ui/also_bad.hpp:1:6: error: code should be clang-formatted [-Wclang-format-violations]\n"
+            )
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(
+                    X.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=diag),
+                ),
+            ):
+                rc, payload, lines = X.run_format(root=root, system_name="Linux")
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["status"], "fail")
+            self.assertEqual(payload["offending_count"], 2)
+            self.assertEqual(payload["offending_files"], ["core/bad.cpp", "ui/also_bad.hpp"])
+            written = json.loads((out_dir / "format.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["offending_files"], ["core/bad.cpp", "ui/also_bad.hpp"])
+            self.assertLessEqual(len(lines), 10)
+            self.assertTrue(any("core/bad.cpp" in line for line in lines))
+            self.assertTrue(any("ui/also_bad.hpp" in line for line in lines))
+
+    def test_run_format_skips_when_unavailable_on_windows_and_fails_on_linux(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X.shutil, "which", return_value=None),
+            ):
+                rc_win, payload_win, lines_win = X.run_format(system_name="Windows")
+                rc_lin, payload_lin, lines_lin = X.run_format(system_name="Linux")
+                rc_direct_win, payload_direct_win, _ = X.run_format(
+                    system_name="Windows", skip_missing_on_windows=False
+                )
+
+            self.assertEqual(rc_win, 0)
+            self.assertEqual(payload_win["status"], "skipped")
+            self.assertIn("format: skipped", lines_win[0])
+
+            self.assertEqual(rc_lin, 1)
+            self.assertEqual(payload_lin["status"], "fail")
+            self.assertIn("clang-format", "\n".join(lines_lin))
+
+            self.assertEqual(rc_direct_win, 1)
+            self.assertEqual(payload_direct_win["status"], "fail")
+
+    def test_run_format_fix_invokes_inplace_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "out"
+            src = root / "app" / "main.cpp"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text("int main(){return 0;}\n", encoding="utf-8")
+            recorded_cmd: list[str] = []
+
+            def fake_run(cmd, **_kwargs):
+                recorded_cmd.extend(cmd)
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="")
+
+            with (
+                mock.patch.object(X, "OUT_DIR", out_dir),
+                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+            ):
+                rc, payload, lines = X.run_format(fix=True, root=root, system_name="Linux")
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["mode"], "fix")
+            self.assertEqual(recorded_cmd[:3], ["/usr/bin/clang-format", "-i", "--style=file"])
+            self.assertIn("1 files formatted", lines[0])
+
+    def test_cmd_check_surfaces_format_failure_within_line_budget(self) -> None:
+        emitted: list[str] = []
+        captured: dict[str, object] = {}
+
+        def fake_write_json(name: str, payload: dict[str, object]) -> Path:
+            if name == "check":
+                captured["payload"] = payload
+            return REPO_ROOT / "out" / f"{name}.json"
+
+        with (
+            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(
+                X,
+                "run_format",
+                return_value=(
+                    1,
+                    {"status": "fail", "summary": "1/10 files unformatted"},
+                    [
+                        "format: fail (1/10 files unformatted)",
+                        "report: out/format.json",
+                        "log: out/format.log",
+                        "  core/src/wav.cpp",
+                    ],
+                ),
+            ),
+            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(
+                X,
+                "run_build",
+                return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_test",
+                return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_react",
+                return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
+            ),
+            mock.patch.object(
+                X,
+                "run_gallery",
+                return_value=(
+                    0,
+                    {"status": "ok", "summary": "15 entries, 0 violations"},
+                    ["gallery: ok"],
+                ),
+            ),
+            mock.patch.object(X, "write_json", side_effect=fake_write_json),
+            mock.patch.object(X, "emit_summary", side_effect=emitted.extend),
+        ):
+            rc = X.cmd_check(argparse.Namespace())
+
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(len(emitted), 10)
+        steps = {s["step"]: s["status"] for s in captured["payload"]["steps"]}  # type: ignore[index]
+        self.assertEqual(steps["format"], "fail")
+        self.assertTrue(any("format: fail" in line for line in emitted))
+        self.assertTrue(any("core/src/wav.cpp" in line for line in emitted))
 
 
 if __name__ == "__main__":
