@@ -18,7 +18,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri
+          sudo apt-get install -y ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev
       - name: Cache FetchContent dependencies
         uses: actions/cache@v4
         with:
@@ -29,7 +29,11 @@ jobs:
       - name: Verify toolchain
         run: ./x doctor
       - name: Run local check gate
-        run: ./x check
+        env:
+          SPECTRAE_REQUIRE_PULSE_SIMPLE: "ON"
+        run: |
+          ./x check
+          grep -q "SPECTRAE_HAVE_PULSE_SIMPLE=1" build/linux-debug/compile_commands.json
       - name: Print failure logs
         if: failure()
         run: |

@@ -24,6 +24,10 @@ target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_triage_lib
   Catch2::Catch2WithMain
 )
+if(TARGET spectrae_audio_pulse)
+  target_sources(spectrae_unit_tests PRIVATE unit/test_pulse_audio_source.cpp)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_audio_pulse)
+endif()
 
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp
@@ -35,6 +39,10 @@ target_link_libraries(spectrae_contract_tests PRIVATE
   spectrae_ports
   Catch2::Catch2WithMain
 )
+if(TARGET spectrae_audio_pulse)
+  target_sources(spectrae_contract_tests PRIVATE contract/test_audio_pulse_contract.cpp)
+  target_link_libraries(spectrae_contract_tests PRIVATE spectrae_audio_pulse)
+endif()
 
 include(Catch)
 catch_discover_tests(spectrae_unit_tests)
