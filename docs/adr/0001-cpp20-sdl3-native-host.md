@@ -20,7 +20,7 @@ Build Spectrae with a modular **C++20 core (`namespace spectrae`)** and **SDL3**
 - Rendering writes straight to the native EGL or WGL surface (with one internal offscreen FBO for adaptive resolution scaling). No UI framework texture bridge sits between the renderer and the display.
 - UI overlays render in the same GL context (lightweight Immediate/retained overlay supporting mouse, touch, and D-pad focus) so desktop, mobile, and TV share one UI codebase and one headless gallery renderer.
 - Android Kotlin code under `hosts/android/` is restricted to permissions, the foreground service, audio capture, and a single JNI push call into a lock-free ring buffer.
-- Toolchains and dependencies are pinned via `CMakePresets.json`, version-pinned CMake `FetchContent` (Catch2, SDL3, Dear ImGui) backed by a shared `SPECTRAE_DEPS_CACHE` (`~/.cache/spectrae-deps` on POSIX, `%LOCALAPPDATA%/spectrae-deps` on Windows), Gradle wrapper with pinned NDK/AGP versions, and a pinned `libprojectM` git submodule. No `sudo` or `vcpkg` bootstrap is required on the build path.
+- Toolchains and dependencies are pinned via `CMakePresets.json`, version-pinned CMake `FetchContent` for Catch2, SDL3, and Dear ImGui backed by `SPECTRAE_DEPS_CACHE`, Gradle wrapper with pinned NDK and AGP versions, and a pinned `libprojectM` git submodule. `SPECTRAE_DEPS_CACHE` defaults to `~/.cache/spectrae-deps` on POSIX and `%LOCALAPPDATA%/spectrae-deps` on Windows. No `sudo` or `vcpkg` bootstrap is required on the build path.
 - Windows builds use native **MSVC** on GitHub Actions `windows-latest` (and optional native host runs), not `llvm-mingw` cross-compilation from WSL, to avoid ABI and linker debugging traps for autonomous agents.
 
 ## Alternatives considered
@@ -33,4 +33,4 @@ Build Spectrae with a modular **C++20 core (`namespace spectrae`)** and **SDL3**
 
 - Zero texture-bridge overhead and unified C++20 rendering across all v1 platforms.
 - Direct offscreen EGL rendering via `SDL_VIDEODRIVER=offscreen` on Mesa `llvmpipe` works natively inside WSL and Linux CI.
-- Build caching (`ccache`/`sccache`, shared `FetchContent` cache in `SPECTRAE_DEPS_CACHE`, Gradle cache), host CPU throttling (`nice -n 15`, `ionice -c 3`, capped `-j`, and `~/.cache/spectrae-build.lock` serialization across worktrees), and `./x doctor` must be set up early so incremental C++ builds stay under 30 seconds without overloading the host.
+- Build caching with `ccache` or `sccache`, shared `FetchContent` source caching in `SPECTRAE_DEPS_CACHE`, and Gradle caching keep incremental C++ builds under 30 seconds. Linux builds also apply `nice -n 15`, `ionice -c 3`, capped `-j`, and `~/.cache/spectrae-build.lock` serialization across worktrees, while `./x doctor` checks required tools.

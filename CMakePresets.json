@@ -60,13 +60,13 @@
     },
     {
       "name": "windows-msvc",
-      "displayName": "Windows MSVC x64 (VS 2022)",
-      "generator": "Visual Studio 17 2022",
-      "architecture": {
-        "value": "x64",
-        "strategy": "set"
-      },
+      "displayName": "Windows MSVC x64 (Ninja)",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/windows-msvc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "cl"
+      },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -93,8 +93,7 @@
     },
     {
       "name": "windows-msvc",
-      "configurePreset": "windows-msvc",
-      "configuration": "RelWithDebInfo"
+      "configurePreset": "windows-msvc"
     }
   ],
   "testPresets": [
@@ -129,7 +128,6 @@
     {
       "name": "windows-msvc",
       "configurePreset": "windows-msvc",
-      "configuration": "RelWithDebInfo",
       "output": {
         "outputOnFailure": true
       }

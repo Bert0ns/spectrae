@@ -119,7 +119,6 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         ("clang-format", ["clang-format", "--version"], False, "sudo apt install -y clang-format"),
         ("clang-tidy", ["clang-tidy", "--version"], False, "sudo apt install -y clang-tidy"),
         ("ccache", ["ccache", "--version"], False, "sudo apt install -y ccache"),
-        ("vcpkg", ["vcpkg", "version"], False, "git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh"),
         ("ffmpeg", ["ffmpeg", "-version"], False, "sudo apt install -y ffmpeg"),
     ]:
         ok, detail = probe_cmd(cmd)
@@ -368,11 +367,11 @@ def throttle_prefix(include_ionice: bool = False, system_name: str | None = None
 
 @contextmanager
 def acquire_build_lock(lock_path: Path | None = None) -> Iterator[None]:
+    path = lock_path or (Path.home() / ".cache" / "spectrae-build.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
     if fcntl is None:
         yield
         return
-    path = lock_path or (Path.home() / ".cache" / "spectrae-build.lock")
-    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="utf-8") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
@@ -383,7 +382,7 @@ def acquire_build_lock(lock_path: Path | None = None) -> Iterator[None]:
 
 def load_preset_info(preset: str) -> tuple[Path, str | None]:
     build_dir = REPO_ROOT / "build" / preset
-    config: str | None = "RelWithDebInfo" if preset == "windows-msvc" else None
+    config: str | None = None
     presets_path = REPO_ROOT / "CMakePresets.json"
     if not presets_path.is_file():
         return build_dir, config
@@ -474,7 +473,7 @@ def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
         f"log: {log_path.relative_to(REPO_ROOT)}",
     ]
     if not ok:
-        lines.extend(_tail_lines(full_log, limit=5))
+        lines.extend(_tail_lines(full_log, limit=4))
     return (0 if ok else 1), payload, lines
 
 
@@ -517,6 +516,7 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
         "--test-dir",
         str(build_dir),
         "--output-on-failure",
+        "--no-tests=error",
         "--parallel",
         "2",
     ]
@@ -560,7 +560,7 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
         f"log: {log_path.relative_to(REPO_ROOT)}",
     ]
     if not ok:
-        lines.extend(_tail_lines(output, limit=5))
+        lines.extend(_tail_lines(output, limit=4))
     return (0 if ok else 1), payload, lines
 
 
@@ -602,7 +602,7 @@ def cmd_check(_args: argparse.Namespace) -> int:
 
     preset = default_preset()
     jobs = default_jobs()
-    build_rc, build_payload, _build_lines = run_build(preset, jobs)
+    build_rc, build_payload, build_lines = run_build(preset, jobs)
     results.append(
         {
             "step": "build",
@@ -611,8 +611,9 @@ def cmd_check(_args: argparse.Namespace) -> int:
         }
     )
 
+    test_lines: list[str] = []
     if build_rc == 0:
-        _test_rc, test_payload, _test_lines = run_test(preset, None)
+        test_rc, test_payload, test_lines = run_test(preset, None)
         results.append(
             {
                 "step": "test",
@@ -621,6 +622,7 @@ def cmd_check(_args: argparse.Namespace) -> int:
             }
         )
     else:
+        test_rc = 1
         results.append(
             {
                 "step": "test",
@@ -655,6 +657,9 @@ def cmd_check(_args: argparse.Namespace) -> int:
     ]
     for r in results[:7]:
         lines.append(f"  {r['step']}: {r['status']} ({r['detail']})")
+    tail_source = build_lines[3:] if build_rc != 0 else (test_lines[3:] if test_rc != 0 else [])
+    if tail_source and len(lines) < 10:
+        lines.extend(tail_source[: 10 - len(lines)])
     emit_summary(lines)
     return 0 if not failed else 1
 

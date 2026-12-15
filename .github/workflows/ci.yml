@@ -28,11 +28,38 @@ jobs:
         run: ./x doctor
       - name: Run local check gate
         run: ./x check
+      - name: Print failure logs
+        if: failure()
+        run: |
+          for f in out/build.log out/test.log out/check.json; do
+            if [ -f "$f" ]; then
+              echo "=== $f ==="
+              cat "$f"
+            fi
+          done
+      - name: Upload check artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-linux
+          path: out/
+          if-no-files-found: ignore
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Activate MSVC toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Ensure Ninja is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            python -m pip install --quiet ninja
+          }
+          ninja --version
       - name: Cache FetchContent dependencies
         uses: actions/cache@v4
         with:
@@ -43,3 +70,20 @@ jobs:
       - name: Run C++20 build and check gate on Windows
         shell: pwsh
         run: python x check
+      - name: Print failure logs
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($f in @("out/build.log", "out/test.log", "out/check.json")) {
+            if (Test-Path $f) {
+              Write-Host "=== $f ==="
+              Get-Content $f
+            }
+          }
+      - name: Upload check artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-windows
+          path: out/
+          if-no-files-found: ignore
