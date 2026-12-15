@@ -31,6 +31,26 @@ include(FetchContent)
 
 option(SPECTRAE_BUILD_TESTS "Build Spectrae unit and contract tests" ON)
 
+# Headless EGL + OpenGL ES 3.0 rendering (Mesa llvmpipe in CI). On by default when the EGL and
+# GLESv2 headers and libraries are found; Windows has neither, so only the portable parts build.
+set(_spectrae_egl_default OFF)
+if(NOT WIN32)
+  find_path(SPECTRAE_EGL_INCLUDE_DIR EGL/egl.h)
+  find_path(SPECTRAE_GLES3_INCLUDE_DIR GLES3/gl3.h)
+  find_library(SPECTRAE_EGL_LIBRARY EGL)
+  find_library(SPECTRAE_GLESV2_LIBRARY GLESv2)
+  if(SPECTRAE_EGL_INCLUDE_DIR AND SPECTRAE_GLES3_INCLUDE_DIR AND SPECTRAE_EGL_LIBRARY
+     AND SPECTRAE_GLESV2_LIBRARY)
+    set(_spectrae_egl_default ON)
+  endif()
+endif()
+option(SPECTRAE_ENABLE_HEADLESS_EGL "Build the headless EGL renderer and the native shader engine"
+       ${_spectrae_egl_default})
+if(SPECTRAE_ENABLE_HEADLESS_EGL AND NOT _spectrae_egl_default)
+  message(FATAL_ERROR "SPECTRAE_ENABLE_HEADLESS_EGL needs EGL/egl.h, GLES3/gl3.h, libEGL and "
+                      "libGLESv2 (sudo apt install -y libegl1-mesa-dev libgles2-mesa-dev)")
+endif()
+
 add_library(spectrae_warnings INTERFACE)
 target_compile_features(spectrae_warnings INTERFACE cxx_std_20)
 if(MSVC)
