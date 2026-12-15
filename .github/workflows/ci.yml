@@ -33,7 +33,7 @@ jobs:
       - name: Print failure logs
         if: failure()
         run: |
-          for f in out/build.log out/test.log out/react.log out/react.json out/check.json; do
+          for f in out/build.log out/test.log out/react.log out/react.json out/gallery.log out/gallery.json out/check.json; do
             if [ -f "$f" ]; then
               echo "=== $f ==="
               cat "$f"

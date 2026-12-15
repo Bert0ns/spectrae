@@ -35,7 +35,7 @@ ALLOWED_DEPS: dict[str, set[str]] = {
     "app": {"core", "ports"},
     "adapters": {"core", "ports"},
     "ui": {"core", "ports", "app"},
-    "tools": {"core", "ports", "app", "adapters"},
+    "tools": {"core", "ports", "app", "adapters", "ui"},
     "hosts": {"core", "ports", "app", "adapters", "ui"},
 }
 
@@ -571,14 +571,27 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
     return (0 if ok else 1), payload, lines
 
 
-def find_react_binary(build_dir: Path, config: str | None) -> Path | None:
-    candidates = [build_dir / "tools" / "spectrae_react"]
-    if config:
-        candidates.insert(0, build_dir / "tools" / config / "spectrae_react")
+def find_tool_binary(
+    build_dir: Path,
+    config: str | None,
+    name: str,
+    system_name: str | None = None,
+) -> Path | None:
+    sys_name = system_name if system_name is not None else platform.system()
+    names = [f"{name}.exe", name] if sys_name == "Windows" else [name]
+    candidates: list[Path] = []
+    for exe_name in names:
+        if config:
+            candidates.append(build_dir / "tools" / config / exe_name)
+        candidates.append(build_dir / "tools" / exe_name)
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     return None
+
+
+def find_react_binary(build_dir: Path, config: str | None) -> Path | None:
+    return find_tool_binary(build_dir, config, "spectrae_react")
 
 
 def _format_preset_line(preset: dict[str, Any]) -> str:
@@ -728,6 +741,114 @@ def run_react(
     return (0 if ok else 1), payload, lines
 
 
+def run_gallery(
+    preset: str,
+    ensure_build: bool = True,
+    out_dir: Path | None = None,
+    system_name: str | None = None,
+) -> tuple[int, dict[str, Any], list[str]]:
+    sys_name = system_name if system_name is not None else platform.system()
+    build_dir, config = load_preset_info(preset)
+    gallery_bin = find_tool_binary(build_dir, config, "spectrae_gallery", sys_name)
+    if gallery_bin is None and ensure_build:
+        build_rc, _bp, build_lines = run_build(preset, default_jobs())
+        if build_rc != 0:
+            payload = {
+                "command": "gallery",
+                "status": "fail",
+                "preset": preset,
+                "summary": "build failed",
+            }
+            report_path = write_json("gallery", payload)
+            return (
+                1,
+                payload,
+                ["gallery: fail (build failed)", f"report: {_rel_path(report_path)}", *build_lines[2:5]],
+            )
+        gallery_bin = find_tool_binary(build_dir, config, "spectrae_gallery", sys_name)
+
+    if gallery_bin is None:
+        msg = f"spectrae_gallery not found under {build_dir}; run ./x build --preset {preset} first\n"
+        log_path = write_log("gallery", msg)
+        payload = {
+            "command": "gallery",
+            "status": "fail",
+            "preset": preset,
+            "summary": "missing spectrae_gallery binary",
+            "log": _rel_path(log_path),
+        }
+        report_path = write_json("gallery", payload)
+        return (
+            1,
+            payload,
+            [
+                "gallery: fail (missing spectrae_gallery binary)",
+                f"report: {_rel_path(report_path)}",
+                f"log: {_rel_path(log_path)}",
+            ],
+        )
+
+    gallery_out_dir = out_dir if out_dir is not None else (OUT_DIR / "gallery")
+    prefix = throttle_prefix(include_ionice=False, system_name=sys_name)
+    cmd = [*prefix, str(gallery_bin), "--out-dir", _rel_path(gallery_out_dir)]
+    proc = subprocess.run(
+        cmd,
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    output = f"$ {' '.join(cmd)}\n{proc.stdout or ''}"
+    log_path = write_log("gallery", output)
+
+    manifest: dict[str, Any] = {}
+    manifest_path = gallery_out_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = {}
+
+    ok = proc.returncode == 0 and manifest.get("status") == "ok"
+    status = "ok" if ok else "fail"
+    entry_count = int(manifest.get("entry_count", 0))
+    violation_count = int(manifest.get("total_lint_violations", 0))
+    contact_sheet = str(
+        manifest.get("contact_sheet", _rel_path(gallery_out_dir / "contact_sheet.png"))
+    )
+    summary = (
+        f"{entry_count} scenesxviewports, {violation_count} violations"
+        if manifest
+        else ("passed" if ok else f"failed (rc={proc.returncode})")
+    )
+
+    payload = {
+        "command": "gallery",
+        "status": status,
+        "preset": preset,
+        "returncode": proc.returncode,
+        "summary": summary,
+        "entry_count": entry_count,
+        "violation_count": violation_count,
+        "contact_sheet": contact_sheet,
+        "manifest": _rel_path(manifest_path),
+        "log": _rel_path(log_path),
+    }
+    report_path = write_json("gallery", payload)
+
+    lines = [
+        f"gallery: {status} ({summary})",
+        f"contact_sheet: {contact_sheet}",
+        f"manifest: {_rel_path(manifest_path)}",
+        f"report: {_rel_path(report_path)}",
+        f"log: {_rel_path(log_path)}",
+    ]
+    if not ok and len(lines) < 10:
+        lines.extend(_tail_lines(output, limit=10 - len(lines)))
+    return (0 if ok else 1), payload, lines
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     jobs = args.jobs if args.jobs is not None else default_jobs()
@@ -739,6 +860,14 @@ def cmd_build(args: argparse.Namespace) -> int:
 def cmd_test(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     rc, _payload, lines = run_test(preset, args.filter)
+    emit_summary(lines)
+    return rc
+
+
+def cmd_gallery(args: argparse.Namespace) -> int:
+    preset = args.preset or default_preset()
+    out_dir = Path(args.out_dir) if args.out_dir else None
+    rc, _payload, lines = run_gallery(preset, out_dir=out_dir)
     emit_summary(lines)
     return rc
 
@@ -822,13 +951,25 @@ def cmd_check(_args: argparse.Namespace) -> int:
             }
         )
 
-    results.append(
-        {
-            "step": "gallery",
-            "status": "pending",
-            "detail": "awaiting M1 harness",
-        }
-    )
+    gallery_lines: list[str] = []
+    if build_rc == 0:
+        gallery_rc, gallery_payload, gallery_lines = run_gallery(preset, ensure_build=False)
+        results.append(
+            {
+                "step": "gallery",
+                "status": gallery_payload["status"],
+                "detail": gallery_payload["summary"],
+            }
+        )
+    else:
+        gallery_rc = 1
+        results.append(
+            {
+                "step": "gallery",
+                "status": "skipped",
+                "detail": "build failed",
+            }
+        )
 
     failed = [r for r in results if r["status"] == "fail"]
     status = "ok" if not failed else "fail"
@@ -850,7 +991,15 @@ def cmd_check(_args: argparse.Namespace) -> int:
     tail_source = (
         build_lines[3:]
         if build_rc != 0
-        else (test_lines[3:] if test_rc != 0 else (react_lines[3:] if react_rc != 0 else []))
+        else (
+            test_lines[3:]
+            if test_rc != 0
+            else (
+                react_lines[3:]
+                if react_rc != 0
+                else (gallery_lines[3:] if gallery_rc != 0 else [])
+            )
+        )
     )
     if tail_source and len(lines) < 10:
         lines.extend(tail_source[: 10 - len(lines)])
@@ -895,7 +1044,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--preset", help="CMake preset name")
     p_test.add_argument("--filter", help="CTest regex filter (-R)")
 
-    sub.add_parser("gallery", help="Render headless UI gallery and layout lints (M1)")
+    p_gallery = sub.add_parser("gallery", help="Render headless UI gallery and layout lints")
+    p_gallery.add_argument("--preset", help="CMake preset name")
+    p_gallery.add_argument("--out-dir", help="Optional output directory (default: out/gallery)")
     p_react = sub.add_parser("react", help="Run headless audio-reactivity checks")
     p_react.add_argument("--preset", help="CMake preset name")
     sub.add_parser("android", help="Build Android/Fire TV APK (M4)")
@@ -917,11 +1068,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_build(args)
     if args.command == "test":
         return cmd_test(args)
+    if args.command == "gallery":
+        return cmd_gallery(args)
     if args.command == "react":
         return cmd_react(args)
 
     milestones = {
-        "gallery": "M1",
         "android": "M4",
         "hw": "M4",
         "dev": "M4",
