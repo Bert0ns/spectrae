@@ -895,6 +895,7 @@ TEST_CASE("desktop CLI defaults and flags", "[desktop][cli]") {
   CHECK(hosts::desktop::effective_window_height(*defaults.options) == 720U);
   CHECK(defaults.options->engine == hosts::desktop::EngineChoice::Auto);
   CHECK(defaults.options->out == "out/desktop_selftest.json");
+  CHECK_FALSE(defaults.options->out_given);
 
   const auto full = parse({"--selftest", "--frames",   "30",           "--width",   "320",
                            "--height",   "180",        "--audio",      "synthetic", "--engine",
@@ -931,6 +932,7 @@ TEST_CASE("desktop CLI defaults and flags", "[desktop][cli]") {
   CHECK(o.manifest == std::filesystem::path("m.json"));
   CHECK(o.prefs == std::filesystem::path("p.json"));
   CHECK(o.out == "o.json");
+  CHECK(o.out_given);
   CHECK(o.screenshot == std::filesystem::path("s.png"));
   CHECK_FALSE(o.fullscreen);
 
@@ -1009,6 +1011,47 @@ TEST_CASE("selftest report evaluation and JSON", "[desktop]") {
   never_shown.overlay_visible_frames = 0;
   never_shown.overlay_drawn_frames = 0;
   CHECK_FALSE(hosts::desktop::evaluate_selftest(never_shown));
+}
+
+TEST_CASE("window telemetry skips the warmup and reports FPS, GPU time, and audio", "[desktop]") {
+  hosts::desktop::WindowReport report;
+  for (std::uint64_t i = 0; i < hosts::desktop::WindowReport::kWarmupFrames; ++i) {
+    report.add_frame(500.0, 400.0, 300.0); // Shader compilation.
+  }
+  CHECK(hosts::desktop::window_json(report).find("\"fps\": 0.000") != std::string::npos);
+  for (int i = 0; i < 10; ++i) {
+    // A frame whose GPU result has not arrived yet adds no sample.
+    report.add_frame(8.0, 2.0, i % 2 == 0 ? std::optional(1.5) : std::nullopt);
+  }
+  report.audio_banner = "A \"banner\"";
+  report.audio_samples = 8;
+  report.audio_nonzero_samples = 6;
+  const std::string json = hosts::desktop::window_json(report);
+  for (const char* expected :
+       {"\"frames_rendered\": 40", "\"fps\": 125.000",
+        "\"frame_ms\": {\"samples\": 10, \"p50\": 8.000, \"p95\": 8.000, \"p99\": 8.000}",
+        "\"tick_ms\": {\"samples\": 10, \"p50\": 2.000",
+        "\"gpu_ms\": {\"samples\": 5, \"p50\": 1.500", "\"banner\": \"A \\\"banner\\\"\"",
+        "\"nonzero_ratio\": 0.750"}) {
+    INFO(expected << " in " << json);
+    CHECK(json.find(expected) != std::string::npos);
+  }
+}
+
+TEST_CASE("metered audio passes samples through and measures the signal", "[desktop]") {
+  core::WavData clip;
+  clip.channels = 2;
+  clip.samples = {0.0F, 0.25F, -0.5F, 0.0F};
+  ports::MemoryAudioSource inner(clip, "clip");
+  hosts::desktop::MeteredAudioSource meter(inner);
+  CHECK(meter.info().name == "clip");
+  std::array<float, 8> out{9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F};
+  CHECK(meter.read(out) == 4);
+  CHECK(out[2] == -0.5F);
+  CHECK(meter.read(out) == 0);
+  CHECK(meter.samples() == 4);
+  CHECK(meter.nonzero_samples() == 2);
+  CHECK(meter.peak() == 0.5F);
 }
 
 TEST_CASE("looping audio replays its clip and resolving repository fixes paths", "[desktop]") {

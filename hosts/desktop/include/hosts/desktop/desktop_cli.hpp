@@ -38,6 +38,8 @@ struct DesktopCliOptions {
   // Directory the manifest's preset paths are relative to; defaults to the manifest's directory.
   std::optional<std::filesystem::path> presets_dir;
   std::filesystem::path out = "out/desktop_selftest.json";
+  // True when --out was given. A GL window then records telemetry and writes it there on exit.
+  bool out_given = false;
   // --selftest only: a PNG of the frame where the overlay and preset drawer are open (frame N/2).
   std::optional<std::filesystem::path> screenshot;
   bool fullscreen = true;

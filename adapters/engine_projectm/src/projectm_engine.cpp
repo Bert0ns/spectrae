@@ -51,7 +51,10 @@ struct ProjectMEngine::Impl {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
   bool load_failed = false;
-  std::vector<float> pcm; // Scratch: sanitized mono or stereo samples.
+  // The newest sanitized block, mono or stereo. Kept until libprojectM exists, see
+  // ensure_created().
+  std::vector<float> pcm;
+  std::size_t pcm_channels = 2;
 
   explicit Impl(ProjectMConfig cfg) : config(std::move(cfg)) {}
 
@@ -95,6 +98,17 @@ struct ProjectMEngine::Impl {
       }
       projectm_set_texture_search_paths(handle, paths.data(), paths.size());
     }
+    // The director submits a tick's audio before it loads the first preset. Without that block the
+    // first frame would render silence, which is all black for waveform presets.
+    add_pcm();
+  }
+
+  void add_pcm() {
+    if (!pcm.empty()) {
+      projectm_pcm_add_float(handle, pcm.data(),
+                             static_cast<unsigned int>(pcm.size() / pcm_channels),
+                             pcm_channels == 1 ? PROJECTM_MONO : PROJECTM_STEREO);
+    }
   }
 };
 
@@ -109,7 +123,7 @@ ports::EngineCapabilities ProjectMEngine::capabilities() const {
 
 void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
   Impl& s = *impl_;
-  if (s.handle == nullptr || frame.channels == 0 || frame.interleaved_pcm.size() < frame.channels) {
+  if (frame.channels == 0 || frame.interleaved_pcm.size() < frame.channels) {
     return;
   }
   const std::size_t in_channels = frame.channels;
@@ -121,8 +135,10 @@ void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
       s.pcm[i * out_channels + c] = finite_or_zero(frame.interleaved_pcm[i * in_channels + c]);
     }
   }
-  projectm_pcm_add_float(s.handle, s.pcm.data(), static_cast<unsigned int>(samples),
-                         out_channels == 1 ? PROJECTM_MONO : PROJECTM_STEREO);
+  s.pcm_channels = out_channels;
+  if (s.handle != nullptr) {
+    s.add_pcm();
+  }
 }
 
 bool ProjectMEngine::load_preset(const ports::PresetRef& preset,

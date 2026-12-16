@@ -7,6 +7,7 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -129,6 +130,16 @@ std::size_t LoopingAudioSource::read(std::span<float> out) {
     total += got;
   }
   return total;
+}
+
+std::size_t MeteredAudioSource::read(std::span<float> out) {
+  const std::size_t count = inner_.read(out);
+  for (const float sample : out.first(count)) {
+    nonzero_samples_ += sample != 0.0F ? 1U : 0U;
+    peak_ = std::max(peak_, std::abs(sample));
+  }
+  samples_ += count;
+  return count;
 }
 
 core::WavData make_synthetic_audio(double duration_seconds) {
@@ -289,6 +300,63 @@ std::string selftest_json(const SelftestReport& report) {
   }
   os << "],\n";
   os << "  \"error\": " << json_string(report.error) << "\n";
+  os << "}\n";
+  return os.str();
+}
+
+void WindowReport::add_frame(double interval_ms, double cpu_ms, std::optional<double> gpu) {
+  if (++frames_rendered <= kWarmupFrames) {
+    return;
+  }
+  frame_ms.push_back(interval_ms);
+  tick_ms.push_back(cpu_ms);
+  if (gpu) {
+    gpu_ms.push_back(*gpu);
+  }
+}
+
+std::string window_json(const WindowReport& report) {
+  const double total_ms = std::accumulate(report.frame_ms.begin(), report.frame_ms.end(), 0.0);
+  const double fps =
+      total_ms > 0.0 ? 1000.0 * static_cast<double>(report.frame_ms.size()) / total_ms : 0.0;
+  const double nonzero_ratio = report.audio_samples > 0
+                                   ? static_cast<double>(report.audio_nonzero_samples) /
+                                         static_cast<double>(report.audio_samples)
+                                   : 0.0;
+  std::ostringstream os;
+  const auto percentiles = [&os](const char* name, const std::vector<double>& ms) {
+    const FramePercentiles p = frame_percentiles(ms);
+    os << "  \"" << name << "\": {\"samples\": " << ms.size()
+       << ", \"p50\": " << json_number(p.p50_ms) << ", \"p95\": " << json_number(p.p95_ms)
+       << ", \"p99\": " << json_number(p.p99_ms) << "},\n";
+  };
+  os << "{\n";
+  os << "  \"engine\": " << json_string(report.engine) << ",\n";
+  os << "  \"renderer\": " << json_string(report.renderer) << ",\n";
+  os << "  \"gl_version\": " << json_string(report.gl_version) << ",\n";
+  os << "  \"width\": " << report.width << ",\n";
+  os << "  \"height\": " << report.height << ",\n";
+  os << "  \"display_hz\": " << json_number(report.display_hz) << ",\n";
+  os << "  \"frames_rendered\": " << report.frames_rendered << ",\n";
+  os << "  \"fps\": " << json_number(fps) << ",\n";
+  percentiles("frame_ms", report.frame_ms);
+  percentiles("tick_ms", report.tick_ms);
+  percentiles("gpu_ms", report.gpu_ms);
+  os << "  \"min_scale\": " << json_number(report.min_scale) << ",\n";
+  os << "  \"final_scale\": " << json_number(report.final_scale) << ",\n";
+  os << "  \"presets_loaded\": " << report.presets_loaded << ",\n";
+  os << "  \"engine_switches\": " << report.engine_switches << ",\n";
+  os << "  \"overlay_visible_frames\": " << report.overlay_visible_frames << ",\n";
+  os << "  \"audio\": {\"source\": " << json_string(report.audio_source)
+     << ", \"banner\": " << json_string(report.audio_banner)
+     << ", \"samples\": " << report.audio_samples
+     << ", \"nonzero_ratio\": " << json_number(nonzero_ratio)
+     << ", \"peak\": " << json_number(report.audio_peak)
+     << ", \"max_spectrum_rms\": " << json_number(report.max_spectrum_rms)
+     << ", \"beats\": " << report.beats << "},\n";
+  os << "  \"video\": {\"samples\": " << report.video_samples
+     << ", \"non_black_samples\": " << report.non_black_samples
+     << ", \"max_motion\": " << json_number(report.max_motion) << "}\n";
   os << "}\n";
   return os.str();
 }

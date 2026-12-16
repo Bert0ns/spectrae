@@ -45,8 +45,9 @@ public:
   ProjectMEngine& operator=(const ProjectMEngine&) = delete;
 
   [[nodiscard]] ports::EngineCapabilities capabilities() const override;
-  // Mono and stereo pass through; extra channels are dropped. Non-finite samples become 0. Audio
-  // submitted before libprojectM exists (before the first load_preset or render_frame) is dropped.
+  // Mono and stereo pass through; extra channels are dropped. Non-finite samples become 0. Of the
+  // audio submitted before libprojectM exists (before the first load_preset or render_frame), only
+  // the newest block is kept, for the first frame.
   void submit_audio(const core::AudioFrame& frame) override;
   // Returns false if the path is empty or missing, or projectM fails to parse the preset. A
   // positive, finite transition duration cross-fades; anything else is a hard cut.
