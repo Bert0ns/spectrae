@@ -15,6 +15,7 @@ from xlib import (
     hw,
     lint_deps,
     react,
+    release,
     test,
     triage,
 )
@@ -68,8 +69,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--seed", type=_non_negative_int, default=1, help="Sampling seed used with --limit"
     )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
-    p_android = sub.add_parser("android", help="Build the arm64-v8a debug APK (hosts/android)")
+    p_android = sub.add_parser("android", help="Build the arm64-v8a APK (hosts/android)")
     p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")
+    p_android.add_argument("--release", action="store_true", help="Unsigned release APK")
+    p_android.add_argument("--tag", help="Release tag that sets the version (with --release)")
+    p_release = sub.add_parser("release", help="Plan, package, and checksum a tagged release")
+    actions = p_release.add_subparsers(dest="action", required=True)
+    p_plan = actions.add_parser("plan", help="Validate the tag and decide whether to publish")
+    p_plan.add_argument(
+        "--event", required=True, choices=("push", "workflow_dispatch", "pull_request")
+    )
+    p_plan.add_argument("--tag", default="", help="vX.Y.Z[-alpha|-beta|-rc]")
+    p_plan.add_argument("--dry-run", default="true", choices=("true", "false", ""))
+    p_package = actions.add_parser("package", help="Package and verify one platform")
+    p_package.add_argument("platform", choices=("linux", "windows", "android"))
+    p_package.add_argument("--tag", required=True)
+    p_package.add_argument(
+        "--require-signing", action="store_true", help="Fail instead of an unsigned APK"
+    )
+    p_sums = actions.add_parser("checksums", help="Write SHA256SUMS.txt and release notes")
+    p_sums.add_argument("--tag", required=True)
+    p_sums.add_argument("--dir", required=True, help="Directory holding the release artifacts")
+    p_sums.add_argument("--require-signing", action="store_true", help="Require a signed APK")
     p_hw = sub.add_parser("hw", help="Run hardware selftests over ADB")
     p_hw.add_argument("target", nargs="?", default="all", choices=("phone", "firetv", "all"))
     p_hw.add_argument("--serial", help="ADB serial (default: ANDROID_SERIAL, else the only device)")
@@ -104,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         "triage": triage.cmd_triage,
         "android": android.cmd_android,
         "hw": hw.cmd_hw,
+        "release": release.cmd_release,
     }
     if args.command in commands:
         return commands[args.command](args)

@@ -59,6 +59,38 @@
       }
     },
     {
+      "name": "linux-dist",
+      "displayName": "Linux release package (Ninja)",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/build/linux-dist",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_BUILD_WITH_INSTALL_RPATH": "ON",
+        "CMAKE_INSTALL_RPATH": "${dollar}ORIGIN/lib",
+        "SPECTRAE_BUILD_TESTS": "OFF",
+        "SPECTRAE_ENABLE_PROJECTM": "ON",
+        "SPECTRAE_REQUIRE_PULSE_SIMPLE": "ON",
+        "SDL_UNIX_CONSOLE_BUILD": "OFF"
+      }
+    },
+    {
+      "name": "windows-dist",
+      "displayName": "Windows release package (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-dist",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "SPECTRAE_BUILD_TESTS": "OFF",
+        "SPECTRAE_ENABLE_PROJECTM": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Windows MSVC x64 (Ninja)",
       "generator": "Ninja",
@@ -90,6 +122,14 @@
     {
       "name": "linux-tsan",
       "configurePreset": "linux-tsan"
+    },
+    {
+      "name": "linux-dist",
+      "configurePreset": "linux-dist"
+    },
+    {
+      "name": "windows-dist",
+      "configurePreset": "windows-dist"
     },
     {
       "name": "windows-msvc",

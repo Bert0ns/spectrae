@@ -27,8 +27,9 @@ android {
         applicationId = "io.github.bert0ns.spectrae"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // ./x android --release --tag passes both from the release tag.
+        versionCode = providers.gradleProperty("spectrae.versionCode").orElse("1").get().toInt()
+        versionName = providers.gradleProperty("spectrae.versionName").orElse("0.1.0").get()
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -48,6 +49,13 @@ android {
                 )
                 targets += listOf("spectrae_android", "SDL3-shared", "projectM")
             }
+        }
+    }
+
+    buildTypes {
+        release {
+            // SDL and the capture bridge are reached from native code by name.
+            isMinifyEnabled = false
         }
     }
 

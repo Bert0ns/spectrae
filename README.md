@@ -7,6 +7,7 @@ The previous Flutter prototype lives on the `legacy` branch.
 ## Documentation
 
 - [Design document](docs/design.md): architecture, platform scope, verification pyramid, and milestones.
+- [Releasing](docs/releasing.md): tagged releases, signing secrets, and package contents.
 - [Architecture Decision Records](docs/adr/):
   - [ADR-0001](docs/adr/0001-cpp20-sdl3-native-host.md): C++20 core with SDL3 native host
   - [ADR-0002](docs/adr/0002-projectm-isolation-and-milkdrop-strategy.md): `libprojectM` v4 isolation and MilkDrop strategy
