@@ -145,10 +145,11 @@ public:
       error_message = "WasapiAudioSource: device not initialized";
       return false;
     }
-    stop_requested_.store(false, std::memory_order_release);
     callbacks_ = std::move(callbacks);
+    stop_requested_.store(false, std::memory_order_release);
     const ma_result rc = ma_device_start(&device_);
     if (rc != MA_SUCCESS) {
+      stop_requested_.store(true, std::memory_order_release);
       const char* desc = ma_result_description(rc);
       error_message = std::string("WasapiAudioSource: ma_device_start failed: ") +
                       (desc != nullptr ? desc : "unknown error");
@@ -162,6 +163,10 @@ public:
     if (device_initialized_) {
       (void)ma_device_stop(&device_);
     }
+  }
+
+  bool is_started() const noexcept override {
+    return device_initialized_ && ma_device_get_state(&device_) == ma_device_state_started;
   }
 
 private:
@@ -190,12 +195,15 @@ private:
       return;
     }
     auto* self = static_cast<MiniaudioWasapiBackend*>(notification->pDevice->pUserData);
-    if (self == nullptr) {
+    if (self == nullptr || self->stop_requested_.load(std::memory_order_acquire)) {
       return;
     }
-    if (notification->type == ma_device_notification_type_stopped &&
-        !self->stop_requested_.load(std::memory_order_acquire) && self->callbacks_.on_error) {
+    if (notification->type == ma_device_notification_type_stopped && self->callbacks_.on_error) {
       self->callbacks_.on_error("WasapiAudioSource: WASAPI loopback device stopped unexpectedly");
+    } else if ((notification->type == ma_device_notification_type_started ||
+                notification->type == ma_device_notification_type_rerouted) &&
+               self->callbacks_.on_resumed) {
+      self->callbacks_.on_resumed();
     }
   }
 
@@ -299,10 +307,17 @@ struct WasapiAudioSource::Impl {
     running.store(false, std::memory_order_release);
   }
 
+  void handle_resumed() {
+    if (stop_requested.load(std::memory_order_acquire)) {
+      return;
+    }
+    clear_error();
+    running.store(true, std::memory_order_release);
+  }
+
   const ports::AudioSourceInfo info;
   const std::size_t max_backlog_frames;
   core::AudioRingBuffer ring;
-  std::unique_ptr<IWasapiBackend> backend;
 
   std::mutex lifecycle_mutex;
   std::atomic<bool> stop_requested{false};
@@ -320,6 +335,9 @@ struct WasapiAudioSource::Impl {
   std::atomic<std::uint64_t> dropped_frames{0};
   std::atomic<std::uint64_t> stale_dropped_frames{0};
   std::atomic<std::uint64_t> sanitized_samples{0};
+
+  // Declared last so ~Impl() tears down the backend before mutexes, atomics, and ring buffer.
+  std::unique_ptr<IWasapiBackend> backend;
 };
 
 bool WasapiAudioSource::is_live_backend_available() noexcept {
@@ -364,12 +382,14 @@ WasapiAudioSource::WasapiAudioSource(std::unique_ptr<IWasapiBackend> backend,
 WasapiAudioSource::~WasapiAudioSource() {
   if (impl_) {
     stop();
+    impl_->backend.reset();
   }
 }
 
 bool WasapiAudioSource::start() {
   std::lock_guard<std::mutex> lock(impl_->lifecycle_mutex);
-  if (impl_->running.load(std::memory_order_acquire)) {
+  if (impl_->running.load(std::memory_order_acquire) && impl_->backend &&
+      impl_->backend->is_started()) {
     return true;
   }
   if (!impl_->backend) {
@@ -387,6 +407,7 @@ bool WasapiAudioSource::start() {
                         std::span<const float> samples) { impl_ptr->handle_samples(samples); },
       .on_error = [impl_ptr =
                        impl_.get()](std::string_view message) { impl_ptr->handle_error(message); },
+      .on_resumed = [impl_ptr = impl_.get()]() { impl_ptr->handle_resumed(); },
   };
   std::string start_error;
   if (!impl_->backend->start(std::move(callbacks), start_error)) {
@@ -410,7 +431,8 @@ void WasapiAudioSource::stop() {
 }
 
 bool WasapiAudioSource::is_running() const noexcept {
-  return impl_->running.load(std::memory_order_acquire);
+  return impl_->running.load(std::memory_order_acquire) && impl_->backend &&
+         impl_->backend->is_started();
 }
 
 std::string WasapiAudioSource::last_error() const {

@@ -46,6 +46,9 @@ struct WasapiCallbacks {
   std::function<void(std::span<const float>)> on_samples;
   // Called if the backend encounters a device error or stops unexpectedly.
   std::function<void(std::string_view)> on_error;
+  // Called if the backend starts or reroutes back into a running state (e.g. default-device
+  // change).
+  std::function<void()> on_resumed;
 };
 
 // Callback-driven WASAPI capture backend injected into WasapiAudioSource so lifecycle, SPSC
@@ -61,6 +64,11 @@ public:
 
   // Stops audio delivery and waits until any in-flight callback has completed before returning.
   virtual void stop() = 0;
+
+  // Returns true while the backend stream remains in a started state.
+  [[nodiscard]] virtual bool is_started() const noexcept {
+    return true;
+  }
 };
 
 class WasapiAudioSource;

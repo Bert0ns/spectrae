@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -39,25 +40,29 @@ public:
     if (!next_start_error_.empty()) {
       error_message = std::move(next_start_error_);
       next_start_error_.clear();
-      started_ = false;
+      started_.store(false, std::memory_order_release);
       callbacks_ = {};
       return false;
     }
     callbacks_ = std::move(callbacks);
-    started_ = true;
+    started_.store(true, std::memory_order_release);
     return true;
   }
 
   void stop() override {
     std::lock_guard<std::mutex> lock(mutex_);
     ++stop_calls_;
-    started_ = false;
+    started_.store(false, std::memory_order_release);
     callbacks_ = {};
+  }
+
+  bool is_started() const noexcept override {
+    return started_.load(std::memory_order_acquire);
   }
 
   void emit_samples(std::span<const float> samples) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!started_ || !callbacks_.on_samples) {
+    if (!started_.load(std::memory_order_acquire) || !callbacks_.on_samples) {
       return;
     }
     callbacks_.on_samples(samples);
@@ -65,10 +70,25 @@ public:
 
   void emit_error(std::string_view message) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!started_ || !callbacks_.on_error) {
+    if (!started_.load(std::memory_order_acquire) || !callbacks_.on_error) {
       return;
     }
+    started_.store(false, std::memory_order_release);
     callbacks_.on_error(message);
+  }
+
+  void emit_resumed() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!callbacks_.on_resumed) {
+      return;
+    }
+    started_.store(true, std::memory_order_release);
+    callbacks_.on_resumed();
+  }
+
+  void set_started(bool started) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    started_.store(started, std::memory_order_release);
   }
 
   [[nodiscard]] std::size_t start_calls() const {
@@ -85,10 +105,26 @@ private:
   mutable std::mutex mutex_;
   WasapiCallbacks callbacks_;
   std::string next_start_error_;
-  bool started_ = false;
+  std::atomic<bool> started_{false};
   std::size_t start_calls_ = 0;
   std::size_t stop_calls_ = 0;
 };
+
+std::string read_env_var(const char* name) {
+#ifdef _MSC_VER
+  char* raw = nullptr;
+  std::size_t len = 0;
+  if (_dupenv_s(&raw, &len, name) != 0 || raw == nullptr) {
+    return {};
+  }
+  std::string value(raw);
+  std::free(raw);
+  return value;
+#else
+  const char* raw = std::getenv(name);
+  return raw != nullptr ? std::string(raw) : std::string{};
+#endif
+}
 
 TEST_CASE("WasapiAudioSource defaults to loopback sentinel and normalizes config",
           "[audio][wasapi]") {
@@ -488,6 +524,48 @@ TEST_CASE("WasapiAudioSource propagates backend errors and handles null backend"
   }
 }
 
+TEST_CASE("WasapiAudioSource restores running state on reroute resume and detects silent stops",
+          "[audio][wasapi]") {
+  {
+    auto owned_backend = std::make_unique<FakeWasapiBackend>();
+    FakeWasapiBackend* fake = owned_backend.get();
+    WasapiAudioSource source(std::move(owned_backend));
+    REQUIRE(source.is_running());
+
+    fake->emit_error("WasapiAudioSource: WASAPI loopback device stopped unexpectedly");
+    REQUIRE_FALSE(source.is_running());
+    REQUIRE(source.last_error() ==
+            "WasapiAudioSource: WASAPI loopback device stopped unexpectedly");
+
+    fake->emit_resumed();
+    REQUIRE(source.is_running());
+    REQUIRE(source.last_error().empty());
+
+    const std::vector<float> resumed_samples{0.25F, -0.25F, 0.5F, -0.5F};
+    fake->emit_samples(resumed_samples);
+    std::vector<float> out(4U, 0.0F);
+    REQUIRE(source.read(out) == 4U);
+    REQUIRE(out == resumed_samples);
+  }
+
+  {
+    auto owned_backend = std::make_unique<FakeWasapiBackend>();
+    FakeWasapiBackend* fake = owned_backend.get();
+    WasapiAudioSource source(std::move(owned_backend));
+    REQUIRE(source.is_running());
+    REQUIRE(fake->start_calls() == 1U);
+
+    // Backend stops silently (e.g. device unplugged without notification): is_running() reflects
+    // backend state and start() re-attempts starting.
+    fake->set_started(false);
+    REQUIRE_FALSE(source.is_running());
+
+    REQUIRE(source.start());
+    REQUIRE(source.is_running());
+    REQUIRE(fake->start_calls() == 2U);
+  }
+}
+
 TEST_CASE("WasapiAudioSource::create_live validates config and handles platform availability",
           "[audio][wasapi]") {
   WasapiAudioConfig bad_rate;
@@ -525,8 +603,7 @@ TEST_CASE("WasapiAudioSource::create_live validates config and handles platform 
   REQUIRE(default_res.error.find("Windows") != std::string::npos);
 #endif
 
-  const char* run_live_env = std::getenv("SPECTRAE_RUN_LIVE_WASAPI_TEST");
-  if (run_live_env != nullptr && std::string_view(run_live_env) == "1") {
+  if (read_env_var("SPECTRAE_RUN_LIVE_WASAPI_TEST") == "1") {
     WasapiOpenResult res = WasapiAudioSource::create_live();
     if (!WasapiAudioSource::is_live_backend_available()) {
       REQUIRE_FALSE(res);
