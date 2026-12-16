@@ -86,6 +86,8 @@ See [ADR-0003](adr/0003-audio-capture-and-platform-fallbacks.md).
 
 All audio capture adapters push interleaved float PCM into a lock-free single-producer single-consumer (SPSC) ring buffer owned by `core/`. The render thread never blocks the audio thread.
 
+`adapters/audio_android/` is the portable C++ half of the Android chain: it converts float32, PCM16, and 8-bit `Visualizer` waveform blocks, tracks the active fallback mode and its UI banner, and builds its JNI exports only for Android. Desktop tests cover everything except the JNI bridge.
+
 ## Verification and AI autonomy
 
 See [ADR-0004](adr/0004-autonomous-ai-verification-and-tooling.md).
