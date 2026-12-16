@@ -129,7 +129,8 @@ std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error
     if (engine_built(EngineKind::Native)) {
       return EngineKind::Native;
     }
-    error = "the native engine needs GLES 3.0 (SPECTRAE_ENABLE_HEADLESS_EGL)";
+    error = "built without OpenGL (SPECTRAE_ENABLE_HEADLESS_EGL, or SPECTRAE_ENABLE_DESKTOP_GL on "
+            "Windows)";
     return std::nullopt;
   case EngineChoice::ProjectM:
     if (engine_built(EngineKind::ProjectM)) {

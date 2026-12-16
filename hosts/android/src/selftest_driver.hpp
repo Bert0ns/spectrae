@@ -1,7 +1,7 @@
 #pragma once
 
 #include "adapters/audio_android/android_audio_source.hpp"
-#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "app/director.hpp"
 #include "hosts/android/selftest.hpp"
 

@@ -2,7 +2,7 @@
 
 #include "core/audio_features.hpp"
 
-#include <GLES3/gl3.h>
+#include "spectrae_gl/gl.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,17 +25,20 @@ constexpr float kBeatDecay = 8.0F;
 
 enum class Mode : int { SpectrumBars = 0, RadialWave = 1 };
 
+// Shader bodies have no #version line: compile() puts the one for the current context first.
 // Draws one triangle that covers the whole viewport; needs no vertex buffer.
-constexpr const char* kVertexShader = R"(#version 300 es
+constexpr const char* kVertexShader = R"(
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )";
 
-constexpr const char* kFragmentShader = R"(#version 300 es
+constexpr const char* kFragmentShader = R"(
+#ifdef GL_ES
 precision highp float;
 precision highp int;
+#endif
 
 uniform vec2 u_resolution;
 uniform float u_time;
@@ -103,7 +106,8 @@ void check_gl(const char* what) {
 
 GLuint compile(GLenum type, const char* source) {
   const GLuint shader = glCreateShader(type);
-  glShaderSource(shader, 1, &source, nullptr);
+  const std::array<const char*, 2> parts{gl::glsl_version_line(gl::current_version()), source};
+  glShaderSource(shader, static_cast<GLsizei>(parts.size()), parts.data(), nullptr);
   glCompileShader(shader);
   GLint ok = GL_FALSE;
   glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);

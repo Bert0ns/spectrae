@@ -13,16 +13,13 @@ target_link_libraries(spectrae_desktop_lib
   PRIVATE spectrae_warnings
 )
 
-# GLES 3.0 presenter (upscale blit + overlay blend), shared with the Android host.
-if(SPECTRAE_ENABLE_HEADLESS_EGL)
+# GL presenter (upscale blit + overlay blend), shared with the Android host.
+if(SPECTRAE_HAS_GL)
   add_library(spectrae_host_gl STATIC src/gl_compositor.cpp)
-  target_include_directories(spectrae_host_gl
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR}
-  )
+  target_include_directories(spectrae_host_gl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(spectrae_host_gl
     PUBLIC spectrae_ui
-    PRIVATE spectrae_desktop_lib spectrae_warnings ${SPECTRAE_GLESV2_LIBRARY}
+    PRIVATE spectrae_desktop_lib spectrae_gl_api spectrae_warnings
   )
 endif()
 
@@ -52,18 +49,18 @@ if(WIN32)
   target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi)
 endif()
 target_compile_definitions(spectrae_desktop PRIVATE
-  SPECTRAE_DESKTOP_HAS_GL=$<BOOL:${SPECTRAE_ENABLE_HEADLESS_EGL}>
+  SPECTRAE_DESKTOP_HAS_GL=$<BOOL:${SPECTRAE_HAS_GL}>
   SPECTRAE_DESKTOP_HAS_PROJECTM=$<BOOL:${SPECTRAE_ENABLE_PROJECTM}>
   SPECTRAE_DESKTOP_HAS_PULSE=${_spectrae_desktop_has_pulse}
   SPECTRAE_DESKTOP_HAS_WASAPI=$<BOOL:${WIN32}>
   SPECTRAE_DESKTOP_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
-if(SPECTRAE_ENABLE_HEADLESS_EGL)
-  target_include_directories(spectrae_desktop PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
+if(SPECTRAE_HAS_GL)
+  target_sources(spectrae_desktop PRIVATE src/gl_window.cpp)
   target_link_libraries(spectrae_desktop PRIVATE
     spectrae_host_gl
     spectrae_adapter_engine_native
-    ${SPECTRAE_GLESV2_LIBRARY}
+    spectrae_gl_api
   )
 endif()
 if(SPECTRAE_ENABLE_PROJECTM)

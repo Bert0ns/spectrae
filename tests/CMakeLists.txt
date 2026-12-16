@@ -85,13 +85,15 @@ target_link_libraries(spectrae_render_tests PRIVATE
   spectrae_react_lib
   Catch2::Catch2WithMain
 )
+if(SPECTRAE_HAS_GL)
+  target_sources(spectrae_render_tests PRIVATE unit/test_gl_api.cpp)
+  target_link_libraries(spectrae_render_tests PRIVATE spectrae_gl_api)
+endif()
 if(SPECTRAE_ENABLE_HEADLESS_EGL)
   target_sources(spectrae_render_tests PRIVATE unit/test_headless_render.cpp)
-  target_include_directories(spectrae_render_tests PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
     spectrae_host_gl
-    ${SPECTRAE_GLESV2_LIBRARY}
   )
 endif()
 catch_discover_tests(spectrae_render_tests
@@ -117,8 +119,8 @@ if(SPECTRAE_ENABLE_PROJECTM)
   )
 endif()
 
-# Proves the desktop executable launches and passes its headless selftest (GL on llvmpipe where
-# EGL is built, the software overlay path elsewhere).
+# Proves the desktop executable launches and passes its headless selftest (GL on llvmpipe on
+# Linux; on Windows the GPU driver, or the software overlay path on runners without one).
 if(TARGET spectrae_desktop)
   add_test(NAME desktop_selftest
     COMMAND spectrae_desktop --selftest --frames 30
