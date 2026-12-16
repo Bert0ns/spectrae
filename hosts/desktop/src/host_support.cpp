@@ -106,6 +106,15 @@ std::vector<core::PresetMetadata> PathResolvingRepository::list_presets() {
   return presets;
 }
 
+std::optional<std::filesystem::path> bundled_manifest(const std::filesystem::path& exe_dir) {
+  const std::filesystem::path manifest = exe_dir / "presets" / "manifest.json";
+  std::error_code ec;
+  if (exe_dir.empty() || !std::filesystem::is_regular_file(manifest, ec)) {
+    return std::nullopt;
+  }
+  return manifest;
+}
+
 std::size_t LoopingAudioSource::read(std::span<float> out) {
   std::size_t total = 0;
   // Two passes cover a request that straddles the end of the clip.
