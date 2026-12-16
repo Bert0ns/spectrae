@@ -6,9 +6,11 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import json
+import struct
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -25,6 +27,28 @@ def load_x_module():
 
 
 X = load_x_module()
+
+
+def make_elf(load_aligns: list[int]) -> bytes:
+    """A minimal little-endian ELF64 header plus PT_LOAD program headers."""
+    header = bytearray(64)
+    header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<Q", header, 0x20, 64)
+    struct.pack_into("<HH", header, 0x36, 56, len(load_aligns))
+    phdrs = bytearray()
+    for align in load_aligns:
+        entry = bytearray(56)
+        struct.pack_into("<I", entry, 0, 1)
+        struct.pack_into("<Q", entry, 48, align)
+        phdrs += entry
+    return bytes(header + phdrs)
+
+
+def write_apk(path: Path, libs: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("classes.dex", b"dex")
+        for name, data in libs.items():
+            archive.writestr(name, data)
 
 
 def make_sdk(root: Path, ndk: bool = True) -> Path:
@@ -98,7 +122,7 @@ class XAndroidTest(unittest.TestCase):
         self.assertEqual(X.default_android_jobs(32), 2)
         self.assertEqual(X.default_android_jobs(1), 2)
 
-    def _run(self, tmp: Path, gradle_rc: int, write_apk: bool):
+    def _run(self, tmp: Path, gradle_rc: int, apk_libs: dict[str, bytes] | None):
         sdk = make_sdk(tmp)
         apk = tmp / "app-debug.apk"
         out_dir = tmp / "out"
@@ -106,8 +130,8 @@ class XAndroidTest(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
-            if write_apk:
-                apk.write_bytes(b"x" * 2048)
+            if apk_libs is not None:
+                write_apk(apk, apk_libs)
             return subprocess.CompletedProcess(cmd, gradle_rc, stdout="BUILD\n* What went wrong:\nboom\n")
 
         with contextlib.ExitStack() as stack:
@@ -128,10 +152,12 @@ class XAndroidTest(unittest.TestCase):
 
     def test_run_android_reports_the_apk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            rc, payload, lines, report, calls = self._run(Path(tmp), 0, True)
+            libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384, 16384])}
+            rc, payload, lines, report, calls = self._run(Path(tmp), 0, libs)
         self.assertEqual(rc, 0)
         self.assertEqual(report["status"], "ok")
-        self.assertEqual(report["apk_bytes"], 2048)
+        self.assertGreater(report["apk_bytes"], 0)
+        self.assertEqual(report["page_misaligned_libs"], [])
         self.assertEqual(report["abi"], "arm64-v8a")
         self.assertTrue(lines[0].startswith("android: ok"))
         self.assertLessEqual(len(lines), 10)
@@ -140,12 +166,31 @@ class XAndroidTest(unittest.TestCase):
 
     def test_run_android_fails_on_gradle_error_within_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            rc, _payload, lines, report, _calls = self._run(Path(tmp), 1, False)
+            rc, _payload, lines, report, _calls = self._run(Path(tmp), 1, None)
         self.assertEqual(rc, 1)
         self.assertEqual(report["status"], "fail")
         self.assertEqual(report["gradle_rc"], 1)
         self.assertTrue(any("What went wrong" in line for line in lines))
         self.assertLessEqual(len(lines), 10)
+
+    def test_run_android_rejects_libraries_not_aligned_for_16k_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            libs = {
+                "lib/arm64-v8a/libSDL3.so": make_elf([16384]),
+                "lib/arm64-v8a/libspectrae.so": make_elf([16384, 4096]),
+            }
+            rc, _payload, lines, report, _calls = self._run(Path(tmp), 0, libs)
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(
+            report["page_misaligned_libs"], ["lib/arm64-v8a/libspectrae.so (LOAD align 0x1000)"]
+        )
+        self.assertIn("16 KB", lines[0])
+
+    def test_elf_min_load_align(self) -> None:
+        self.assertEqual(X.elf_min_load_align(make_elf([65536, 16384])), 16384)
+        self.assertIsNone(X.elf_min_load_align(make_elf([])))
+        self.assertIsNone(X.elf_min_load_align(b"not an elf"))
 
     def test_run_android_reports_missing_toolchain(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

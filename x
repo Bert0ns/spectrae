@@ -15,6 +15,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -1414,6 +1415,38 @@ def ensure_sdl3_source(cache: Path) -> Path:
     return target
 
 
+ANDROID_PAGE_ALIGN = 16384
+
+
+def elf_min_load_align(data: bytes) -> int | None:
+    """Smallest p_align of the PT_LOAD segments of a little-endian ELF64 file, None if not one."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return None
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    aligns = []
+    for i in range(phnum):
+        offset = phoff + i * phentsize
+        if offset + 56 > len(data):
+            return None
+        p_type, = struct.unpack_from("<I", data, offset)
+        if p_type == 1:  # PT_LOAD
+            aligns.append(struct.unpack_from("<Q", data, offset + 48)[0])
+    return min(aligns) if aligns else None
+
+
+def apk_page_misaligned_libs(apk: Path, required: int = ANDROID_PAGE_ALIGN) -> list[str]:
+    """Native libraries in the APK whose LOAD segments are not aligned for 16 KB pages."""
+    bad: list[str] = []
+    with zipfile.ZipFile(apk) as archive:
+        for name in archive.namelist():
+            if name.startswith("lib/") and name.endswith(".so"):
+                align = elf_min_load_align(archive.read(name))
+                if align is None or align < required:
+                    bad.append(f"{name} (LOAD align {align:#x})" if align else name)
+    return bad
+
+
 def gradle_command(jobs: int, cache: Path, system_name: str | None = None) -> list[str]:
     sys_name = system_name if system_name is not None else platform.system()
     wrapper = ANDROID_DIR / ("gradlew.bat" if sys_name == "Windows" else "gradlew")
@@ -1505,10 +1538,16 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
     payload["log"] = _rel_path(log_path)
     ok = payload["gradle_rc"] == 0 and ANDROID_APK.is_file()
     if ok:
+        misaligned = apk_page_misaligned_libs(ANDROID_APK)
+        payload["page_misaligned_libs"] = misaligned
+        if misaligned:
+            ok = False
+            payload["error"] = "not 16 KB page aligned: " + ", ".join(misaligned)
+    if ok:
         payload["apk"] = _rel_path(ANDROID_APK)
         payload["apk_bytes"] = ANDROID_APK.stat().st_size
         payload["status"] = "ok"
-    elif payload["gradle_rc"] == 0:
+    elif payload["gradle_rc"] == 0 and not payload["error"]:
         payload["error"] = "gradle succeeded but produced no APK"
     report_path = write_json("android", payload)
 
