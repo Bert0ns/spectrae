@@ -1,15 +1,16 @@
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -260,9 +261,13 @@ private:
       }
     }
 
+    // Android NDK libc++ does not yet implement floating-point std::from_chars, so parse the
+    // already-validated JSON number with the classic C locale.
+    std::istringstream stream(std::string(src_.substr(start, pos_ - start)));
+    stream.imbue(std::locale::classic());
     double value = 0.0;
-    const auto [ptr, ec] = std::from_chars(src_.data() + start, src_.data() + pos_, value);
-    if (ec != std::errc{} || ptr != src_.data() + pos_ || !std::isfinite(value)) {
+    stream >> value;
+    if (!stream || stream.peek() != std::char_traits<char>::eof() || !std::isfinite(value)) {
       return std::nullopt;
     }
     return value;

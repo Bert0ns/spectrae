@@ -264,6 +264,43 @@ TEST_CASE("Director persists favorites and bans and enforces lock mode", "[app][
   REQUIRE(session.director().catalog().find(initial_id)->banned);
 }
 
+TEST_CASE("Director skip_broken_current excludes preset in memory without persisting preference",
+          "[app][director]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo({
+      {"p1", "Preset 1", "p1.milk", core::PresetTier::TvSafe},
+      {"p2", "Preset 2", "p2.milk", core::PresetTier::TvSafe},
+  });
+  ports::DeterministicRng rng(19);
+
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
+  session.start();
+
+  // Skipping before any preset is active is a no-op.
+  REQUIRE_FALSE(session.director().skip_broken_current());
+  REQUIRE(repo.saved_preferences_.empty());
+
+  session.tick({0U, 1280U, 720U});
+  const core::PresetMetadata* first = session.director().current_preset();
+  REQUIRE(first != nullptr);
+  const std::string first_id = first->id;
+
+  // First skip marks the preset banned in memory, advances, and never calls save_preference().
+  REQUIRE(session.director().skip_broken_current());
+  REQUIRE(session.director().catalog().find(first_id)->banned);
+  REQUIRE(session.director().current_preset() != nullptr);
+  REQUIRE(session.director().current_preset()->id != first_id);
+  REQUIRE(repo.saved_preferences_.empty());
+
+  // Skipping the last remaining preset clears current_preset(), returns false, and never persists.
+  const std::string second_id = session.director().current_preset()->id;
+  REQUIRE_FALSE(session.director().skip_broken_current());
+  REQUIRE(session.director().catalog().find(second_id)->banned);
+  REQUIRE(session.director().current_preset() == nullptr);
+  REQUIRE(repo.saved_preferences_.empty());
+}
+
 TEST_CASE("Director updates engine mesh size and internal render target when governor steps down",
           "[app][director][governor]") {
   ports::FixedClock clock(1.0 / 60.0);

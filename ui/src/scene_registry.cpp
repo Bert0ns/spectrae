@@ -63,6 +63,7 @@ std::vector<SceneSpec> default_scenes() {
                   .is_locked = false,
                   .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .audio_status_banner = "FALLBACK: Visualizer API active",
+                  .engine_label = "MILKDROP",
                   .fps = 58.0F,
                   .internal_scale = 0.75F,
                   .preset_drawer_open = false,

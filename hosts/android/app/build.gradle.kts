@@ -39,14 +39,14 @@ android {
                     // 16 KB LOAD alignment for Android 15+ devices (NDK 27 still defaults to 4 KB).
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     "-DSPECTRAE_BUILD_TESTS=OFF",
-                    "-DSPECTRAE_ENABLE_PROJECTM=OFF",
+                    "-DSPECTRAE_ENABLE_PROJECTM=ON",
                     "-DSPECTRAE_ENABLE_HEADLESS_EGL=ON",
                     "-DSPECTRAE_DEPS_CACHE=$depsCache",
                     "-DCMAKE_JOB_POOLS=spectrae=$nativeJobs",
                     "-DCMAKE_JOB_POOL_COMPILE=spectrae",
                     "-DCMAKE_JOB_POOL_LINK=spectrae",
                 )
-                targets += listOf("spectrae_android", "SDL3-shared")
+                targets += listOf("spectrae_android", "SDL3-shared", "projectM")
             }
         }
     }

@@ -22,8 +22,9 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
   return a.overlay_visible == b.overlay_visible && a.preset_name == b.preset_name &&
          a.preset_tier == b.preset_tier && a.is_favorite == b.is_favorite &&
          a.is_locked == b.is_locked && a.audio_source_label == b.audio_source_label &&
-         a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
-         a.internal_scale == b.internal_scale && a.preset_drawer_open == b.preset_drawer_open &&
+         a.audio_status_banner == b.audio_status_banner && a.engine_label == b.engine_label &&
+         a.fps == b.fps && a.internal_scale == b.internal_scale &&
+         a.preset_drawer_open == b.preset_drawer_open &&
          (!a.preset_drawer_open || a.drawer_presets == b.drawer_presets);
 }
 
@@ -67,6 +68,9 @@ std::optional<UiAction> action_for_widget(std::string_view id) {
   }
   if (id == "presets_drawer") {
     return UiAction::TogglePresetDrawer;
+  }
+  if (id == "engine_toggle") {
+    return UiAction::ToggleEngine;
   }
   return std::nullopt;
 }
@@ -243,6 +247,9 @@ HostRequest DesktopController::dispatch(UiAction action) {
     // Drawer selection invokes Director::select_preset() before dispatching this action to keep
     // the overlay alive and re-sync projected state.
     break;
+  case UiAction::ToggleEngine:
+    request = HostRequest::ToggleEngine;
+    break;
   }
   // Acting on a visible overlay restarts its timeout; preset keys never reveal a hidden one.
   if (keep_alive && auto_hide_.is_visible()) {
@@ -285,6 +292,11 @@ void DesktopController::set_audio_label(std::string label) {
 
 void DesktopController::set_audio_banner(std::string banner) {
   state_.audio_status_banner = std::move(banner);
+  sync();
+}
+
+void DesktopController::set_engine_label(std::string label) {
+  state_.engine_label = std::move(label);
   sync();
 }
 

@@ -29,6 +29,8 @@ public:
   struct FrameInfo {
     const app::Director& director;
     const adapters::audio_android::AndroidAudioSource* audio; // May be null.
+    std::string_view engine = "native";
+    std::uint64_t engine_switches = 0;
     double interval_seconds = 0.0;
     double render_ms = 0.0;
     std::uint64_t presets_loaded = 0;

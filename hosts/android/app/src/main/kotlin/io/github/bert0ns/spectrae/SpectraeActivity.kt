@@ -22,7 +22,7 @@ class SpectraeActivity : SDLActivity() {
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
 
-    override fun getLibraries(): Array<String> = arrayOf("SDL3", "spectrae")
+    override fun getLibraries(): Array<String> = arrayOf("SDL3", "projectM-4", "spectrae")
 
     override fun getArguments(): Array<String> =
         SelftestIntent.arguments(intent, applicationInfo, filesDir)

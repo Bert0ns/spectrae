@@ -192,7 +192,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
                                     theme.text_secondary, theme.card_bg, theme.card_border, false,
                                     false, false, true, text_scale, pill_pad, radius));
 
-  // Top Bar: Row 2 (Preset Title, plus Row 3 Audio Source on Portrait)
+  // Top Bar: Row 2 (Preset Title + optional Engine Toggle on landscape, plus Portrait rows)
   float cur_y = safe_y + row_h + gap;
   const float title_w = is_portrait ? safe_w : (viewport.is_tv ? 1080.0F : 780.0F);
   const std::string preset_label =
@@ -200,7 +200,22 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   result.widgets.push_back(make_box("preset_title", preset_label, {safe_x, cur_y, title_w, row_h},
                                     theme.text_primary, theme.panel_bg, theme.card_border, false,
                                     false, false, false, text_scale, pill_pad, radius));
-  cur_y += row_h + gap;
+  const bool has_engine_toggle = !state.engine_label.empty();
+  const std::string engine_btn_label = has_engine_toggle ? ("ENGINE: " + state.engine_label) : "";
+  if (has_engine_toggle && !is_portrait) {
+    const float max_engine_w = std::max(0.0F, safe_w - title_w - gap);
+    const float engine_w = std::min(max_engine_w, viewport.is_tv ? 460.0F : 380.0F);
+    const float engine_x = safe_x + safe_w - engine_w;
+    const float engine_h =
+        (input_mode == InputMode::Touch) ? std::max(row_h, 48.0F * viewport.density_scale) : row_h;
+    result.widgets.push_back(make_box("engine_toggle", engine_btn_label,
+                                      {engine_x, cur_y, engine_w, engine_h}, theme.text_primary,
+                                      theme.card_bg, theme.accent_primary, true, true, false, true,
+                                      text_scale, pill_pad, radius));
+    cur_y += std::max(row_h, engine_h) + gap;
+  } else {
+    cur_y += row_h + gap;
+  }
 
   if (is_portrait) {
     result.widgets.push_back(make_box("audio_source", state.audio_source_label,
@@ -218,6 +233,16 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
                                       theme.accent_warning, theme.accent_warning, false, false,
                                       true, false, text_scale, pill_pad, radius));
     cur_y += row_h + gap;
+  }
+
+  if (has_engine_toggle && is_portrait) {
+    const float engine_h = std::max(row_h, 48.0F * viewport.density_scale);
+    const float engine_w = std::min(safe_w, 460.0F);
+    result.widgets.push_back(make_box("engine_toggle", engine_btn_label,
+                                      {safe_x, cur_y, engine_w, engine_h}, theme.text_primary,
+                                      theme.card_bg, theme.accent_primary, true, true, false, true,
+                                      text_scale, pill_pad, radius));
+    cur_y += engine_h + gap;
   }
   const float top_bar_bottom = cur_y - gap;
 
@@ -333,8 +358,15 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
       link.from = buttons[i].id;
       link.left = buttons[left_idx].id;
       link.right = buttons[right_idx].id;
-      link.up = (row == 1U) ? buttons[other_row_idx].id
-                            : (!drawer_ids.empty() ? drawer_ids.back() : buttons[other_row_idx].id);
+      if (row == 1U) {
+        link.up = buttons[other_row_idx].id;
+      } else if (!drawer_ids.empty()) {
+        link.up = drawer_ids.back();
+      } else if (has_engine_toggle) {
+        link.up = "engine_toggle";
+      } else {
+        link.up = buttons[other_row_idx].id;
+      }
       link.down = buttons[other_row_idx].id;
       result.focus_links.push_back(std::move(link));
     }
@@ -348,6 +380,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
       link.right = buttons[right_idx].id;
       if (!drawer_ids.empty()) {
         link.up = drawer_ids.back();
+      } else if (has_engine_toggle) {
+        link.up = "engine_toggle";
       }
       result.focus_links.push_back(std::move(link));
     }
@@ -356,9 +390,25 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   for (std::size_t i = 0; i < drawer_ids.size(); ++i) {
     FocusLink link;
     link.from = drawer_ids[i];
-    link.up = (i > 0) ? drawer_ids[i - 1U] : drawer_ids.back();
+    if (i > 0) {
+      link.up = drawer_ids[i - 1U];
+    } else if (has_engine_toggle) {
+      link.up = "engine_toggle";
+    } else {
+      link.up = drawer_ids.back();
+    }
     link.down = (i + 1U < drawer_ids.size()) ? drawer_ids[i + 1U] : "presets_drawer";
     link.left = "presets_drawer";
+    result.focus_links.push_back(std::move(link));
+  }
+
+  if (has_engine_toggle) {
+    FocusLink link;
+    link.from = "engine_toggle";
+    link.down = !drawer_ids.empty() ? drawer_ids.front() : "presets_drawer";
+    link.up = "presets_drawer";
+    link.left = "prev";
+    link.right = "presets_drawer";
     result.focus_links.push_back(std::move(link));
   }
 

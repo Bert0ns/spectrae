@@ -86,6 +86,7 @@ public:
   void set_fullscreen(bool fullscreen);
   void set_audio_label(std::string label);
   void set_audio_banner(std::string banner);
+  void set_engine_label(std::string label);
   void set_frame_stats(float fps, float internal_scale);
 
   [[nodiscard]] const ui::UiState& state() const {

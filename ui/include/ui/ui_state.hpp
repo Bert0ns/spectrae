@@ -43,6 +43,7 @@ enum class UiAction {
   BanPreset,
   TogglePresetDrawer,
   SelectPreset,
+  ToggleEngine,
 };
 
 // Decides when the overlay is on screen. Starts hidden. Time only comes from `tick`, so it is
@@ -86,6 +87,8 @@ struct UiState {
   bool is_locked = false;
   std::string audio_source_label;
   std::string audio_status_banner;
+  // When non-empty, renders an engine-switch button (e.g. "MILKDROP" or "NATIVE") in the overlay.
+  std::string engine_label;
   float fps = 60.0F;
   float internal_scale = 1.0F;
   bool preset_drawer_open = false;
