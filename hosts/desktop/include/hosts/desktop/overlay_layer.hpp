@@ -9,8 +9,8 @@
 namespace spectrae::hosts::desktop {
 
 // A transparent RGBA layer the overlay is rasterized into through ui::IUiOverlayRenderer, then
-// uploaded and blended by the host. Re-rasterizes only when the controller revision or the size
-// changes, and the host skips it entirely while the overlay is hidden.
+// uploaded and blended by the host. Re-rasterizes only when the controller revision, the size, the
+// density, or the input mode changes, and the host skips it entirely while the overlay is hidden.
 class OverlayLayer {
 public:
   // Returns true when the pixels changed and must be re-uploaded.
@@ -28,6 +28,8 @@ public:
 private:
   ui::RgbaImage image_;
   std::optional<std::uint64_t> revision_;
+  float density_scale_ = 0.0F;
+  ui::InputMode input_mode_ = ui::InputMode::Pointer;
   bool has_content_ = false;
 };
 

@@ -381,6 +381,15 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
   }
   CHECK(has_translucent_pixel);
   CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
+
+  // Same size and revision, but a new density or input mode re-rasterizes.
+  ui::Viewport dense = controller.viewport();
+  dense.density_scale = 2.0F;
+  CHECK(layer.refresh(controller.state(), dense, controller.revision()));
+  CHECK_FALSE(layer.refresh(controller.state(), dense, controller.revision()));
+  CHECK(layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
+  CHECK_FALSE(
+      layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
 }
 
 TEST_CASE("SteadyClock clamps stalls to one 0.25s step with no catch-up burst", "[desktop]") {
