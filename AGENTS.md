@@ -80,4 +80,4 @@ Commit subjects and PR titles must match `commit-format`: `type(scope): subject`
 - `hosts/`: composition roots (`desktop/`, `android/`).
 - `tools/`: offline CLIs (`triage/`, `golden/`).
 - `tests/`: `unit/`, `contract/`, `golden/`, `tools/`.
-- `fixtures/`, `assets/`, `third_party/`, `docs/{design.md,adr/}`, `x`.
+- `fixtures/`, `assets/`, `third_party/`, `docs/{design.md,adr/,ui/}`, `x`.
