@@ -312,8 +312,13 @@ class HwCommandTest(unittest.TestCase):
         parser = X.build_parser()
         args = parser.parse_args(["hw"])
         self.assertEqual((args.target, args.frames, args.duration, args.audio), ("all", 600, 10, "visualizer"))
-        args = parser.parse_args(["hw", "phone", "--serial", "S", "--build", "--frames", "900"])
-        self.assertEqual((args.target, args.serial, args.build, args.frames), ("phone", "S", True, 900))
+        args = parser.parse_args(
+            ["hw", "phone", "--serial", "S", "--build", "--frames", "900", "--engine", "projectm"]
+        )
+        self.assertEqual(
+            (args.target, args.serial, args.build, args.frames, args.engine),
+            ("phone", "S", True, 900, "projectm"),
+        )
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(["hw", "phone", "--audio", "playback"])
 

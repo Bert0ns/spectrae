@@ -524,5 +524,36 @@ TEST_CASE("Software rasterizer preserves premultiplied Porter-Duff alpha on tran
   }
 }
 
+TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, and TV",
+          "[ui][layout][lint]") {
+  for (const bool drawer_open : {false, true}) {
+    for (const std::string& engine_label : {std::string("MILKDROP"), std::string("NATIVE")}) {
+      for (const Viewport& vp : ui::default_viewports()) {
+        UiState state{
+            .overlay_visible = true,
+            .preset_name = "Geiss - Cosmic Plasma",
+            .preset_tier = "TV-SAFE",
+            .audio_source_label = "AUDIO: VISUALIZER(0)",
+            .audio_status_banner = "FALLBACK: Visualizer API active",
+            .engine_label = engine_label,
+            .fps = 60.0F,
+            .internal_scale = 1.0F,
+            .preset_drawer_open = drawer_open,
+            .drawer_presets = {"Preset A", "Preset B"},
+            .focused_id = "prev",
+        };
+        const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+        const LintReport report = ui::lint_layout(layout);
+        INFO("viewport=" << vp.name << " engine=" << engine_label << " drawer=" << drawer_open);
+        CHECK(report.passed());
+        const bool has_btn =
+            std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                        [](const WidgetBox& w) { return w.id == "engine_toggle" && w.visible; });
+        CHECK(has_btn);
+      }
+    }
+  }
+}
+
 } // namespace
 } // namespace spectrae

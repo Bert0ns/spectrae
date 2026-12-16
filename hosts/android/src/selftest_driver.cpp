@@ -91,7 +91,8 @@ bool SelftestDriver::end_frame(const FrameInfo& info) {
     return false;
   }
 
-  device_.engine = "native";
+  device_.engine = info.engine.empty() ? "native" : std::string(info.engine);
+  device_.engine_switches = info.engine_switches;
   device_.gl_renderer = gl_text(GL_RENDERER);
   device_.gl_version = gl_text(GL_VERSION);
   if (info.audio != nullptr) {

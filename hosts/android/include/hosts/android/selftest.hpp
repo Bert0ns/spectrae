@@ -22,7 +22,7 @@ struct SelftestOptions {
   double seconds = 10.0;
   // Keeps rendering this long after the report is written, so the host can take a screenshot.
   double hold_seconds = 6.0;
-  std::string engine = "auto"; // auto | native
+  std::string engine = "auto"; // auto | projectm | native
   std::string audio = "visualizer";
   std::string run_id;
   std::string out_path; // Required: where the report is written on the device.
@@ -40,6 +40,7 @@ struct SelftestArgs {
 // What the host knows at the end of the run and the counters below do not.
 struct SelftestDevice {
   std::string engine;
+  std::uint64_t engine_switches = 0;
   std::string gl_renderer;
   std::string gl_version;
   std::string capture_mode = "none"; // none | visualizer | playback | mic
@@ -70,9 +71,11 @@ public:
     return options_;
   }
 
-  // Applies the scripted input due before the next frame: show the overlay, open the drawer, then
-  // close both.
-  void before_frame(desktop::DesktopController& controller);
+  // Applies the scripted input due before the next frame: show the overlay, open the drawer,
+  // toggle the engine twice when `can_toggle_engine` is true (ProjectM -> Native -> ProjectM),
+  // then close both.
+  desktop::HostRequest before_frame(desktop::DesktopController& controller,
+                                    bool can_toggle_engine = false);
   [[nodiscard]] bool wants_pixel_sample() const;
   // RGBA8 pixels of the visualization, without the overlay.
   void add_pixel_sample(std::span<const std::uint8_t> rgba);

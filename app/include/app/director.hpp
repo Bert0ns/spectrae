@@ -62,6 +62,9 @@ public:
   bool select_preset(std::string_view preset_id);
   bool toggle_favorite();
   bool ban_current();
+  // Excludes the current preset in memory for this session only (does not persist via
+  // IPresetRepository::save_preference) and advances to the next playable preset.
+  bool skip_broken_current();
   bool toggle_lock();
 
   [[nodiscard]] bool is_locked() const;

@@ -57,8 +57,13 @@ struct ProjectMEngine::Impl {
   Impl(const Impl&) = delete;
   Impl& operator=(const Impl&) = delete;
 
-  static void on_load_failed(const char* /*filename*/, const char* /*message*/, void* user_data) {
-    static_cast<Impl*>(user_data)->load_failed = true;
+  static void on_load_failed(const char* filename, const char* message, void* user_data) {
+    auto* self = static_cast<Impl*>(user_data);
+    self->load_failed = true;
+    if (self->config.on_preset_error) {
+      self->config.on_preset_error(filename != nullptr ? filename : "",
+                                   message != nullptr ? message : "preset load failed");
+    }
   }
 
   // Needs a current GLES 3.0 context.
@@ -116,10 +121,13 @@ void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
 bool ProjectMEngine::load_preset(const ports::PresetRef& preset,
                                  const ports::Transition& transition) {
   std::error_code ec;
+  Impl& s = *impl_;
   if (preset.path.empty() || !std::filesystem::is_regular_file(preset.path, ec)) {
+    if (s.config.on_preset_error) {
+      s.config.on_preset_error(preset.path, "preset file not found");
+    }
     return false;
   }
-  Impl& s = *impl_;
   s.ensure_created();
   const bool smooth =
       std::isfinite(transition.duration_seconds) && transition.duration_seconds > 0.0;

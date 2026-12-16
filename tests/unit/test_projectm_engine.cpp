@@ -270,5 +270,20 @@ TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {
   CHECK(run.frames.back().rgba == silent.frames.back().rgba);
 }
 
+TEST_CASE("ProjectMEngine reports preset load failures via on_preset_error", "[projectm]") {
+  context().make_current();
+  std::string reported_preset;
+  std::string reported_reason;
+  ProjectMConfig config;
+  config.on_preset_error = [&](std::string_view p, std::string_view r) {
+    reported_preset = std::string(p);
+    reported_reason = std::string(r);
+  };
+  ProjectMEngine engine(config);
+  CHECK_FALSE(engine.load_preset({"missing", "/nonexistent/spectrae_missing.milk"}, {}));
+  CHECK(reported_preset == "/nonexistent/spectrae_missing.milk");
+  CHECK_FALSE(reported_reason.empty());
+}
+
 } // namespace
 } // namespace spectrae

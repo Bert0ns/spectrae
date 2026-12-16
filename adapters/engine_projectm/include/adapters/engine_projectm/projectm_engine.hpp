@@ -3,8 +3,10 @@
 #include "ports/i_visualizer_engine.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectrae::adapters::engine_projectm {
@@ -19,6 +21,8 @@ struct ProjectMConfig {
   std::uint32_t mesh_height = 32;
   // Directories searched for the textures presets sample by name.
   std::vector<std::string> texture_search_paths;
+  // Optional diagnostic hook called when a preset fails to load or compile.
+  std::function<void(std::string_view preset, std::string_view reason)> on_preset_error;
 };
 
 // Renders MilkDrop .milk presets through libprojectM v4 (patched for FBO targets, injected frame

@@ -1,0 +1,51 @@
+Spectrae Third-Party Software Notices
+=====================================
+
+This application includes and dynamically links the following open-source libraries:
+
+1. libprojectM (v4.1.8)
+   - Shared library packaged in APK: lib/arm64-v8a/libprojectM-4.so
+   - License: GNU Lesser General Public License, Version 2.1 (LGPL-2.1)
+   - Full license text: assets/licenses/LGPL-2.1.txt
+   - Upstream source: https://github.com/projectM-visualizer/projectm (tag v4.1.8)
+   - Spectrae source and local patch (third_party/patches/projectm-v4.1.8-deterministic-fbo.patch):
+     https://github.com/Bert0ns/spectrae
+   - Copyright (C) projectM contributors. Used as a dynamically linked shared library
+     under the terms of LGPL-2.1 Section 6.
+
+   libprojectM v4.1.8 bundles the following vendored third-party components
+   (under third_party/projectm/vendor/):
+
+   1a. projectm-eval
+       - License: MIT License
+       - Copyright (C) 2023 The projectM Team
+       - Upstream: https://github.com/projectM-visualizer/projectm-eval
+
+   1b. hlslparser
+       - License: MIT License
+       - Copyright (C) 2013-2014 Unknown Worlds Entertainment, Inc.
+       - Upstream: https://github.com/Thekla/hlslparser
+
+   1c. GLM (OpenGL Mathematics 0.9.9.0)
+       - License: MIT License (The Happy Bunny License / MIT)
+       - Copyright (C) 2005 - G-Truc Creation
+       - Upstream: https://github.com/g-truc/glm
+
+   1d. SOIL2 (Simple OpenGL Image Library 2, based on stb_image)
+       - License: Public Domain
+       - Original author: Jonathan Dummer; fork by Martin Lucas Golini;
+         stb_image by Sean Barrett (Public Domain / MIT)
+       - Upstream: https://github.com/SpartanJ/SOIL2
+
+2. SDL3 (v3.2.30)
+   - Shared library packaged in APK: lib/arm64-v8a/libSDL3.so
+   - License: zlib License
+   - Upstream source: https://github.com/libsdl-org/SDL (tag release-3.2.30)
+   - Copyright (C) Sam Lantinga and SDL contributors.
+
+3. Bundled MilkDrop Presets and Textures (assets/presets/)
+   - Includes 32 curated MilkDrop (.milk) presets and 3 accompanying texture
+     files (PEcubesBW.jpg, cells.jpg, clouds.jpg) selected from the community
+     MilkDrop / projectM preset collections.
+   - Original preset author attributions are preserved in each preset's display
+     name and filename in assets/presets/manifest.json.

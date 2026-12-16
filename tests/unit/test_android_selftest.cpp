@@ -77,12 +77,22 @@ TEST_CASE("selftest args parse every flag", "[android][selftest]") {
   REQUIRE(args.options.out_path == "/data/report.json");
 }
 
+TEST_CASE("selftest args accept auto, projectm, and native engines", "[android][selftest]") {
+  for (const char* engine : {"auto", "projectm", "native"}) {
+    const SelftestArgs args =
+        parse({"--selftest", "--out", "/data/report.json", "--engine", engine});
+    REQUIRE(args.enabled);
+    REQUIRE(args.error.empty());
+    REQUIRE(args.options.engine == engine);
+  }
+}
+
 TEST_CASE("selftest args reject what an unattended run cannot do", "[android][selftest]") {
   const std::array<std::vector<const char*>, 8> bad{{
       {"--selftest", "--out", "o", "--frames", "10"},
       {"--selftest", "--out", "o", "--frames", "-90"},
       {"--selftest", "--out", "o", "--seconds", "1e9"},
-      {"--selftest", "--out", "o", "--engine", "projectm"},
+      {"--selftest", "--out", "o", "--engine", "vulkan"},
       {"--selftest", "--out", "o", "--audio", "playback"},
       {"--selftest", "--out", "o", "--bogus", "1"},
       {"--selftest", "--out"},
@@ -140,6 +150,35 @@ TEST_CASE("slow frames count the refreshes they missed", "[android][selftest]") 
   test.add_frame(3.0 * kFrame, 1.0, false);
   REQUIRE(contains(test.json({}), "\"dropped_frames\": 2"));
   REQUIRE(contains(test.json({}), "\"p99\": 50.000"));
+}
+
+TEST_CASE("selftest scripts engine switches and reports engine telemetry when toggleable",
+          "[android][selftest]") {
+  Selftest test(short_run());
+  DesktopController controller(true);
+  std::uint64_t toggles = 0;
+  bool odd = false;
+  while (!test.finished()) {
+    if (test.before_frame(controller, /*can_toggle_engine=*/true) ==
+        hosts::desktop::HostRequest::ToggleEngine) {
+      ++toggles;
+    }
+    if (test.wants_pixel_sample()) {
+      test.add_pixel_sample(solid(odd ? 40 : 200));
+      odd = !odd;
+    }
+    controller.tick(kFrame);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible);
+  }
+
+  REQUIRE(toggles == 2U);
+  REQUIRE(test.failures().empty());
+  hosts::android::SelftestDevice device;
+  device.engine = "projectm";
+  device.engine_switches = toggles;
+  const std::string json = test.json(device);
+  REQUIRE(contains(json, "\"engine\": \"projectm\""));
+  REQUIRE(contains(json, "\"engine_switches\": 2"));
 }
 
 TEST_CASE("audio counters separate underruns, silence, and signal", "[android][selftest]") {

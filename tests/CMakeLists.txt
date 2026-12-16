@@ -41,8 +41,9 @@ if(TARGET spectrae_desktop_lib)
 endif()
 if(TARGET spectrae_android_lib)
   target_sources(spectrae_unit_tests PRIVATE
-    unit/test_android_touch_input.cpp
+    unit/test_android_pack_extractor.cpp
     unit/test_android_selftest.cpp
+    unit/test_android_touch_input.cpp
   )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_android_lib)
 endif()

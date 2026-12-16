@@ -163,3 +163,15 @@ TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
   apply_gesture(rig.controller, Gesture::None, {});
   CHECK(rig.current_id() == first);
 }
+
+TEST_CASE("tapping the engine button requests an engine toggle and keeps overlay up", "[android]") {
+  Rig rig;
+  rig.controller.set_engine_label("MILKDROP");
+  apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
+  REQUIRE(rig.controller.state().overlay_visible);
+
+  const hosts::desktop::HostRequest req =
+      apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "engine_toggle"));
+  CHECK(req == hosts::desktop::HostRequest::ToggleEngine);
+  CHECK(rig.controller.state().overlay_visible);
+}

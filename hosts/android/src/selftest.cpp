@@ -74,7 +74,7 @@ SelftestArgs parse_selftest_args(std::span<const char* const> argv) {
     } else if (flag == "--hold") {
       ok = parse_seconds(value, kMaxHoldSeconds, options.hold_seconds);
     } else if (flag == "--engine") {
-      ok = value == "auto" || value == "native";
+      ok = value == "auto" || value == "projectm" || value == "native";
       options.engine = value;
     } else if (flag == "--audio") {
       // Playback capture needs a consent tap, so an unattended run cannot use it.
@@ -106,8 +106,10 @@ double Selftest::progress() const {
   return std::min(by_frames, by_time);
 }
 
-void Selftest::before_frame(desktop::DesktopController& controller) {
+desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controller,
+                                            bool can_toggle_engine) {
   using desktop::Key;
+  desktop::HostRequest request = desktop::HostRequest::None;
   const double at = progress();
   if (script_step_ == 0 && at >= 1.0 / 3.0) {
     controller.handle_key(Key::H);
@@ -116,13 +118,20 @@ void Selftest::before_frame(desktop::DesktopController& controller) {
   } else if (script_step_ == 1 && at >= 0.5) {
     controller.handle_key(Key::D);
     controller.handle_key(Key::V);
+    if (can_toggle_engine) {
+      request = controller.handle_key(Key::E);
+    }
     ++script_step_;
   } else if (script_step_ == 2 && at >= 2.0 / 3.0) {
     controller.handle_key(Key::Escape); // Closes the drawer.
     controller.handle_key(Key::Escape); // Hides the overlay.
     controller.handle_key(Key::L);
+    if (can_toggle_engine) {
+      request = controller.handle_key(Key::E);
+    }
     ++script_step_;
   }
+  return request;
 }
 
 bool Selftest::wants_pixel_sample() const {
@@ -246,7 +255,7 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
   os << "  \"run_id\": " << json_string(options_.run_id) << ",\n";
   os << "  \"status\": " << json_string(found.empty() ? "pass" : "fail") << ",\n";
   os << "  \"engine\": " << json_string(device.engine) << ",\n";
-  os << "  \"engine_switches\": 0,\n"; // Android builds one engine until #38.
+  os << "  \"engine_switches\": " << device.engine_switches << ",\n";
   os << "  \"presets_loaded\": " << device.presets_loaded << ",\n";
   os << "  \"gl_renderer\": " << json_string(device.gl_renderer) << ",\n";
   os << "  \"gl_version\": " << json_string(device.gl_version) << ",\n";

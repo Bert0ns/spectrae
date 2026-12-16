@@ -169,6 +169,21 @@ bool Director::ban_current() {
   return saved;
 }
 
+bool Director::skip_broken_current() {
+  const core::PresetMetadata* preset = current_preset();
+  if (preset == nullptr) {
+    return false;
+  }
+  if (!catalog_.set_banned(preset->id, true)) {
+    return false;
+  }
+  if (!next_preset()) {
+    active_preset_id_.clear();
+    return false;
+  }
+  return true;
+}
+
 bool Director::toggle_lock() {
   const bool next_locked = !scheduler_.locked();
   scheduler_.set_locked(next_locked);

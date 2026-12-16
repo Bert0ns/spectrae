@@ -2334,7 +2334,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw.add_argument(
         "--duration", type=_non_negative_int, default=10, help="Minimum run time in seconds"
     )
-    p_hw.add_argument("--engine", choices=("auto", "native"), default="auto")
+    p_hw.add_argument("--engine", choices=("auto", "projectm", "native"), default="auto")
     p_hw.add_argument("--audio", choices=("visualizer", "mic"), default="visualizer")
     p_hw.add_argument(
         "--allow-silence", action="store_true", help="Warn instead of failing without audio signal"
