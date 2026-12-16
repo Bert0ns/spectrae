@@ -79,7 +79,7 @@ class CaptureForegroundService : Service() {
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL_ID, getString(R.string.capture_channel), NotificationManager.IMPORTANCE_LOW))
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_spectrae)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.capture_notification))
             .setOngoing(true)
