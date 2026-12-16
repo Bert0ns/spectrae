@@ -82,14 +82,20 @@ private:
 [[nodiscard]] core::WavData make_synthetic_audio(double duration_seconds);
 
 // Real frame time for the interactive window. Deltas are clamped to [0, 0.25] s so a stalled
-// frame (window drag, breakpoint) does not jump the scheduler.
+// frame (window drag, breakpoint) produces a single clamped step instead of a catch-up burst.
 class SteadyClock final : public ports::IClock {
 public:
+  using TimePoint = std::chrono::steady_clock::time_point;
+  static constexpr double kMaxDeltaSeconds = 0.25;
+
   SteadyClock();
+  explicit SteadyClock(TimePoint start);
   core::FrameTime tick() override;
+  // Deterministic entry point for tests: advances from the previous tick time to `now`.
+  core::FrameTime tick_at(TimePoint now);
 
 private:
-  std::chrono::steady_clock::time_point start_;
+  TimePoint last_tick_;
   core::FrameTime current_{};
 };
 

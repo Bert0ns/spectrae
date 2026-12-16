@@ -8,9 +8,11 @@
 
 #include "contract/null_visualizer_engine.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -180,33 +182,48 @@ TEST_CASE("preset keys drive the director without revealing the overlay", "[desk
   Rig rig;
   const ui::UiState& state = rig.controller.state();
   REQUIRE_FALSE(rig.current_id().empty());
-  CHECK(state.preset_name == rig.session.director().current_preset()->name);
+  const std::uint64_t hidden_rev = rig.controller.revision();
 
   const std::string first = rig.current_id();
   rig.controller.handle_key(Key::Right);
   CHECK(rig.current_id() != first);
   CHECK_FALSE(state.overlay_visible);
-  CHECK(state.preset_name == rig.session.director().current_preset()->name);
 
   rig.controller.handle_key(Key::Left);
   CHECK(rig.current_id() == first);
 
   rig.controller.handle_key(Key::L);
-  CHECK(state.is_locked);
   CHECK(rig.session.director().is_locked());
 
   rig.controller.handle_key(Key::V);
-  CHECK(state.is_favorite);
+  CHECK(rig.session.director().current_preset()->favorite);
 
   const std::string before_ban = rig.current_id();
   rig.controller.handle_key(Key::B);
   CHECK(rig.current_id() != before_ban);
   CHECK(rig.session.director().catalog().find(before_ban)->banned);
+
+  // While hidden, preset changes never bump the overlay revision or rebuild the drawer.
+  CHECK(rig.controller.revision() == hidden_rev);
+  CHECK(state.drawer_presets.empty());
+
+  // Revealing the overlay syncs the director's latest state at once.
+  rig.controller.handle_key(Key::H);
+  CHECK(state.overlay_visible);
+  CHECK(state.preset_name == rig.session.director().current_preset()->name);
+  CHECK(state.is_locked);
+  CHECK(rig.controller.revision() > hidden_rev);
 }
 
 TEST_CASE("UiState lists the playable presets starting at the current one", "[desktop]") {
   Rig rig;
   const ui::UiState& state = rig.controller.state();
+  // Hidden by default: drawer is not scanned until opened.
+  CHECK(state.drawer_presets.empty());
+
+  rig.controller.handle_key(Key::D);
+  REQUIRE(state.overlay_visible);
+  REQUIRE(state.preset_drawer_open);
   REQUIRE(state.drawer_presets.size() == 3);
   CHECK(state.drawer_presets.front() == state.preset_name);
   CHECK((state.preset_tier == "TV-SAFE" || state.preset_tier == "DESKTOP"));
@@ -220,6 +237,59 @@ TEST_CASE("UiState lists the playable presets starting at the current one", "[de
   CHECK(state.audio_source_label == "AUDIO: SYNTHETIC");
   CHECK(state.fps == 59.0F);
   CHECK(state.internal_scale == 0.75F);
+}
+
+TEST_CASE("sync fast-paths while hidden and refreshes drawer on state changes", "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  // Hidden: ticks and frame stats never bump revision or scan the drawer.
+  const std::uint64_t hidden_rev = controller.revision();
+  controller.tick(1.0 / 60.0);
+  controller.set_frame_stats(45.0F, 0.85F);
+  CHECK(controller.revision() == hidden_rev);
+  CHECK(state.drawer_presets.empty());
+
+  // Overlay visible without drawer: header syncs, drawer still skipped.
+  controller.handle_key(Key::H);
+  CHECK(state.overlay_visible);
+  CHECK_FALSE(state.preset_drawer_open);
+  CHECK(state.drawer_presets.empty());
+  CHECK(state.fps == 45.0F);
+  CHECK(state.internal_scale == 0.85F);
+
+  // Opening the drawer populates the slice starting at the current preset.
+  controller.handle_key(Key::D);
+  REQUIRE(state.drawer_presets.size() == 3);
+  const std::string first_name = state.preset_name;
+  CHECK(state.drawer_presets.front() == first_name);
+  const std::uint64_t open_rev = controller.revision();
+
+  // Unchanged ticks while open do not bump revision.
+  controller.tick(1.0 / 60.0);
+  CHECK(controller.revision() == open_rev);
+
+  // Switching presets while open refreshes the drawer slice to start at the new current preset.
+  controller.handle_key(Key::Right);
+  CHECK(state.preset_name != first_name);
+  REQUIRE(state.drawer_presets.size() == 3);
+  CHECK(state.drawer_presets.front() == state.preset_name);
+  CHECK(controller.revision() > open_rev);
+
+  // Banning removes the banned preset from the refreshed drawer slice.
+  controller.handle_key(Key::B);
+  REQUIRE(state.drawer_presets.size() == 2);
+  CHECK(state.drawer_presets.front() == state.preset_name);
+
+  // Hiding the overlay bumps revision once, then stays quiet on subsequent hidden ticks.
+  const std::uint64_t before_hide = controller.revision();
+  controller.handle_key(Key::H);
+  CHECK_FALSE(state.overlay_visible);
+  CHECK(controller.revision() == before_hide + 1U);
+  controller.tick(1.0 / 60.0);
+  controller.set_frame_stats(30.0F, 0.5F);
+  CHECK(controller.revision() == before_hide + 1U);
 }
 
 TEST_CASE("pointer clicks reveal the overlay, press buttons, and hide on empty space",
@@ -240,6 +310,24 @@ TEST_CASE("pointer clicks reveal the overlay, press buttons, and hide on empty s
   const ui::Rect drawer = widget_rect(controller, "presets_drawer");
   controller.handle_pointer_click(drawer.x + 1.0F, drawer.y + 1.0F);
   CHECK(controller.state().preset_drawer_open);
+
+  // Clicking a preset-drawer row jumps directly to that preset and keeps the overlay/drawer open.
+  REQUIRE(controller.state().drawer_presets.size() >= 2);
+  const std::string before_row_click = rig.current_id();
+  const std::string expected_name = controller.state().drawer_presets[1];
+  const ui::Rect row1 = widget_rect(controller, "drawer_item_1");
+  controller.handle_pointer_click(row1.x + row1.w / 2.0F, row1.y + row1.h / 2.0F);
+  CHECK(controller.state().overlay_visible);
+  CHECK(controller.state().preset_drawer_open);
+  CHECK(rig.current_id() != before_row_click);
+  CHECK(controller.state().preset_name == expected_name);
+  CHECK(controller.state().drawer_presets.front() == expected_name);
+  CHECK(rig.engine.loaded_presets().back() == rig.current_id());
+
+  // Previous returns to the preset playing before the drawer row click.
+  controller.handle_key(Key::Left);
+  CHECK(rig.current_id() == before_row_click);
+
   controller.handle_pointer_click(drawer.x + 1.0F, drawer.y + 1.0F);
   CHECK_FALSE(controller.state().preset_drawer_open);
 
@@ -283,7 +371,45 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
   CHECK(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
   CHECK(layer.has_content());
   CHECK(layer.image().width == 1280);
+  // Translucent panels preserve partial alpha (< 255) over the transparent overlay layer.
+  bool has_translucent_pixel = false;
+  for (std::size_t i = 3; i < layer.image().rgba.size(); i += 4) {
+    if (layer.image().rgba[i] > 0U && layer.image().rgba[i] < 255U) {
+      has_translucent_pixel = true;
+      break;
+    }
+  }
+  CHECK(has_translucent_pixel);
   CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
+}
+
+TEST_CASE("SteadyClock clamps stalls to one 0.25s step with no catch-up burst", "[desktop]") {
+  using namespace std::chrono;
+  const steady_clock::time_point t0 = steady_clock::now();
+  hosts::desktop::SteadyClock clock(t0);
+
+  const core::FrameTime f1 = clock.tick_at(t0 + milliseconds(16));
+  CHECK(f1.delta_seconds == Catch::Approx(0.016));
+  CHECK(f1.seconds == Catch::Approx(0.016));
+  CHECK(f1.frame_index == 1U);
+
+  // A 2-second stall produces one clamped 0.25s step.
+  const core::FrameTime f2 = clock.tick_at(t0 + milliseconds(2016));
+  CHECK(f2.delta_seconds == Catch::Approx(0.25));
+  CHECK(f2.seconds == Catch::Approx(0.266));
+  CHECK(f2.frame_index == 2U);
+
+  // The immediately following 16ms frame advances by 16ms, not another 0.25s catch-up step.
+  const core::FrameTime f3 = clock.tick_at(t0 + milliseconds(2032));
+  CHECK(f3.delta_seconds == Catch::Approx(0.016));
+  CHECK(f3.seconds == Catch::Approx(0.282));
+  CHECK(f3.frame_index == 3U);
+
+  // Non-increasing timestamps clamp to 0.
+  const core::FrameTime f4 = clock.tick_at(t0 + milliseconds(2032));
+  CHECK(f4.delta_seconds == Catch::Approx(0.0));
+  CHECK(f4.seconds == Catch::Approx(0.282));
+  CHECK(f4.frame_index == 4U);
 }
 
 TEST_CASE("desktop CLI defaults and flags", "[desktop][cli]") {
@@ -294,6 +420,10 @@ TEST_CASE("desktop CLI defaults and flags", "[desktop][cli]") {
   CHECK(defaults.options->frames == 120);
   CHECK(defaults.options->width == 640);
   CHECK(defaults.options->height == 360);
+  CHECK_FALSE(defaults.options->width_given);
+  CHECK_FALSE(defaults.options->height_given);
+  CHECK(hosts::desktop::effective_window_width(*defaults.options) == 1280U);
+  CHECK(hosts::desktop::effective_window_height(*defaults.options) == 720U);
   CHECK(defaults.options->engine == hosts::desktop::EngineChoice::Auto);
   CHECK(defaults.options->out == "out/desktop_selftest.json");
 
@@ -308,7 +438,25 @@ TEST_CASE("desktop CLI defaults and flags", "[desktop][cli]") {
   CHECK(o.frames_given);
   CHECK(o.width == 320);
   CHECK(o.height == 180);
-  CHECK(o.size_given);
+  CHECK(o.width_given);
+  CHECK(o.height_given);
+  CHECK(hosts::desktop::effective_window_width(o) == 320U);
+  CHECK(hosts::desktop::effective_window_height(o) == 180U);
+
+  // Passing only one dimension keeps the window default on the other axis.
+  const auto width_only = parse({"--width", "1920"});
+  REQUIRE(width_only.options);
+  CHECK(width_only.options->width_given);
+  CHECK_FALSE(width_only.options->height_given);
+  CHECK(hosts::desktop::effective_window_width(*width_only.options) == 1920U);
+  CHECK(hosts::desktop::effective_window_height(*width_only.options) == 720U);
+
+  const auto height_only = parse({"--height", "1080"});
+  REQUIRE(height_only.options);
+  CHECK_FALSE(height_only.options->width_given);
+  CHECK(height_only.options->height_given);
+  CHECK(hosts::desktop::effective_window_width(*height_only.options) == 1280U);
+  CHECK(hosts::desktop::effective_window_height(*height_only.options) == 1080U);
   CHECK(o.audio == "synthetic");
   CHECK(o.engine == hosts::desktop::EngineChoice::Native);
   CHECK(o.manifest == std::filesystem::path("m.json"));

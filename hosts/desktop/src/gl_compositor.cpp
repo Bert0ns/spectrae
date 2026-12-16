@@ -52,6 +52,18 @@ GLuint compile(GLenum type, const char* source) {
   return shader;
 }
 
+struct ScopedShader {
+  GLuint id = 0;
+  explicit ScopedShader(GLuint shader) : id(shader) {}
+  ~ScopedShader() {
+    if (id != 0) {
+      glDeleteShader(id);
+    }
+  }
+  ScopedShader(const ScopedShader&) = delete;
+  ScopedShader& operator=(const ScopedShader&) = delete;
+};
+
 } // namespace
 
 struct GlCompositor::Impl {
@@ -75,14 +87,14 @@ struct GlCompositor::Impl {
 };
 
 GlCompositor::GlCompositor() : impl_(std::make_unique<Impl>()) {
-  const GLuint vs = compile(GL_VERTEX_SHADER, kVertexShader);
-  const GLuint fs = compile(GL_FRAGMENT_SHADER, kFragmentShader);
-  impl_->program = glCreateProgram();
-  glAttachShader(impl_->program, vs);
-  glAttachShader(impl_->program, fs);
-  glLinkProgram(impl_->program);
-  glDeleteShader(vs);
-  glDeleteShader(fs);
+  {
+    const ScopedShader vs(compile(GL_VERTEX_SHADER, kVertexShader));
+    const ScopedShader fs(compile(GL_FRAGMENT_SHADER, kFragmentShader));
+    impl_->program = glCreateProgram();
+    glAttachShader(impl_->program, vs.id);
+    glAttachShader(impl_->program, fs.id);
+    glLinkProgram(impl_->program);
+  }
   GLint linked = GL_FALSE;
   glGetProgramiv(impl_->program, GL_LINK_STATUS, &linked);
   if (linked != GL_TRUE) {
@@ -124,8 +136,12 @@ void GlCompositor::draw_overlay(const ui::RgbaImage& overlay, bool changed, std:
     return;
   }
   glActiveTexture(GL_TEXTURE0);
+  glBindSampler(0, 0);
   glBindTexture(GL_TEXTURE_2D, impl_->texture);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
   const auto w = static_cast<GLsizei>(overlay.width);
   const auto h = static_cast<GLsizei>(overlay.height);
   if (overlay.width != impl_->texture_w || overlay.height != impl_->texture_h) {
@@ -139,12 +155,14 @@ void GlCompositor::draw_overlay(const ui::RgbaImage& overlay, bool changed, std:
 
   glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
   glViewport(0, 0, static_cast<GLsizei>(dst_w), static_cast<GLsizei>(dst_h));
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_STENCIL_TEST);
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_CULL_FACE);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(impl_->program);
   glBindVertexArray(impl_->vertex_array);
   glDrawArrays(GL_TRIANGLES, 0, 3);

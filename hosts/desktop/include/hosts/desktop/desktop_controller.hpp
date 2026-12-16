@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spectrae::hosts::desktop {
 
@@ -99,6 +100,7 @@ public:
 
 private:
   void sync();
+  void refresh_drawer(const core::PresetMetadata* current);
 
   app::Director* director_ = nullptr;
   ui::OverlayAutoHide auto_hide_;
@@ -106,6 +108,13 @@ private:
   ui::UiState last_synced_; // state_ as of the last revision bump.
   ui::Viewport viewport_ = ui::desktop_viewport();
   std::uint64_t revision_ = 0;
+
+  std::vector<std::string> drawer_preset_ids_;
+  const app::Director* drawer_director_ = nullptr;
+  std::string drawer_preset_id_;
+  std::uint64_t drawer_presets_loaded_ = 0;
+  std::size_t drawer_catalog_size_ = 0;
+  bool drawer_dirty_ = true;
 };
 
 // Upper-case label for a preset tier, as the overlay shows it.

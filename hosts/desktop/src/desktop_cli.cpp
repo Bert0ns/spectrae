@@ -87,13 +87,18 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
         return fail(std::format("--frames needs an integer in [1, {}]", kMaxFrames));
       }
       opts.frames_given = true;
-    } else if (arg == "--width" || arg == "--height") {
-      std::uint32_t& target = (arg == "--width") ? opts.width : opts.height;
-      if (!bounded(target, kMinDimension, kMaxDimension)) {
+    } else if (arg == "--width") {
+      if (!bounded(opts.width, kMinDimension, kMaxDimension)) {
         return fail(
-            std::format("{} needs an integer in [{}, {}]", arg, kMinDimension, kMaxDimension));
+            std::format("--width needs an integer in [{}, {}]", kMinDimension, kMaxDimension));
       }
-      opts.size_given = true;
+      opts.width_given = true;
+    } else if (arg == "--height") {
+      if (!bounded(opts.height, kMinDimension, kMaxDimension)) {
+        return fail(
+            std::format("--height needs an integer in [{}, {}]", kMinDimension, kMaxDimension));
+      }
+      opts.height_given = true;
     } else if (arg == "--engine") {
       const std::optional<std::string_view> name = value();
       if (name == "auto") {

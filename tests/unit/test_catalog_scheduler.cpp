@@ -224,5 +224,44 @@ TEST_CASE("Scheduler treats a negative favorite weight as zero", "[core][schedul
   }
 }
 
+TEST_CASE("Scheduler select_preset jumps to an eligible preset, updates history, and resets timer",
+          "[core][scheduler]") {
+  core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(
+      catalog,
+      {.auto_advance_seconds = 10.0, .transition_seconds = 2.5, .max_tier = PresetTier::TvSafe}, 7);
+  REQUIRE(scheduler.update(at(0.0)).has_value());
+  const std::string first = scheduler.current();
+  const std::string other = (first == "tv-a") ? "tv-b" : "tv-a";
+
+  // Rejects unknown, blocked, out-of-tier, and banned presets without mutating state.
+  REQUIRE_FALSE(scheduler.select_preset("missing").has_value());
+  REQUIRE_FALSE(scheduler.select_preset("blocked-d").has_value());
+  REQUIRE_FALSE(scheduler.select_preset("desk-c").has_value());
+  catalog.set_banned(other, true);
+  REQUIRE_FALSE(scheduler.select_preset(other).has_value());
+  REQUIRE(scheduler.current() == first);
+  catalog.set_banned(other, false);
+
+  // Advances time close to auto-advance, locks, and jumps directly to `other`.
+  REQUIRE_FALSE(scheduler.update(at(8.0)).has_value());
+  scheduler.set_locked(true);
+  const std::optional<core::PresetChange> jumped = scheduler.select_preset(other);
+  REQUIRE(jumped.has_value());
+  REQUIRE(jumped->preset_id == other);
+  REQUIRE(jumped->transition_seconds == 2.5);
+  REQUIRE(scheduler.current() == other);
+
+  // Re-selecting the current preset does not duplicate history.
+  REQUIRE(scheduler.select_preset(other).has_value());
+  REQUIRE(scheduler.previous()->preset_id == first);
+  REQUIRE_FALSE(scheduler.previous().has_value());
+
+  // Selecting restarted the auto-advance timer from t=8.0.
+  scheduler.set_locked(false);
+  REQUIRE_FALSE(scheduler.update(at(17.0)).has_value());
+  REQUIRE(scheduler.update(at(18.0)).has_value());
+}
+
 } // namespace
 } // namespace spectrae

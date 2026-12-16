@@ -119,6 +119,9 @@ const std::array<std::uint8_t, 7>& glyph_for(char ch) noexcept {
   return kFont5x7[static_cast<std::size_t>(code - 0x20U)];
 }
 
+// Porter-Duff source-over into a premultiplied-alpha RGBA target. On opaque targets (dst.a == 255)
+// this reduces to standard straight-alpha blending and keeps dst.a == 255; on transparent targets
+// (dst.a == 0) it preserves source alpha for premultiplied GPU compositing.
 void blend_pixel(RgbaImage& img, std::uint32_t x, std::uint32_t y, ColorRgba src) noexcept {
   if (x >= img.width || y >= img.height || src.a == 0U) {
     return;
@@ -133,13 +136,14 @@ void blend_pixel(RgbaImage& img, std::uint32_t x, std::uint32_t y, ColorRgba src
   }
   const std::uint32_t a = src.a;
   const std::uint32_t inv = 255U - a;
+  const std::uint32_t dst_a = img.rgba[idx + 3];
   img.rgba[idx + 0] =
       static_cast<std::uint8_t>((src.r * a + img.rgba[idx + 0] * inv + 127U) / 255U);
   img.rgba[idx + 1] =
       static_cast<std::uint8_t>((src.g * a + img.rgba[idx + 1] * inv + 127U) / 255U);
   img.rgba[idx + 2] =
       static_cast<std::uint8_t>((src.b * a + img.rgba[idx + 2] * inv + 127U) / 255U);
-  img.rgba[idx + 3] = 255U;
+  img.rgba[idx + 3] = static_cast<std::uint8_t>(a + (dst_a * inv + 127U) / 255U);
 }
 
 float rounded_box_sdf(float px, float py, float cx, float cy, float half_w, float half_h,

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectrae::app {
@@ -58,6 +59,7 @@ public:
 
   bool next_preset();
   bool previous_preset();
+  bool select_preset(std::string_view preset_id);
   bool toggle_favorite();
   bool ban_current();
   bool toggle_lock();

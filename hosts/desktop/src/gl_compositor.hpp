@@ -21,8 +21,8 @@ public:
   void blit(std::uint32_t src_fbo, std::uint32_t src_w, std::uint32_t src_h, std::uint32_t dst_fbo,
             std::uint32_t dst_w, std::uint32_t dst_h);
 
-  // Blends a top-row-first RGBA overlay over `dst_fbo`. Re-uploads it only when `changed` (or its
-  // size differs from the last upload).
+  // Blends a top-row-first premultiplied-alpha RGBA overlay over `dst_fbo`. Re-uploads it only
+  // when `changed` (or its size differs from the last upload).
   void draw_overlay(const ui::RgbaImage& overlay, bool changed, std::uint32_t dst_fbo,
                     std::uint32_t dst_w, std::uint32_t dst_h);
 
