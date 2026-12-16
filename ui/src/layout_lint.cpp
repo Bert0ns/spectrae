@@ -99,12 +99,19 @@ LintReport lint_layout(const LayoutResult& layout) {
 
     // 2. TV overscan safe area (5%)
     if (layout.viewport.is_tv) {
-      const float x1 = w.rect.x;
-      const float y1 = w.rect.y;
-      const float x2 = w.rect.x + w.rect.w;
-      const float y2 = w.rect.y + w.rect.h;
-      if (w.rect.w <= 0.0F || w.rect.h <= 0.0F || x1 < safe_min_x || y1 < safe_min_y ||
-          x2 > safe_max_x || y2 > safe_max_y) {
+      float x1 = w.rect.x;
+      float y1 = w.rect.y;
+      float x2 = w.rect.x + w.rect.w;
+      float y2 = w.rect.y + w.rect.h;
+      if (w.clip_rect.has_value()) {
+        const Rect& clip = *w.clip_rect;
+        x1 = std::max(x1, clip.x);
+        y1 = std::max(y1, clip.y);
+        x2 = std::min(x2, clip.x + clip.w);
+        y2 = std::min(y2, clip.y + clip.h);
+      }
+      if (x2 <= x1 || y2 <= y1 || x1 < safe_min_x || y1 < safe_min_y || x2 > safe_max_x ||
+          y2 > safe_max_y) {
         report.tv_overscan_ok = false;
         report.violations.push_back(LintViolation{
             .rule = LintRule::TvOverscanSafeArea,

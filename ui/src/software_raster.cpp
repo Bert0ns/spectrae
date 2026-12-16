@@ -254,12 +254,19 @@ void draw_rect_cmd(RgbaImage& target, const DrawRectCmd& cmd) {
     return;
   }
 
-  const int x0 = std::max(0, static_cast<int>(std::floor(cmd.rect.x)));
-  const int y0 = std::max(0, static_cast<int>(std::floor(cmd.rect.y)));
-  const int x1 = std::min(static_cast<int>(target.width),
-                          static_cast<int>(std::ceil(cmd.rect.x + cmd.rect.w)));
-  const int y1 = std::min(static_cast<int>(target.height),
-                          static_cast<int>(std::ceil(cmd.rect.y + cmd.rect.h)));
+  int x0 = std::max(0, static_cast<int>(std::floor(cmd.rect.x)));
+  int y0 = std::max(0, static_cast<int>(std::floor(cmd.rect.y)));
+  int x1 = std::min(static_cast<int>(target.width),
+                    static_cast<int>(std::ceil(cmd.rect.x + cmd.rect.w)));
+  int y1 = std::min(static_cast<int>(target.height),
+                    static_cast<int>(std::ceil(cmd.rect.y + cmd.rect.h)));
+  if (cmd.clip_rect.has_value()) {
+    const Rect& clip = *cmd.clip_rect;
+    x0 = std::max(x0, static_cast<int>(std::floor(clip.x)));
+    y0 = std::max(y0, static_cast<int>(std::floor(clip.y)));
+    x1 = std::min(x1, static_cast<int>(std::ceil(clip.x + clip.w)));
+    y1 = std::min(y1, static_cast<int>(std::ceil(clip.y + clip.h)));
+  }
   if (x0 >= x1 || y0 >= y1) {
     return;
   }
@@ -305,7 +312,20 @@ void draw_text_cmd(RgbaImage& target, const DrawTextCmd& cmd) {
   const int start_y = static_cast<int>(std::lround(cmd.y));
   const int max_x = cmd.max_width > 0.0F ? start_x + static_cast<int>(std::floor(cmd.max_width))
                                          : static_cast<int>(target.width);
-  const int clip_x1 = std::min(static_cast<int>(target.width), max_x);
+  int clip_x0 = 0;
+  int clip_y0 = 0;
+  int clip_x1 = std::min(static_cast<int>(target.width), max_x);
+  int clip_y1 = static_cast<int>(target.height);
+  if (cmd.clip_rect.has_value()) {
+    const Rect& clip = *cmd.clip_rect;
+    clip_x0 = std::max(clip_x0, static_cast<int>(std::floor(clip.x)));
+    clip_y0 = std::max(clip_y0, static_cast<int>(std::floor(clip.y)));
+    clip_x1 = std::min(clip_x1, static_cast<int>(std::ceil(clip.x + clip.w)));
+    clip_y1 = std::min(clip_y1, static_cast<int>(std::ceil(clip.y + clip.h)));
+  }
+  if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1) {
+    return;
+  }
 
   for (std::size_t idx = 0; idx < cmd.text.size(); ++idx) {
     const int gx = start_x + static_cast<int>(idx * kFontGlyphAdvance * scale);
@@ -321,12 +341,12 @@ void draw_text_cmd(RgbaImage& target, const DrawTextCmd& cmd) {
         }
         for (std::uint32_t sy = 0; sy < scale; ++sy) {
           const int py = start_y + static_cast<int>(row * scale + sy);
-          if (py < 0 || py >= static_cast<int>(target.height)) {
+          if (py < clip_y0 || py >= clip_y1) {
             continue;
           }
           for (std::uint32_t sx = 0; sx < scale; ++sx) {
             const int px = gx + static_cast<int>(col * scale + sx);
-            if (px < 0 || px >= clip_x1) {
+            if (px < clip_x0 || px >= clip_x1) {
               continue;
             }
             blend_pixel(target, static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py),

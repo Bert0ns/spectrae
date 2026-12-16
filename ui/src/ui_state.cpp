@@ -12,6 +12,7 @@ void OverlayAutoHide::on_user_activity() {
 
 void OverlayAutoHide::hide_now() {
   visible_ = false;
+  pinned_ = false;
   idle_seconds_ = 0.0;
 }
 
@@ -23,11 +24,23 @@ void OverlayAutoHide::toggle() {
   }
 }
 
+void OverlayAutoHide::set_pinned(bool pinned) {
+  pinned_ = pinned;
+  if (pinned_) {
+    visible_ = true;
+  }
+  idle_seconds_ = 0.0;
+}
+
+void OverlayAutoHide::toggle_pinned() {
+  set_pinned(!pinned_);
+}
+
 void OverlayAutoHide::tick(double dt_seconds, bool preset_drawer_open) {
   if (!visible_) {
     return;
   }
-  if (preset_drawer_open) {
+  if (pinned_ || preset_drawer_open) {
     idle_seconds_ = 0.0;
     return;
   }

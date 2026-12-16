@@ -23,6 +23,8 @@ struct TouchPoint {
 // Stroke thresholds in dp, scaled by the viewport density.
 struct GestureThresholds {
   float tap_slop_dp = 24.0F;
+  // Vertical movement inside an open preset drawer past this threshold enters drag-scrolling.
+  float drawer_drag_slop_dp = 10.0F;
   float swipe_min_dp = 64.0F;
   // |dx| must exceed |dy| by this factor for a swipe.
   float swipe_axis_ratio = 1.5F;
@@ -37,17 +39,33 @@ struct GestureThresholds {
 // two-finger drag never triggers anything. Timestamps are SDL event times in nanoseconds.
 class TouchTracker {
 public:
-  void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns);
-  // Returns the gesture when `finger` ends the tracked stroke, otherwise nullopt.
+  void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
+            bool started_in_drawer = false);
+  // Tracks finger movement. When the stroke began inside an open preset drawer and moves
+  // vertically past `drawer_drag_slop_dp * density`, transitions into drawer-scrolling mode and
+  // returns the vertical scroll delta in viewport pixels (positive scrolls down the list).
+  // Otherwise returns 0.0F.
+  float motion(std::uint64_t finger, TouchPoint point, float density,
+               const GestureThresholds& thresholds = {});
+  // Returns the gesture when `finger` ends the tracked stroke, otherwise nullopt. A stroke that
+  // transitioned into drawer-scrolling always returns Gesture::None so scrolling never triggers a
+  // tap-to-select.
   std::optional<Gesture> up(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
                             float density);
   void cancel();
 
+  [[nodiscard]] bool is_dragging_drawer() const {
+    return dragging_drawer_;
+  }
+
 private:
   std::optional<std::uint64_t> finger_;
   TouchPoint start_{};
+  TouchPoint last_{};
   std::uint64_t start_ns_ = 0;
   bool cancelled_ = false;
+  bool started_in_drawer_ = false;
+  bool dragging_drawer_ = false;
   int fingers_down_ = 0;
 };
 
