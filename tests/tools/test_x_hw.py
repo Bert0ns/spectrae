@@ -7,19 +7,24 @@ import contextlib
 import copy
 import io
 import json
+import os
+import platform
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_x_cli import REPO_ROOT, load_x_module
+from xlib_path import REPO_ROOT
 
-X = load_x_module()
+from xlib import adbutil, android, cli, common, hw
+
 
 FIXTURE = REPO_ROOT / "tests" / "tools" / "fixtures" / "hw_phone_selftest.json"
 REPORT = json.loads(FIXTURE.read_text(encoding="utf-8"))
-PNG = X.PNG_SIGNATURE + b"image"
+PNG = adbutil.PNG_SIGNATURE + b"image"
 SERIAL = "RFCY70WKZ5F"
 ADB_EXE = "/mnt/c/sdk/platform-tools/adb.exe"
 
@@ -37,6 +42,9 @@ class FakeAdb:
         self.logcat = options.get(
             "logcat", "01-01 00:00:00.000  42  43 I SDL: spectrae-selftest: exit result=clean\n"
         )
+        self.clock: FakeTime | None = options.get("clock")
+        self.report_at = options.get("report_at", 0.0)  # Fake seconds until the report exists.
+        self.screencap_times: list[float] = []
         self.run_id = ""
         self.calls: list[list[str]] = []
 
@@ -67,12 +75,12 @@ class FakeAdb:
             }
             return 0, props[args[-1]] + "\n"
         if "dumpsys package" in joined:
-            return 0, f"      {X.RECORD_AUDIO}: granted={'true' if self.granted else 'false'}\n"
+            return 0, f"      {hw.RECORD_AUDIO}: granted={'true' if self.granted else 'false'}\n"
         if "am start" in joined:
             self.run_id = args[args.index("spectrae.selftest.run-id") + 1]
             return 0, "Status: ok\n"
         if "run-as" in args and "cat" in args:
-            if self.report is None:
+            if self.report is None or self.clock is not None and self.clock.now < self.report_at:
                 return 1, "cat: No such file or directory\n"
             return 0, json.dumps({**self.report, "run_id": self.run_id})
         if "thermalservice" in args:
@@ -80,6 +88,8 @@ class FakeAdb:
         if "pidof" in args:
             return (0, "42\n") if self.alive else (1, "")
         if "screencap" in args:
+            if self.clock is not None:
+                self.screencap_times.append(self.clock.now)
             return 0, self.screenshot
         if args[0] == "logcat":
             return 0, "" if "-c" in args else self.logcat
@@ -106,23 +116,23 @@ class HwPhoneTest(unittest.TestCase):
         self.apk.write_bytes(b"apk")
         self.clock = FakeTime()
         for patcher in (
-            mock.patch.object(X, "OUT_DIR", self.out),
-            mock.patch.object(X, "ANDROID_APK", self.apk),
-            mock.patch.object(X.time, "monotonic", self.clock.monotonic),
-            mock.patch.object(X.time, "sleep", self.clock.sleep),
-            mock.patch.object(X.platform, "system", return_value="Linux"),
+            mock.patch.object(common, "OUT_DIR", self.out),
+            mock.patch.object(android, "ANDROID_APK", self.apk),
+            mock.patch.object(time, "monotonic", self.clock.monotonic),
+            mock.patch.object(time, "sleep", self.clock.sleep),
+            mock.patch.object(platform, "system", return_value="Linux"),
             mock.patch.object(
-                X.shutil, "which", lambda name: ADB_EXE if name == "adb.exe" else None
+                shutil, "which", lambda name: ADB_EXE if name == "adb.exe" else None
             ),
-            mock.patch.dict(X.os.environ, {}, clear=True),
+            mock.patch.dict(os.environ, {}, clear=True),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def run_hw(self, fake: FakeAdb, *argv: str):
-        args = X.build_parser().parse_args(["hw", "phone", *argv])
-        with mock.patch.object(X.subprocess, "run", fake):
-            rc, payload, lines = X.run_hw_phone(args)
+        args = cli.build_parser().parse_args(["hw", "phone", *argv])
+        with mock.patch.object(subprocess, "run", fake):
+            rc, payload, lines = hw.run_hw_phone(args)
         self.assertLessEqual(len(lines), 10)
         self.assertEqual(json.loads((self.out / "hw_phone.json").read_text()), payload)
         return rc, payload, lines
@@ -156,15 +166,15 @@ class HwPhoneTest(unittest.TestCase):
         self.assertEqual(install[-1], "\\\\wsl\\app-debug.apk")
         self.assertIn(["-s", SERIAL], [c[1:3] for c in fake.calls])
         commands = [" ".join(c) for c in fake.calls]
-        self.assertTrue(any(f"pm grant {X.PACKAGE} {X.RECORD_AUDIO}" in c for c in commands))
+        self.assertTrue(any(f"pm grant {adbutil.PACKAGE} {hw.RECORD_AUDIO}" in c for c in commands))
         self.assertTrue(any("--ez spectrae.selftest true" in c for c in commands))
         self.assertFalse(any("appops" in c for c in commands))
 
     def test_find_adb_prefers_adb_exe(self) -> None:
-        with mock.patch.object(X.shutil, "which", lambda name: f"/bin/{name}"):
-            self.assertEqual(X.find_adb(), "/bin/adb.exe")
-        with mock.patch.object(X.shutil, "which", lambda n: "/bin/adb" if n == "adb" else None):
-            self.assertEqual(X.find_adb(), "/bin/adb")
+        with mock.patch.object(shutil, "which", lambda name: f"/bin/{name}"):
+            self.assertEqual(adbutil.find_adb(), "/bin/adb.exe")
+        with mock.patch.object(shutil, "which", lambda n: "/bin/adb" if n == "adb" else None):
+            self.assertEqual(adbutil.find_adb(), "/bin/adb")
 
     def test_missing_device_fails_fast_with_a_fix_hint(self) -> None:
         fake = FakeAdb(devices=[("emulator-5554", "device")])
@@ -176,24 +186,24 @@ class HwPhoneTest(unittest.TestCase):
         self.assertTrue(any("no phone attached" in line and "adb.exe connect" in line for line in lines))
 
     def test_missing_adb_fails(self) -> None:
-        with mock.patch.object(X.shutil, "which", return_value=None):
+        with mock.patch.object(shutil, "which", return_value=None):
             rc, payload, _lines = self.run_hw(FakeAdb())
         self.assertEqual(rc, 1)
         self.assertIn("adb not found", payload["failures"][0])
 
     def test_device_selection(self) -> None:
-        rows = X.parse_adb_devices("List of devices attached\nA\tdevice\nB\tunauthorized\nC\tdevice\n")
+        rows = adbutil.parse_adb_devices("List of devices attached\nA\tdevice\nB\tunauthorized\nC\tdevice\n")
         self.assertEqual(rows, [("A", "device"), ("B", "unauthorized"), ("C", "device")])
-        self.assertEqual(X.select_device(rows, "C"), "C")
-        self.assertEqual(X.select_device(rows[:2], None), "A")
+        self.assertEqual(adbutil.select_device(rows, "C"), "C")
+        self.assertEqual(adbutil.select_device(rows[:2], None), "A")
         for attached, serial, message in (
             (rows, None, "--serial"),
             (rows, "B", "unauthorized"),
             (rows, "Z", "not attached"),
             (rows[1:2], None, "unauthorized"),
         ):
-            with self.assertRaisesRegex(X.HwError, message):
-                X.select_device(attached, serial)
+            with self.assertRaisesRegex(adbutil.HwError, message):
+                adbutil.select_device(attached, serial)
 
     def test_all_black_frames_fail(self) -> None:
         report = copy.deepcopy(REPORT)
@@ -250,7 +260,7 @@ class HwPhoneTest(unittest.TestCase):
             "01-01 00:00:00.000  99  99 E AndroidRuntime: Process: com.other, PID: 99\n"
             "01-01 00:00:00.000  42  42 I SDL: spectrae: viewport 1x1\n"
         )
-        self.assertEqual(X.find_fatal_lines(logcat, {"42"}), [])
+        self.assertEqual(adbutil.find_fatal_lines(logcat, {"42"}), [])
 
     def test_install_and_permission_failures(self) -> None:
         for fake, message in (
@@ -264,7 +274,7 @@ class HwPhoneTest(unittest.TestCase):
     def test_missing_apk_is_built_first(self) -> None:
         self.apk.unlink()
         failed = (1, {}, ["android: fail (missing toolchain)"])
-        with mock.patch.object(X, "run_android", return_value=failed) as build:
+        with mock.patch.object(android, "run_android", return_value=failed) as build:
             rc, payload, _lines = self.run_hw(FakeAdb())
         build.assert_called_once()
         self.assertEqual(rc, 1)
@@ -275,23 +285,69 @@ class HwPhoneTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(payload["failures"], ["no screenshot could be captured"])
 
+    def test_screenshot_is_taken_while_the_selftest_is_still_running(self) -> None:
+        fake = FakeAdb(clock=self.clock, report_at=10.0)
+        rc, payload, _lines = self.run_hw(fake)
+
+        self.assertEqual(rc, 0, payload["failures"])
+        self.assertEqual(fake.screencap_times, [8.0])  # 1 s polls; 3/4 of 10 s is 7.5 s.
+        self.assertEqual((self.out / "hw_phone.png").read_bytes(), PNG)
+
+    def test_screenshot_falls_back_when_the_report_arrives_early(self) -> None:
+        fake = FakeAdb(clock=self.clock, report_at=2.0)
+        rc, _payload, _lines = self.run_hw(fake)
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(fake.screencap_times, [2.0])
+
+    def test_failed_mid_run_screenshot_is_retried_after_the_report(self) -> None:
+        fake = FakeAdb(clock=self.clock, report_at=10.0)
+        attempts: list[float] = []
+
+        def flaky(_adb):
+            attempts.append(self.clock.now)
+            if len(attempts) == 1:
+                raise adbutil.HwError("adb exec-out did not answer within 30s")
+            return None if self.clock.now < 10.0 else PNG
+
+        with mock.patch.object(adbutil, "take_screenshot", flaky):
+            rc, payload, _lines = self.run_hw(fake)
+
+        self.assertEqual(rc, 0, payload["failures"])
+        self.assertEqual(attempts, [8.0, 9.0, 10.0])
+        self.assertEqual((self.out / "hw_phone.png").read_bytes(), PNG)
+
+    def test_requested_engine_that_fell_back_fails_the_run(self) -> None:
+        # The recorded report ends on the native engine.
+        rc, payload, _lines = self.run_hw(FakeAdb(), "--engine", "projectm")
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            payload["failures"], ["engine native does not match requested --engine projectm"]
+        )
+
     def test_screenshot_skips_the_dark_display_of_a_foldable(self) -> None:
         def adb_run(*args, **_kwargs):
             if "-d" not in args:
-                return 0, b"[Warning] Multiple displays were found\n" + X.PNG_SIGNATURE + b"a"
-            return 0, X.PNG_SIGNATURE + (b"bright inner panel" if "2" in args else b"a")
+                return 0, b"[Warning] Multiple displays were found\n" + adbutil.PNG_SIGNATURE + b"a"
+            return 0, adbutil.PNG_SIGNATURE + (b"bright inner panel" if "2" in args else b"a")
 
         adb = mock.Mock()
         adb.run = adb_run
         adb.text.return_value = "Display 1 (HWC display 0)\nDisplay 2 (HWC display 3)\n"
-        self.assertEqual(X.take_screenshot(adb), X.PNG_SIGNATURE + b"bright inner panel")
+        self.assertEqual(adbutil.take_screenshot(adb), adbutil.PNG_SIGNATURE + b"bright inner panel")
 
     def test_evaluate_report_gates(self) -> None:
-        def failures(**changes):
+        def failures(requested_engine="auto", **changes):
             report = copy.deepcopy(REPORT)
             report.update(changes)
-            return X.evaluate_report(
-                report, audio_mode="visualizer", min_fps=50, max_p95_ms=25, allow_silence=False
+            return hw.evaluate_report(
+                report,
+                audio_mode="visualizer",
+                min_fps=50,
+                max_p95_ms=25,
+                allow_silence=False,
+                engine=requested_engine,
             )[0]
 
         self.assertEqual(failures(), [])
@@ -300,16 +356,23 @@ class HwPhoneTest(unittest.TestCase):
         self.assertIn("rendered 10 of 600", failures(frames_rendered=10)[0])
         self.assertIn("rebuild with --build", failures(schema=0)[0])
         self.assertIn("no audio capture", failures(audio={**REPORT["audio"], "mode": "none"})[0])
+        for requested, active in (("projectm", "native"), ("native", "projectm")):
+            self.assertEqual(
+                failures(requested, engine=active),
+                [f"engine {active} does not match requested --engine {requested}"],
+            )
+            self.assertEqual(failures(requested, engine=requested), [])
+        self.assertEqual(failures("auto", engine="projectm"), [])
 
     def test_parse_report_rejects_partial_and_stale_files(self) -> None:
-        self.assertIsNone(X.parse_report('{"run_id": "a"', "a"))
-        self.assertIsNone(X.parse_report('{"run_id": "old"}', "a"))
-        self.assertEqual(X.parse_report('{"run_id": "a"}', "a"), {"run_id": "a"})
+        self.assertIsNone(hw.parse_report('{"run_id": "a"', "a"))
+        self.assertIsNone(hw.parse_report('{"run_id": "old"}', "a"))
+        self.assertEqual(hw.parse_report('{"run_id": "a"}', "a"), {"run_id": "a"})
 
 
 class HwCommandTest(unittest.TestCase):
     def test_arguments(self) -> None:
-        parser = X.build_parser()
+        parser = cli.build_parser()
         args = parser.parse_args(["hw"])
         self.assertEqual((args.target, args.frames, args.duration, args.audio), ("all", 600, 10, "visualizer"))
         args = parser.parse_args(
@@ -323,18 +386,18 @@ class HwCommandTest(unittest.TestCase):
             parser.parse_args(["hw", "phone", "--audio", "playback"])
 
     def test_firetv_is_deferred(self) -> None:
-        with tempfile.TemporaryDirectory(dir=REPO_ROOT) as tmp, mock.patch.object(X, "OUT_DIR", Path(tmp)):
+        with tempfile.TemporaryDirectory(dir=REPO_ROOT) as tmp, mock.patch.object(common, "OUT_DIR", Path(tmp)):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(X.main(["hw", "firetv"]), 2)
+                self.assertEqual(cli.main(["hw", "firetv"]), 2)
         self.assertIn("M5", out.getvalue())
 
     def test_all_runs_the_phone_and_notes_firetv(self) -> None:
         lines = [f"line {i}" for i in range(10)]
         out = io.StringIO()
-        with mock.patch.object(X, "run_hw_phone", return_value=(1, {}, lines)):
+        with mock.patch.object(hw, "run_hw_phone", return_value=(1, {}, lines)):
             with contextlib.redirect_stdout(out):
-                self.assertEqual(X.cmd_hw(argparse.Namespace(target="all")), 1)
+                self.assertEqual(hw.cmd_hw(argparse.Namespace(target="all")), 1)
         printed = out.getvalue().splitlines()
         self.assertEqual(len(printed), 10)
         self.assertEqual(printed[-1], "firetv: skipped (deferred to M5)")
