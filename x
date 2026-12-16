@@ -9,14 +9,19 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any, Iterator
@@ -43,7 +48,7 @@ ALLOWED_DEPS: dict[str, set[str]] = {
 TRACKED_MODULES = set(ALLOWED_DEPS.keys())
 FORMAT_ROOTS = ("core", "ports", "app", "adapters", "ui", "hosts", "tools", "tests")
 FORMAT_EXTENSIONS = {".hpp", ".h", ".cpp", ".cc", ".c"}
-FORMAT_EXCLUDED_DIRS = {"third_party", "build", "out"}
+FORMAT_EXCLUDED_DIRS = {"third_party", "build", "out", ".cxx", ".gradle", ".kotlin"}
 CPP_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".mm"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
 PROJECTM_RE = re.compile(r"(^|/|\\)projectM(-4)?(/|\\|$)|^projectm\.h$", re.IGNORECASE)
@@ -209,6 +214,15 @@ def classify_module(rel_path: Path) -> tuple[str | None, str | None]:
     return top, sub
 
 
+def walk_module_files(top: Path) -> list[Path]:
+    """Files under `top`, sorted, skipping build outputs and Gradle/NDK caches."""
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(top):
+        dirnames[:] = [d for d in dirnames if d not in FORMAT_EXCLUDED_DIRS]
+        files += [Path(dirpath) / name for name in filenames]
+    return sorted(files)
+
+
 def scan_dependencies(root: Path) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
 
@@ -217,9 +231,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
         if not mod_dir.is_dir():
             continue
 
-        for file_path in sorted(mod_dir.rglob("*")):
-            if not file_path.is_file():
-                continue
+        for file_path in walk_module_files(mod_dir):
             rel = file_path.relative_to(root)
             src_mod, src_adapter = classify_module(rel)
             if src_mod is None:
@@ -1306,6 +1318,354 @@ def run_gallery(
     return (0 if ok else 1), payload, lines
 
 
+ANDROID_DIR = REPO_ROOT / "hosts" / "android"
+ANDROID_APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+ANDROID_NDK_VERSION = "27.1.12297006"
+ANDROID_MIN_CMAKE = (3, 25)
+# Must match the SDL3 pin in CMakeLists.txt: Gradle compiles SDL's Java sources from this tree.
+SDL3_VERSION = "3.2.30"
+SDL3_URL = f"https://github.com/libsdl-org/SDL/archive/refs/tags/release-{SDL3_VERSION}.tar.gz"
+SDL3_SHA256 = "8bfb8f70a72f216dff66cde64b9d7b863d5e8aa46be7f2fd400d7f1f9baafe76"
+
+
+def deps_cache_dir(env: dict[str, str] | None = None, system_name: str | None = None) -> Path:
+    environ = os.environ if env is None else env
+    sys_name = system_name if system_name is not None else platform.system()
+    if environ.get("SPECTRAE_DEPS_CACHE"):
+        return Path(environ["SPECTRAE_DEPS_CACHE"])
+    if sys_name == "Windows" and environ.get("LOCALAPPDATA"):
+        return Path(environ["LOCALAPPDATA"]) / "spectrae-deps"
+    return Path(environ.get("HOME") or Path.home()) / ".cache" / "spectrae-deps"
+
+
+def find_android_sdk(env: dict[str, str] | None = None, home: Path | None = None) -> Path | None:
+    environ = os.environ if env is None else env
+    home_dir = home if home is not None else Path.home()
+    candidates = [environ.get("ANDROID_HOME"), environ.get("ANDROID_SDK_ROOT")]
+    candidates += [str(home_dir / "Android" / "Sdk"), str(home_dir / "Library" / "Android" / "sdk")]
+    for raw in candidates:
+        if raw and (Path(raw) / "platforms").is_dir():
+            return Path(raw)
+    return None
+
+
+def find_android_ndk(sdk: Path | None, env: dict[str, str] | None = None) -> Path | None:
+    """The pinned NDK: from ANDROID_NDK_HOME / ANDROID_NDK_ROOT, else <sdk>/ndk/<version>."""
+    environ = os.environ if env is None else env
+    for key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"):
+        raw = environ.get(key)
+        if raw and Path(raw).name == ANDROID_NDK_VERSION and Path(raw).is_dir():
+            return Path(raw)
+    if sdk is not None and (sdk / "ndk" / ANDROID_NDK_VERSION).is_dir():
+        return sdk / "ndk" / ANDROID_NDK_VERSION
+    return None
+
+
+def parse_cmake_version(text: str) -> tuple[int, ...] | None:
+    match = re.search(r"cmake version (\d+)\.(\d+)(?:\.(\d+))?", text)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups(default="0"))
+
+
+def find_cmake_dir(sdk: Path | None) -> tuple[Path | None, str]:
+    """A CMake >= 3.25 install prefix for AGP's cmake.dir: the SDK's newest, else the one on PATH."""
+    candidates: list[Path] = []
+    if sdk is not None and (sdk / "cmake").is_dir():
+        candidates += sorted((sdk / "cmake").iterdir(), reverse=True)
+    exe = shutil.which("cmake")
+    if exe:
+        candidates.append(Path(exe).resolve().parent.parent)
+    for prefix in candidates:
+        binary = prefix / "bin" / ("cmake.exe" if platform.system() == "Windows" else "cmake")
+        if not binary.is_file():
+            continue
+        ok, first_line = probe_cmd([str(binary), "--version"])
+        version = parse_cmake_version(first_line) if ok else None
+        if version is not None and version[:2] >= ANDROID_MIN_CMAKE:
+            return prefix, ".".join(str(v) for v in version)
+    return None, ""
+
+
+def ensure_local_properties(path: Path, sdk: Path, cmake_dir: Path) -> None:
+    """Adds sdk.dir and cmake.dir to Gradle's local.properties, keeping any value already there."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    keys = {line.split("=", 1)[0].strip() for line in lines if "=" in line and not line.startswith("#")}
+    wanted = {"sdk.dir": sdk, "cmake.dir": cmake_dir}
+    added = [f"{key}={value.as_posix()}" for key, value in wanted.items() if key not in keys]
+    if added or not path.is_file():
+        path.write_text("\n".join([*lines, *added]) + "\n", encoding="utf-8")
+
+
+def ensure_sdl3_source(cache: Path) -> Path:
+    """The SDL3 source tree shared with CMake's FetchContent, downloaded when missing."""
+    target = cache / f"sdl3-{SDL3_VERSION}-src"
+    if (target / "android-project").is_dir() and (target / "CMakeLists.txt").is_file():
+        return target
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        archive = Path(tmp) / "sdl3.tar.gz"
+        with urllib.request.urlopen(SDL3_URL, timeout=120) as response:
+            archive.write_bytes(response.read())
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if digest != SDL3_SHA256:
+            raise RuntimeError(f"SDL3 archive checksum mismatch: {digest}")
+        extract_dir = Path(tmp) / "src"
+        with tarfile.open(archive) as tar:
+            tar.extractall(extract_dir, filter="data")
+        roots = [p for p in extract_dir.iterdir() if p.is_dir()]
+        if len(roots) != 1:
+            raise RuntimeError("unexpected SDL3 archive layout")
+        if target.exists():
+            shutil.rmtree(target)
+        roots[0].rename(target)
+    return target
+
+
+ANDROID_PAGE_ALIGN = 16384
+
+
+def elf_min_load_align(data: bytes) -> int | None:
+    """Smallest p_align of the PT_LOAD segments of a little-endian ELF64 file, None if not one."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return None
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    aligns = []
+    for i in range(phnum):
+        offset = phoff + i * phentsize
+        if offset + 56 > len(data):
+            return None
+        p_type, = struct.unpack_from("<I", data, offset)
+        if p_type == 1:  # PT_LOAD
+            aligns.append(struct.unpack_from("<Q", data, offset + 48)[0])
+    return min(aligns) if aligns else None
+
+
+ANDROID_ABI_LIB_DIR = "lib/arm64-v8a/"
+
+
+def zip_data_offset(raw: Any, info: zipfile.ZipInfo) -> int:
+    """Where an entry's data starts: its local header's name and extra lengths can differ from
+    the central directory's, so read them from the local header itself."""
+    raw.seek(info.header_offset)
+    header = raw.read(30)
+    if len(header) < 30 or header[:4] != b"PK\x03\x04":
+        raise zipfile.BadZipFile(f"bad local header for {info.filename}")
+    name_len, extra_len = struct.unpack_from("<HH", header, 26)
+    return info.header_offset + 30 + name_len + extra_len
+
+
+def apk_native_lib_report(apk: Path, required: int = ANDROID_PAGE_ALIGN) -> dict[str, list[str]]:
+    """The arm64-v8a native libraries in the APK, the empty ones, and those not ready for 16 KB
+    pages: a LOAD segment aligned below 16 KB, or stored uncompressed at a ZIP offset that is not
+    a multiple of 16 KB. Raises zipfile.BadZipFile for a damaged APK."""
+    libs: list[str] = []
+    empty: list[str] = []
+    misaligned: list[str] = []
+    with zipfile.ZipFile(apk) as archive, apk.open("rb") as raw:
+        for info in archive.infolist():
+            name = info.filename
+            if not (name.startswith("lib/") and name.endswith(".so")):
+                continue
+            if name.startswith(ANDROID_ABI_LIB_DIR):
+                libs.append(name)
+                if info.file_size == 0:
+                    empty.append(name)
+                    continue
+            align = elf_min_load_align(archive.read(name))
+            if align is None or align < required:
+                misaligned.append(f"{name} (LOAD align {align:#x})" if align else name)
+            elif info.compress_type == zipfile.ZIP_STORED:
+                offset = zip_data_offset(raw, info)
+                if offset % required:
+                    misaligned.append(f"{name} (ZIP offset {offset:#x})")
+    return {"native_libs": libs, "empty_libs": empty, "page_misaligned_libs": misaligned}
+
+
+def find_zipalign(sdk: Path | None) -> Path | None:
+    """zipalign from the newest SDK build-tools, which supports -P (35.0.0 and later)."""
+    if sdk is None or not (sdk / "build-tools").is_dir():
+        return None
+
+    def version_key(path: Path) -> tuple[int, ...]:
+        return tuple(int(part) if part.isdigit() else -1 for part in path.name.split("."))
+
+    exe = "zipalign.exe" if platform.system() == "Windows" else "zipalign"
+    for tools in sorted((sdk / "build-tools").iterdir(), key=version_key, reverse=True):
+        if (tools / exe).is_file():
+            return tools / exe
+    return None
+
+
+def check_apk(apk: Path, zipalign: Path | None, payload: dict[str, Any]) -> str | None:
+    """Fills the APK checks into the payload and returns the first failure, or None."""
+    try:
+        report = apk_native_lib_report(apk)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return f"APK is not a readable ZIP: {exc}"
+    payload.update(report)
+    payload["zipalign"] = str(zipalign) if zipalign else None
+    if not report["native_libs"]:
+        return f"no {ANDROID_ABI_LIB_DIR}*.so in the APK"
+    if report["empty_libs"]:
+        return "empty native libraries: " + ", ".join(report["empty_libs"])
+    if report["page_misaligned_libs"]:
+        return "not 16 KB page aligned: " + ", ".join(report["page_misaligned_libs"])
+    if zipalign is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [str(zipalign), "-c", "-P", "16", "4", str(apk)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"zipalign failed to run: {exc}"
+    payload["zipalign_rc"] = proc.returncode
+    if proc.returncode != 0:
+        return "zipalign -c -P 16 rejected the APK"
+    return None
+
+
+def gradle_command(jobs: int, cache: Path, system_name: str | None = None) -> list[str]:
+    sys_name = system_name if system_name is not None else platform.system()
+    wrapper = ANDROID_DIR / ("gradlew.bat" if sys_name == "Windows" else "gradlew")
+    return [
+        str(wrapper),
+        "--no-daemon",
+        f"--max-workers={jobs}",
+        "--console=plain",
+        f"-Pspectrae.depsCache={cache.as_posix()}",
+        f"-Pspectrae.jobs={jobs}",
+        "assembleDebug",
+    ]
+
+
+def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
+    jobs = max(1, jobs)
+    sdk = find_android_sdk()
+    ndk = find_android_ndk(sdk)
+    cmake_dir, cmake_version = find_cmake_dir(sdk)
+    cache = deps_cache_dir()
+    payload: dict[str, Any] = {
+        "command": "android",
+        "status": "fail",
+        "abi": "arm64-v8a",
+        "variant": "debug",
+        "jobs": jobs,
+        "sdk": str(sdk) if sdk else None,
+        "ndk": str(ndk) if ndk else None,
+        "cmake_dir": str(cmake_dir) if cmake_dir else None,
+        "cmake_version": cmake_version or None,
+        "deps_cache": str(cache),
+        "apk": None,
+        "apk_bytes": None,
+        "gradle_rc": None,
+        "duration_s": 0.0,
+        "error": None,
+    }
+
+    missing: list[str] = []
+    if sdk is None:
+        missing.append("Android SDK not found: set ANDROID_HOME (default ~/Android/Sdk)")
+    if ndk is None:
+        missing.append(
+            f"NDK {ANDROID_NDK_VERSION} not found: sdkmanager 'ndk;{ANDROID_NDK_VERSION}'"
+        )
+    if cmake_dir is None:
+        missing.append("CMake >= 3.25 not found: sudo apt install -y cmake (or sdkmanager)")
+    if shutil.which("java") is None and not os.environ.get("JAVA_HOME"):
+        missing.append("JDK 17 not found: sudo apt install -y openjdk-17-jdk-headless")
+    if missing:
+        payload["error"] = "; ".join(missing)
+        report_path = write_json("android", payload)
+        return 1, payload, [
+            "android: fail (missing toolchain)",
+            f"report: {_rel_path(report_path)}",
+            *missing[:8],
+        ]
+
+    assert sdk is not None and cmake_dir is not None
+    env = os.environ.copy()
+    env["ANDROID_HOME"] = str(sdk)
+    env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
+    cmd = [*throttle_prefix(include_ionice=True), *gradle_command(jobs, cache)]
+    start = time.monotonic()
+    log = ""
+    with acquire_build_lock():
+        try:
+            ensure_sdl3_source(cache)
+            ensure_local_properties(ANDROID_DIR / "local.properties", sdk, cmake_dir)
+            if ANDROID_APK.exists():
+                ANDROID_APK.unlink()
+            proc = subprocess.run(
+                cmd,
+                cwd=ANDROID_DIR,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            payload["gradle_rc"] = proc.returncode
+            log = f"$ {' '.join(cmd)}\n{proc.stdout or ''}"
+        except (OSError, RuntimeError, tarfile.TarError) as exc:
+            payload["error"] = str(exc)
+            log = f"error: {exc}\n"
+
+    payload["duration_s"] = round(time.monotonic() - start, 2)
+    log_path = write_log("android", log)
+    payload["log"] = _rel_path(log_path)
+    ok = payload["gradle_rc"] == 0 and ANDROID_APK.is_file()
+    if ok:
+        apk_error = check_apk(ANDROID_APK, find_zipalign(sdk), payload)
+        if apk_error:
+            ok = False
+            payload["error"] = apk_error
+    if ok:
+        payload["apk"] = _rel_path(ANDROID_APK)
+        payload["apk_bytes"] = ANDROID_APK.stat().st_size
+        payload["status"] = "ok"
+    elif payload["gradle_rc"] == 0 and not payload["error"]:
+        payload["error"] = "gradle succeeded but produced no APK"
+    report_path = write_json("android", payload)
+
+    if ok:
+        size_mb = payload["apk_bytes"] / (1024 * 1024)
+        lines = [
+            f"android: ok (arm64-v8a debug APK, {size_mb:.1f} MiB, jobs={jobs}, "
+            f"{payload['duration_s']:.2f}s)",
+            f"apk: {payload['apk']}",
+        ]
+    else:
+        lines = [f"android: fail ({payload['error'] or 'gradle rc=' + str(payload['gradle_rc'])})"]
+    lines += [f"report: {_rel_path(report_path)}", f"log: {_rel_path(log_path)}"]
+    if not ok:
+        failure_lines = [
+            line
+            for line in log.splitlines()
+            if re.search(r"error|FAILED|What went wrong|undefined", line, re.IGNORECASE)
+        ]
+        lines += (failure_lines or _tail_lines(log, limit=6))[: 10 - len(lines)]
+    return (0 if ok else 1), payload, lines
+
+
+def default_android_jobs(cpu_count: int | None = None) -> int:
+    """Gradle workers and native jobs: 2, since Gradle and the Kotlin daemon also need CPU."""
+    return min(2, default_jobs(cpu_count))
+
+
+def cmd_android(args: argparse.Namespace) -> int:
+    jobs = args.jobs if args.jobs is not None else default_android_jobs()
+    rc, _payload, lines = run_android(jobs)
+    emit_summary(lines)
+    return rc
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     jobs = args.jobs if args.jobs is not None else default_jobs()
@@ -1569,7 +1929,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--seed", type=_non_negative_int, default=1, help="Sampling seed used with --limit"
     )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
-    sub.add_parser("android", help="Build Android/Fire TV APK (M4)")
+    p_android = sub.add_parser("android", help="Build the arm64-v8a debug APK (hosts/android)")
+    p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")
     sub.add_parser("hw", help="Run batched wireless ADB hardware selftests (M4)")
     sub.add_parser("dev", help="Developer device convenience helpers (M4)")
     return parser
@@ -1596,9 +1957,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_react(args)
     if args.command == "triage":
         return cmd_triage(args)
+    if args.command == "android":
+        return cmd_android(args)
 
     milestones = {
-        "android": "M4",
         "hw": "M4",
         "dev": "M4",
     }

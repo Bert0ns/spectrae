@@ -752,6 +752,8 @@ class XCliTest(unittest.TestCase):
                 "build/gen.cpp",
                 "out/artifact.hpp",
                 "hosts/android/build/generated.cpp",
+                "hosts/android/app/.cxx/Debug/CMakeCXXCompilerId.cpp",
+                "hosts/android/.gradle/cache.c",
                 "adapters/third_party/vendored.c",
                 "tests/out/scratch.h",
                 "docs/readme.md",

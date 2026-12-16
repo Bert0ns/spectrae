@@ -160,7 +160,7 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   if (!auto_hide_.is_visible()) {
     return dispatch(UiAction::ShowOverlay);
   }
-  const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, ui::InputMode::Pointer);
+  const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
   // Later widgets draw on top, so search from the back.
   for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it) {
     if (!it->visible || !contains(it->rect, x, y)) {
@@ -265,6 +265,13 @@ void DesktopController::tick(double dt_seconds) {
 
 void DesktopController::set_viewport(const ui::Viewport& viewport) {
   viewport_ = viewport;
+}
+
+void DesktopController::set_input_mode(ui::InputMode mode) {
+  if (mode != input_mode_) {
+    input_mode_ = mode;
+    ++revision_;
+  }
 }
 
 void DesktopController::set_fullscreen(bool fullscreen) {

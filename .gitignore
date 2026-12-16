@@ -11,6 +11,8 @@ hosts/android/.gradle/
 hosts/android/build/
 hosts/android/*/build/
 hosts/android/local.properties
+hosts/android/.kotlin/
+hosts/android/*/.cxx/
 
 # Python
 __pycache__/

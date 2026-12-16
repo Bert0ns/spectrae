@@ -10,7 +10,7 @@
 
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/render_gl/headless_egl.hpp"
-#include "gl_compositor.hpp"
+#include "hosts/desktop/gl_compositor.hpp"
 #endif
 
 #include <chrono>

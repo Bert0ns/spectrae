@@ -20,6 +20,7 @@ using adapters::audio_android::AndroidAudioConfig;
 using adapters::audio_android::AndroidAudioSource;
 using adapters::audio_android::AndroidAudioStats;
 using adapters::audio_android::AndroidCaptureMode;
+using adapters::audio_android::kDefaultModeReason;
 using Catch::Matchers::WithinAbs;
 
 std::vector<float> read_all(AndroidAudioSource& source, std::size_t max_samples = 4096) {
@@ -108,6 +109,15 @@ TEST_CASE("capture mode drives the source label and fallback banner", "[audio][a
   REQUIRE(source.audio_source_label() == "AUDIO: PLAYBACK CAPTURE");
   REQUIRE(source.status_banner().empty());
 
+  // Visualizer(0) is the ADR-0003 default: no fallback banner.
+  source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, std::string(kDefaultModeReason));
+  REQUIRE(source.audio_source_label() == "AUDIO: VISUALIZER(0)");
+  REQUIRE(source.status_banner().empty());
+  REQUIRE(source.mode_reason() == "default");
+  source.set_capture_mode(AndroidCaptureMode::VisualizerSession0);
+  REQUIRE(source.status_banner().empty());
+
+  // A downgrade from playback capture does show it.
   source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, "playback capture is silent");
   REQUIRE(source.audio_source_label() == "AUDIO: VISUALIZER(0)");
   REQUIRE(source.status_banner() == "FALLBACK: Visualizer API active");
@@ -118,8 +128,9 @@ TEST_CASE("capture mode drives the source label and fallback banner", "[audio][a
   REQUIRE(source.status_banner() == "FALLBACK: Microphone capture active");
   REQUIRE(source.mode_reason().empty());
 
-  source.set_capture_mode(AndroidCaptureMode::Microphone);
-  REQUIRE(source.stats().mode_switches == 3U);
+  source.set_capture_mode(AndroidCaptureMode::PlaybackCapture);
+  REQUIRE(source.status_banner().empty());
+  REQUIRE(source.stats().mode_switches == 4U);
 }
 
 TEST_CASE("mark_finished ends the stream until reset", "[audio][android]") {
