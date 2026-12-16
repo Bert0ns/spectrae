@@ -90,10 +90,12 @@ See [ADR-0003](adr/0003-audio-capture-and-platform-fallbacks.md).
 
 - **Linux:** PipeWire or PulseAudio `.monitor` sink capture (`libpulse-simple` or native PipeWire stream).
 - **Windows:** WASAPI loopback capture via `miniaudio`.
-- **Android phones and Fire TV:** ordered fallback chain:
-  1. `AudioPlaybackCapture` (Android 10 / API 29 and newer, with `MediaProjection` consent and `foregroundServiceType=mediaProjection` on API 34+).
-  2. `android.media.audiofx.Visualizer` on audio session 0 (8-bit post-mix waveform and FFT at roughly 20 Hz; works on API 28 Fire OS 7 and when an app opts out of playback capture).
-  3. Microphone capture strictly as a last resort on phones, disabled by default on TV.
+- **Android phones and Fire TV:**
+  1. **Default, zero-friction:** `android.media.audiofx.Visualizer` on audio session 0 (8-bit post-mix waveform and FFT at roughly 20 Hz). Needs only a one-time `RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS` grant and no per-session consent dialog; works on API 28 Fire OS 7 and when an app opts out of playback capture.
+  2. **Optional high-fidelity:** `AudioPlaybackCapture` (Android 10 / API 29 and newer, with store-compliant `MediaProjection` consent and `foregroundServiceType=mediaProjection`) for media apps that permit playback capture. On sustained silence while music is active, it falls back to `Visualizer(0)` automatically.
+  3. **Last resort:** microphone capture on phones only when explicitly selected or the digital paths fail, disabled by default on TV.
+
+  M0 on a Samsung SM-F966B (Android 17, API 37) with Spotify 9.2.8.2987: `Visualizer(0)` received full-range signal at 19.4 Hz, while `AudioPlaybackCapture` read only zeros because Spotify keeps its stream off the remote submix at runtime despite declaring `ALLOW_AUDIO_PLAYBACK_CAPTURE`. Fire TV verification moves to M5. Details are in ADR-0003.
 
 All audio capture adapters push interleaved float PCM into a lock-free single-producer single-consumer (SPSC) ring buffer owned by `core/`. The render thread never blocks the audio thread.
 
@@ -112,9 +114,9 @@ See [ADR-0004](adr/0004-autonomous-ai-verification-and-tooling.md).
 
 ## Milestones
 
-- **M0 (Validation spikes):** verify Spotify audio capture on real phone and Fire TV (`AudioPlaybackCapture` vs `Visualizer(0)`), verify `libprojectM` v4.1.x FBO rendering, deterministic frame-time and RNG control, GLES 3.0 shader translation, and 60 FPS at 720p internal scale on Fire TV.
+- **M0 (Validation spikes):** verify Spotify audio capture on a real phone (done 2026-12-16: `Visualizer(0)` passes, `AudioPlaybackCapture` is silent with Spotify; Fire TV capture checks move to M5), verify `libprojectM` v4.1.x FBO rendering, deterministic frame-time and RNG control, GLES 3.0 shader translation, and 60 FPS at 720p internal scale on Fire TV.
 - **M1 (Core and autonomous loop):** set up `CMakePresets.json`, pinned cached `FetchContent` dependencies for Catch2, SDL3, and Dear ImGui, the `libprojectM` submodule, `core/`, `ports/`, `adapters/engine_native/`, `adapters/engine_projectm/`, offscreen EGL, `./x test`, `./x gallery`, and `./x react`.
 - **M2 (Preset triage and Linux desktop):** implement `tools/triage/` over `assets/presets.zip`, generate tiered `manifest.json`, wire `adapters/audio_pulse/` and `hosts/desktop/`.
 - **M3 (Windows desktop):** add `adapters/audio_wasapi/`, enable MSVC CI builds and tests on `windows-latest`, verify native Windows GPU performance.
-- **M4 (Android phone):** add `hosts/android/`, `AudioCapture.kt`, JNI ring buffer bridge, `AudioPlaybackCapture` plus `Visualizer(0)` fallback, touch overlay UI, and `./x hw phone`.
-- **M5 (Fire TV):** add D-pad overlay navigation, 5% safe-area verification, adaptive resolution governor tuning, and `./x hw firetv`.
+- **M4 (Android phone):** add `hosts/android/`, `AudioCapture.kt`, JNI ring buffer bridge, default `Visualizer(0)` capture plus optional `AudioPlaybackCapture` with silence fallback, touch overlay UI, and `./x hw phone`.
+- **M5 (Fire TV):** run the deferred Fire TV M0 capture checks (Fire OS and API level, native `MediaProjection` consent, `Visualizer(0)` signal with Spotify), add D-pad overlay navigation, 5% safe-area verification, adaptive resolution governor tuning, and `./x hw firetv`.
