@@ -82,6 +82,33 @@ private:
   std::unique_ptr<ports::MemoryAudioSource> clip_;
 };
 
+// Passes reads through and counts what the render thread received (window telemetry).
+class MeteredAudioSource final : public ports::IAudioSource {
+public:
+  explicit MeteredAudioSource(ports::IAudioSource& inner) : inner_(inner) {}
+
+  [[nodiscard]] ports::AudioSourceInfo info() const override {
+    return inner_.info();
+  }
+  std::size_t read(std::span<float> out) override;
+
+  [[nodiscard]] std::uint64_t samples() const {
+    return samples_;
+  }
+  [[nodiscard]] std::uint64_t nonzero_samples() const {
+    return nonzero_samples_;
+  }
+  [[nodiscard]] float peak() const {
+    return peak_;
+  }
+
+private:
+  ports::IAudioSource& inner_;
+  std::uint64_t samples_ = 0;
+  std::uint64_t nonzero_samples_ = 0;
+  float peak_ = 0.0F;
+};
+
 // A deterministic 120 BPM click track over a 55 Hz bass line, so beats and low bands both move.
 [[nodiscard]] core::WavData make_synthetic_audio(double duration_seconds);
 
@@ -190,5 +217,46 @@ struct SelftestReport {
 bool evaluate_selftest(SelftestReport& report);
 
 [[nodiscard]] std::string selftest_json(const SelftestReport& report);
+
+// What a window run with --out measured on a real display. Purely informational: no pass or fail.
+struct WindowReport {
+  // Frames left out of the timings while shaders compile and capture starts.
+  static constexpr std::uint64_t kWarmupFrames = 30;
+
+  std::string engine; // The engine on screen at the end.
+  std::string renderer;
+  std::string gl_version;
+  std::string audio_source;
+  std::string audio_banner;
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  double display_hz = 0.0;
+  std::uint64_t frames_rendered = 0;
+  std::uint64_t presets_loaded = 0;
+  std::uint32_t engine_switches = 0;
+  double min_scale = 1.0;
+  double final_scale = 1.0;
+  std::uint64_t overlay_visible_frames = 0;
+
+  std::vector<double> frame_ms; // Present to present.
+  std::vector<double> tick_ms;  // CPU time of the engine tick.
+  std::vector<double> gpu_ms;   // GpuFrameTimer results; empty without timer queries.
+
+  std::uint64_t audio_samples = 0;
+  std::uint64_t audio_nonzero_samples = 0;
+  double audio_peak = 0.0;
+  double max_spectrum_rms = 0.0;
+  std::uint64_t beats = 0;
+
+  // Small readbacks of the visualization, without the overlay.
+  std::uint32_t video_samples = 0;
+  std::uint32_t non_black_samples = 0;
+  double max_motion = 0.0; // Largest mean absolute difference between two samples, in [0, 1].
+
+  // Call once per presented frame; the first kWarmupFrames only count as rendered.
+  void add_frame(double interval_ms, double cpu_ms, std::optional<double> gpu);
+};
+
+[[nodiscard]] std::string window_json(const WindowReport& report);
 
 } // namespace spectrae::hosts::desktop

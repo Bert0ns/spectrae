@@ -40,6 +40,7 @@ std::string usage_text() {
          "                        [--engine auto|native|projectm|none] [--audio live|synthetic|"
          "PATH.wav]\n"
          "                        [--manifest PATH] [--prefs PATH] [--presets-dir DIR]\n"
+         "                        [--frames N] [--out TELEMETRY.json]\n"
          "       spectrae_desktop --selftest [--frames N] [--width W] [--height H] [--out PATH]\n"
          "                        [--screenshot PATH.png] [--engine ...] [--audio ...]\n"
          "                        [--manifest PATH]\n"
@@ -130,6 +131,7 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
         opts.screenshot = std::filesystem::path(*text);
       } else {
         opts.out = std::filesystem::path(*text);
+        opts.out_given = true;
       }
     } else {
       return fail(std::format("unknown argument: {}", arg));

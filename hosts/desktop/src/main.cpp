@@ -13,9 +13,11 @@
 #include "ui/software_raster.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
+#include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "spectrae_gl/gl.hpp"
 #endif
 
 #include <SDL3/SDL.h>
@@ -28,6 +30,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -35,6 +39,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace spectrae::hosts::desktop {
@@ -249,6 +255,100 @@ SDL_WindowFlags window_flags(const DesktopCliOptions& options) {
 }
 
 #if SPECTRAE_DESKTOP_HAS_GL
+// Records a window run for --out. The readbacks wait for the GPU, so only a few frames pay for one.
+class WindowTelemetry {
+public:
+  WindowTelemetry(const GlWindow& gl, const AudioSetup& audio) : meter_(*audio.source) {
+    report_.renderer = gl.renderer();
+    report_.gl_version = std::string(gl::current_version());
+    report_.audio_source = audio.id;
+    report_.audio_banner = audio.banner;
+    if (const SDL_DisplayMode* mode =
+            SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(gl.window()))) {
+      report_.display_hz = mode->refresh_rate;
+    }
+  }
+
+  ports::IAudioSource* audio() {
+    return &meter_;
+  }
+
+  void engine_switched() {
+    ++report_.engine_switches;
+  }
+
+  // After the visualization is drawn into `internal`, before the swap.
+  void sample_video(GlCompositor& compositor, std::uint32_t internal, const app::Dimensions& dims) {
+    if (report_.frames_rendered % kSampleEvery != 0) {
+      return;
+    }
+    compositor.blit(internal, dims.width, dims.height, thumbnail_.target().framebuffer,
+                    kThumbnailWidth, kThumbnailHeight);
+    adapters::render_gl::ImageBuffer image = thumbnail_.read_pixels();
+    report_.non_black_samples += image.is_all_black() ? 0U : 1U;
+    if (report_.video_samples++ > 0) {
+      report_.max_motion = std::max(report_.max_motion, mean_abs_diff(previous_, image));
+    }
+    previous_ = std::move(image);
+  }
+
+  // After the swap.
+  void end_frame(const app::Director& director, double tick_ms, std::optional<double> gpu_ms,
+                 bool overlay_visible) {
+    const auto now = std::chrono::steady_clock::now();
+    report_.add_frame(std::chrono::duration<double, std::milli>(now - last_swap_).count(), tick_ms,
+                      gpu_ms);
+    last_swap_ = now;
+    report_.overlay_visible_frames += overlay_visible ? 1U : 0U;
+    const double scale = director.latest_resolution().scale;
+    report_.min_scale = std::min(report_.min_scale, scale);
+    report_.final_scale = scale;
+    // The spectrum only changes when the frame read audio.
+    if (meter_.samples() > samples_seen_) {
+      samples_seen_ = meter_.samples();
+      const core::SpectrumSnapshot& spectrum = director.latest_spectrum();
+      report_.max_spectrum_rms =
+          std::max(report_.max_spectrum_rms, static_cast<double>(spectrum.rms));
+      report_.beats += spectrum.beat_detected ? 1U : 0U;
+    }
+  }
+
+  // Throws when the report cannot be written.
+  void write(const std::filesystem::path& path, EngineKind engine, const WindowSize& size,
+             std::uint64_t presets_loaded) {
+    report_.engine = engine_kind_name(engine);
+    report_.width = size.width;
+    report_.height = size.height;
+    report_.presets_loaded = presets_loaded;
+    report_.audio_samples = meter_.samples();
+    report_.audio_nonzero_samples = meter_.nonzero_samples();
+    report_.audio_peak = meter_.peak();
+    std::error_code ec;
+    if (path.has_parent_path()) {
+      std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    std::ofstream file(path);
+    file << window_json(report_);
+    file.close();
+    if (!file) {
+      throw std::runtime_error("cannot write " + path.string());
+    }
+    std::cout << "report: " << path.string() << "\n";
+  }
+
+private:
+  static constexpr std::uint64_t kSampleEvery = 30;
+  static constexpr std::uint32_t kThumbnailWidth = 64;
+  static constexpr std::uint32_t kThumbnailHeight = 36;
+
+  WindowReport report_;
+  MeteredAudioSource meter_;
+  adapters::render_gl::OffscreenFramebuffer thumbnail_{kThumbnailWidth, kThumbnailHeight};
+  adapters::render_gl::ImageBuffer previous_;
+  std::uint64_t samples_seen_ = 0;
+  std::chrono::steady_clock::time_point last_swap_ = std::chrono::steady_clock::now();
+};
+
 // Throws GlUnavailable when the machine has no usable GL context.
 int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio) {
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
@@ -269,13 +369,17 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
     OverlayLayer overlay;
+    std::optional<WindowTelemetry> telemetry;
+    if (options.out_given) {
+      telemetry.emplace(gl, audio);
+    }
+    ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : audio.source.get();
     // Each engine stack is built on first use and then kept warm with its own clock (paused while
     // hidden), so switching engines never rebuilds projectM or recompiles its shaders.
     std::array<SteadyClock, 2> clocks;
     std::array<std::unique_ptr<Pipeline>, 2> pipelines;
     const auto slot = [](EngineKind k) -> std::size_t { return k == EngineKind::ProjectM ? 0 : 1; };
-    pipelines[slot(kind)] =
-        make_pipeline(kind, options, clocks[slot(kind)], audio.source.get(), seed);
+    pipelines[slot(kind)] = make_pipeline(kind, options, clocks[slot(kind)], audio_source, seed);
     Pipeline* pipeline = pipelines[slot(kind)].get();
     controller.bind_director(&pipeline->session->director());
 
@@ -292,9 +396,12 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         if (next != pipeline->kind) {
           std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
           if (!warm) {
-            warm = make_pipeline(next, options, clocks[slot(next)], audio.source.get(), seed);
+            warm = make_pipeline(next, options, clocks[slot(next)], audio_source, seed);
           }
           pipeline = warm.get();
+          if (telemetry) {
+            telemetry->engine_switched();
+          }
           controller.bind_director(&pipeline->session->director());
           // GPU results still in flight measured the other engine.
           gpu_timer.discard_in_flight();
@@ -309,9 +416,14 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
 
       // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
-      frame_cost.add_gpu_sample(gpu_timer.poll());
+      const std::optional<double> gpu_ms = gpu_timer.poll();
+      frame_cost.add_gpu_sample(gpu_ms);
       gpu_timer.begin();
       const float scale_before = pipeline->session->director().latest_resolution().scale;
+      // NVIDIA's threaded Windows driver waits for vsync in the first call that synchronizes with
+      // its worker thread, which used to be inside the tick. On an idle GPU the governor then saw a
+      // whole refresh period as frame cost and sank to the lowest scale. Take the wait here.
+      (void)glGetError();
       const auto tick_start = std::chrono::steady_clock::now();
       pipeline->session->tick({internal.target().framebuffer, size.width, size.height},
                               frame_cost_ms);
@@ -337,8 +449,21 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         frame_cost.reset();
         frame_cost_ms = 0.0;
       }
+      if (telemetry) {
+        telemetry->sample_video(compositor, internal.target().framebuffer, dims);
+      }
       SDL_GL_SwapWindow(window);
+      if (telemetry) {
+        telemetry->end_frame(pipeline->session->director(), tick_ms, gpu_ms, state.overlay_visible);
+      }
       loop.end_frame(scale);
+    }
+    if (telemetry) {
+      std::uint64_t presets_loaded = 0;
+      for (const std::unique_ptr<Pipeline>& built : pipelines) {
+        presets_loaded += built ? built->session->stats().presets_loaded : 0U;
+      }
+      telemetry->write(options.out, pipeline->kind, size, presets_loaded);
     }
     controller.bind_director(nullptr);
   } catch (const std::exception& e) {

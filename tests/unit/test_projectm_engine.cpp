@@ -132,6 +132,32 @@ TEST_CASE("ProjectMEngine renders presets as non-black, non-flat frames", "[proj
   }
 }
 
+// The director submits a tick's audio before the preset load that creates libprojectM. Dropping it
+// left the first frame after an engine switch with a silent waveform, which can be all black.
+TEST_CASE("ProjectMEngine renders audio submitted before its first preset load", "[projectm]") {
+  require_gl();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  const std::span<const float> pcm = std::span(tone.samples).first(kSamplesPerFrame);
+  const core::FrameTime time{251.0 / 60.0, 1.0 / 60.0, 251};
+  const auto first_frame = [&](bool audio_first) {
+    ProjectMEngine engine;
+    if (audio_first) {
+      engine.submit_audio({pcm, kRate, 2});
+    }
+    REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+    if (!audio_first) {
+      engine.submit_audio({pcm, kRate, 2});
+    }
+    engine.render_frame(time, fbo.target());
+    return fbo.read_pixels();
+  };
+  const ImageBuffer early = first_frame(true);
+  CHECK_FALSE(early.is_all_black());
+  const bool same_as_audio_after_load = early.rgba == first_frame(false).rgba;
+  CHECK(same_as_audio_after_load);
+}
+
 TEST_CASE("ProjectMEngine output is bit-exact for identical input", "[projectm]") {
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   for (const std::string& path : {kBassPulse, kShaderGlow}) {
