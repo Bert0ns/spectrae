@@ -24,6 +24,9 @@ class SpectraeActivity : SDLActivity() {
 
     override fun getLibraries(): Array<String> = arrayOf("SDL3", "spectrae")
 
+    override fun getArguments(): Array<String> =
+        SelftestIntent.arguments(intent, applicationInfo, filesDir)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (SDLActivity.mBrokenLibraries) {

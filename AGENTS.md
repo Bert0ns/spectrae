@@ -38,7 +38,7 @@ Run checks through `./x` (at most 10 summary lines; full logs and JSON in `out/`
 - `./x react`: verify headless audio reactivity and frame sanity against fixtures.
 - `./x check`: full local PR gate (`lint-deps`, format, `build`, `test`, `gallery`, `react`).
 - `./x android [--jobs N]`: build the `arm64-v8a` debug APK from `hosts/android/` (Gradle + NDK, throttled like `./x build`).
-- `./x hw [phone|firetv|all]`: batched hardware selftests over ADB. PRs touching `hosts/android/`, `adapters/audio_android/`, JNI, or GPU backends get the `needs-hw` label.
+- `./x hw [phone|firetv|all]`: batched hardware selftests over ADB (phone: unlocked, music playing; `out/hw_phone.json`; `firetv` is M5). PRs touching `hosts/android/`, `adapters/audio_android/`, JNI, or GPU backends get the `needs-hw` label.
 
 ## Skills
 

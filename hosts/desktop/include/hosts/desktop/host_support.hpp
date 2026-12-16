@@ -99,6 +99,11 @@ private:
   core::FrameTime current_{};
 };
 
+// JSON value helpers shared by the host selftest reports: a quoted, escaped string, and a number
+// with three decimals (null when not finite).
+[[nodiscard]] std::string json_string(std::string_view text);
+[[nodiscard]] std::string json_number(double value);
+
 struct FramePercentiles {
   double p50_ms = 0.0;
   double p95_ms = 0.0;

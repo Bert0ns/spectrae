@@ -1666,6 +1666,401 @@ def cmd_android(args: argparse.Namespace) -> int:
     return rc
 
 
+PACKAGE = "io.github.bert0ns.spectrae"
+HW_ACTIVITY = f"{PACKAGE}/.SpectraeActivity"
+HW_SCHEMA = 1  # kSelftestSchema in hosts/android/include/hosts/android/selftest.hpp.
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+# Below these, the "live" capture is not hearing any music.
+HW_MIN_PEAK = 0.02
+HW_MIN_NONZERO_RATIO = 0.1
+HW_MIN_CALLBACKS_PER_S = 1.0
+
+
+class HwError(Exception):
+    """A hardware run that cannot continue; the message is the summary's failure line."""
+
+
+def find_adb() -> str | None:
+    """adb.exe first: from WSL only the Windows server sees USB and paired wireless devices."""
+    return shutil.which("adb.exe") or shutil.which("adb")
+
+
+class Adb:
+    def __init__(self, exe: str, serial: str | None = None) -> None:
+        self.exe = exe
+        self.serial = serial
+
+    def run(self, *args: str, timeout: float = 30.0, check: bool = True) -> tuple[int, bytes]:
+        cmd = [self.exe, *(["-s", self.serial] if self.serial else []), *args]
+        try:
+            proc = subprocess.run(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False
+            )
+        except subprocess.TimeoutExpired:
+            raise HwError(f"adb {args[0]} did not answer within {timeout:.0f}s") from None
+        except OSError as exc:
+            raise HwError(f"cannot run {self.exe}: {exc}") from None
+        if check and proc.returncode != 0:
+            tail = _tail_lines(_decode(proc.stdout), limit=1)
+            raise HwError(f"adb {' '.join(args[:3])} failed: {tail[0] if tail else proc.returncode}")
+        return proc.returncode, proc.stdout or b""
+
+    def text(self, *args: str, timeout: float = 30.0, check: bool = True) -> str:
+        return _decode(self.run(*args, timeout=timeout, check=check)[1])
+
+    def host_path(self, path: Path) -> str:
+        """adb.exe is a Windows program, so it needs the Windows spelling of a WSL path."""
+        if not self.exe.lower().endswith(".exe") or platform.system() == "Windows":
+            return str(path)
+        try:
+            proc = subprocess.run(
+                ["wslpath", "-w", str(path)], stdout=subprocess.PIPE, text=True, check=True
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise HwError(f"wslpath cannot convert {path}: {exc}") from None
+        return proc.stdout.strip()
+
+
+def _decode(data: bytes | None) -> str:
+    return (data or b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def parse_adb_devices(text: str) -> list[tuple[str, str]]:
+    """(serial, state) rows of `adb devices`."""
+    rows: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        parts = line.split("\t") if "\t" in line else line.split()
+        if len(parts) >= 2 and not line.startswith(("*", "List of devices")):
+            rows.append((parts[0].strip(), parts[1].split()[0]))
+    return rows
+
+
+def select_device(rows: list[tuple[str, str]], serial: str | None) -> str:
+    """The requested serial, else the only attached non-emulator."""
+    connect = "enable Wireless debugging, then: adb.exe connect <ip:port>"
+    if serial:
+        state = dict(rows).get(serial)
+        if state is None:
+            raise HwError(f"device {serial} is not attached ({connect})")
+    else:
+        candidates = [(s, st) for s, st in rows if not s.startswith("emulator-")]
+        if not candidates:
+            raise HwError(f"no phone attached ({connect})")
+        ready = [s for s, st in candidates if st == "device"]
+        if len(ready) > 1:
+            raise HwError(f"several devices attached, pass --serial: {', '.join(ready)}")
+        serial, state = (ready[0], "device") if ready else candidates[0]
+    if state != "device":
+        raise HwError(f"device {serial} is {state}: unlock it and accept the debugging prompt")
+    return serial
+
+
+def extract_png(data: bytes) -> bytes | None:
+    """screencap prints warnings ahead of the image on foldables with two displays."""
+    start = data.find(PNG_SIGNATURE)
+    return data[start:] if start >= 0 else None
+
+
+def take_screenshot(adb: Adb) -> bytes | None:
+    _rc, raw = adb.run("exec-out", "screencap", "-p", check=False)
+    best = extract_png(raw)
+    if b"Multiple displays" in raw[:512]:
+        # The default may be the folded-away panel: a black image, which compresses to very little.
+        listing = adb.text("shell", "dumpsys", "SurfaceFlinger", "--display-id", check=False)
+        for display in re.findall(r"^Display (\d+)", listing, re.MULTILINE):
+            _rc, raw = adb.run("exec-out", "screencap", "-d", display, "-p", check=False)
+            png = extract_png(raw)
+            if png is not None and (best is None or len(png) > len(best)):
+                best = png
+    return best
+
+
+def find_fatal_lines(logcat: str, pids: set[str]) -> list[str]:
+    """Crashes and startup failures of the app, from `logcat -v threadtime`."""
+    ours = re.compile(rf"Process: {re.escape(PACKAGE)}\b|>>> {re.escape(PACKAGE)} <<<|ANR in {re.escape(PACKAGE)}\b")
+    by_pid = re.compile(r"FATAL|Fatal signal|UnsatisfiedLinkError|spectrae: (init|frame) failed")
+    pids = set(pids) | set(re.findall(rf"Start proc (\d+):{re.escape(PACKAGE)}/", logcat))
+    fatal: list[str] = []
+    for line in logcat.splitlines():
+        fields = line.split()
+        pid = fields[2] if len(fields) > 2 else ""
+        if ours.search(line) or (pid in pids and by_pid.search(line)):
+            fatal.append(line.strip())
+    return fatal
+
+
+def device_info(adb: Adb) -> dict[str, Any]:
+    def prop(name: str) -> str:
+        return adb.text("shell", "getprop", name).strip()
+
+    api = prop("ro.build.version.sdk")
+    return {
+        "serial": adb.serial,
+        "manufacturer": prop("ro.product.manufacturer"),
+        "model": prop("ro.product.model"),
+        "android": prop("ro.build.version.release"),
+        "api_level": int(api) if api.isdigit() else None,
+        "abi": prop("ro.product.cpu.abi"),
+    }
+
+
+def parse_report(text: str, run_id: str) -> dict[str, Any] | None:
+    """The device report, or None while the file is missing or belongs to another run."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or data.get("run_id") != run_id:
+        return None
+    return data
+
+
+def evaluate_report(
+    report: dict[str, Any],
+    *,
+    audio_mode: str,
+    min_fps: float,
+    max_p95_ms: float,
+    allow_silence: bool,
+) -> tuple[list[str], list[str]]:
+    """(failures, warnings) for a device report."""
+    if report.get("schema") != HW_SCHEMA:
+        return [f"report schema {report.get('schema')} != {HW_SCHEMA}: rebuild with --build"], []
+    failures = [str(f) for f in report.get("failures") or []]
+    warnings: list[str] = []
+
+    def number(*keys: str) -> float | None:
+        value: Any = report
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        return float(value) if isinstance(value, (int, float)) else None
+
+    rendered, requested = number("frames_rendered"), number("frames_requested")
+    if rendered is None or requested is None or rendered < requested:
+        failures.append(f"rendered {report.get('frames_rendered')} of {report.get('frames_requested')} frames")
+    samples, non_black = number("video", "samples"), number("video", "non_black_samples")
+    if not samples or non_black != samples:
+        if not any("black" in f or "sampled" in f for f in failures):
+            failures.append(f"non-black frame check failed ({non_black} of {samples} samples)")
+    fps = number("fps")
+    if fps is None or fps < min_fps:
+        failures.append(f"fps {fps} below {min_fps:g}")
+    p95 = number("frame_ms", "p95")
+    if p95 is None or p95 > max_p95_ms:
+        failures.append(f"p95 frame time {p95} ms above {max_p95_ms:g} ms")
+
+    mode = (report.get("audio") or {}).get("mode", "none")
+    if mode == "none":
+        failures.append("no audio capture backend started")
+    elif mode != audio_mode:
+        warnings.append(f"capture mode is {mode}, asked for {audio_mode}")
+    peak = number("audio", "peak") or 0.0
+    nonzero = number("audio", "nonzero_frame_ratio") or 0.0
+    rate = number("audio", "callbacks_per_second") or 0.0
+    if peak < HW_MIN_PEAK or nonzero < HW_MIN_NONZERO_RATIO or rate < HW_MIN_CALLBACKS_PER_S:
+        message = (
+            f"missing audio signal (peak={peak:.3f}, nonzero={nonzero:.0%}, {rate:.1f} callbacks/s): "
+            "play music on the phone"
+        )
+        (warnings if allow_silence else failures).append(message)
+    return failures, warnings
+
+
+def _wait_until(timeout: float, probe: Any, interval: float = 1.0) -> Any:
+    """probe() until it returns something other than None, or None after `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        result = probe()
+        if result is not None or time.monotonic() >= deadline:
+            return result
+        time.sleep(interval)
+
+
+def run_selftest_on_device(adb: Adb, args: argparse.Namespace, payload: dict[str, Any]) -> None:
+    """Installs the APK, runs one selftest, and fills `payload`. Raises HwError."""
+    payload["device"] = device_info(adb)
+
+    if args.build or not ANDROID_APK.is_file():
+        rc, _build, lines = run_android(default_android_jobs())
+        if rc != 0:
+            raise HwError(lines[0])
+    install = adb.text("install", "-r", "-d", adb.host_path(ANDROID_APK), timeout=300, check=False)
+    if "Success" not in install:
+        reason = _tail_lines(install, limit=1)
+        hint = f"; adb uninstall {PACKAGE}" if "UPDATE_INCOMPATIBLE" in install else ""
+        raise HwError(f"install failed: {reason[0] if reason else 'no output'}{hint}")
+
+    adb.run("shell", "pm", "grant", PACKAGE, RECORD_AUDIO)
+    dump = adb.text("shell", "dumpsys", "package", PACKAGE)
+    if f"{RECORD_AUDIO}: granted=true" not in dump:
+        raise HwError(f"{RECORD_AUDIO} is still not granted after pm grant")
+
+    run_id = f"{int(time.time())}-{os.getpid()}"
+    report_name = f"hw_selftest_{run_id}.json"
+    for command in (["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"]):
+        adb.run("shell", *command, check=False)
+    adb.run("shell", "am", "force-stop", PACKAGE)
+    adb.run("logcat", "-c", check=False)
+
+    extras = ["--ez", "spectrae.selftest", "true", "--es", "audio", args.audio]
+    for name, value in (
+        ("out", report_name),
+        ("run-id", run_id),
+        ("frames", args.frames),
+        ("seconds", args.duration),
+        ("engine", args.engine),
+    ):
+        extras += ["--es", f"spectrae.selftest.{name}", str(value)]
+    started = adb.text("shell", "am", "start", "-W", "-n", HW_ACTIVITY, *extras, timeout=60)
+    if re.search(r"^Error", started, re.MULTILINE):
+        raise HwError(f"am start failed: {_tail_lines(started, limit=1)[0]}")
+
+    def app_pids() -> list[str]:
+        return _decode(adb.run("shell", "pidof", PACKAGE, check=False)[1]).split()
+
+    pids = set(app_pids())  # Its crash lines are ours even after the process is gone.
+    dead_polls = 0
+
+    def poll_report() -> tuple[str, dict[str, Any] | None] | None:
+        nonlocal dead_polls
+        rc, data = adb.run("exec-out", "run-as", PACKAGE, "cat", f"files/{report_name}", check=False)
+        report = parse_report(_decode(data), run_id) if rc == 0 else None
+        if report is not None:
+            return "report", report
+        alive = app_pids()
+        pids.update(alive)
+        dead_polls = 0 if alive else dead_polls + 1
+        return ("exited", None) if dead_polls >= 3 else None
+
+    timeout = args.timeout or max(args.duration, args.frames / 30) + 45
+    try:
+        outcome = _wait_until(timeout, poll_report)
+        if outcome is not None and outcome[1] is not None:
+            payload["selftest"] = outcome[1]
+            png = take_screenshot(adb)  # First: the app only holds its last frames briefly.
+            if png is not None:
+                path = OUT_DIR / "hw_phone.png"
+                path.write_bytes(png)
+                payload["screenshot"] = _rel_path(path)
+            thermal = adb.text("shell", "dumpsys", "thermalservice", check=False)
+            status = re.search(r"Thermal Status: (\d+)", thermal)
+            payload["thermal_status"] = int(status.group(1)) if status else None
+
+            def poll_exit() -> str | None:
+                log = adb.text("logcat", "-d", "-v", "threadtime", check=False)
+                match = re.search(r"spectrae-selftest: exit result=(\w+)", log)
+                return match.group(1) if match else None
+
+            payload["clean_exit"] = _wait_until(30, poll_exit) == "clean"
+    finally:
+        log = adb.text("logcat", "-d", "-v", "threadtime", check=False)
+        payload["log"] = _rel_path(write_log("hw_phone", log))
+        payload["fatal_errors"] = find_fatal_lines(log, pids)[:20]
+        adb.run("shell", "am", "force-stop", PACKAGE, check=False)
+        adb.run("shell", "run-as", PACKAGE, "rm", "-f", f"files/{report_name}", check=False)
+
+    if outcome is None:
+        raise HwError(
+            f"timed out after {timeout:.0f}s waiting for the report: is the phone unlocked with the "
+            "screen on? (--build refreshes a stale APK)"
+        )
+    if outcome[1] is None:
+        crash = payload["fatal_errors"]
+        raise HwError(f"app exited without a report: {crash[0] if crash else 'see ' + payload['log']}")
+
+
+def run_hw_phone(args: argparse.Namespace) -> tuple[int, dict[str, Any], list[str]]:
+    payload: dict[str, Any] = {
+        "command": "hw phone",
+        "status": "fail",
+        "failures": [],
+        "warnings": [],
+        "device": None,
+        "screenshot": None,
+        "clean_exit": False,
+        "thermal_status": None,  # PowerManager THERMAL_STATUS_*: 0 is none.
+        "fatal_errors": [],
+        "log": None,
+        "selftest": None,
+    }
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "hw_phone.png").unlink(missing_ok=True)  # Never report an earlier run's image.
+    failures: list[str] = payload["failures"]
+    try:
+        exe = find_adb()
+        if exe is None:
+            raise HwError("adb not found: install Android platform-tools (adb.exe on the WSL PATH)")
+        payload["adb"] = exe
+        _rc, listing = Adb(exe).run("devices", timeout=20)
+        serial = args.serial or os.environ.get("ANDROID_SERIAL")
+        adb = Adb(exe, select_device(parse_adb_devices(_decode(listing)), serial))
+        run_selftest_on_device(adb, args, payload)
+    except HwError as exc:
+        failures.append(str(exc))
+
+    report = payload["selftest"]
+    if report is not None:
+        found, warnings = evaluate_report(
+            report,
+            audio_mode=args.audio,
+            min_fps=args.min_fps,
+            max_p95_ms=args.max_p95_ms,
+            allow_silence=args.allow_silence,
+        )
+        failures += found
+        payload["warnings"] += warnings
+        # The fields of issue #39, at the top level of out/hw_phone.json.
+        for key in ("gl_renderer", "engine", "fps", "frame_ms", "dropped_frames", "audio", "video"):
+            payload[key] = report.get(key)
+        if payload["screenshot"] is None:
+            failures.append("no screenshot could be captured")
+        if not payload["clean_exit"]:
+            failures.append("the app did not exit cleanly after the selftest")
+    if payload["fatal_errors"]:
+        failures.append(f"{len(payload['fatal_errors'])} fatal log lines: {payload['fatal_errors'][0]}")
+
+    ok = report is not None and not failures
+    payload["status"] = "ok" if ok else "fail"
+    report_path = write_json("hw_phone", payload)
+
+    device = payload["device"]
+    head = f"hw phone: {payload['status']}"
+    if device:
+        head += f" ({device['model']}, API {device['api_level']}, {device['abi']}, {device['serial']})"
+    lines = [head]
+    if report is not None:
+        audio, video = report.get("audio") or {}, report.get("video") or {}
+        frame_ms = report.get("frame_ms") or {}
+        lines += [
+            f"render: {report.get('engine')} {report.get('frames_rendered')} frames, "
+            f"{report.get('fps')} fps, p50/p95/p99 {frame_ms.get('p50')}/{frame_ms.get('p95')}/"
+            f"{frame_ms.get('p99')} ms, dropped {report.get('dropped_frames')}",
+            f"audio: {audio.get('mode')}, {audio.get('callbacks_per_second')} callbacks/s, "
+            f"nonzero {audio.get('nonzero_frame_ratio')}, peak {audio.get('peak')}, "
+            f"rms {audio.get('rms')}, underruns {audio.get('underruns')}",
+            f"video: non-black {video.get('non_black_samples')}/{video.get('samples')}, "
+            f"luma {video.get('mean_luma')}, delta {video.get('mean_delta')}, "
+            f"clean exit {'yes' if payload['clean_exit'] else 'no'}",
+        ]
+    outputs = f"report: {_rel_path(report_path)}"
+    if payload["screenshot"]:
+        outputs += f", screenshot: {payload['screenshot']}"
+    lines.append(outputs)
+    lines += [f"FAIL: {f}" for f in failures] + [f"warn: {w}" for w in payload["warnings"]]
+    return (0 if ok else 1), payload, lines[:10]
+
+
+def cmd_hw(args: argparse.Namespace) -> int:
+    if args.target == "firetv":
+        return cmd_stub("hw_firetv", "M5")
+    rc, _payload, lines = run_hw_phone(args)
+    if args.target == "all":
+        lines = [*lines[:9], "firetv: skipped (deferred to M5)"]
+    emit_summary(lines)
+    return rc
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     jobs = args.jobs if args.jobs is not None else default_jobs()
@@ -1931,7 +2326,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
     p_android = sub.add_parser("android", help="Build the arm64-v8a debug APK (hosts/android)")
     p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")
-    sub.add_parser("hw", help="Run batched wireless ADB hardware selftests (M4)")
+    p_hw = sub.add_parser("hw", help="Run hardware selftests over ADB")
+    p_hw.add_argument("target", nargs="?", default="all", choices=("phone", "firetv", "all"))
+    p_hw.add_argument("--serial", help="ADB serial (default: ANDROID_SERIAL, else the only device)")
+    p_hw.add_argument("--build", action="store_true", help="Rebuild the APK before installing it")
+    p_hw.add_argument("--frames", type=_non_negative_int, default=600, help="Frames to render")
+    p_hw.add_argument(
+        "--duration", type=_non_negative_int, default=10, help="Minimum run time in seconds"
+    )
+    p_hw.add_argument("--engine", choices=("auto", "native"), default="auto")
+    p_hw.add_argument("--audio", choices=("visualizer", "mic"), default="visualizer")
+    p_hw.add_argument(
+        "--allow-silence", action="store_true", help="Warn instead of failing without audio signal"
+    )
+    p_hw.add_argument("--timeout", type=_non_negative_int, default=0, help="Seconds (0 = automatic)")
+    p_hw.add_argument("--min-fps", type=float, default=50.0)
+    p_hw.add_argument("--max-p95-ms", type=float, default=25.0)
     sub.add_parser("dev", help="Developer device convenience helpers (M4)")
     return parser
 
@@ -1960,8 +2370,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "android":
         return cmd_android(args)
 
+    if args.command == "hw":
+        return cmd_hw(args)
+
     milestones = {
-        "hw": "M4",
         "dev": "M4",
     }
     return cmd_stub(args.command, milestones[args.command])

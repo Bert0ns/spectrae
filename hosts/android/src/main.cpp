@@ -15,6 +15,7 @@
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
 #include "ports/i_audio_source.hpp"
+#include "selftest_driver.hpp"
 
 #include <GLES3/gl3.h>
 #include <SDL3/SDL.h>
@@ -45,6 +46,8 @@ constexpr double kLogStatsSeconds = 5.0;
 // Longer frame gaps (the app was paused) do not advance the overlay timer or the FPS estimate.
 constexpr double kMaxFrameSeconds = 0.25;
 constexpr double kMaxInstantFps = 1000.0;
+// A fixed preset order, so every selftest run renders the same thing.
+constexpr std::uint64_t kSelftestSeed = 39;
 
 // Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
 // destroys it only after this native thread has ended, so a loaded pointer stays valid.
@@ -58,8 +61,14 @@ public:
   }
   std::size_t read(std::span<float> out) override {
     AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
-    return source != nullptr ? source->read(out) : 0U;
+    const std::size_t count = source != nullptr ? source->read(out) : 0U;
+    if (selftest != nullptr) {
+      selftest->add_audio(out.first(count), kChannels);
+    }
+    return count;
   }
+
+  android::Selftest* selftest = nullptr; // Tallies what the renderer hears.
 };
 
 struct App {
@@ -78,6 +87,7 @@ struct App {
   std::unique_ptr<desktop::BuiltinPresetRepository> repository;
   std::unique_ptr<spectrae::adapters::engine_native::NativeShaderEngine> engine;
   std::unique_ptr<spectrae::app::Session> session;
+  std::unique_ptr<android::SelftestDriver> selftest; // Null outside `./x hw phone` runs.
 
   std::uint32_t width = 0;
   std::uint32_t height = 0;
@@ -93,6 +103,8 @@ struct App {
 
   void release_gl() {
     controller.bind_director(nullptr);
+    audio.selftest = nullptr;
+    selftest.reset();
     session.reset();
     engine.reset();
     repository.reset();
@@ -164,6 +176,7 @@ void log_stats(App& app) {
 SDL_AppResult render_frame(App& app) {
   const std::uint64_t now = SDL_GetTicksNS();
   double dt = static_cast<double>(now - app.last_frame_ns) * 1e-9;
+  const double interval = dt; // Unclamped: a stall is what the selftest has to see.
   app.last_frame_ns = now;
   if (dt > kMaxFrameSeconds) {
     dt = 0.0;
@@ -171,6 +184,9 @@ SDL_AppResult render_frame(App& app) {
   if (dt > 0.0) {
     // Two frames in the same tick would give a huge instantaneous rate; cap it.
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
+  }
+  if (app.selftest) {
+    app.selftest->test().before_frame(app.controller);
   }
   app.controller.tick(dt);
   refresh_viewport(app);
@@ -189,6 +205,9 @@ SDL_AppResult render_frame(App& app) {
   const spectrae::app::Dimensions dims =
       app.session->director().internal_dimensions(app.width, app.height);
   app.compositor->blit(target.framebuffer, dims.width, dims.height, 0, app.width, app.height);
+  if (app.selftest) {
+    app.selftest->sample(app.width, app.height);
+  }
   const spectrae::ui::UiState& state = app.controller.state();
   if (state.overlay_visible) {
     const bool changed =
@@ -208,6 +227,20 @@ SDL_AppResult render_frame(App& app) {
     app.log_age = 0.0;
     log_stats(app);
   }
+  if (app.selftest) {
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(app.window));
+    const bool quit = app.selftest->end_frame(
+        {.director = app.session->director(),
+         .audio = g_audio.load(std::memory_order_acquire),
+         .interval_seconds = interval,
+         .render_ms = app.last_gpu_ms,
+         .presets_loaded = app.session->stats().presets_loaded,
+         .width = app.width,
+         .height = app.height,
+         .display_hz = mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0,
+         .overlay_visible = state.overlay_visible});
+    return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+  }
   return SDL_APP_CONTINUE;
 }
 
@@ -225,7 +258,7 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioHandle(JNIEnv*, j
                 std::memory_order_release);
 }
 
-SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
+SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
   // Touches arrive as finger events only, in window-normalized coordinates.
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -263,6 +296,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
           gl_string(GL_RENDERER));
 
   try {
+    // Parsed first, so a startup failure still reaches the report.
+    app->selftest = android::SelftestDriver::from_args(argc, argv);
     refresh_viewport(*app);
     app->compositor = std::make_unique<desktop::GlCompositor>();
     app->internal = std::make_unique<spectrae::adapters::render_gl::OffscreenFramebuffer>(
@@ -271,7 +306,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
         std::make_unique<desktop::BuiltinPresetRepository>(desktop::native_builtin_presets());
     app->engine = std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>();
     spectrae::app::DirectorConfig config;
-    config.seed = random_seed();
+    config.seed = app->selftest ? kSelftestSeed : random_seed();
+    app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->session =
         std::make_unique<spectrae::app::Session>(app->clock, &app->audio, app->engine.get(),
                                                  app->repository.get(), nullptr, nullptr, config);
@@ -283,6 +319,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
     refresh_audio_status(*app);
   } catch (const std::exception& e) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "spectrae: init failed: %s", e.what());
+    if (app->selftest) {
+      app->selftest->fail(std::string("init failed: ") + e.what());
+    }
     app->release_gl();
     SDL_GL_DestroyContext(app->gl);
     SDL_DestroyWindow(app->window);
@@ -296,6 +335,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   App& app = *static_cast<App*>(appstate);
   desktop::HostRequest request = desktop::HostRequest::None;
+  // Stray input must not change what a selftest run renders.
+  if (app.selftest && (event->type == SDL_EVENT_FINGER_DOWN || event->type == SDL_EVENT_FINGER_UP ||
+                       event->type == SDL_EVENT_KEY_DOWN)) {
+    return SDL_APP_CONTINUE;
+  }
   switch (event->type) {
   case SDL_EVENT_QUIT:
   case SDL_EVENT_TERMINATING:
@@ -348,6 +392,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     return render_frame(app);
   } catch (const std::exception& e) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "spectrae: frame failed: %s", e.what());
+    if (app.selftest) {
+      app.selftest->fail(std::string("frame failed: ") + e.what());
+    }
     return SDL_APP_FAILURE;
   }
 }
@@ -360,8 +407,12 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   SDL_Log("spectrae: quit (result %d) after %llu frames", static_cast<int>(result),
           static_cast<unsigned long long>(app->frames));
   SDL_GL_MakeCurrent(app->window, app->gl);
+  const bool selftest = app->selftest != nullptr;
   app->release_gl();
   SDL_GL_DestroyContext(app->gl);
   SDL_DestroyWindow(app->window);
   delete app;
+  if (selftest) {
+    SDL_Log("spectrae-selftest: exit result=%s", result == SDL_APP_SUCCESS ? "clean" : "failure");
+  }
 }

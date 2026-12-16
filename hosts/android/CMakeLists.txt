@@ -1,5 +1,5 @@
-# Touch gesture logic: no SDL, JNI, or GL, so desktop unit tests cover it.
-add_library(spectrae_android_lib STATIC src/touch_input.cpp)
+# Touch gesture and selftest logic: no SDL, JNI, or GL, so desktop unit tests cover it.
+add_library(spectrae_android_lib STATIC src/touch_input.cpp src/selftest.cpp)
 target_include_directories(spectrae_android_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spectrae_android_lib
   PUBLIC spectrae_desktop_lib
@@ -15,7 +15,7 @@ endif()
 
 # Composition root loaded by SpectraeActivity as libspectrae.so, after libSDL3.so. It also exports
 # the AudioCapture JNI bridge (linked in from spectrae_audio_android).
-add_library(spectrae_android SHARED src/main.cpp)
+add_library(spectrae_android SHARED src/main.cpp src/selftest_driver.cpp)
 set_target_properties(spectrae_android PROPERTIES OUTPUT_NAME spectrae)
 target_include_directories(spectrae_android PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
 target_link_libraries(spectrae_android PRIVATE

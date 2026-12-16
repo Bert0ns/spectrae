@@ -40,6 +40,7 @@ TEST_CASE("push_pcm_f32 sanitizes non-finite samples and keeps whole frames", "[
 
   const AndroidAudioStats stats = source.stats();
   REQUIRE(stats.pushed_frames == 3U);
+  REQUIRE(stats.push_calls > 0U);
   REQUIRE(stats.read_frames == 3U);
   REQUIRE(stats.sanitized_samples == 3U);
   REQUIRE(stats.overrun_dropped_frames == 0U);

@@ -1,0 +1,155 @@
+#include "hosts/android/selftest.hpp"
+#include "hosts/desktop/desktop_controller.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using namespace spectrae;
+using hosts::android::parse_selftest_args;
+using hosts::android::Selftest;
+using hosts::android::SelftestArgs;
+using hosts::android::SelftestOptions;
+using hosts::desktop::DesktopController;
+
+namespace {
+
+constexpr double kFrame = 1.0 / 60.0;
+
+SelftestArgs parse(std::vector<const char*> argv) {
+  argv.insert(argv.begin(), "app_process");
+  return parse_selftest_args(argv);
+}
+
+SelftestOptions short_run() {
+  SelftestOptions options;
+  options.frames = 180;
+  options.seconds = 1.0;
+  options.run_id = "r1";
+  options.out_path = "report.json";
+  return options;
+}
+
+std::vector<std::uint8_t> solid(std::uint8_t value) {
+  return std::vector<std::uint8_t>(16, value);
+}
+
+// Runs a whole selftest at 60 FPS with sampled frames alternating between two grays.
+void drive(Selftest& test, DesktopController& controller, std::uint8_t a, std::uint8_t b) {
+  bool odd = false;
+  while (!test.finished()) {
+    test.before_frame(controller);
+    if (test.wants_pixel_sample()) {
+      test.add_pixel_sample(solid(odd ? a : b));
+      odd = !odd;
+    }
+    controller.tick(kFrame);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible);
+  }
+}
+
+bool contains(const std::string& text, const std::string& part) {
+  return text.find(part) != std::string::npos;
+}
+
+} // namespace
+
+TEST_CASE("selftest args are off unless --selftest is given", "[android][selftest]") {
+  REQUIRE_FALSE(parse({}).enabled);
+  REQUIRE_FALSE(parse({"--frames", "90"}).enabled);
+}
+
+TEST_CASE("selftest args parse every flag", "[android][selftest]") {
+  const SelftestArgs args =
+      parse({"--selftest", "--frames", "90", "--seconds", "2.5", "--hold", "1", "--engine",
+             "native", "--audio", "mic", "--run-id", "abc", "--out", "/data/report.json"});
+  REQUIRE(args.enabled);
+  REQUIRE(args.error.empty());
+  REQUIRE(args.options.frames == 90U);
+  REQUIRE(args.options.seconds == 2.5);
+  REQUIRE(args.options.hold_seconds == 1.0);
+  REQUIRE(args.options.engine == "native");
+  REQUIRE(args.options.audio == "mic");
+  REQUIRE(args.options.run_id == "abc");
+  REQUIRE(args.options.out_path == "/data/report.json");
+}
+
+TEST_CASE("selftest args reject what an unattended run cannot do", "[android][selftest]") {
+  const std::array<std::vector<const char*>, 8> bad{{
+      {"--selftest", "--out", "o", "--frames", "10"},
+      {"--selftest", "--out", "o", "--frames", "-90"},
+      {"--selftest", "--out", "o", "--seconds", "1e9"},
+      {"--selftest", "--out", "o", "--engine", "projectm"},
+      {"--selftest", "--out", "o", "--audio", "playback"},
+      {"--selftest", "--out", "o", "--bogus", "1"},
+      {"--selftest", "--out"},
+      {"--selftest"},
+  }};
+  for (const std::vector<const char*>& argv : bad) {
+    const SelftestArgs args = parse(argv);
+    REQUIRE(args.enabled);
+    REQUIRE_FALSE(args.error.empty());
+  }
+}
+
+TEST_CASE("a healthy run shows and hides the overlay and passes", "[android][selftest]") {
+  Selftest test(short_run());
+  DesktopController controller(true);
+  drive(test, controller, 40, 200);
+
+  REQUIRE(test.frames() == 180U);
+  REQUIRE_FALSE(controller.state().overlay_visible);
+  REQUIRE_FALSE(controller.state().preset_drawer_open);
+  REQUIRE(test.failures().empty());
+  const std::string json = test.json({});
+  REQUIRE(contains(json, "\"status\": \"pass\""));
+  REQUIRE(contains(json, "\"run_id\": \"r1\""));
+  REQUIRE(contains(json, "\"fps\": 60.000"));
+  REQUIRE(contains(json, "\"dropped_frames\": 0"));
+  REQUIRE(contains(json, "\"non_black_samples\": 5"));
+}
+
+TEST_CASE("black and frozen output fail the run", "[android][selftest]") {
+  Selftest black(short_run());
+  DesktopController first(true);
+  drive(black, first, 0, 8);
+  REQUIRE(contains(black.failures().front(), "all-black frames: 5 of 5"));
+
+  Selftest frozen(short_run());
+  DesktopController second(true);
+  drive(frozen, second, 90, 90);
+  REQUIRE(contains(frozen.failures().front(), "frozen output"));
+}
+
+TEST_CASE("an aborted run reports its error and why it is short", "[android][selftest]") {
+  const Selftest test(short_run());
+  const std::vector<std::string> failures = test.failures("frame failed: \"boom\"");
+  REQUIRE(failures.size() == 3U);
+  REQUIRE(contains(test.json({}, "frame failed: \"boom\""), "frame failed: \\\"boom\\\""));
+}
+
+TEST_CASE("slow frames count the refreshes they missed", "[android][selftest]") {
+  Selftest test(short_run());
+  for (std::uint32_t i = 0; i < Selftest::kWarmupFrames; ++i) {
+    test.add_frame(1.0, 1.0, false); // Warmup stalls are not measured.
+  }
+  test.add_frame(kFrame, 1.0, false);
+  test.add_frame(3.0 * kFrame, 1.0, false);
+  REQUIRE(contains(test.json({}), "\"dropped_frames\": 2"));
+  REQUIRE(contains(test.json({}), "\"p99\": 50.000"));
+}
+
+TEST_CASE("audio counters separate underruns, silence, and signal", "[android][selftest]") {
+  Selftest test(short_run());
+  test.add_audio({}, 2);
+  const std::array<float, 4> samples{0.0F, 0.0F, 0.5F, -0.5F};
+  test.add_audio(samples, 2);
+  const std::string json = test.json({});
+  REQUIRE(contains(json, "\"underruns\": 1"));
+  REQUIRE(contains(json, "\"nonzero_frame_ratio\": 0.500"));
+  REQUIRE(contains(json, "\"peak\": 0.500"));
+  REQUIRE(contains(json, "\"rms\": 0.354"));
+}
