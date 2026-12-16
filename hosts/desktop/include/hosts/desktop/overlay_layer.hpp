@@ -14,7 +14,8 @@ namespace spectrae::hosts::desktop {
 class OverlayLayer {
 public:
   // Returns true when the pixels changed and must be re-uploaded.
-  bool refresh(const ui::UiState& state, const ui::Viewport& viewport, std::uint64_t revision);
+  bool refresh(const ui::UiState& state, const ui::Viewport& viewport, std::uint64_t revision,
+               ui::InputMode input_mode = ui::InputMode::Pointer);
 
   [[nodiscard]] const ui::RgbaImage& image() const {
     return image_;

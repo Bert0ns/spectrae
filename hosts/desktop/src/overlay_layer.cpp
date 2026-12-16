@@ -6,7 +6,7 @@
 namespace spectrae::hosts::desktop {
 
 bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewport,
-                           std::uint64_t revision) {
+                           std::uint64_t revision, ui::InputMode input_mode) {
   const bool resized = image_.width != viewport.width || image_.height != viewport.height;
   if (!resized && revision_ == revision) {
     return false;
@@ -17,7 +17,7 @@ bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewpor
     std::fill(image_.rgba.begin(), image_.rgba.end(), std::uint8_t{0});
   }
   ui::SoftwareOverlayRenderer renderer(image_);
-  renderer.render_overlay(state, viewport, ui::InputMode::Pointer);
+  renderer.render_overlay(state, viewport, input_mode);
   revision_ = revision;
 
   has_content_ = false;

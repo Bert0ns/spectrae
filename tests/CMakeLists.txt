@@ -39,6 +39,10 @@ if(TARGET spectrae_desktop_lib)
   target_sources(spectrae_unit_tests PRIVATE unit/test_desktop_controller.cpp)
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
 endif()
+if(TARGET spectrae_android_lib)
+  target_sources(spectrae_unit_tests PRIVATE unit/test_android_touch_input.cpp)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_android_lib)
+endif()
 
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp

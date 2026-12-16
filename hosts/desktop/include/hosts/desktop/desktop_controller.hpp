@@ -80,6 +80,8 @@ public:
   void tick(double dt_seconds);
 
   void set_viewport(const ui::Viewport& viewport);
+  // Pointer on desktop, Touch on Android; hit-testing uses the layout for this mode.
+  void set_input_mode(ui::InputMode mode);
   // Reports a window mode change the window manager made on its own.
   void set_fullscreen(bool fullscreen);
   void set_audio_label(std::string label);
@@ -91,6 +93,9 @@ public:
   }
   [[nodiscard]] const ui::Viewport& viewport() const {
     return viewport_;
+  }
+  [[nodiscard]] ui::InputMode input_mode() const {
+    return input_mode_;
   }
   // Increments whenever state() changes in a way that alters the overlay's pixels, so hosts can
   // skip re-rasterizing an unchanged overlay.
@@ -107,6 +112,7 @@ private:
   ui::UiState state_;
   ui::UiState last_synced_; // state_ as of the last revision bump.
   ui::Viewport viewport_ = ui::desktop_viewport();
+  ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;
 
   std::vector<std::string> drawer_preset_ids_;

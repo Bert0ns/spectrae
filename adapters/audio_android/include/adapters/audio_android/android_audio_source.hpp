@@ -20,6 +20,10 @@ enum class AndroidCaptureMode {
   Microphone = 3,
 };
 
+// Reason AudioCapture.kt passes with VisualizerSession0 when Visualizer(0) is the chosen default
+// (ADR-0003), not a downgrade from playback capture.
+inline constexpr std::string_view kDefaultModeReason = "default";
+
 struct AndroidAudioConfig {
   std::uint32_t sample_rate = 48000;
   std::uint32_t channels = 2;
@@ -63,12 +67,13 @@ public:
   // These are roughly 20 Hz snapshots, not a gapless stream, so read() often runs dry.
   std::size_t push_visualizer_u8(std::span<const std::uint8_t> waveform_u8);
 
+  // VisualizerSession0 counts as a fallback unless `reason` is empty or kDefaultModeReason.
   void set_capture_mode(AndroidCaptureMode mode, std::string reason = {});
   [[nodiscard]] AndroidCaptureMode capture_mode() const noexcept;
   // Why the current mode was selected, as passed to set_capture_mode().
   [[nodiscard]] std::string mode_reason() const;
   [[nodiscard]] std::string_view audio_source_label() const noexcept;
-  // Empty unless a fallback backend is active.
+  // Empty unless a fallback is active: Visualizer(0) after a downgrade, or the microphone.
   [[nodiscard]] std::string_view status_banner() const noexcept;
 
   // End of stream: later pushes are ignored until reset_finished().

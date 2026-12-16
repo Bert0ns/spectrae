@@ -1,5 +1,6 @@
-# Pure desktop control logic (CLI, controller, overlay layer, selftest report). No SDL or GL, so
-# its unit tests run anywhere, including Windows CI without a display.
+# Pure host control logic (CLI, controller, overlay layer, selftest report). No SDL or GL, so its
+# unit tests run anywhere, including Windows CI without a display. The Android host reuses the
+# controller and overlay layer in touch mode.
 add_library(spectrae_desktop_lib STATIC
   src/desktop_cli.cpp
   src/desktop_controller.cpp
@@ -11,6 +12,23 @@ target_link_libraries(spectrae_desktop_lib
   PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui
   PRIVATE spectrae_warnings
 )
+
+# GLES 3.0 presenter (upscale blit + overlay blend), shared with the Android host.
+if(SPECTRAE_ENABLE_HEADLESS_EGL)
+  add_library(spectrae_host_gl STATIC src/gl_compositor.cpp)
+  target_include_directories(spectrae_host_gl
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR}
+  )
+  target_link_libraries(spectrae_host_gl
+    PUBLIC spectrae_ui
+    PRIVATE spectrae_warnings ${SPECTRAE_GLESV2_LIBRARY}
+  )
+endif()
+
+if(NOT SPECTRAE_BUILD_DESKTOP)
+  return()
+endif()
 
 # Composition root: SDL3 window, GL pipeline, live audio, and the headless --selftest.
 add_executable(spectrae_desktop
@@ -41,9 +59,9 @@ target_compile_definitions(spectrae_desktop PRIVATE
   SPECTRAE_DESKTOP_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 if(SPECTRAE_ENABLE_HEADLESS_EGL)
-  target_sources(spectrae_desktop PRIVATE src/gl_compositor.cpp)
   target_include_directories(spectrae_desktop PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
   target_link_libraries(spectrae_desktop PRIVATE
+    spectrae_host_gl
     spectrae_adapter_engine_native
     ${SPECTRAE_GLESV2_LIBRARY}
   )

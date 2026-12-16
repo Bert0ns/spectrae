@@ -82,6 +82,7 @@ struct AndroidAudioSource::Impl {
   std::atomic<AndroidCaptureMode> mode{AndroidCaptureMode::None};
   mutable std::mutex reason_mutex;
   std::string reason;
+  std::atomic<bool> visualizer_downgrade{false};
   std::atomic<bool> finished{false};
 
   std::atomic<std::uint64_t> pushed_frames{0};
@@ -119,6 +120,9 @@ std::size_t AndroidAudioSource::push_visualizer_u8(std::span<const std::uint8_t>
 
 void AndroidAudioSource::set_capture_mode(AndroidCaptureMode mode, std::string reason) {
   std::lock_guard<std::mutex> lock(impl_->reason_mutex);
+  impl_->visualizer_downgrade.store(mode == AndroidCaptureMode::VisualizerSession0 &&
+                                        !reason.empty() && reason != kDefaultModeReason,
+                                    std::memory_order_release);
   impl_->reason = std::move(reason);
   if (impl_->mode.exchange(mode, std::memory_order_acq_rel) != mode) {
     impl_->mode_switches.fetch_add(1U, std::memory_order_relaxed);
@@ -151,7 +155,10 @@ std::string_view AndroidAudioSource::audio_source_label() const noexcept {
 std::string_view AndroidAudioSource::status_banner() const noexcept {
   switch (capture_mode()) {
   case AndroidCaptureMode::VisualizerSession0:
-    return "FALLBACK: Visualizer API active";
+    if (impl_->visualizer_downgrade.load(std::memory_order_acquire)) {
+      return "FALLBACK: Visualizer API active";
+    }
+    break;
   case AndroidCaptureMode::Microphone:
     return "FALLBACK: Microphone capture active";
   case AndroidCaptureMode::None:

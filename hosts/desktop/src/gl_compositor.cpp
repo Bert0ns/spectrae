@@ -1,4 +1,4 @@
-#include "gl_compositor.hpp"
+#include "hosts/desktop/gl_compositor.hpp"
 
 #include <GLES3/gl3.h>
 
@@ -160,9 +160,11 @@ void GlCompositor::draw_overlay(const ui::RgbaImage& overlay, bool changed, std:
   glDisable(GL_STENCIL_TEST);
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_CULL_FACE);
+  // The overlay is premultiplied, so its color is added as is. Destination alpha is kept as is,
+  // so an alpha swapchain (Android) never turns translucent under the overlay.
   glEnable(GL_BLEND);
   glBlendEquation(GL_FUNC_ADD);
-  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
   glUseProgram(impl_->program);
   glBindVertexArray(impl_->vertex_array);
   glDrawArrays(GL_TRIANGLES, 0, 3);
