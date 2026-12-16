@@ -74,6 +74,10 @@ Hosts reach the overlay through three types, so its look can change without touc
 
 The built-in layout takes its colors, corner radii, and stroke widths from `UiTheme` (`default_dark_theme()`). A new theme restyles it without layout changes; a different skin implements `IUiOverlayRenderer`.
 
+### Approved redesign
+
+The UI above is being replaced. [`docs/ui/spec.md`](ui/spec.md) is the approved target (layouts, behavior, copy, and mockups), [ADR-0006](adr/0006-ui-draw-list-and-gl-overlay.md) is the rendering decision behind it, and issue #64 tracks the work. Build new UI against the spec. Each pull request that lands a part of it updates this section, so this document keeps describing what the code does.
+
 ## Desktop host
 
 `hosts/desktop/` builds `spectrae_desktop` on Linux and Windows against SDL3 `3.2.30`, fetched with `FetchContent` into `SPECTRAE_DEPS_CACHE/sdl3-3.2.30-src` and linked statically with the audio, GPU, camera, haptic, sensor, and dialog subsystems off. Without X11 or Wayland headers, CMake builds SDL3 as a console build (no windowing), which is all `--selftest` needs.
