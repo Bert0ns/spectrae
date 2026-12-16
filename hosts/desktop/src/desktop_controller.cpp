@@ -4,9 +4,11 @@
 #include "ui/layout.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <optional>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -22,11 +24,29 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
          a.is_locked == b.is_locked && a.audio_source_label == b.audio_source_label &&
          a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
          a.internal_scale == b.internal_scale && a.preset_drawer_open == b.preset_drawer_open &&
-         a.drawer_presets == b.drawer_presets;
+         (!a.preset_drawer_open || a.drawer_presets == b.drawer_presets);
 }
 
 bool contains(const ui::Rect& rect, float x, float y) {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
+}
+
+std::optional<std::size_t> drawer_item_index(std::string_view id) {
+  constexpr std::string_view kPrefix = "drawer_item_";
+  if (!id.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view suffix = id.substr(kPrefix.size());
+  if (suffix.empty()) {
+    return std::nullopt;
+  }
+  std::size_t index = 0;
+  const char* end = suffix.data() + suffix.size();
+  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return index;
 }
 
 std::optional<UiAction> action_for_widget(std::string_view id) {
@@ -47,9 +67,6 @@ std::optional<UiAction> action_for_widget(std::string_view id) {
   }
   if (id == "presets_drawer") {
     return UiAction::TogglePresetDrawer;
-  }
-  if (id.starts_with("drawer_item_")) {
-    return UiAction::SelectPreset;
   }
   return std::nullopt;
 }
@@ -111,6 +128,7 @@ DesktopController::DesktopController(bool fullscreen, double overlay_timeout_sec
 
 void DesktopController::bind_director(app::Director* director) {
   director_ = director;
+  drawer_dirty_ = true;
   sync();
 }
 
@@ -147,6 +165,13 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it) {
     if (!it->visible || !contains(it->rect, x, y)) {
       continue;
+    }
+    if (const std::optional<std::size_t> index = drawer_item_index(it->id)) {
+      if (director_ != nullptr && *index < drawer_preset_ids_.size()) {
+        const std::string target_id = drawer_preset_ids_[*index];
+        director_->select_preset(target_id);
+      }
+      return dispatch(UiAction::SelectPreset);
     }
     if (const std::optional<UiAction> action = action_for_widget(it->id)) {
       return dispatch(*action);
@@ -205,6 +230,7 @@ HostRequest DesktopController::dispatch(UiAction action) {
   case UiAction::BanPreset:
     if (director_ != nullptr) {
       director_->ban_current();
+      drawer_dirty_ = true;
     }
     break;
   case UiAction::TogglePresetDrawer:
@@ -214,7 +240,8 @@ HostRequest DesktopController::dispatch(UiAction action) {
     }
     break;
   case UiAction::SelectPreset:
-    // Director has no jump-to-preset yet; selecting a drawer row only keeps the overlay up.
+    // Drawer selection invokes Director::select_preset() before dispatching this action to keep
+    // the overlay alive and re-sync projected state.
     break;
   }
   // Acting on a visible overlay restarts its timeout; preset keys never reveal a hidden one.
@@ -260,36 +287,93 @@ void DesktopController::set_frame_stats(float fps, float internal_scale) {
   sync();
 }
 
+void DesktopController::refresh_drawer(const core::PresetMetadata* current) {
+  state_.drawer_presets.clear();
+  drawer_preset_ids_.clear();
+  if (director_ == nullptr) {
+    return;
+  }
+  // A window of the playable presets starting at the current one, so it is always listed.
+  const std::vector<const core::PresetMetadata*> eligible =
+      director_->catalog().eligible_for_tier(core::PresetTier::DesktopOnly);
+  std::size_t start = 0;
+  if (current != nullptr) {
+    const auto it = std::find(eligible.begin(), eligible.end(), current);
+    if (it != eligible.end()) {
+      start = static_cast<std::size_t>(it - eligible.begin());
+    }
+  }
+  const std::size_t count = std::min(kDrawerPresetCount, eligible.size());
+  state_.drawer_presets.reserve(count);
+  drawer_preset_ids_.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    const core::PresetMetadata* preset = eligible[(start + i) % eligible.size()];
+    state_.drawer_presets.push_back(preset->name.empty() ? preset->id : preset->name);
+    drawer_preset_ids_.push_back(preset->id);
+  }
+}
+
 void DesktopController::sync() {
   state_.overlay_visible = auto_hide_.is_visible();
+  if (!state_.overlay_visible) {
+    state_.preset_drawer_open = false;
+    if (last_synced_.overlay_visible) {
+      ++revision_;
+      last_synced_.overlay_visible = false;
+      last_synced_.preset_drawer_open = false;
+    }
+    return;
+  }
 
-  state_.preset_name.clear();
-  state_.preset_tier.clear();
-  state_.is_favorite = false;
-  state_.is_locked = false;
-  state_.drawer_presets.clear();
-  if (director_ != nullptr) {
+  if (director_ == nullptr) {
+    state_.preset_name.clear();
+    state_.preset_tier.clear();
+    state_.is_favorite = false;
+    state_.is_locked = false;
+    if (state_.preset_drawer_open &&
+        (drawer_dirty_ || !state_.drawer_presets.empty() || !drawer_preset_ids_.empty())) {
+      state_.drawer_presets.clear();
+      drawer_preset_ids_.clear();
+      drawer_director_ = nullptr;
+      drawer_preset_id_.clear();
+      drawer_presets_loaded_ = 0;
+      drawer_catalog_size_ = 0;
+      drawer_dirty_ = false;
+    }
+  } else {
     state_.is_locked = director_->is_locked();
     const core::PresetMetadata* current = director_->current_preset();
     if (current != nullptr) {
-      state_.preset_name = current->name.empty() ? current->id : current->name;
-      state_.preset_tier = std::string(tier_label(*current));
-      state_.is_favorite = current->favorite;
-    }
-    // A window of the playable presets starting at the current one, so it is always listed.
-    const std::vector<const core::PresetMetadata*> eligible =
-        director_->catalog().eligible_for_tier(core::PresetTier::DesktopOnly);
-    std::size_t start = 0;
-    if (current != nullptr) {
-      const auto it = std::find(eligible.begin(), eligible.end(), current);
-      if (it != eligible.end()) {
-        start = static_cast<std::size_t>(it - eligible.begin());
+      const std::string_view name =
+          current->name.empty() ? std::string_view(current->id) : std::string_view(current->name);
+      if (state_.preset_name != name) {
+        state_.preset_name.assign(name);
       }
+      const std::string_view tier = tier_label(*current);
+      if (state_.preset_tier != tier) {
+        state_.preset_tier.assign(tier);
+      }
+      state_.is_favorite = current->favorite;
+    } else {
+      state_.preset_name.clear();
+      state_.preset_tier.clear();
+      state_.is_favorite = false;
     }
-    const std::size_t count = std::min(kDrawerPresetCount, eligible.size());
-    for (std::size_t i = 0; i < count; ++i) {
-      const core::PresetMetadata* preset = eligible[(start + i) % eligible.size()];
-      state_.drawer_presets.push_back(preset->name.empty() ? preset->id : preset->name);
+
+    if (state_.preset_drawer_open) {
+      const std::string_view current_id =
+          current != nullptr ? std::string_view(current->id) : std::string_view{};
+      const std::uint64_t presets_loaded = director_->presets_loaded();
+      const std::size_t catalog_size = director_->catalog().size();
+      if (drawer_dirty_ || drawer_director_ != director_ || drawer_preset_id_ != current_id ||
+          drawer_presets_loaded_ != presets_loaded || drawer_catalog_size_ != catalog_size) {
+        refresh_drawer(current);
+        drawer_director_ = director_;
+        drawer_preset_id_.assign(current_id);
+        drawer_presets_loaded_ = presets_loaded;
+        drawer_catalog_size_ = catalog_size;
+        drawer_dirty_ = false;
+      }
     }
   }
 

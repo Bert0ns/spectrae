@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectrae::core {
@@ -41,6 +42,10 @@ public:
   // Returns to the most recent earlier preset that is still eligible.
   std::optional<PresetChange> previous();
 
+  // Jumps directly to an eligible preset by id; works even when locked and restarts the
+  // auto-advance timer. Returns nullopt if unknown or ineligible.
+  std::optional<PresetChange> select_preset(std::string_view preset_id);
+
   // While locked, update() never advances on its own.
   void set_locked(bool locked) {
     locked_ = locked;
@@ -57,6 +62,7 @@ public:
 
 private:
   std::optional<std::string> pick();
+  void push_history(std::string_view next_id);
   PresetChange switch_to(std::string id);
 
   const PresetCatalog& catalog_;

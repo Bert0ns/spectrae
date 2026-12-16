@@ -35,9 +35,8 @@
 namespace spectrae::hosts::desktop {
 namespace {
 
-constexpr std::uint32_t kDefaultWindowWidth = 1280;
-constexpr std::uint32_t kDefaultWindowHeight = 720;
 constexpr double kStatsIntervalSeconds = 0.5;
+constexpr double kMaxInstantFps = 1000.0;
 
 std::optional<Key> map_key(SDL_Keycode key) {
   switch (key) {
@@ -163,10 +162,12 @@ public:
   // Advances overlay timing, updates the viewport, and shows the cursor only with the overlay.
   WindowSize begin_frame() {
     const auto now = std::chrono::steady_clock::now();
-    const double dt = std::chrono::duration<double>(now - last_frame_).count();
+    const double dt = std::clamp(std::chrono::duration<double>(now - last_frame_).count(), 0.0,
+                                 SteadyClock::kMaxDeltaSeconds);
     last_frame_ = now;
     if (dt > 0.0) {
-      smoothed_fps_ = smoothed_fps_ * 0.9 + (1.0 / dt) * 0.1;
+      const double instant_fps = std::min(1.0 / dt, kMaxInstantFps);
+      smoothed_fps_ = smoothed_fps_ * 0.9 + instant_fps * 0.1;
     }
     controller_.tick(dt);
 
@@ -251,8 +252,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-  const int width = static_cast<int>(options.size_given ? options.width : kDefaultWindowWidth);
-  const int height = static_cast<int>(options.size_given ? options.height : kDefaultWindowHeight);
+  const int width = static_cast<int>(effective_window_width(options));
+  const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window =
       SDL_CreateWindow("Spectrae", width, height, window_flags(options, SDL_WINDOW_OPENGL));
   if (window == nullptr) {
@@ -336,8 +337,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 
 // No GL engine: the overlay over a frozen test pattern through SDL_Renderer.
 int run_window_software(const DesktopCliOptions& options, AudioSetup& audio) {
-  const int width = static_cast<int>(options.size_given ? options.width : kDefaultWindowWidth);
-  const int height = static_cast<int>(options.size_given ? options.height : kDefaultWindowHeight);
+  const int width = static_cast<int>(effective_window_width(options));
+  const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
   SDL_Renderer* renderer = nullptr;
   if (!SDL_CreateWindowAndRenderer("Spectrae", width, height, window_flags(options, 0), &window,

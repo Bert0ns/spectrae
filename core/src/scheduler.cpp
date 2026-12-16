@@ -29,13 +29,17 @@ std::optional<PresetChange> Scheduler::next() {
   if (!id) {
     return std::nullopt;
   }
-  if (!current_.empty() && *id != current_) {
-    history_.push_back(current_);
-    if (history_.size() > kMaxHistory) {
-      history_.erase(history_.begin());
-    }
-  }
+  push_history(*id);
   return switch_to(std::move(*id));
+}
+
+std::optional<PresetChange> Scheduler::select_preset(std::string_view preset_id) {
+  const PresetMetadata* preset = catalog_.find(preset_id);
+  if (preset == nullptr || !is_eligible(*preset, config_.max_tier)) {
+    return std::nullopt;
+  }
+  push_history(preset->id);
+  return switch_to(preset->id);
 }
 
 std::optional<PresetChange> Scheduler::previous() {
@@ -74,6 +78,15 @@ std::optional<std::string> Scheduler::pick() {
     }
   }
   return candidates.back()->id; // Float rounding left a sliver past the last weight.
+}
+
+void Scheduler::push_history(std::string_view next_id) {
+  if (!current_.empty() && next_id != current_) {
+    history_.push_back(current_);
+    if (history_.size() > kMaxHistory) {
+      history_.erase(history_.begin());
+    }
+  }
 }
 
 PresetChange Scheduler::switch_to(std::string id) {

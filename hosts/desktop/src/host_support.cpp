@@ -136,12 +136,18 @@ core::WavData make_synthetic_audio(double duration_seconds) {
   return clicks;
 }
 
-SteadyClock::SteadyClock() : start_(std::chrono::steady_clock::now()) {}
+SteadyClock::SteadyClock() : SteadyClock(std::chrono::steady_clock::now()) {}
+
+SteadyClock::SteadyClock(TimePoint start) : last_tick_(start) {}
 
 core::FrameTime SteadyClock::tick() {
-  const double now =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
-  const double delta = std::clamp(now - current_.seconds, 0.0, 0.25);
+  return tick_at(std::chrono::steady_clock::now());
+}
+
+core::FrameTime SteadyClock::tick_at(TimePoint now) {
+  const double delta =
+      std::clamp(std::chrono::duration<double>(now - last_tick_).count(), 0.0, kMaxDeltaSeconds);
+  last_tick_ = now;
   current_ = core::FrameTime{current_.seconds + delta, delta, current_.frame_index + 1};
   return current_;
 }

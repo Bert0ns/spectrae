@@ -127,6 +127,14 @@ bool Director::previous_preset() {
   return apply_preset_change(*change, /*fallback_to_previous=*/true);
 }
 
+bool Director::select_preset(std::string_view preset_id) {
+  const std::optional<core::PresetChange> change = scheduler_.select_preset(preset_id);
+  if (!change) {
+    return false;
+  }
+  return apply_preset_change(*change);
+}
+
 bool Director::toggle_favorite() {
   const core::PresetMetadata* preset = current_preset();
   if (preset == nullptr) {

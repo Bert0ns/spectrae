@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -452,6 +454,74 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   const ui::RgbaImage before = custom_frame;
   renderer.render_overlay(UiState{}, vp, InputMode::DPad);
   CHECK(custom_frame.rgba == before.rgba);
+}
+
+TEST_CASE("Software rasterizer preserves premultiplied Porter-Duff alpha on transparent targets",
+          "[ui][raster]") {
+  const ColorRgba panel{15, 23, 42, 236};
+  const ColorRgba card{30, 41, 59, 240};
+  const ColorRgba bg{120, 180, 210, 255};
+
+  ui::RgbaImage transparent = ui::make_solid_image(16, 16, {0, 0, 0, 0});
+  ui::RgbaImage opaque = ui::make_solid_image(16, 16, bg);
+
+  const ui::DrawRectCmd panel_cmd{
+      .rect = {0.0F, 0.0F, 16.0F, 16.0F},
+      .fill_rgba = panel,
+      .border_rgba = {0, 0, 0, 0},
+      .border_width = 0.0F,
+      .corner_radius = 0.0F,
+      .is_focus_ring = false,
+  };
+  const ui::DrawRectCmd card_cmd{
+      .rect = {4.0F, 4.0F, 8.0F, 8.0F},
+      .fill_rgba = card,
+      .border_rgba = {0, 0, 0, 0},
+      .border_width = 0.0F,
+      .corner_radius = 0.0F,
+      .is_focus_ring = false,
+  };
+
+  ui::draw_rect_cmd(transparent, panel_cmd);
+  ui::draw_rect_cmd(opaque, panel_cmd);
+
+  // Single translucent layer over transparent keeps its true alpha (236) and premultiplied RGB.
+  const std::size_t edge_idx = (std::size_t{1} * 16 + 1) * 4U;
+  CHECK(transparent.rgba[edge_idx + 3] == panel.a);
+  CHECK(transparent.rgba[edge_idx + 0] == (panel.r * panel.a + 127U) / 255U);
+  CHECK(transparent.rgba[edge_idx + 1] == (panel.g * panel.a + 127U) / 255U);
+  CHECK(transparent.rgba[edge_idx + 2] == (panel.b * panel.a + 127U) / 255U);
+  CHECK(opaque.rgba[edge_idx + 3] == 255U);
+
+  // Stack a second translucent layer on top and verify GL premultiplied source-over matches direct
+  // rasterization onto the opaque background.
+  ui::draw_rect_cmd(transparent, card_cmd);
+  ui::draw_rect_cmd(opaque, card_cmd);
+
+  const auto composite_pm_over = [](const ui::RgbaImage& layer, std::size_t idx, ColorRgba under) {
+    const std::uint32_t inv_a = 255U - layer.rgba[idx + 3];
+    return std::array<std::uint8_t, 3>{
+        static_cast<std::uint8_t>(
+            std::min<std::uint32_t>(255U, layer.rgba[idx + 0] + (under.r * inv_a + 127U) / 255U)),
+        static_cast<std::uint8_t>(
+            std::min<std::uint32_t>(255U, layer.rgba[idx + 1] + (under.g * inv_a + 127U) / 255U)),
+        static_cast<std::uint8_t>(
+            std::min<std::uint32_t>(255U, layer.rgba[idx + 2] + (under.b * inv_a + 127U) / 255U)),
+    };
+  };
+
+  const std::size_t center_idx = (std::size_t{8} * 16 + 8) * 4U;
+  CHECK(transparent.rgba[center_idx + 3] > panel.a);
+  CHECK(transparent.rgba[center_idx + 3] < 255U);
+  CHECK(opaque.rgba[center_idx + 3] == 255U);
+
+  for (const std::size_t idx : {edge_idx, center_idx}) {
+    const std::array<std::uint8_t, 3> gl_blended = composite_pm_over(transparent, idx, bg);
+    for (std::size_t c = 0; c < 3; ++c) {
+      const int diff = static_cast<int>(gl_blended[c]) - static_cast<int>(opaque.rgba[idx + c]);
+      CHECK(std::abs(diff) <= 1);
+    }
+  }
 }
 
 } // namespace

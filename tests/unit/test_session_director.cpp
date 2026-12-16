@@ -410,5 +410,51 @@ TEST_CASE("Director works with null optional dependencies and read-only reposito
   REQUIRE(readonly_session.director().current_preset()->id != first_id);
 }
 
+TEST_CASE("Director select_preset jumps directly to an eligible preset and rejects invalid ones",
+          "[app][director]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo({
+      {"p1", "Preset 1", "p1.milk", core::PresetTier::TvSafe},
+      {"p2", "Preset 2", "p2.milk", core::PresetTier::TvSafe},
+      {"p3", "Preset 3", "p3.milk", core::PresetTier::DesktopOnly},
+      {"blocked", "Blocked", "blocked.milk", core::PresetTier::Blocked},
+      {"broken", "Broken", "invalid", core::PresetTier::TvSafe},
+  });
+  ports::DeterministicRng rng(13);
+
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
+  session.start();
+  REQUIRE(session.tick({0U, 1280U, 720U}));
+
+  const std::string first_id = session.director().current_preset()->id;
+  const std::string target_id = (first_id == "p3") ? "p2" : "p3";
+  const std::uint64_t loaded_before = session.director().presets_loaded();
+
+  // Unknown and blocked ids fail without changing the active preset or engine state.
+  REQUIRE_FALSE(session.director().select_preset("does_not_exist"));
+  REQUIRE_FALSE(session.director().select_preset("blocked"));
+  REQUIRE(session.director().current_preset()->id == first_id);
+  REQUIRE(session.director().presets_loaded() == loaded_before);
+
+  // Works even while locked, triggers engine load, and pushes previous onto history.
+  REQUIRE(session.director().toggle_lock());
+  REQUIRE(session.director().select_preset(target_id));
+  REQUIRE(session.director().current_preset()->id == target_id);
+  REQUIRE(session.director().presets_loaded() == loaded_before + 1U);
+  REQUIRE(engine.loaded_presets().back() == target_id);
+
+  // Previous restores the preset that was playing before select_preset().
+  REQUIRE(session.director().previous_preset());
+  REQUIRE(session.director().current_preset()->id == first_id);
+
+  // Selecting a preset that fails to load bans it in memory and recovers to a valid preset.
+  REQUIRE(session.director().select_preset("broken"));
+  REQUIRE(session.director().catalog().find("broken")->banned);
+  REQUIRE(session.director().current_preset() != nullptr);
+  REQUIRE(session.director().current_preset()->id != "broken");
+  REQUIRE_FALSE(session.director().select_preset("broken"));
+}
+
 } // namespace
 } // namespace spectrae

@@ -24,8 +24,9 @@ struct DesktopCliOptions {
   bool frames_given = false;
   std::uint32_t width = 640;
   std::uint32_t height = 360;
-  // True when --width or --height was given. Without it the window opens at 1280x720.
-  bool size_given = false;
+  // True when --width / --height was given. Without them the window opens at 1280x720.
+  bool width_given = false;
+  bool height_given = false;
   // Empty picks the mode default: live capture (PulseAudio on Linux, WASAPI loopback on Windows)
   // for the window, synthetic for --selftest. Otherwise "live" ("pulse" is an alias),
   // "synthetic", or a WAV file path.
@@ -50,6 +51,16 @@ struct CliParseResult {
 inline constexpr std::uint32_t kMaxFrames = 1'000'000;
 inline constexpr std::uint32_t kMinDimension = 16;
 inline constexpr std::uint32_t kMaxDimension = 16384;
+inline constexpr std::uint32_t kDefaultWindowWidth = 1280;
+inline constexpr std::uint32_t kDefaultWindowHeight = 720;
+
+[[nodiscard]] inline std::uint32_t effective_window_width(const DesktopCliOptions& options) {
+  return options.width_given ? options.width : kDefaultWindowWidth;
+}
+
+[[nodiscard]] inline std::uint32_t effective_window_height(const DesktopCliOptions& options) {
+  return options.height_given ? options.height : kDefaultWindowHeight;
+}
 
 // Parses the arguments after argv[0]. Rejects unknown flags, missing values, and counts that are
 // negative, zero, malformed, or out of range.
