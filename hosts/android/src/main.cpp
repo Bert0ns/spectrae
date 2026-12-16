@@ -44,6 +44,7 @@ constexpr double kOverlayStatsSeconds = 0.5;
 constexpr double kLogStatsSeconds = 5.0;
 // Longer frame gaps (the app was paused) do not advance the overlay timer or the FPS estimate.
 constexpr double kMaxFrameSeconds = 0.25;
+constexpr double kMaxInstantFps = 1000.0;
 
 // Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
 // destroys it only after this native thread has ended, so a loaded pointer stays valid.
@@ -168,7 +169,8 @@ SDL_AppResult render_frame(App& app) {
     dt = 0.0;
   }
   if (dt > 0.0) {
-    app.smoothed_fps = app.smoothed_fps * 0.9 + (1.0 / dt) * 0.1;
+    // Two frames in the same tick would give a huge instantaneous rate; cap it.
+    app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
   app.controller.tick(dt);
   refresh_viewport(app);

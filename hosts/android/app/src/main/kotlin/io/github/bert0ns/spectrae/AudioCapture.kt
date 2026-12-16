@@ -62,6 +62,7 @@ class AudioCapture(private val context: Context) {
     private var projection: MediaProjection? = null
     private var resumed = false
     private var destroyed = false
+    @Volatile private var workerTimedOut = false
 
     /** The backend that should run while the activity is visible. */
     var mode: Mode = Mode.VISUALIZER
@@ -79,16 +80,23 @@ class AudioCapture(private val context: Context) {
 
     fun onResume() {
         resumed = true
-        if (mode == Mode.VISUALIZER) {
-            startVisualizer(visualizerReason)
+        when (mode) {
+            Mode.VISUALIZER -> startVisualizer(visualizerReason)
+            Mode.MICROPHONE -> startMicrophone()
+            else -> Unit
         }
     }
 
-    /** Visualizer(0) only runs while visible; playback capture keeps its foreground service. */
+    /**
+     * Visualizer(0) and the microphone only run while visible; playback capture keeps its
+     * foreground service.
+     */
     fun onPause() {
         resumed = false
-        if (mode == Mode.VISUALIZER) {
-            stopVisualizer()
+        when (mode) {
+            Mode.VISUALIZER -> stopVisualizer()
+            Mode.MICROPHONE -> stopRecorder()
+            else -> Unit
         }
     }
 
@@ -130,33 +138,39 @@ class AudioCapture(private val context: Context) {
         stopRecorder()
         releaseProjection()
         mode = Mode.MICROPHONE
-        val record = try {
-            buildMicrophoneRecord()
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "microphone unavailable: $e")
-            useVisualizer("microphone unavailable")
-            return
+        if (resumed) {
+            startMicrophone()
         }
-        startRecorder(record, Mode.MICROPHONE, "microphone selected")
     }
 
-    /** MediaProjection.Callback.onStop: the user or the system ended the projection. */
-    fun onProjectionStopped() {
-        if (mode == Mode.PLAYBACK) {
+    /**
+     * MediaProjection.Callback.onStop for [stopped]: the user or the system ended it. A projection
+     * this class already replaced or released is ignored.
+     */
+    fun onProjectionStopped(stopped: MediaProjection) {
+        if (projection === stopped && mode == Mode.PLAYBACK) {
             projection = null
             fallBack("playback capture stopped")
         }
     }
 
-    /** Stops every backend. The native source stays valid until [destroyNative]. */
-    fun shutdown() {
+    /**
+     * Stops every backend. The native source stays valid until [destroyNative]. Returns false when
+     * a worker thread did not end in time and may still hold the native source.
+     */
+    fun shutdown(): Boolean {
         destroyed = true
         stopVisualizer()
         stopRecorder()
         releaseProjection()
         visualizerThread.quitSafely()
         visualizerThread.join(JOIN_TIMEOUT_MS)
+        if (visualizerThread.isAlive) {
+            Log.w(TAG, "visualizer thread did not stop in time")
+            workerTimedOut = true
+        }
         setMode(Mode.NONE, "stopped")
+        return !workerTimedOut
     }
 
     /** Frees the native source. Only once the render thread has stopped reading it. */
@@ -200,7 +214,11 @@ class AudioCapture(private val context: Context) {
                     "rate=${rate / 1000.0} Hz reason=$reason")
             } catch (e: RuntimeException) {
                 Log.e(TAG, "Visualizer(0) unavailable: $e")
-                setMode(Mode.NONE, "Visualizer(0) unavailable")
+                synchronized(pushLock) {
+                    if (token == generation) {
+                        setMode(Mode.NONE, "Visualizer(0) unavailable")
+                    }
+                }
             }
         }
     }
@@ -273,6 +291,17 @@ class AudioCapture(private val context: Context) {
             .setBufferSizeInBytes(recordBufferBytes())
             .setAudioPlaybackCaptureConfig(config)
             .build()
+    }
+
+    private fun startMicrophone() {
+        val record = try {
+            buildMicrophoneRecord()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "microphone unavailable: $e")
+            useVisualizer("microphone unavailable")
+            return
+        }
+        startRecorder(record, Mode.MICROPHONE, "microphone selected")
     }
 
     @SuppressLint("MissingPermission")
@@ -356,9 +385,14 @@ class AudioCapture(private val context: Context) {
                     for (i in 0 until n) {
                         peak = maxOf(peak, kotlin.math.abs(block[i].toInt()))
                     }
-                    silentFrames = if (peak <= SILENCE_PEAK) silentFrames + n / CHANNELS else 0L
-                    // Silence counts only while something is playing: a paused player is fine.
-                    if (silentFrames >= SILENCE_FALLBACK_FRAMES && audioManager.isMusicActive) {
+                    // Silence counts only while something is playing: a paused player is fine, and
+                    // pausing resets the count so a resume cannot trip it with stale silence.
+                    silentFrames = if (audioManager.isMusicActive && peak <= SILENCE_PEAK) {
+                        silentFrames + n / CHANNELS
+                    } else {
+                        0L
+                    }
+                    if (silentFrames >= SILENCE_FALLBACK_FRAMES) {
                         reported = true
                         Log.w(TAG, "playback capture silent for 2 s while music is active; " +
                             "falling back to Visualizer(0)")
@@ -382,6 +416,10 @@ class AudioCapture(private val context: Context) {
                 Log.w(TAG, "AudioRecord.stop: $e")
             }
             join(JOIN_TIMEOUT_MS)
+            if (isAlive) {
+                Log.w(TAG, "recorder thread did not stop in time")
+                workerTimedOut = true
+            }
             record.release()
         }
     }

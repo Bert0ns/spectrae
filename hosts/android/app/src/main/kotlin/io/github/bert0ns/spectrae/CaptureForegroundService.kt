@@ -38,7 +38,13 @@ class CaptureForegroundService : Service() {
         val data = intent?.let { consentData(it) }
         val manager = getSystemService(MediaProjectionManager::class.java)
         val projection = if (resultCode == Activity.RESULT_OK && data != null) {
-            manager.getMediaProjection(resultCode, data)
+            try {
+                manager.getMediaProjection(resultCode, data)
+            } catch (e: RuntimeException) {
+                // Android 14+ throws for an expired or reused single-use consent token.
+                Log.w(TAG, "getMediaProjection failed: $e")
+                null
+            }
         } else {
             null
         }
@@ -53,7 +59,7 @@ class CaptureForegroundService : Service() {
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.i(TAG, "MediaProjection stopped")
-                capture.onProjectionStopped()
+                capture.onProjectionStopped(projection)
             }
         }, Handler(Looper.getMainLooper()))
         capture.usePlaybackCapture(projection)

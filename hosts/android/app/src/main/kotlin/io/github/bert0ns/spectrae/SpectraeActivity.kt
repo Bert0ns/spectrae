@@ -68,14 +68,15 @@ class SpectraeActivity : SDLActivity() {
         if (AudioCapture.active === audio) {
             AudioCapture.active = null
         }
-        audio?.shutdown()
+        val workersStopped = audio?.shutdown() ?: true
         CaptureForegroundService.stop(this)
         // SDLActivity.onDestroy asks the native thread to quit and waits for it (up to 1 s).
         super.onDestroy()
         if (audio != null) {
-            if (SDLActivity.mSDLThread?.isAlive == true) {
-                // The render loop may still read the source: leak it rather than free it under it.
-                Log.w(TAG, "native thread still running; keeping the audio source")
+            if (SDLActivity.mSDLThread?.isAlive == true || !workersStopped) {
+                // The render loop or a capture thread may still use the source: leak it rather
+                // than free it under them.
+                Log.w(TAG, "a thread is still running; keeping the audio source")
             } else {
                 nativeSetAudioHandle(0)
                 audio.destroyNative()
