@@ -1,0 +1,133 @@
+#pragma once
+
+#include "core/clock.hpp"
+#include "core/preset_catalog.hpp"
+#include "core/wav.hpp"
+#include "ports/i_audio_source.hpp"
+#include "ports/i_clock.hpp"
+#include "ports/i_preset_repository.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace spectrae::hosts::desktop {
+
+// A fixed, read-only preset list (the built-in native presets or the MilkDrop fixtures).
+class BuiltinPresetRepository final : public ports::IPresetRepository {
+public:
+  explicit BuiltinPresetRepository(std::vector<core::PresetMetadata> presets)
+      : presets_(std::move(presets)) {}
+
+  std::vector<core::PresetMetadata> list_presets() override {
+    return presets_;
+  }
+  std::optional<std::string> read_preset_text(std::string_view id) override;
+
+private:
+  std::vector<core::PresetMetadata> presets_;
+};
+
+// NativeShaderEngine's presets; the id doubles as the path.
+[[nodiscard]] std::vector<core::PresetMetadata> native_builtin_presets();
+
+// Every *.milk file directly in `dir`, sorted by file name, with absolute paths.
+[[nodiscard]] std::vector<core::PresetMetadata> milk_presets_in(const std::filesystem::path& dir);
+
+// Wraps a repository whose preset paths are relative (manifest.json) and resolves them against
+// `base_dir`, so engines can open them. Absolute paths pass through.
+class PathResolvingRepository final : public ports::IPresetRepository {
+public:
+  PathResolvingRepository(std::unique_ptr<ports::IPresetRepository> inner,
+                          std::filesystem::path base_dir)
+      : inner_(std::move(inner)), base_dir_(std::move(base_dir)) {}
+
+  std::vector<core::PresetMetadata> list_presets() override;
+  std::optional<std::string> read_preset_text(std::string_view id) override {
+    return inner_->read_preset_text(id);
+  }
+  bool save_preference(std::string_view id, bool favorite, bool banned) override {
+    return inner_->save_preference(id, favorite, banned);
+  }
+
+private:
+  std::unique_ptr<ports::IPresetRepository> inner_;
+  std::filesystem::path base_dir_;
+};
+
+// Replays a finite clip forever (WAV files and synthetic audio in the live window and selftest).
+class LoopingAudioSource final : public ports::IAudioSource {
+public:
+  explicit LoopingAudioSource(std::unique_ptr<ports::MemoryAudioSource> clip)
+      : clip_(std::move(clip)) {}
+
+  [[nodiscard]] ports::AudioSourceInfo info() const override {
+    return clip_->info();
+  }
+  std::size_t read(std::span<float> out) override;
+
+private:
+  std::unique_ptr<ports::MemoryAudioSource> clip_;
+};
+
+// A deterministic 120 BPM click track over a 55 Hz bass line, so beats and low bands both move.
+[[nodiscard]] core::WavData make_synthetic_audio(double duration_seconds);
+
+// Real frame time for the interactive window. Deltas are clamped to [0, 0.25] s so a stalled
+// frame (window drag, breakpoint) does not jump the scheduler.
+class SteadyClock final : public ports::IClock {
+public:
+  SteadyClock();
+  core::FrameTime tick() override;
+
+private:
+  std::chrono::steady_clock::time_point start_;
+  core::FrameTime current_{};
+};
+
+struct FramePercentiles {
+  double p50_ms = 0.0;
+  double p95_ms = 0.0;
+  double p99_ms = 0.0;
+};
+
+// Nearest-rank percentiles; all zero for an empty sample.
+[[nodiscard]] FramePercentiles frame_percentiles(std::vector<double> frame_ms);
+
+struct SelftestReport {
+  std::string engine;
+  std::string audio_source;
+  std::string renderer;
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  std::uint32_t frames_requested = 0;
+  std::uint64_t frames_rendered = 0;
+  std::uint64_t presets_loaded = 0;
+  FramePercentiles timing;
+  double final_scale = 1.0;
+  std::uint64_t overlay_hidden_frames = 0;
+  std::uint64_t overlay_visible_frames = 0;
+  std::uint64_t overlay_drawn_frames = 0;
+  std::uint64_t non_black_frames = 0;
+  bool gl = false;
+  bool starts_pure_fullscreen = false;
+  bool escape_quits_when_hidden = false;
+  std::uint32_t engine_switches = 0;
+  std::vector<std::string> failures; // Filled by evaluate_selftest().
+  std::string error;                 // An exception that aborted the run.
+};
+
+// Applies the pass/fail rules and fills `report.failures`; returns true when it passed.
+bool evaluate_selftest(SelftestReport& report);
+
+[[nodiscard]] std::string selftest_json(const SelftestReport& report);
+
+} // namespace spectrae::hosts::desktop

@@ -35,6 +35,11 @@ if(TARGET spectrae_audio_wasapi)
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_audio_wasapi)
 endif()
 
+if(TARGET spectrae_desktop_lib)
+  target_sources(spectrae_unit_tests PRIVATE unit/test_desktop_controller.cpp)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
+endif()
+
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp
   contract/test_audio_android_contract.cpp
@@ -100,5 +105,18 @@ if(SPECTRAE_ENABLE_PROJECTM)
   )
   catch_discover_tests(spectrae_projectm_tests
     PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
+  )
+endif()
+
+# Proves the desktop executable launches and passes its headless selftest (GL on llvmpipe where
+# EGL is built, the software overlay path elsewhere).
+if(TARGET spectrae_desktop)
+  add_test(NAME desktop_selftest
+    COMMAND spectrae_desktop --selftest --frames 30
+            --out "${CMAKE_BINARY_DIR}/desktop_selftest_ctest.json"
+  )
+  set_tests_properties(desktop_selftest PROPERTIES
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal;LP_NUM_THREADS=0"
+    TIMEOUT 120
   )
 endif()

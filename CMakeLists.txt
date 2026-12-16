@@ -115,6 +115,59 @@ if(WIN32)
   FetchContent_MakeAvailable(miniaudio)
 endif()
 
+# SDL3 owns the desktop window, input, and GL context (ADR-0001). Static, with only the
+# subsystems the host uses, so it builds quickly and adds no runtime DLL.
+set(_spectrae_desktop_default ON)
+if(ANDROID)
+  set(_spectrae_desktop_default OFF)
+endif()
+option(SPECTRAE_BUILD_DESKTOP "Build the SDL3 desktop host (hosts/desktop)" ${_spectrae_desktop_default})
+if(SPECTRAE_BUILD_DESKTOP)
+  set(SPECTRAE_SDL3_VERSION 3.2.30)
+  set(SPECTRAE_SDL3_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/sdl3-${SPECTRAE_SDL3_VERSION}-src")
+  if(NOT FETCHCONTENT_SOURCE_DIR_SDL3 AND EXISTS "${SPECTRAE_SDL3_SOURCE_DIR}/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_SDL3 "${SPECTRAE_SDL3_SOURCE_DIR}")
+  elseif(FETCHCONTENT_SOURCE_DIR_SDL3 AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_SDL3}/CMakeLists.txt")
+    unset(FETCHCONTENT_SOURCE_DIR_SDL3 CACHE)
+    unset(FETCHCONTENT_SOURCE_DIR_SDL3)
+  endif()
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+  set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+  set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+  set(SDL_GPU OFF CACHE BOOL "" FORCE)
+  set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+  set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+  set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+  set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+  # Without X11 or Wayland headers (a bare WSL or container) SDL refuses to configure; build the
+  # offscreen/dummy video drivers only, which is all --selftest needs.
+  if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT DEFINED CACHE{SDL_UNIX_CONSOLE_BUILD})
+    find_package(X11 QUIET)
+    find_package(PkgConfig QUIET)
+    set(_spectrae_have_wayland FALSE)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(_SPECTRAE_WAYLAND QUIET wayland-client wayland-egl xkbcommon)
+      set(_spectrae_have_wayland ${_SPECTRAE_WAYLAND_FOUND})
+    endif()
+    if(NOT X11_FOUND AND NOT _spectrae_have_wayland)
+      message(STATUS "spectrae_desktop: no X11/Wayland dev libs; SDL3 builds without windowing "
+                     "(sudo apt install -y libx11-dev libxext-dev libwayland-dev libxkbcommon-dev)")
+      set(SDL_UNIX_CONSOLE_BUILD ON)
+    endif()
+  endif()
+  FetchContent_Declare(
+    SDL3
+    URL https://github.com/libsdl-org/SDL/archive/refs/tags/release-${SPECTRAE_SDL3_VERSION}.tar.gz
+    URL_HASH SHA256=8bfb8f70a72f216dff66cde64b9d7b863d5e8aa46be7f2fd400d7f1f9baafe76
+    SOURCE_DIR "${SPECTRAE_SDL3_SOURCE_DIR}"
+  )
+  FetchContent_MakeAvailable(SDL3)
+endif()
+
 foreach(_module IN ITEMS core ports app adapters ui tools hosts)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_module}/CMakeLists.txt")
     add_subdirectory("${_module}")

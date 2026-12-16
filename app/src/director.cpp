@@ -186,6 +186,10 @@ ResolutionDecision Director::latest_resolution() const {
   return governor_.current();
 }
 
+Dimensions Director::internal_dimensions(std::uint32_t output_w, std::uint32_t output_h) const {
+  return governor_.compute_internal_dimensions(output_w, output_h);
+}
+
 const core::PresetCatalog& Director::catalog() const {
   return catalog_;
 }

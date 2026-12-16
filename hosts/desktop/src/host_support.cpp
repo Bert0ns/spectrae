@@ -1,0 +1,237 @@
+#include "hosts/desktop/host_support.hpp"
+
+#include "core/wav.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+namespace spectrae::hosts::desktop {
+namespace {
+
+std::string json_string(std::string_view text) {
+  std::string out = "\"";
+  for (const char ch : text) {
+    switch (ch) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    default:
+      if (static_cast<unsigned char>(ch) < 0x20U) {
+        out += std::format("\\u{:04x}", static_cast<unsigned>(static_cast<unsigned char>(ch)));
+      } else {
+        out.push_back(ch);
+      }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+std::string json_number(double value) {
+  return std::isfinite(value) ? std::format("{:.3f}", value) : "null";
+}
+
+} // namespace
+
+std::optional<std::string> BuiltinPresetRepository::read_preset_text(std::string_view id) {
+  for (const core::PresetMetadata& preset : presets_) {
+    if (preset.id != id) {
+      continue;
+    }
+    std::ifstream file(preset.path, std::ios::binary);
+    if (!file) {
+      return std::nullopt; // Native presets have no source file.
+    }
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+  }
+  return std::nullopt;
+}
+
+std::vector<core::PresetMetadata> native_builtin_presets() {
+  return {
+      core::PresetMetadata{.id = "native:spectrum_bars",
+                           .name = "Spectrum Bars",
+                           .path = "native:spectrum_bars",
+                           .tier = core::PresetTier::TvSafe},
+      core::PresetMetadata{.id = "native:radial_wave",
+                           .name = "Radial Wave",
+                           .path = "native:radial_wave",
+                           .tier = core::PresetTier::TvSafe},
+  };
+}
+
+std::vector<core::PresetMetadata> milk_presets_in(const std::filesystem::path& dir) {
+  std::vector<std::filesystem::path> files;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    std::string ext = entry.path().extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (entry.is_regular_file(ec) && ext == ".milk") {
+      files.push_back(std::filesystem::absolute(entry.path(), ec));
+    }
+  }
+  std::sort(files.begin(), files.end());
+  std::vector<core::PresetMetadata> presets;
+  presets.reserve(files.size());
+  for (const std::filesystem::path& file : files) {
+    const std::string stem = file.stem().string();
+    presets.push_back(core::PresetMetadata{.id = "milk:" + stem,
+                                           .name = stem,
+                                           .path = file.string(),
+                                           .tier = core::PresetTier::DesktopOnly});
+  }
+  return presets;
+}
+
+std::vector<core::PresetMetadata> PathResolvingRepository::list_presets() {
+  std::vector<core::PresetMetadata> presets = inner_->list_presets();
+  for (core::PresetMetadata& preset : presets) {
+    const std::filesystem::path path(preset.path);
+    if (!preset.path.empty() && path.is_relative()) {
+      preset.path = (base_dir_ / path).lexically_normal().string();
+    }
+  }
+  return presets;
+}
+
+std::size_t LoopingAudioSource::read(std::span<float> out) {
+  std::size_t total = 0;
+  // Two passes cover a request that straddles the end of the clip.
+  for (int pass = 0; pass < 2 && total < out.size(); ++pass) {
+    if (clip_->finished()) {
+      clip_->rewind();
+    }
+    const std::size_t got = clip_->read(out.subspan(total));
+    if (got == 0) {
+      break;
+    }
+    total += got;
+  }
+  return total;
+}
+
+core::WavData make_synthetic_audio(double duration_seconds) {
+  const core::SignalFormat format{48000, 2, std::max(duration_seconds, 0.5)};
+  core::WavData clicks = core::generate_click_track(format, 120.0, 0.8F);
+  const core::WavData bass = core::generate_sine(format, 55.0, 0.35F);
+  const std::size_t count = std::min(clicks.samples.size(), bass.samples.size());
+  for (std::size_t i = 0; i < count; ++i) {
+    clicks.samples[i] = std::clamp(clicks.samples[i] + bass.samples[i], -1.0F, 1.0F);
+  }
+  return clicks;
+}
+
+SteadyClock::SteadyClock() : start_(std::chrono::steady_clock::now()) {}
+
+core::FrameTime SteadyClock::tick() {
+  const double now =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
+  const double delta = std::clamp(now - current_.seconds, 0.0, 0.25);
+  current_ = core::FrameTime{current_.seconds + delta, delta, current_.frame_index + 1};
+  return current_;
+}
+
+FramePercentiles frame_percentiles(std::vector<double> frame_ms) {
+  if (frame_ms.empty()) {
+    return {};
+  }
+  std::sort(frame_ms.begin(), frame_ms.end());
+  const auto rank = [&](double percentile) {
+    const auto n = static_cast<double>(frame_ms.size());
+    const auto index = static_cast<std::size_t>(std::ceil(percentile / 100.0 * n));
+    return frame_ms[std::clamp<std::size_t>(index, 1, frame_ms.size()) - 1];
+  };
+  return {rank(50.0), rank(95.0), rank(99.0)};
+}
+
+bool evaluate_selftest(SelftestReport& report) {
+  std::vector<std::string>& failures = report.failures;
+  failures.clear();
+  if (!report.error.empty()) {
+    failures.push_back("aborted: " + report.error);
+  }
+  if (report.frames_rendered == 0 || report.frames_rendered != report.frames_requested) {
+    failures.push_back(
+        std::format("rendered {} of {} frames", report.frames_rendered, report.frames_requested));
+  }
+  if (report.presets_loaded == 0) {
+    failures.push_back("no preset loaded");
+  }
+  const FramePercentiles& t = report.timing;
+  for (const double ms : {t.p50_ms, t.p95_ms, t.p99_ms}) {
+    if (!std::isfinite(ms) || ms < 0.0) {
+      failures.push_back("non-finite or negative frame time");
+      break;
+    }
+  }
+  if (!std::isfinite(report.final_scale) || report.final_scale <= 0.0 || report.final_scale > 1.0) {
+    failures.push_back("internal scale out of (0, 1]");
+  }
+  if (report.non_black_frames != report.frames_rendered) {
+    failures.push_back(
+        std::format("{} all-black frames", report.frames_rendered - report.non_black_frames));
+  }
+  if (!report.starts_pure_fullscreen) {
+    failures.push_back("did not start full screen with the overlay hidden");
+  }
+  if (!report.escape_quits_when_hidden) {
+    failures.push_back("Esc with the overlay hidden did not quit");
+  }
+  if (report.frames_requested >= 6 &&
+      (report.overlay_hidden_frames == 0 || report.overlay_visible_frames == 0)) {
+    failures.push_back("overlay was not both hidden and shown");
+  }
+  if (report.overlay_drawn_frames != report.overlay_visible_frames) {
+    failures.push_back("overlay drawn on a frame where it was hidden, or missing when shown");
+  }
+  return failures.empty();
+}
+
+std::string selftest_json(const SelftestReport& report) {
+  std::ostringstream os;
+  os << "{\n";
+  os << "  \"status\": " << json_string(report.failures.empty() ? "pass" : "fail") << ",\n";
+  os << "  \"engine\": " << json_string(report.engine) << ",\n";
+  os << "  \"renderer\": " << json_string(report.renderer) << ",\n";
+  os << "  \"gl\": " << (report.gl ? "true" : "false") << ",\n";
+  os << "  \"audio_source\": " << json_string(report.audio_source) << ",\n";
+  os << "  \"width\": " << report.width << ",\n";
+  os << "  \"height\": " << report.height << ",\n";
+  os << "  \"frames_requested\": " << report.frames_requested << ",\n";
+  os << "  \"frames_rendered\": " << report.frames_rendered << ",\n";
+  os << "  \"presets_loaded\": " << report.presets_loaded << ",\n";
+  os << "  \"p50_ms\": " << json_number(report.timing.p50_ms) << ",\n";
+  os << "  \"p95_ms\": " << json_number(report.timing.p95_ms) << ",\n";
+  os << "  \"p99_ms\": " << json_number(report.timing.p99_ms) << ",\n";
+  os << "  \"final_scale\": " << json_number(report.final_scale) << ",\n";
+  os << "  \"overlay_hidden_frames\": " << report.overlay_hidden_frames << ",\n";
+  os << "  \"overlay_visible_frames\": " << report.overlay_visible_frames << ",\n";
+  os << "  \"overlay_drawn_frames\": " << report.overlay_drawn_frames << ",\n";
+  os << "  \"non_black_frames\": " << report.non_black_frames << ",\n";
+  os << "  \"engine_switches\": " << report.engine_switches << ",\n";
+  os << "  \"failures\": [";
+  for (std::size_t i = 0; i < report.failures.size(); ++i) {
+    os << (i == 0 ? "" : ", ") << json_string(report.failures[i]);
+  }
+  os << "],\n";
+  os << "  \"error\": " << json_string(report.error) << "\n";
+  os << "}\n";
+  return os.str();
+}
+
+} // namespace spectrae::hosts::desktop
