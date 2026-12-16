@@ -155,6 +155,82 @@ float rounded_box_sdf(float px, float py, float cx, float cy, float half_w, floa
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dx, dy), 0.0F) - radius;
 }
 
+// One glyph cell at a fractional pixel scale: fills [x0, x1) x [y0, y1) rounded to whole pixels,
+// at least one pixel each way, clipped to `clip_x1`.
+// A pixel-space clip box: [x0, x1) x [y0, y1).
+struct PixelClip {
+  int x0 = 0;
+  int y0 = 0;
+  int x1 = 0;
+  int y1 = 0;
+};
+
+void fill_cell(RgbaImage& img, float x0, float y0, float x1, float y1, const PixelClip& clip,
+               ColorRgba color) noexcept {
+  // Round and keep at least 1 px before clipping, so a cell wholly off the top or left edge stays
+  // empty instead of collapsing onto row or column 0.
+  const auto rx0 = static_cast<int>(std::lround(x0));
+  const auto ry0 = static_cast<int>(std::lround(y0));
+  const int rx1 = std::max(static_cast<int>(std::lround(x1)), rx0 + 1);
+  const int ry1 = std::max(static_cast<int>(std::lround(y1)), ry0 + 1);
+  const int px0 = std::max(clip.x0, rx0);
+  const int py0 = std::max(clip.y0, ry0);
+  const int px1 = std::min(clip.x1, rx1);
+  const int py1 = std::min(clip.y1, ry1);
+  for (int y = py0; y < py1; ++y) {
+    for (int x = px0; x < px1; ++x) {
+      blend_pixel(img, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), color);
+    }
+  }
+}
+
+void draw_text_scaled(RgbaImage& target, const DrawTextCmd& cmd, float scale_x,
+                      float scale_y) noexcept {
+  if (target.width == 0 || target.height == 0 || cmd.text.empty() || cmd.pixel_scale == 0U) {
+    return;
+  }
+  const auto pixel_scale = static_cast<float>(cmd.pixel_scale);
+  const float cell_w = pixel_scale * scale_x;
+  const float cell_h = pixel_scale * scale_y;
+  // The unscaled path snaps the text origin to a whole viewport pixel; so does this one.
+  const float origin_x = std::round(cmd.x) * scale_x;
+  const float origin_y = std::round(cmd.y) * scale_y;
+  PixelClip clip{0, 0, static_cast<int>(target.width), static_cast<int>(target.height)};
+  if (cmd.max_width > 0.0F) {
+    clip.x1 = std::min(clip.x1, static_cast<int>(std::lround(
+                                    (std::round(cmd.x) + std::floor(cmd.max_width)) * scale_x)));
+  }
+  if (cmd.clip_rect.has_value()) {
+    const Rect& r = *cmd.clip_rect;
+    clip.x0 = std::max(clip.x0, static_cast<int>(std::floor(r.x * scale_x)));
+    clip.y0 = std::max(clip.y0, static_cast<int>(std::floor(r.y * scale_y)));
+    clip.x1 = std::min(clip.x1, static_cast<int>(std::ceil((r.x + r.w) * scale_x)));
+    clip.y1 = std::min(clip.y1, static_cast<int>(std::ceil((r.y + r.h) * scale_y)));
+  }
+  if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1) {
+    return;
+  }
+
+  for (std::size_t idx = 0; idx < cmd.text.size(); ++idx) {
+    const float gx = origin_x + static_cast<float>(idx * kFontGlyphAdvance) * cell_w;
+    if (std::lround(gx) >= clip.x1) {
+      break;
+    }
+    const auto& bitmap = glyph_for(cmd.text[idx]);
+    for (std::uint32_t row = 0; row < kFontGlyphHeight; ++row) {
+      const std::uint8_t bits = bitmap[row];
+      const float y0 = origin_y + static_cast<float>(row) * cell_h;
+      for (std::uint32_t col = 0; col < kFontGlyphWidth; ++col) {
+        if ((bits & (1U << (kFontGlyphWidth - 1U - col))) == 0U) {
+          continue;
+        }
+        const float x0 = gx + static_cast<float>(col) * cell_w;
+        fill_cell(target, x0, y0, x0 + cell_w, y0 + cell_h, clip, cmd.color_rgba);
+      }
+    }
+  }
+}
+
 std::uint8_t clamp_u8(float v) noexcept {
   return static_cast<std::uint8_t>(std::clamp(v, 0.0F, 255.0F));
 }
@@ -367,6 +443,37 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list) {
   }
 }
 
+void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float scale_x,
+                         float scale_y) {
+  if (scale_x == 1.0F && scale_y == 1.0F) {
+    rasterize_draw_list(target, draw_list);
+    return;
+  }
+  if (!std::isfinite(scale_x) || !std::isfinite(scale_y) || scale_x <= 0.0F || scale_y <= 0.0F) {
+    return;
+  }
+  const float scale = std::min(scale_x, scale_y);
+  for (const DrawRectCmd& cmd : draw_list.rects) {
+    DrawRectCmd scaled = cmd;
+    scaled.rect = {cmd.rect.x * scale_x, cmd.rect.y * scale_y, cmd.rect.w * scale_x,
+                   cmd.rect.h * scale_y};
+    if (cmd.clip_rect.has_value()) {
+      const Rect& clip = *cmd.clip_rect;
+      scaled.clip_rect =
+          Rect{clip.x * scale_x, clip.y * scale_y, clip.w * scale_x, clip.h * scale_y};
+    }
+    scaled.corner_radius = cmd.corner_radius * scale;
+    if (cmd.border_width > 0.0F) {
+      // A hairline scaled below one pixel would fall between pixel centers and vanish.
+      scaled.border_width = std::max(cmd.border_width * scale, std::min(cmd.border_width, 1.0F));
+    }
+    draw_rect_cmd(target, scaled);
+  }
+  for (const DrawTextCmd& cmd : draw_list.texts) {
+    draw_text_scaled(target, cmd, scale_x, scale_y);
+  }
+}
+
 RgbaImage render_gallery_frame(const LayoutResult& layout) {
   RgbaImage frame = make_test_pattern(layout.draw_list.width, layout.draw_list.height);
   rasterize_draw_list(frame, layout.draw_list);
@@ -445,7 +552,15 @@ void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::
 
 void SoftwareOverlayRenderer::render_overlay(const UiState& state, const Viewport& viewport,
                                              InputMode mode) {
-  rasterize_draw_list(target_, compute_layout(state, viewport, mode, theme_).draw_list);
+  const DrawList draw_list = compute_layout(state, viewport, mode, theme_).draw_list;
+  if (viewport.width == 0 || viewport.height == 0 ||
+      (target_.width == viewport.width && target_.height == viewport.height)) {
+    rasterize_draw_list(target_, draw_list);
+    return;
+  }
+  rasterize_draw_list(target_, draw_list,
+                      static_cast<float>(target_.width) / static_cast<float>(viewport.width),
+                      static_cast<float>(target_.height) / static_cast<float>(viewport.height));
 }
 
 } // namespace spectrae::ui

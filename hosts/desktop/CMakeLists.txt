@@ -22,7 +22,7 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   )
   target_link_libraries(spectrae_host_gl
     PUBLIC spectrae_ui
-    PRIVATE spectrae_warnings ${SPECTRAE_GLESV2_LIBRARY}
+    PRIVATE spectrae_desktop_lib spectrae_warnings ${SPECTRAE_GLESV2_LIBRARY}
   )
 endif()
 

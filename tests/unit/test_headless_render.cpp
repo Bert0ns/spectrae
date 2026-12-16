@@ -3,15 +3,21 @@
 #include "adapters/render_gl/image_buffer.hpp"
 #include "core/clock.hpp"
 #include "core/wav.hpp"
+#include "hosts/desktop/gl_compositor.hpp"
+#include "ui/software_raster.hpp"
 
 #include <GLES3/gl3.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace spectrae {
@@ -253,6 +259,87 @@ TEST_CASE("NativeShaderEngine treats non-finite PCM as silence", "[render][engin
   poisoned.submit_audio({bad, kRate, 2});
   poisoned.render_frame(time, fbo.target());
   CHECK(fbo.read_pixels().rgba == expected.rgba);
+}
+
+TEST_CASE("GpuFrameTimer reports frame GPU time without blocking, or stays off cleanly",
+          "[render][egl]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(64, 64);
+  hosts::desktop::GpuFrameTimer timer;
+  REQUIRE(glGetError() == GL_NO_ERROR);
+  std::optional<double> result;
+  for (int frame = 0; frame < 500 && !result; ++frame) {
+    timer.begin();
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo.target().framebuffer);
+    glClearColor(0.2F, 0.4F, 0.6F, 1.0F);
+    glClear(GL_COLOR_BUFFER_BIT);
+    timer.end();
+    glFlush();
+    result = timer.poll();
+    if (!result) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  CHECK(glGetError() == GL_NO_ERROR);
+  if (timer.supported()) {
+    REQUIRE(result.has_value());
+    CHECK(*result >= 0.0);
+    CHECK(std::isfinite(*result));
+  } else {
+    CHECK_FALSE(result.has_value());
+  }
+
+  // A discarded frame is drained once its result is ready but never reported; the next one is.
+  const auto measured_frame = [&] {
+    timer.begin();
+    glClear(GL_COLOR_BUFFER_BIT);
+    timer.end();
+  };
+  measured_frame();
+  timer.discard_in_flight();
+  glFinish();
+  CHECK_FALSE(timer.poll().has_value());
+  measured_frame();
+  glFinish();
+  CHECK(timer.poll().has_value() == timer.supported());
+  CHECK(glGetError() == GL_NO_ERROR);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+TEST_CASE("GlCompositor stretches a reduced-resolution overlay over the whole output",
+          "[render][egl]") {
+  context().make_current();
+  OffscreenFramebuffer fbo(64, 48);
+  hosts::desktop::GlCompositor compositor;
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo.target().framebuffer);
+  glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
+  glClear(GL_COLOR_BUFFER_BIT);
+  // A 16x12 overlay: opaque red left half, transparent right half.
+  ui::RgbaImage overlay = ui::make_solid_image(16, 12, {0, 0, 0, 0});
+  for (std::uint32_t y = 0; y < 12; ++y) {
+    for (std::uint32_t x = 0; x < 8; ++x) {
+      const std::size_t i = (std::size_t{y} * 16 + x) * 4;
+      overlay.rgba[i] = 255;
+      overlay.rgba[i + 3] = 255;
+    }
+  }
+  compositor.draw_overlay(overlay, true, fbo.target().framebuffer, 64, 48);
+  const ImageBuffer pixels = fbo.read_pixels();
+  const auto red_at = [&](std::uint32_t x, std::uint32_t y) {
+    return pixels.rgba[(std::size_t{y} * pixels.width + x) * 4];
+  };
+  // 4x upscale: the left quarter-width columns away from the seam stay red, the right clear.
+  CHECK(red_at(2, 2) == 255);
+  CHECK(red_at(24, 40) == 255);
+  CHECK(red_at(40, 2) == 0);
+  CHECK(red_at(62, 46) == 0);
+  // Bilinear filtering blends across the seam instead of a hard nearest-neighbour edge.
+  CHECK(red_at(31, 20) > 0);
+  CHECK(red_at(31, 20) < 255);
+  CHECK(red_at(32, 20) > 0);
+  CHECK(red_at(32, 20) < 255);
+  CHECK(glGetError() == GL_NO_ERROR);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 } // namespace

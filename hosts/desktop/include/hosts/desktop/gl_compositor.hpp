@@ -2,8 +2,10 @@
 
 #include "ui/software_raster.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace spectrae::hosts::desktop {
 
@@ -26,8 +28,39 @@ public:
   void draw_overlay(const ui::RgbaImage& overlay, bool changed, std::uint32_t dst_fbo,
                     std::uint32_t dst_w, std::uint32_t dst_h);
 
-  // Waits for the GPU (glFinish), so the caller's timer covers the GPU work of the frame.
+  // Waits for the GPU (glFinish). Stalls the pipeline: only for headless runs that read pixels
+  // back, never in a presenting frame loop (use GpuFrameTimer to measure GPU time there).
   static void finish();
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Measures the GPU time of whole frames with GL_EXT_disjoint_timer_query without ever waiting for
+// the GPU: a few queries stay in flight and each result is read only once the driver reports it
+// available, frames later. A frame that finds every query in flight goes unmeasured. Without the
+// extension it does nothing and poll() always returns nullopt. Needs a current GLES 3.0 context.
+class GpuFrameTimer {
+public:
+  static constexpr std::size_t kQueriesInFlight = 4;
+
+  GpuFrameTimer();
+  ~GpuFrameTimer();
+  GpuFrameTimer(const GpuFrameTimer&) = delete;
+  GpuFrameTimer& operator=(const GpuFrameTimer&) = delete;
+
+  [[nodiscard]] bool supported() const;
+  // Brackets the GL commands of one frame (begin before the first, end before the swap).
+  void begin();
+  void end();
+  // GPU milliseconds of the newest frame whose result arrived since the last call, if any. Results
+  // that straddle a GPU disjoint event (for example a clock change) are dropped.
+  [[nodiscard]] std::optional<double> poll();
+  // Ignores the results of every query issued so far (and the open one), still draining them, so
+  // frames measured before a render scale change, engine switch, or resume never reach the
+  // governor. Queries begun afterwards count as usual.
+  void discard_in_flight();
 
 private:
   struct Impl;

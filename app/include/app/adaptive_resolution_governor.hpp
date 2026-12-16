@@ -29,7 +29,21 @@ struct GovernorConfig {
   std::uint32_t down_hold_frames = 15;
   std::uint32_t up_hold_frames = 90;
   std::uint32_t cooldown_frames = 30;
+  // Scale to start at (and return to on reset()): the largest step at or below it, clamped to
+  // [min_scale, max_scale]. Defaults to max_scale.
+  float initial_scale = 1.00F;
 };
+
+// Output pixel count above which initial_scale_for_output() starts below full scale (1920x1080).
+inline constexpr std::uint64_t kInitialScaleFullPixels = 1920ULL * 1080ULL;
+// Internal pixel budget initial_scale_for_output() targets for larger outputs (1280x720).
+inline constexpr std::uint64_t kInitialScalePixelBudget = 1280ULL * 720ULL;
+
+// A starting render scale for an output, so very dense screens (foldables, 1440p phones) do not
+// render their first frames at full resolution before the governor steps down: 1.0 up to
+// 1920x1080 pixels, otherwise sqrt(kInitialScalePixelBudget / pixels). The governor rounds it down
+// to a step and raises it again once frames have headroom.
+[[nodiscard]] float initial_scale_for_output(std::uint32_t width, std::uint32_t height);
 
 // Adjusts internal FBO render scale and mesh tier from a rolling p95 frame time window.
 // Uses asymmetric hold windows and a post-change cooldown to prevent oscillation.
@@ -53,6 +67,7 @@ private:
   GovernorConfig config_;
   std::size_t min_step_index_ = 0;
   std::size_t max_step_index_ = kScaleSteps.size() - 1;
+  std::size_t initial_step_index_ = kScaleSteps.size() - 1;
   std::size_t step_index_ = kScaleSteps.size() - 1;
 
   std::array<float, kWindowSize> window_{};

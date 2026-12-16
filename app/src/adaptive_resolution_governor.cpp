@@ -38,6 +38,15 @@ std::uint32_t scale_even_dimension(std::uint32_t output_dim, float scale) {
 
 } // namespace
 
+float initial_scale_for_output(std::uint32_t width, std::uint32_t height) {
+  const std::uint64_t pixels = std::uint64_t{width} * height;
+  if (pixels <= kInitialScaleFullPixels) {
+    return 1.0F;
+  }
+  return static_cast<float>(
+      std::sqrt(static_cast<double>(kInitialScalePixelBudget) / static_cast<double>(pixels)));
+}
+
 AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : config_(config) {
   const float min_scale = std::clamp(config_.min_scale, kScaleSteps.front(), kScaleSteps.back());
   const float max_scale = std::clamp(config_.max_scale, min_scale, kScaleSteps.back());
@@ -53,7 +62,12 @@ AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : 
   while (max_step_index_ > min_step_index_ && kScaleSteps[max_step_index_] > max_scale) {
     --max_step_index_;
   }
-  step_index_ = max_step_index_;
+  initial_step_index_ = max_step_index_;
+  while (initial_step_index_ > min_step_index_ &&
+         kScaleSteps[initial_step_index_] > config_.initial_scale) {
+    --initial_step_index_;
+  }
+  step_index_ = initial_step_index_;
 }
 
 ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
@@ -129,7 +143,7 @@ void AdaptiveResolutionGovernor::reset() {
   count_ = 0;
   write_index_ = 0;
   p95_ms_ = 0.0F;
-  step_index_ = max_step_index_;
+  step_index_ = initial_step_index_;
   over_frames_ = 0;
   under_frames_ = 0;
   cooldown_remaining_ = 0;

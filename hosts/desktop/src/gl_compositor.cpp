@@ -1,11 +1,14 @@
 #include "hosts/desktop/gl_compositor.hpp"
 
+#include "hosts/desktop/host_support.hpp"
+
 #include <GLES3/gl3.h>
 
 #include <array>
 #include <format>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace spectrae::hosts::desktop {
 namespace {
@@ -72,6 +75,7 @@ struct GlCompositor::Impl {
   GLuint texture = 0;
   std::uint32_t texture_w = 0;
   std::uint32_t texture_h = 0;
+  GLint texture_filter = GL_NEAREST;
 
   ~Impl() {
     if (texture != 0) {
@@ -152,6 +156,13 @@ void GlCompositor::draw_overlay(const ui::RgbaImage& overlay, bool changed, std:
   } else if (changed) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, overlay.rgba.data());
   }
+  // A reduced-resolution overlay is stretched over the output with bilinear filtering.
+  const GLint filter = (overlay.width == dst_w && overlay.height == dst_h) ? GL_NEAREST : GL_LINEAR;
+  if (filter != impl_->texture_filter) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    impl_->texture_filter = filter;
+  }
 
   glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
   glViewport(0, 0, static_cast<GLsizei>(dst_w), static_cast<GLsizei>(dst_h));
@@ -177,6 +188,137 @@ void GlCompositor::draw_overlay(const ui::RgbaImage& overlay, bool changed, std:
 
 void GlCompositor::finish() {
   glFinish();
+}
+
+namespace {
+
+// From GL_EXT_disjoint_timer_query; GLES3/gl3.h does not define them.
+constexpr GLenum kTimeElapsedExt = 0x88BF;
+constexpr GLenum kGpuDisjointExt = 0x8FBB;
+constexpr GLenum kQueryCounterBitsExt = 0x8864;
+
+bool has_extension(std::string_view name) {
+  GLint count = 0;
+  glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+  for (GLint i = 0; i < count; ++i) {
+    const auto* ext =
+        reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i)));
+    if (ext != nullptr && name == ext) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void drain_gl_errors() {
+  for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+  }
+}
+
+} // namespace
+
+struct GpuFrameTimer::Impl {
+  std::array<GLuint, GpuFrameTimer::kQueriesInFlight> queries{};
+  GpuQueryRing ring{GpuFrameTimer::kQueriesInFlight};
+  bool supported = false;
+
+  ~Impl() {
+    if (!supported) {
+      return;
+    }
+    if (ring.active()) {
+      glEndQuery(kTimeElapsedExt);
+    }
+    glDeleteQueries(static_cast<GLsizei>(queries.size()), queries.data());
+  }
+};
+
+GpuFrameTimer::GpuFrameTimer() : impl_(std::make_unique<Impl>()) {
+  if (!has_extension("GL_EXT_disjoint_timer_query")) {
+    drain_gl_errors();
+    return;
+  }
+  // Some drivers list the extension but reject the ES 3.0 query entry points for it, or report a
+  // zero-bit counter that never yields a time: probe once, so either turns the timer off instead of
+  // surfacing as a GL error (or a stream of zeros) in the frame.
+  drain_gl_errors();
+  GLint bits = 0;
+  glGetQueryiv(kTimeElapsedExt, kQueryCounterBitsExt, &bits);
+  if (glGetError() != GL_NO_ERROR || bits <= 0) {
+    drain_gl_errors();
+    return;
+  }
+  glGenQueries(static_cast<GLsizei>(impl_->queries.size()), impl_->queries.data());
+  glBeginQuery(kTimeElapsedExt, impl_->queries[0]);
+  glEndQuery(kTimeElapsedExt);
+  GLint disjoint = 0;
+  glGetIntegerv(kGpuDisjointExt, &disjoint);
+  if (glGetError() != GL_NO_ERROR) {
+    glDeleteQueries(static_cast<GLsizei>(impl_->queries.size()), impl_->queries.data());
+    drain_gl_errors();
+    return;
+  }
+  impl_->supported = true;
+  // The probe used slot 0: account for it, and never read its result.
+  (void)impl_->ring.begin();
+  impl_->ring.end();
+  impl_->ring.discard_in_flight();
+}
+
+GpuFrameTimer::~GpuFrameTimer() = default;
+
+bool GpuFrameTimer::supported() const {
+  return impl_->supported;
+}
+
+void GpuFrameTimer::begin() {
+  if (!impl_->supported) {
+    return;
+  }
+  // With every query still in flight, skip this frame rather than wait for one.
+  if (const auto slot = impl_->ring.begin()) {
+    glBeginQuery(kTimeElapsedExt, impl_->queries[*slot]);
+  }
+}
+
+void GpuFrameTimer::end() {
+  if (!impl_->ring.active()) {
+    return;
+  }
+  glEndQuery(kTimeElapsedExt);
+  impl_->ring.end();
+}
+
+void GpuFrameTimer::discard_in_flight() {
+  impl_->ring.discard_in_flight();
+}
+
+std::optional<double> GpuFrameTimer::poll() {
+  Impl& t = *impl_;
+  if (!t.supported) {
+    return std::nullopt;
+  }
+  GLint disjoint = 0;
+  glGetIntegerv(kGpuDisjointExt, &disjoint);
+  if (disjoint != 0) {
+    // A frequency change or similar event made the results in flight meaningless.
+    t.ring.discard_in_flight();
+  }
+  std::optional<double> latest;
+  while (const auto slot = t.ring.next_to_collect()) {
+    const GLuint query = t.queries[*slot];
+    GLuint available = GL_FALSE;
+    glGetQueryObjectuiv(query, GL_QUERY_RESULT_AVAILABLE, &available);
+    if (available == GL_FALSE) {
+      break;
+    }
+    GLuint elapsed_ns = 0;
+    glGetQueryObjectuiv(query, GL_QUERY_RESULT, &elapsed_ns);
+    if (t.ring.collect()) {
+      latest = static_cast<double>(elapsed_ns) * 1e-6;
+    }
+  }
+  return latest;
 }
 
 } // namespace spectrae::hosts::desktop

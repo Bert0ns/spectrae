@@ -20,8 +20,10 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -283,7 +285,6 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 
   int exit_code = 0;
   try {
-    SteadyClock clock;
     const std::uint64_t seed = random_seed();
     DesktopController controller(options.fullscreen);
     controller.set_audio_label(audio.label);
@@ -292,12 +293,20 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GlCompositor compositor;
+    GpuFrameTimer gpu_timer;
+    FrameCostTracker frame_cost;
     OverlayLayer overlay;
-    std::unique_ptr<Pipeline> pipeline =
-        make_pipeline(kind, options, clock, audio.source.get(), seed);
+    // Each engine stack is built on first use and then kept warm with its own clock (paused while
+    // hidden), so switching engines never rebuilds projectM or recompiles its shaders.
+    std::array<SteadyClock, 2> clocks;
+    std::array<std::unique_ptr<Pipeline>, 2> pipelines;
+    const auto slot = [](EngineKind k) -> std::size_t { return k == EngineKind::ProjectM ? 0 : 1; };
+    pipelines[slot(kind)] =
+        make_pipeline(kind, options, clocks[slot(kind)], audio.source.get(), seed);
+    Pipeline* pipeline = pipelines[slot(kind)].get();
     controller.bind_director(&pipeline->session->director());
 
-    double last_ms = 0.0;
+    double frame_cost_ms = 0.0;
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
       bool toggle_engine = false;
@@ -308,10 +317,16 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       if (toggle_engine) {
         const EngineKind next = other_engine(pipeline->kind);
         if (next != pipeline->kind) {
-          controller.bind_director(nullptr);
-          pipeline.reset();
-          pipeline = make_pipeline(next, options, clock, audio.source.get(), seed);
+          std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
+          if (!warm) {
+            warm = make_pipeline(next, options, clocks[slot(next)], audio.source.get(), seed);
+          }
+          pipeline = warm.get();
           controller.bind_director(&pipeline->session->director());
+          // GPU results still in flight measured the other engine.
+          gpu_timer.discard_in_flight();
+          frame_cost.reset();
+          frame_cost_ms = 0.0;
         }
       }
       const WindowSize next_size = loop.begin_frame();
@@ -320,8 +335,16 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         internal.resize(size.width, size.height);
       }
 
-      const auto start = std::chrono::steady_clock::now();
-      pipeline->session->tick({internal.target().framebuffer, size.width, size.height}, last_ms);
+      // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
+      frame_cost.add_gpu_sample(gpu_timer.poll());
+      gpu_timer.begin();
+      const float scale_before = pipeline->session->director().latest_resolution().scale;
+      const auto tick_start = std::chrono::steady_clock::now();
+      pipeline->session->tick({internal.target().framebuffer, size.width, size.height},
+                              frame_cost_ms);
+      const double tick_ms =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
+              .count();
       const app::Dimensions dims =
           pipeline->session->director().internal_dimensions(size.width, size.height);
       compositor.blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
@@ -331,14 +354,20 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
         compositor.draw_overlay(overlay.image(), changed, 0, size.width, size.height);
       }
-      GlCompositor::finish();
-      last_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                    .count();
+      gpu_timer.end();
+      frame_cost_ms = frame_cost.cost_ms(tick_ms);
+      const float scale = pipeline->session->director().latest_resolution().scale;
+      if (scale != scale_before) {
+        // Frames still in flight ran at the old scale: fed to the new scale's governor window,
+        // heavy ones would trigger a second, cascading step-down.
+        gpu_timer.discard_in_flight();
+        frame_cost.reset();
+        frame_cost_ms = 0.0;
+      }
       SDL_GL_SwapWindow(window);
-      loop.end_frame(pipeline->session->director().latest_resolution().scale);
+      loop.end_frame(scale);
     }
     controller.bind_director(nullptr);
-    pipeline.reset();
   } catch (const std::exception& e) {
     std::cerr << "spectrae_desktop: " << e.what() << "\n";
     exit_code = 1;
