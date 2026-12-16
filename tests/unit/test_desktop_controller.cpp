@@ -11,6 +11,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -110,6 +111,7 @@ TEST_CASE("desktop keys map to UiActions and host commands", "[desktop]") {
   CHECK(ui_action(Key::V) == UiAction::ToggleFavorite);
   CHECK(ui_action(Key::B) == UiAction::BanPreset);
   CHECK(ui_action(Key::D) == UiAction::TogglePresetDrawer);
+  CHECK(ui_action(Key::I) == UiAction::ToggleOverlayPin);
   CHECK(binding_for(Key::E).kind == KeyBinding::Kind::ToggleEngine);
   CHECK(binding_for(Key::Escape).kind == KeyBinding::Kind::Escape);
   CHECK(binding_for(Key::Q).kind == KeyBinding::Kind::Quit);
@@ -215,7 +217,7 @@ TEST_CASE("preset keys drive the director without revealing the overlay", "[desk
   CHECK(rig.controller.revision() > hidden_rev);
 }
 
-TEST_CASE("UiState lists the playable presets starting at the current one", "[desktop]") {
+TEST_CASE("UiState lists the playable presets in stable catalog order", "[desktop]") {
   Rig rig;
   const ui::UiState& state = rig.controller.state();
   // Hidden by default: drawer is not scanned until opened.
@@ -224,8 +226,9 @@ TEST_CASE("UiState lists the playable presets starting at the current one", "[de
   rig.controller.handle_key(Key::D);
   REQUIRE(state.overlay_visible);
   REQUIRE(state.preset_drawer_open);
-  REQUIRE(state.drawer_presets.size() == 3);
-  CHECK(state.drawer_presets.front() == state.preset_name);
+  REQUIRE(state.drawer_presets == std::vector<std::string>{"ALPHA", "BRAVO", "CHARLIE"});
+  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), state.preset_name) !=
+        state.drawer_presets.end());
   CHECK((state.preset_tier == "TV-SAFE" || state.preset_tier == "DESKTOP"));
 
   const app::Dimensions full = rig.session.director().internal_dimensions(640, 360);
@@ -239,7 +242,7 @@ TEST_CASE("UiState lists the playable presets starting at the current one", "[de
   CHECK(state.internal_scale == 0.75F);
 }
 
-TEST_CASE("sync fast-paths while hidden and refreshes drawer on state changes", "[desktop]") {
+TEST_CASE("sync fast-paths while hidden and refreshes drawer on catalog changes", "[desktop]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
@@ -259,28 +262,31 @@ TEST_CASE("sync fast-paths while hidden and refreshes drawer on state changes", 
   CHECK(state.fps == 45.0F);
   CHECK(state.internal_scale == 0.85F);
 
-  // Opening the drawer populates the slice starting at the current preset.
+  // Opening the drawer populates the full catalog in stable order.
   controller.handle_key(Key::D);
-  REQUIRE(state.drawer_presets.size() == 3);
+  const std::vector<std::string> expected_order{"ALPHA", "BRAVO", "CHARLIE"};
+  REQUIRE(state.drawer_presets == expected_order);
   const std::string first_name = state.preset_name;
-  CHECK(state.drawer_presets.front() == first_name);
   const std::uint64_t open_rev = controller.revision();
 
   // Unchanged ticks while open do not bump revision.
   controller.tick(1.0 / 60.0);
   CHECK(controller.revision() == open_rev);
 
-  // Switching presets while open refreshes the drawer slice to start at the new current preset.
+  // Switching presets while open updates preset_name and bumps revision without reordering rows.
   controller.handle_key(Key::Right);
   CHECK(state.preset_name != first_name);
-  REQUIRE(state.drawer_presets.size() == 3);
-  CHECK(state.drawer_presets.front() == state.preset_name);
+  CHECK(state.drawer_presets == expected_order);
   CHECK(controller.revision() > open_rev);
 
-  // Banning removes the banned preset from the refreshed drawer slice.
+  // Banning removes the banned preset from the drawer while keeping the remaining order intact.
+  const std::string banned_name = state.preset_name;
   controller.handle_key(Key::B);
   REQUIRE(state.drawer_presets.size() == 2);
-  CHECK(state.drawer_presets.front() == state.preset_name);
+  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), banned_name) ==
+        state.drawer_presets.end());
+  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), state.preset_name) !=
+        state.drawer_presets.end());
 
   // Hiding the overlay bumps revision once, then stays quiet on subsequent hidden ticks.
   const std::uint64_t before_hide = controller.revision();
@@ -311,17 +317,22 @@ TEST_CASE("pointer clicks reveal the overlay, press buttons, and hide on empty s
   controller.handle_pointer_click(drawer.x + 1.0F, drawer.y + 1.0F);
   CHECK(controller.state().preset_drawer_open);
 
-  // Clicking a preset-drawer row jumps directly to that preset and keeps the overlay/drawer open.
+  // Clicking a preset-drawer row jumps directly to that preset, keeps the overlay/drawer open,
+  // and leaves the catalog row order unchanged.
   REQUIRE(controller.state().drawer_presets.size() >= 2);
+  const std::vector<std::string> order_before = controller.state().drawer_presets;
   const std::string before_row_click = rig.current_id();
-  const std::string expected_name = controller.state().drawer_presets[1];
-  const ui::Rect row1 = widget_rect(controller, "drawer_item_1");
-  controller.handle_pointer_click(row1.x + row1.w / 2.0F, row1.y + row1.h / 2.0F);
+  const std::size_t target_idx =
+      (controller.state().drawer_presets[0] == controller.state().preset_name) ? 1U : 0U;
+  const std::string expected_name = controller.state().drawer_presets[target_idx];
+  const ui::Rect target_row = widget_rect(controller, "drawer_item_" + std::to_string(target_idx));
+  controller.handle_pointer_click(target_row.x + target_row.w / 2.0F,
+                                  target_row.y + target_row.h / 2.0F);
   CHECK(controller.state().overlay_visible);
   CHECK(controller.state().preset_drawer_open);
   CHECK(rig.current_id() != before_row_click);
   CHECK(controller.state().preset_name == expected_name);
-  CHECK(controller.state().drawer_presets.front() == expected_name);
+  CHECK(controller.state().drawer_presets == order_before);
   CHECK(rig.engine.loaded_presets().back() == rig.current_id());
 
   // Previous returns to the preset playing before the drawer row click.
@@ -343,6 +354,231 @@ TEST_CASE("pointer clicks reveal the overlay, press buttons, and hide on empty s
   controller.handle_pointer_motion();
   controller.tick(2.5);
   CHECK(controller.state().overlay_visible);
+}
+
+TEST_CASE(
+    "pin overlay button and shortcut keep overlay visible until unpinned or explicitly hidden",
+    "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.set_viewport(ui::desktop_viewport());
+
+  // Pressing I pins and reveals the overlay immediately.
+  const std::uint64_t rev0 = controller.revision();
+  CHECK(controller.handle_key(Key::I) == HostRequest::None);
+  CHECK(controller.state().overlay_visible);
+  CHECK(controller.state().overlay_pinned);
+  CHECK(controller.revision() > rev0);
+
+  // Stays visible indefinitely across ticks.
+  for (int i = 0; i < 40; ++i) {
+    controller.tick(1.0);
+  }
+  CHECK(controller.state().overlay_visible);
+  CHECK(controller.state().overlay_pinned);
+
+  // Clicking empty visualization space does NOT accidentally hide a pinned overlay.
+  controller.handle_pointer_click(640.0F, 360.0F);
+  CHECK(controller.state().overlay_visible);
+  CHECK(controller.state().overlay_pinned);
+
+  // Clicking the pin_overlay button unpins and restarts the 3s inactivity timer.
+  const ui::Rect pin = widget_rect(controller, "pin_overlay");
+  const std::uint64_t rev_pinned = controller.revision();
+  controller.handle_pointer_click(pin.x + pin.w / 2.0F, pin.y + pin.h / 2.0F);
+  CHECK(controller.state().overlay_visible);
+  CHECK_FALSE(controller.state().overlay_pinned);
+  CHECK(controller.revision() > rev_pinned);
+
+  controller.tick(2.5);
+  CHECK(controller.state().overlay_visible);
+  controller.tick(0.6);
+  CHECK_FALSE(controller.state().overlay_visible);
+
+  // Explicit H or Escape unpins and hides cleanly.
+  controller.handle_key(Key::I);
+  REQUIRE(controller.state().overlay_pinned);
+  controller.handle_key(Key::H);
+  CHECK_FALSE(controller.state().overlay_visible);
+  CHECK_FALSE(controller.state().overlay_pinned);
+
+  controller.handle_key(Key::I);
+  REQUIRE(controller.state().overlay_pinned);
+  CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
+  CHECK_FALSE(controller.state().overlay_visible);
+  CHECK_FALSE(controller.state().overlay_pinned);
+}
+
+TEST_CASE(
+    "scrollable preset drawer lists all 32+ presets, clamps scroll, and selects scrolled rows",
+    "[desktop]") {
+  std::vector<core::PresetMetadata> many;
+  many.reserve(35);
+  for (int i = 0; i < 35; ++i) {
+    const std::string idx = std::to_string(i);
+    many.push_back({.id = "p" + idx,
+                    .name = "Preset " + idx,
+                    .path = "p" + idx + ".milk",
+                    .tier = core::PresetTier::TvSafe});
+  }
+  ports::FixedClock clock;
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository(many);
+  app::Session session(clock, nullptr, &engine, &repository);
+  session.start();
+  session.tick({0, 1280, 720});
+
+  DesktopController controller;
+  controller.set_viewport(ui::desktop_viewport());
+  controller.bind_director(&session.director());
+
+  // Scrolling while drawer is closed is a no-op.
+  const std::uint64_t closed_rev = controller.revision();
+  controller.scroll_drawer(100.0F);
+  CHECK(controller.revision() == closed_rev);
+  CHECK(controller.state().drawer_scroll_offset == 0.0F);
+
+  controller.handle_key(Key::D);
+  REQUIRE(controller.state().preset_drawer_open);
+  REQUIRE(controller.state().drawer_presets.size() == 35);
+
+  const ui::LayoutResult initial_layout =
+      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
+  REQUIRE(initial_layout.drawer_scroll.max_scroll > 0.0F);
+  CHECK(controller.is_point_in_drawer(initial_layout.drawer_scroll.drawer_rect.x + 10.0F,
+                                      initial_layout.drawer_scroll.drawer_rect.y + 10.0F));
+  CHECK_FALSE(controller.is_point_in_drawer(10.0F, 360.0F));
+
+  // Negative scroll clamps to 0 without bumping revision; NaN is ignored.
+  const std::uint64_t rev_top = controller.revision();
+  controller.scroll_drawer(-50.0F);
+  CHECK(controller.state().drawer_scroll_offset == 0.0F);
+  CHECK(controller.revision() == rev_top);
+  controller.scroll_drawer(std::numeric_limits<float>::quiet_NaN());
+  CHECK(controller.state().drawer_scroll_offset == 0.0F);
+  CHECK(controller.revision() == rev_top);
+
+  // Scroll all the way to the bottom and verify the last preset (index 34) is hit-testable.
+  controller.scroll_drawer(initial_layout.drawer_scroll.max_scroll + 1000.0F);
+  CHECK(controller.state().drawer_scroll_offset ==
+        Catch::Approx(initial_layout.drawer_scroll.max_scroll));
+  CHECK(controller.revision() > rev_top);
+
+  const std::vector<std::string> original_order = controller.state().drawer_presets;
+  const float bottom_scroll = controller.state().drawer_scroll_offset;
+  const std::string expected_last_name = controller.state().drawer_presets[34];
+  const ui::Rect row34 = widget_rect(controller, "drawer_item_34");
+  const ui::LayoutResult scrolled_layout =
+      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
+  // Click inside the visible (clipped) region of row 34.
+  const float click_y = std::max(row34.y + 4.0F, scrolled_layout.drawer_scroll.list_rect.y + 4.0F);
+  controller.handle_pointer_click(row34.x + row34.w * 0.5F, click_y);
+  CHECK(controller.state().preset_name == expected_last_name);
+  CHECK(controller.state().drawer_presets == original_order);
+  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(bottom_scroll));
+
+  // Scroll back near the top so a row is partially clipped under the header, and verify clicking
+  // the header does NOT accidentally select the clipped row behind it.
+  controller.scroll_drawer(-bottom_scroll + 20.0F);
+  const std::string before_header_click = controller.state().preset_name;
+  const ui::Rect header = widget_rect(controller, "drawer_header");
+  controller.handle_pointer_click(header.x + header.w * 0.5F, header.y + header.h - 2.0F);
+  CHECK(controller.state().preset_name == before_header_click);
+  CHECK(controller.state().preset_drawer_open);
+
+  // Closing the drawer resets scroll offset.
+  controller.handle_key(Key::D);
+  CHECK_FALSE(controller.state().preset_drawer_open);
+  CHECK(controller.state().drawer_scroll_offset == 0.0F);
+}
+
+TEST_CASE("preset changes preserve scrolled drawer order and offset", "[desktop]") {
+  std::vector<core::PresetMetadata> many;
+  many.reserve(35);
+  for (int i = 0; i < 35; ++i) {
+    const std::string idx = std::to_string(i);
+    many.push_back({.id = "p" + idx,
+                    .name = "Preset " + idx,
+                    .path = "p" + idx + ".milk",
+                    .tier = core::PresetTier::TvSafe});
+  }
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository(many);
+  app::Session session(clock, nullptr, &engine, &repository);
+  session.start();
+  session.tick({0, 1280, 720});
+
+  DesktopController controller;
+  controller.set_viewport(ui::desktop_viewport());
+  controller.bind_director(&session.director());
+
+  controller.handle_key(Key::D);
+  REQUIRE(controller.state().preset_drawer_open);
+  REQUIRE(controller.state().drawer_presets.size() == 35);
+  const std::vector<std::string> catalog_order = controller.state().drawer_presets;
+  CHECK(catalog_order[0] == "Preset 0");
+  CHECK(catalog_order[34] == "Preset 34");
+
+  // Scroll to the middle of the list.
+  controller.scroll_drawer(620.0F);
+  const float saved_offset = controller.state().drawer_scroll_offset;
+  REQUIRE(saved_offset == Catch::Approx(620.0F));
+
+  // Manual preset advance preserves row order and scroll offset.
+  const std::string before_next = controller.state().preset_name;
+  controller.handle_key(Key::Right);
+  CHECK(controller.state().preset_name != before_next);
+  CHECK(controller.state().drawer_presets == catalog_order);
+  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
+
+  // Auto-advance (advancing Session past 20 s) also preserves row order and scroll offset.
+  const std::string before_auto = controller.state().preset_name;
+  for (int sec = 0; sec < 25; ++sec) {
+    session.tick({0, 1280, 720});
+    controller.tick(1.0);
+  }
+  CHECK(controller.state().preset_name != before_auto);
+  CHECK(controller.state().drawer_presets == catalog_order);
+  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
+
+  // Tapping a visible scrolled row selects that exact preset without moving the list.
+  const ui::LayoutResult layout =
+      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
+  std::size_t target_idx = 0;
+  ui::Rect target_rect{};
+  bool found_visible = false;
+  for (const ui::WidgetBox& w : layout.widgets) {
+    if (w.id.starts_with("drawer_item_") && w.label != controller.state().preset_name &&
+        w.rect.y >= layout.drawer_scroll.list_rect.y &&
+        w.rect.y + w.rect.h <=
+            layout.drawer_scroll.list_rect.y + layout.drawer_scroll.list_rect.h) {
+      target_idx = static_cast<std::size_t>(std::stoul(w.id.substr(12)));
+      target_rect = w.rect;
+      found_visible = true;
+      break;
+    }
+  }
+  REQUIRE(found_visible);
+  REQUIRE(target_idx > 0U);
+  controller.handle_pointer_click(target_rect.x + target_rect.w * 0.5F,
+                                  target_rect.y + target_rect.h * 0.5F);
+  CHECK(controller.state().preset_name == catalog_order[target_idx]);
+  CHECK(session.director().current_preset()->id == "p" + std::to_string(target_idx));
+  CHECK(controller.state().drawer_presets == catalog_order);
+  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
+
+  // Active highlight moves to the selected row in the layout.
+  const ui::LayoutResult after_select =
+      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
+  const std::string selected_id = "drawer_item_" + std::to_string(target_idx);
+  bool selected_row_active = false;
+  for (const ui::WidgetBox& w : after_select.widgets) {
+    if (w.id == selected_id) {
+      selected_row_active = w.active;
+    }
+  }
+  CHECK(selected_row_active);
 }
 
 TEST_CASE("controller revision only changes with overlay content", "[desktop]") {

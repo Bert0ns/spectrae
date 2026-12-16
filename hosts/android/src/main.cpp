@@ -591,8 +591,9 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   App& app = *static_cast<App*>(appstate);
   desktop::HostRequest request = desktop::HostRequest::None;
   // Stray input must not change what a selftest run renders.
-  if (app.selftest && (event->type == SDL_EVENT_FINGER_DOWN || event->type == SDL_EVENT_FINGER_UP ||
-                       event->type == SDL_EVENT_KEY_DOWN)) {
+  if (app.selftest &&
+      (event->type == SDL_EVENT_FINGER_DOWN || event->type == SDL_EVENT_FINGER_UP ||
+       event->type == SDL_EVENT_FINGER_MOTION || event->type == SDL_EVENT_KEY_DOWN)) {
     return SDL_APP_CONTINUE;
   }
   switch (event->type) {
@@ -607,12 +608,22 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.paused = false;
     app.last_frame_ns = SDL_GetTicksNS();
     break;
-  case SDL_EVENT_FINGER_DOWN:
-    app.touch.down(event->tfinger.fingerID,
-                   {event->tfinger.x * static_cast<float>(app.width),
-                    event->tfinger.y * static_cast<float>(app.height)},
-                   event->tfinger.timestamp);
+  case SDL_EVENT_FINGER_DOWN: {
+    const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
+                                 event->tfinger.y * static_cast<float>(app.height)};
+    app.touch.down(event->tfinger.fingerID, at, event->tfinger.timestamp,
+                   app.controller.is_point_in_drawer(at.x, at.y));
     break;
+  }
+  case SDL_EVENT_FINGER_MOTION: {
+    const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
+                                 event->tfinger.y * static_cast<float>(app.height)};
+    const float scroll_dy = app.touch.motion(event->tfinger.fingerID, at, app.density);
+    if (scroll_dy != 0.0F) {
+      app.controller.scroll_drawer(scroll_dy);
+    }
+    break;
+  }
   case SDL_EVENT_FINGER_UP: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
                                  event->tfinger.y * static_cast<float>(app.height)};

@@ -8,6 +8,7 @@
 #include "modes.hpp"
 #include "runtime.hpp"
 
+#include "ui/layout.hpp"
 #include "ui/software_raster.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
@@ -72,6 +73,8 @@ std::optional<Key> map_key(SDL_Keycode key) {
     return Key::D;
   case SDLK_E:
     return Key::E;
+  case SDLK_I:
+    return Key::I;
   default:
     return std::nullopt;
   }
@@ -133,6 +136,17 @@ public:
         break;
       case SDL_EVENT_MOUSE_MOTION:
         controller_.handle_pointer_motion();
+        break;
+      case SDL_EVENT_MOUSE_WHEEL:
+        if (controller_.state().preset_drawer_open && event.wheel.y != 0.0F) {
+          const ui::LayoutResult layout = ui::compute_layout(
+              controller_.state(), controller_.viewport(), controller_.input_mode());
+          const float fallback_step = 62.0F * window_size(window_).density;
+          const float step = layout.drawer_scroll.item_stride > 0.0F
+                                 ? layout.drawer_scroll.item_stride
+                                 : fallback_step;
+          controller_.scroll_drawer(-event.wheel.y * step);
+        }
         break;
       case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
         controller_.set_fullscreen(true);

@@ -59,7 +59,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::array<Viewport, 3> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 6);
+  REQUIRE(scenes.size() == 8);
 
   for (const SceneSpec& scene : scenes) {
     for (const Viewport& vp : viewports) {
@@ -522,6 +522,326 @@ TEST_CASE("Software rasterizer preserves premultiplied Porter-Duff alpha on tran
       CHECK(std::abs(diff) <= 1);
     }
   }
+}
+
+TEST_CASE("OverlayAutoHide pinning keeps overlay visible until unpinned or explicitly hidden",
+          "[ui][overlay]") {
+  ui::OverlayAutoHide overlay(3.0);
+  CHECK_FALSE(overlay.is_pinned());
+  CHECK_FALSE(overlay.is_visible());
+
+  // Pinning reveals the overlay and keeps it visible indefinitely across ticks.
+  overlay.set_pinned(true);
+  CHECK(overlay.is_pinned());
+  CHECK(overlay.is_visible());
+  overlay.tick(100.0);
+  overlay.tick(500.0);
+  CHECK(overlay.is_pinned());
+  CHECK(overlay.is_visible());
+
+  // User activity while pinned preserves pinned state.
+  overlay.on_user_activity();
+  CHECK(overlay.is_pinned());
+  CHECK(overlay.is_visible());
+
+  // Unpinning restarts the inactivity timer from zero so the overlay gets a full timeout.
+  overlay.set_pinned(false);
+  CHECK_FALSE(overlay.is_pinned());
+  CHECK(overlay.is_visible());
+  overlay.tick(2.5);
+  CHECK(overlay.is_visible());
+  overlay.tick(0.5);
+  CHECK_FALSE(overlay.is_visible());
+
+  // toggle_pinned toggles on/off cleanly.
+  overlay.toggle_pinned();
+  CHECK(overlay.is_pinned());
+  CHECK(overlay.is_visible());
+  overlay.tick(10.0);
+  CHECK(overlay.is_visible());
+
+  // Explicit hide_now() unpins and hides cleanly.
+  overlay.hide_now();
+  CHECK_FALSE(overlay.is_pinned());
+  CHECK_FALSE(overlay.is_visible());
+
+  // Explicit toggle() while pinned unpins and hides cleanly.
+  overlay.toggle_pinned();
+  REQUIRE(overlay.is_pinned());
+  overlay.toggle();
+  CHECK_FALSE(overlay.is_pinned());
+  CHECK_FALSE(overlay.is_visible());
+}
+
+TEST_CASE("Pin overlay button renders distinct active state and passes lints on all viewports",
+          "[ui][layout][lint][raster]") {
+  for (const bool pinned : {false, true}) {
+    for (const Viewport& vp : ui::default_viewports()) {
+      UiState state{
+          .overlay_visible = true,
+          .overlay_pinned = pinned,
+          .preset_name = "Geiss - Cosmic Plasma",
+          .preset_tier = "TV-SAFE",
+          .audio_source_label = "AUDIO: VISUALIZER(0)",
+          .engine_label = "MILKDROP",
+          .fps = 60.0F,
+          .internal_scale = 1.0F,
+          .preset_drawer_open = false,
+          .drawer_presets = {"Preset A", "Preset B"},
+          .focused_id = "pin_overlay",
+      };
+      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+      const LintReport report = ui::lint_layout(layout);
+      INFO("viewport=" << vp.name << " pinned=" << pinned);
+      CHECK(report.passed());
+      const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                   [](const WidgetBox& w) { return w.id == "pin_overlay"; });
+      REQUIRE(it != layout.widgets.end());
+      CHECK(it->label == (pinned ? "PINNED" : "PIN"));
+      CHECK(it->active == pinned);
+    }
+  }
+
+  const Viewport vp = ui::desktop_viewport();
+  UiState unpinned = ui::default_scenes().front().state;
+  unpinned.overlay_pinned = false;
+  UiState pinned = unpinned;
+  pinned.overlay_pinned = true;
+
+  ui::RgbaImage img_unpinned = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
+  ui::RgbaImage img_pinned = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
+  ui::SoftwareOverlayRenderer(img_unpinned).render_overlay(unpinned, vp, InputMode::Pointer);
+  ui::SoftwareOverlayRenderer(img_pinned).render_overlay(pinned, vp, InputMode::Pointer);
+  CHECK(img_pinned.rgba != img_unpinned.rgba);
+}
+
+TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips cleanly",
+          "[ui][layout][raster][lint]") {
+  std::vector<std::string> presets;
+  presets.reserve(36);
+  for (int i = 0; i < 36; ++i) {
+    presets.push_back("Preset Row " + std::to_string(i));
+  }
+
+  for (const Viewport& vp : ui::default_viewports()) {
+    UiState state{
+        .overlay_visible = true,
+        .preset_name = presets.front(),
+        .preset_tier = "TV-SAFE",
+        .audio_source_label = "AUDIO: VISUALIZER(0)",
+        .engine_label = "MILKDROP",
+        .fps = 60.0F,
+        .internal_scale = 1.0F,
+        .preset_drawer_open = true,
+        .drawer_scroll_offset = 0.0F,
+        .drawer_presets = presets,
+        .focused_id = "prev",
+    };
+
+    const InputMode mode = ui::default_input_mode(vp);
+    const LayoutResult top = ui::compute_layout(state, vp, mode);
+    INFO("viewport=" << vp.name);
+    CHECK(ui::lint_layout(top).passed());
+    REQUIRE(top.drawer_scroll.open);
+    REQUIRE(top.drawer_scroll.max_scroll > 0.0F);
+    CHECK(top.drawer_scroll.scroll_offset == 0.0F);
+
+    const auto find_widget = [](const LayoutResult& l, std::string_view id) -> const WidgetBox* {
+      for (const WidgetBox& w : l.widgets) {
+        if (w.id == id) {
+          return &w;
+        }
+      }
+      return nullptr;
+    };
+    const WidgetBox* track_top = find_widget(top, "drawer_scrollbar_track");
+    const WidgetBox* thumb_top = find_widget(top, "drawer_scrollbar_thumb");
+    REQUIRE(track_top != nullptr);
+    REQUIRE(thumb_top != nullptr);
+    CHECK(thumb_top->rect.y == Catch::Approx(track_top->rect.y));
+    CHECK(find_widget(top, "drawer_item_0") != nullptr);
+    CHECK(find_widget(top, "drawer_item_35") == nullptr);
+
+    // Scroll all the way past the bottom: clamps to max_scroll and reaches the 36th preset.
+    state.drawer_scroll_offset = top.drawer_scroll.max_scroll + 5000.0F;
+    const LayoutResult bottom = ui::compute_layout(state, vp, mode);
+    CHECK(ui::lint_layout(bottom).passed());
+    CHECK(bottom.drawer_scroll.scroll_offset == Catch::Approx(top.drawer_scroll.max_scroll));
+    const WidgetBox* last_row = find_widget(bottom, "drawer_item_35");
+    REQUIRE(last_row != nullptr);
+    CHECK(last_row->label == "Preset Row 35");
+    CHECK(find_widget(bottom, "drawer_item_0") == nullptr);
+
+    const WidgetBox* track_bot = find_widget(bottom, "drawer_scrollbar_track");
+    const WidgetBox* thumb_bot = find_widget(bottom, "drawer_scrollbar_thumb");
+    REQUIRE(track_bot != nullptr);
+    REQUIRE(thumb_bot != nullptr);
+    CHECK(thumb_bot->rect.y + thumb_bot->rect.h ==
+          Catch::Approx(track_bot->rect.y + track_bot->rect.h));
+    CHECK(thumb_bot->rect.y > thumb_top->rect.y);
+  }
+
+  // Verify draw_rect_cmd and draw_text_cmd strictly honor clip_rect.
+  ui::RgbaImage img = ui::make_solid_image(100, 100, {0, 0, 0, 255});
+  const ui::Rect clip{20.0F, 30.0F, 60.0F, 20.0F};
+  ui::draw_rect_cmd(img, ui::DrawRectCmd{
+                             .rect = {10.0F, 10.0F, 80.0F, 80.0F},
+                             .clip_rect = clip,
+                             .fill_rgba = {255, 0, 0, 255},
+                             .border_rgba = {0, 0, 0, 0},
+                             .border_width = 0.0F,
+                             .corner_radius = 0.0F,
+                         });
+  ui::draw_text_cmd(img, ui::DrawTextCmd{
+                             .text = "CLIPPED TEXT",
+                             .x = 12.0F,
+                             .y = 26.0F,
+                             .max_width = 88.0F,
+                             .clip_rect = clip,
+                             .color_rgba = {0, 255, 0, 255},
+                             .pixel_scale = 2U,
+                         });
+  for (std::uint32_t y = 0; y < 100; ++y) {
+    for (std::uint32_t x = 0; x < 100; ++x) {
+      const bool inside = (x >= 20 && x < 80 && y >= 30 && y < 50);
+      const std::size_t idx = (std::size_t{y} * 100 + x) * 4U;
+      if (!inside) {
+        REQUIRE(img.rgba[idx + 0] == 0U);
+        REQUIRE(img.rgba[idx + 1] == 0U);
+        REQUIRE(img.rgba[idx + 2] == 0U);
+      }
+    }
+  }
+}
+
+TEST_CASE("Short viewport clips drawer cleanly without overlapping the dock", "[ui][layout]") {
+  std::vector<std::string> presets;
+  presets.reserve(32);
+  for (int i = 0; i < 32; ++i) {
+    presets.push_back("Preset " + std::to_string(i));
+  }
+
+  UiState state;
+  state.overlay_visible = true;
+  state.preset_name = presets.front();
+  state.preset_tier = "TV-SAFE";
+  state.audio_source_label = "AUDIO: TEST";
+  state.fps = 60.0F;
+  state.internal_scale = 1.0F;
+  state.preset_drawer_open = true;
+  state.drawer_scroll_offset = 0.0F;
+  state.drawer_presets = presets;
+  state.focused_id = "prev";
+
+  for (const Viewport vp :
+       {Viewport{"short", 640, 300, 1.0F, false}, Viewport{"ultra_short", 640, 220, 1.0F, false}}) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
+    const auto find_widget = [&](std::string_view id) -> const WidgetBox* {
+      for (const WidgetBox& w : layout.widgets) {
+        if (w.id == id) {
+          return &w;
+        }
+      }
+      return nullptr;
+    };
+    const WidgetBox* dock = find_widget("transport_dock");
+    const WidgetBox* hide_btn = find_widget("presets_drawer");
+    REQUIRE(dock != nullptr);
+    REQUIRE(hide_btn != nullptr);
+
+    CHECK(layout.drawer_scroll.open);
+    CHECK(layout.drawer_scroll.list_rect.h == 0.0F);
+    CHECK(layout.drawer_scroll.max_scroll == 0.0F);
+    CHECK(layout.drawer_scroll.drawer_rect.y + layout.drawer_scroll.drawer_rect.h <= dock->rect.y);
+
+    for (const WidgetBox& w : layout.widgets) {
+      CHECK(w.id.rfind("drawer_item_", 0) != 0);
+      CHECK(w.id != "drawer_scrollbar_track");
+      CHECK(w.id != "drawer_scrollbar_thumb");
+      if (w.id == "preset_drawer" || w.id == "drawer_header") {
+        CHECK(w.rect.y + w.rect.h <= dock->rect.y);
+        CHECK(w.rect.y + w.rect.h <=
+              layout.drawer_scroll.drawer_rect.y + layout.drawer_scroll.drawer_rect.h + 0.01F);
+        CHECK(w.rect.y >= layout.drawer_scroll.drawer_rect.y - 0.01F);
+      }
+    }
+  }
+}
+
+TEST_CASE("Drawer focus ring expands vertically without clipping first or last visible row",
+          "[ui][layout][dpad]") {
+  std::vector<std::string> presets;
+  presets.reserve(20);
+  for (int i = 0; i < 20; ++i) {
+    presets.push_back("Preset " + std::to_string(i));
+  }
+
+  const Viewport vp = ui::tv_viewport();
+  UiState state;
+  state.overlay_visible = true;
+  state.preset_name = presets.front();
+  state.preset_tier = "TV-SAFE";
+  state.audio_source_label = "AUDIO: TEST";
+  state.engine_label = "MILKDROP";
+  state.fps = 60.0F;
+  state.internal_scale = 1.0F;
+  state.preset_drawer_open = true;
+  state.drawer_scroll_offset = 0.0F;
+  state.drawer_presets = presets;
+  state.focused_id = "drawer_item_0";
+
+  const LayoutResult top_layout = ui::compute_layout(state, vp, InputMode::DPad);
+  const auto find_focus_ring = [](const LayoutResult& l) -> const ui::DrawRectCmd* {
+    for (const ui::DrawRectCmd& cmd : l.draw_list.rects) {
+      if (cmd.is_focus_ring) {
+        return &cmd;
+      }
+    }
+    return nullptr;
+  };
+  const ui::DrawRectCmd* first_ring = find_focus_ring(top_layout);
+  REQUIRE(first_ring != nullptr);
+  REQUIRE(first_ring->clip_rect.has_value());
+  // Top of focus ring on first visible row is inside ring_clip and clamped to drawer_rect.
+  CHECK(first_ring->clip_rect->y <= first_ring->rect.y + 0.01F);
+  CHECK(first_ring->clip_rect->y >= top_layout.drawer_scroll.drawer_rect.y - 0.01F);
+  CHECK(first_ring->clip_rect->y + first_ring->clip_rect->h <=
+        top_layout.drawer_scroll.drawer_rect.y + top_layout.drawer_scroll.drawer_rect.h + 0.01F);
+
+  // Scroll to bottom and focus the last visible row.
+  state.drawer_scroll_offset = top_layout.drawer_scroll.max_scroll;
+  state.focused_id = "drawer_item_19";
+  const LayoutResult bot_layout = ui::compute_layout(state, vp, InputMode::DPad);
+  const ui::DrawRectCmd* last_ring = find_focus_ring(bot_layout);
+  REQUIRE(last_ring != nullptr);
+  REQUIRE(last_ring->clip_rect.has_value());
+  CHECK(last_ring->clip_rect->y + last_ring->clip_rect->h >=
+        last_ring->rect.y + last_ring->rect.h - 0.01F);
+  CHECK(last_ring->clip_rect->y + last_ring->clip_rect->h <=
+        bot_layout.drawer_scroll.drawer_rect.y + bot_layout.drawer_scroll.drawer_rect.h + 0.01F);
+}
+
+TEST_CASE("Pin overlay D-pad Right does not wrap left to engine toggle", "[ui][dpad]") {
+  UiState state;
+  state.overlay_visible = true;
+  state.preset_name = "Preset A";
+  state.preset_tier = "TV-SAFE";
+  state.audio_source_label = "AUDIO: TEST";
+  state.engine_label = "MILKDROP";
+  state.fps = 60.0F;
+  state.internal_scale = 1.0F;
+  state.preset_drawer_open = false;
+  state.drawer_presets = {"Preset A", "Preset B"};
+  state.focused_id = "pin_overlay";
+  const LayoutResult layout = ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad);
+  CHECK(ui::lint_layout(layout).passed());
+
+  const std::array<DPadKey, 1> right_key{DPadKey::Right};
+  const std::array<DPadKey, 1> left_key{DPadKey::Left};
+  CHECK(ui::apply_dpad_sequence(layout, "pin_overlay", right_key) == "pin_overlay");
+  CHECK(ui::apply_dpad_sequence(layout, "pin_overlay", left_key) == "engine_toggle");
+  CHECK(ui::apply_dpad_sequence(layout, "engine_toggle", right_key) == "pin_overlay");
 }
 
 TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, and TV",

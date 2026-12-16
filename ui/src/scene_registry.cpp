@@ -10,6 +10,13 @@ std::vector<SceneSpec> default_scenes() {
       "Unchained - Neon Pulse", "Aderrasi - Starfield",
   };
 
+  std::vector<std::string> many_presets;
+  many_presets.reserve(32);
+  for (int i = 0; i < 32; ++i) {
+    many_presets.push_back(sample_presets[static_cast<std::size_t>(i) % sample_presets.size()] +
+                           " " + std::to_string(i + 1));
+  }
+
   return {
       SceneSpec{
           .id = "overlay_default",
@@ -89,6 +96,51 @@ std::vector<SceneSpec> default_scenes() {
                   .preset_drawer_open = true,
                   .drawer_presets = sample_presets,
                   .focused_id = "drawer_item_0",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "overlay_pinned",
+          .description = "Overlay pinned permanently visible with active PINNED toggle",
+          .state =
+              UiState{
+                  .overlay_visible = true,
+                  .overlay_pinned = true,
+                  .preset_name = "Geiss - Cosmic Plasma",
+                  .preset_tier = "TV-SAFE",
+                  .is_favorite = false,
+                  .is_locked = false,
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
+                  .audio_status_banner = "",
+                  .engine_label = "MILKDROP",
+                  .fps = 60.0F,
+                  .internal_scale = 1.0F,
+                  .preset_drawer_open = false,
+                  .drawer_presets = sample_presets,
+                  .focused_id = "pin_overlay",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "preset_drawer_scrolled",
+          .description = "Scrollable 32-preset drawer scrolled mid-list with visible scrollbar",
+          .state =
+              UiState{
+                  .overlay_visible = true,
+                  .overlay_pinned = true,
+                  .preset_name = many_presets[4],
+                  .preset_tier = "TV-SAFE",
+                  .is_favorite = true,
+                  .is_locked = false,
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
+                  .audio_status_banner = "",
+                  .engine_label = "MILKDROP",
+                  .fps = 60.0F,
+                  .internal_scale = 1.0F,
+                  .preset_drawer_open = true,
+                  .drawer_scroll_offset = 180.0F,
+                  .drawer_presets = many_presets,
+                  .focused_id = "drawer_item_4",
               },
           .dpad_sequence = {},
       },
