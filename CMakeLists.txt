@@ -98,6 +98,23 @@ if(SPECTRAE_BUILD_TESTS)
   list(APPEND CMAKE_MODULE_PATH "${Catch2_SOURCE_DIR}/extras")
 endif()
 
+if(WIN32)
+  set(SPECTRAE_MINIAUDIO_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/miniaudio-0.11.21-src")
+  if(NOT FETCHCONTENT_SOURCE_DIR_MINIAUDIO AND EXISTS "${SPECTRAE_MINIAUDIO_SOURCE_DIR}/miniaudio.h")
+    set(FETCHCONTENT_SOURCE_DIR_MINIAUDIO "${SPECTRAE_MINIAUDIO_SOURCE_DIR}")
+  elseif(FETCHCONTENT_SOURCE_DIR_MINIAUDIO AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_MINIAUDIO}/miniaudio.h")
+    unset(FETCHCONTENT_SOURCE_DIR_MINIAUDIO CACHE)
+    unset(FETCHCONTENT_SOURCE_DIR_MINIAUDIO)
+  endif()
+  FetchContent_Declare(
+    miniaudio
+    URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.21.tar.gz
+    URL_HASH SHA256=6afb5c231613d2fab4f1c668b7243ff9a7d6d78a7f5a2692c133f026fe508506
+    SOURCE_DIR "${SPECTRAE_MINIAUDIO_SOURCE_DIR}"
+  )
+  FetchContent_MakeAvailable(miniaudio)
+endif()
+
 foreach(_module IN ITEMS core ports app adapters ui tools hosts)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_module}/CMakeLists.txt")
     add_subdirectory("${_module}")
