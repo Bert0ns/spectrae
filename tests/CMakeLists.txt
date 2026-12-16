@@ -100,9 +100,10 @@ catch_discover_tests(spectrae_render_tests
   PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
 )
 
-# libprojectM tests render real .milk fixtures on llvmpipe; a separate binary keeps the LGPL
-# shared library out of the other test executables.
-if(SPECTRAE_ENABLE_PROJECTM)
+# libprojectM tests render real .milk fixtures on llvmpipe (on Windows, on the GPU through the
+# desktop host's GlWindow, skipping where there is none); a separate binary keeps the LGPL shared
+# library out of the other test executables.
+if(SPECTRAE_ENABLE_PROJECTM AND (SPECTRAE_ENABLE_HEADLESS_EGL OR TARGET SDL3::SDL3-static))
   add_executable(spectrae_projectm_tests unit/test_projectm_engine.cpp)
   target_compile_definitions(spectrae_projectm_tests PRIVATE
     SPECTRAE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures"
@@ -114,8 +115,19 @@ if(SPECTRAE_ENABLE_PROJECTM)
     spectrae_adapter_render_gl
     Catch2::Catch2WithMain
   )
+  if(WIN32)
+    target_sources(spectrae_projectm_tests PRIVATE
+      "${PROJECT_SOURCE_DIR}/hosts/desktop/src/gl_window.cpp"
+    )
+    target_include_directories(spectrae_projectm_tests PRIVATE
+      "${PROJECT_SOURCE_DIR}/hosts/desktop/src"
+    )
+    target_link_libraries(spectrae_projectm_tests PRIVATE spectrae_gl_api SDL3::SDL3-static)
+  endif()
+  spectrae_bundle_projectm_dll(spectrae_projectm_tests)
+  # One variable only: Catch.cmake splits a list here, which breaks the SKIP_RETURN_CODE it appends.
   catch_discover_tests(spectrae_projectm_tests
-    PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
+    PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1"
   )
 endif()
 

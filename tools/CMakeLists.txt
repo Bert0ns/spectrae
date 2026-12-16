@@ -60,7 +60,7 @@ target_link_libraries(spectrae_triage_lib
   PRIVATE spectrae_warnings
 )
 
-if(SPECTRAE_ENABLE_PROJECTM)
+if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL)
   add_executable(spectrae_triage
     triage/main.cpp
   )

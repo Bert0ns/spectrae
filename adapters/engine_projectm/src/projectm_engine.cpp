@@ -1,6 +1,7 @@
 #include "adapters/engine_projectm/projectm_engine.hpp"
 
-#include <GLES3/gl3.h>
+#include "spectrae_gl/gl.hpp"
+
 #include <projectM-4/projectM.h>
 
 #include <algorithm>
@@ -13,6 +14,12 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+// std::srand() below must seed the rand() that libprojectM calls, so on Windows both sides need the
+// same C runtime: the DLL one (/MD).
+#if defined(_MSC_VER) && !defined(_DLL)
+#error "ProjectMEngine needs the DLL C runtime (/MD or /MDd)"
+#endif
 
 namespace spectrae::adapters::engine_projectm {
 namespace {
@@ -66,7 +73,7 @@ struct ProjectMEngine::Impl {
     }
   }
 
-  // Needs a current GLES 3.0 context.
+  // Needs a current GLES 3.0 or OpenGL 3.3 Core context.
   void ensure_created() {
     if (handle != nullptr) {
       return;
@@ -74,7 +81,7 @@ struct ProjectMEngine::Impl {
     std::srand(config.rng_seed);
     handle = projectm_create();
     if (handle == nullptr) {
-      throw std::runtime_error("ProjectMEngine: projectm_create failed (no current GLES context?)");
+      throw std::runtime_error("ProjectMEngine: projectm_create failed (no current GL context?)");
     }
     projectm_set_preset_locked(handle, true);
     projectm_set_hard_cut_enabled(handle, false);

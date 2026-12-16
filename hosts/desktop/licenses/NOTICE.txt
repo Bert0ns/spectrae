@@ -1,0 +1,52 @@
+Spectrae for Windows
+====================
+
+Copyright (C) 2026 Davide Bertoni
+License: GNU Affero General Public License, Version 3 only (AGPL-3.0-only)
+Full license text: AGPL-3.0.txt
+Source: https://github.com/Bert0ns/spectrae
+
+Third-Party Software Notices
+============================
+
+1. libprojectM (v4.1.8), modified
+   - Shared library shipped next to spectrae_desktop.exe: projectM-4.dll
+   - License: GNU Lesser General Public License, Version 2.1 (LGPL-2.1)
+   - Full license text: LGPL-2.1.txt
+   - Upstream source: https://github.com/projectM-visualizer/projectm (tag v4.1.8)
+   - Local patch (third_party/patches/projectm-v4.1.8-deterministic-fbo.patch) and build scripts:
+     https://github.com/Bert0ns/spectrae
+   - Copyright (C) projectM contributors. Spectrae links it dynamically under the terms of LGPL-2.1
+     Section 6: you may replace projectM-4.dll with your own build that has the same interface.
+
+   projectM-4.dll also contains:
+
+   1a. projectm-eval (MIT License, projectm-eval.txt)
+       - Copyright (C) 2023 The projectM Team
+       - https://github.com/projectM-visualizer/projectm-eval
+
+   1b. hlslparser (MIT License, hlslparser.txt)
+       - Copyright (C) 2013-2014 Unknown Worlds Entertainment, Inc.
+       - https://github.com/Thekla/hlslparser
+
+   1c. GLM (MIT License)
+       - Copyright (C) 2005 - G-Truc Creation
+       - https://github.com/g-truc/glm
+
+   1d. SOIL2 (public domain, with stb_image in the public domain and etc1_utils under the
+       Apache License 2.0, Copyright 2009 Google Inc.)
+       - https://github.com/SpartanJ/SOIL2
+
+   1e. GLEW 2.2.0 (Modified BSD, Mesa 3-D, and Khronos licenses, GLEW.txt)
+       - Copyright (C) 2002-2007 Milan Ikits, Marcelo E. Magallon, Lev Povalahev
+       - https://github.com/nigels-com/glew
+
+2. SDL3 (v3.2.30), linked statically
+   - License: zlib License
+   - https://github.com/libsdl-org/SDL (tag release-3.2.30)
+   - Copyright (C) Sam Lantinga and SDL contributors.
+
+3. miniaudio (0.11.21), linked statically
+   - License: public domain or MIT No Attribution
+   - https://github.com/mackron/miniaudio
+   - Copyright David Reid.

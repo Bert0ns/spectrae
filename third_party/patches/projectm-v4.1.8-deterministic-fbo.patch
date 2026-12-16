@@ -215,7 +215,35 @@ diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWra
 index d58f1231e..00a67970e 100644
 --- a/src/libprojectM/ProjectMCWrapper.cpp
 +++ b/src/libprojectM/ProjectMCWrapper.cpp
-@@ -171,6 +171,24 @@ void projectm_opengl_render_frame(projectm_handle instance)
+@@ -7,6 +7,11 @@
+ #include <cstring>
+ #include <sstream>
+ 
++#ifdef _WIN32
++// GLEW, linked statically into the DLL on Windows.
++#include "projectM-opengl.h"
++#endif
++
+ namespace libprojectM {
+ 
+ void projectMWrapper::PresetSwitchRequestedEvent(bool isHardCut) const
+@@ -65,6 +70,15 @@ projectm_handle projectm_create()
+ {
+     try
+     {
++#ifdef _WIN32
++        // The host cannot reach this DLL's private GLEW, so load the entry points here. They belong
++        // to the current context, hence once per instance.
++        glewExperimental = GL_TRUE;
++        if (glewInit() != GLEW_OK)
++        {
++            return nullptr;
++        }
++#endif
+         auto projectMInstance = new libprojectM::projectMWrapper();
+         return reinterpret_cast<projectm_handle>(projectMInstance);
+     }
+@@ -171,6 +185,24 @@ void projectm_opengl_render_frame(projectm_handle instance)
      projectMInstance->RenderFrame();
  }
  

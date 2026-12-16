@@ -21,6 +21,6 @@ Rejected: MIT and Apache-2.0 allow closed-source forks, GPL-3.0 does not cover n
 - Closed-source products cannot embed Spectrae's code without a separate license from the author.
 - Selling such licenses requires the rights to all of the code. Before merging an outside contribution, agree on a contributor license agreement that allows relicensing.
 - Copies already received under the AGPL keep those terms, even if later versions change license.
-- New dependencies must be compatible with AGPL-3.0. The current ones are: LGPL-2.1 `libprojectM`, zlib SDL3, public domain or MIT-0 `miniaudio`, and BSL-1.0 Catch2 (tests only).
-- The APK ships the AGPL text and third-party notices in `assets/licenses/`.
+- New dependencies must be compatible with AGPL-3.0. The current ones are: LGPL-2.1 `libprojectM`, zlib SDL3, public domain or MIT-0 `miniaudio`, BSD-3-Clause and MIT GLEW (inside the Windows `projectM-4.dll`), and BSL-1.0 Catch2 (tests only).
+- The APK ships the AGPL text and third-party notices in `assets/licenses/`; the Windows build puts them in `licenses/` beside `spectrae_desktop.exe`.
 - The license does not cover the Spectrae name as a trademark.

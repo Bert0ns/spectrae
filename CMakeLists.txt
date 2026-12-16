@@ -35,6 +35,11 @@ set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Skip remote update checks f
 
 include(FetchContent)
 
+# Dependencies are static unless they opt out (libprojectM for the LGPL, SDL3 on Android). libprojectM
+# caches BUILD_SHARED_LIBS=ON, which would make Catch2 a DLL from the second configure on; this
+# variable hides the cached one.
+set(BUILD_SHARED_LIBS OFF)
+
 option(SPECTRAE_BUILD_TESTS "Build Spectrae unit and contract tests" ON)
 
 # Headless EGL + OpenGL ES 3.0 rendering (Mesa llvmpipe in CI). On by default when the EGL and
@@ -70,20 +75,21 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL OR SPECTRAE_ENABLE_DESKTOP_GL)
   set(SPECTRAE_HAS_GL ON)
 endif()
 
-# libprojectM v4 (LGPL-2.1, shared library) behind adapters/engine_projectm. Needs the GLES 3.0 stack
-# and the pinned submodule (git submodule update --init --recursive). Windows stays off until
-# its DLL build lands (#55).
+# libprojectM v4 (LGPL-2.1, shared library) behind adapters/engine_projectm. Needs either GL stack
+# (GLES 3.0, or OpenGL 3.3 Core on Windows) and the pinned submodule
+# (git submodule update --init --recursive).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SpectraeProjectM.cmake")
 spectrae_projectm_sources_present("${CMAKE_CURRENT_SOURCE_DIR}/third_party/projectm"
                                   _spectrae_projectm_sources)
 set(_spectrae_projectm_default OFF)
-if(SPECTRAE_ENABLE_HEADLESS_EGL AND _spectrae_projectm_sources)
+if(SPECTRAE_HAS_GL AND _spectrae_projectm_sources)
   set(_spectrae_projectm_default ON)
 endif()
 option(SPECTRAE_ENABLE_PROJECTM "Build the libprojectM engine adapter" ${_spectrae_projectm_default})
 if(SPECTRAE_ENABLE_PROJECTM AND NOT _spectrae_projectm_default)
-  message(FATAL_ERROR "SPECTRAE_ENABLE_PROJECTM needs SPECTRAE_ENABLE_HEADLESS_EGL and the "
-                      "third_party/projectm submodule with vendor/projectm-eval "
+  message(FATAL_ERROR "SPECTRAE_ENABLE_PROJECTM needs SPECTRAE_ENABLE_HEADLESS_EGL (or "
+                      "SPECTRAE_ENABLE_DESKTOP_GL on Windows) and the third_party/projectm "
+                      "submodule with vendor/projectm-eval "
                       "(git submodule update --init --recursive)")
 endif()
 
@@ -129,6 +135,25 @@ if(WIN32)
     SOURCE_DIR "${SPECTRAE_MINIAUDIO_SOURCE_DIR}"
   )
   FetchContent_MakeAvailable(miniaudio)
+endif()
+
+# libprojectM's OpenGL loader on Windows; adapters/engine_projectm links it into the DLL. The archive
+# has no top-level CMakeLists.txt, so this only downloads it.
+if(WIN32 AND SPECTRAE_ENABLE_PROJECTM)
+  set(SPECTRAE_GLEW_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/glew-2.2.0-src")
+  if(NOT FETCHCONTENT_SOURCE_DIR_GLEW AND EXISTS "${SPECTRAE_GLEW_SOURCE_DIR}/src/glew.c")
+    set(FETCHCONTENT_SOURCE_DIR_GLEW "${SPECTRAE_GLEW_SOURCE_DIR}")
+  elseif(FETCHCONTENT_SOURCE_DIR_GLEW AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_GLEW}/src/glew.c")
+    unset(FETCHCONTENT_SOURCE_DIR_GLEW CACHE)
+    unset(FETCHCONTENT_SOURCE_DIR_GLEW)
+  endif()
+  FetchContent_Declare(
+    glew
+    URL https://github.com/nigels-com/glew/releases/download/glew-2.2.0/glew-2.2.0.tgz
+    URL_HASH SHA256=d4fc82893cfb00109578d0a1a2337fb8ca335b3ceccf97b97e5cc7f08e4353e1
+    SOURCE_DIR "${SPECTRAE_GLEW_SOURCE_DIR}"
+  )
+  FetchContent_MakeAvailable(glew)
 endif()
 
 # SDL3 owns the desktop window, input, and GL context (ADR-0001). Static, with only the
