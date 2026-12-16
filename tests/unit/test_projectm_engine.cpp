@@ -1,16 +1,23 @@
 #include "adapters/engine_projectm/projectm_engine.hpp"
-#include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "contract/visualizer_engine_contract.hpp"
 #include "core/clock.hpp"
 #include "core/wav.hpp"
 
+#if defined(_WIN32)
+#include "gl_window.hpp"
+#include "sdl_session.hpp"
+#else
+#include "adapters/render_gl/headless_egl.hpp"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -21,7 +28,6 @@ namespace {
 
 using adapters::engine_projectm::ProjectMConfig;
 using adapters::engine_projectm::ProjectMEngine;
-using adapters::render_gl::HeadlessEglContext;
 using adapters::render_gl::ImageBuffer;
 using adapters::render_gl::OffscreenFramebuffer;
 
@@ -35,9 +41,23 @@ const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pul
 const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
 const std::string kFpsBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_fps_border.milk";
 
-HeadlessEglContext& context() {
-  static HeadlessEglContext ctx;
-  return ctx;
+// Makes the shared GL context current. Skips the test on Windows machines without OpenGL 3.3, such
+// as GitHub's runners; there the tests that need no context still prove that the DLL loads.
+void require_gl() {
+#if defined(_WIN32)
+  static hosts::desktop::SdlSession sdl;
+  static std::optional<hosts::desktop::GlWindow> window;
+  if (!window) {
+    try {
+      window.emplace(64, 64, SDL_WINDOW_HIDDEN);
+    } catch (const hosts::desktop::GlUnavailable& e) {
+      SKIP(e.what());
+    }
+  }
+#else
+  static adapters::render_gl::HeadlessEglContext ctx;
+  ctx.make_current();
+#endif
 }
 
 ports::PresetRef preset(const std::string& path) {
@@ -59,7 +79,7 @@ struct Run {
 // Feeds `wav` one video frame at a time into a fresh engine and reads back every frame.
 Run render_run(const core::WavData& wav, const std::string& preset_path = kBassPulse,
                ProjectMConfig config = {}) {
-  context().make_current();
+  require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   ProjectMEngine engine(std::move(config));
   REQUIRE(engine.load_preset(preset(preset_path), {}));
@@ -83,7 +103,7 @@ TEST_CASE("ProjectMEngine reports its capabilities", "[projectm]") {
 }
 
 TEST_CASE("ProjectMEngine satisfies the IVisualizerEngine contract", "[projectm][contract]") {
-  context().make_current();
+  require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   ProjectMEngine engine;
   contract::run_visualizer_engine_contract(engine, preset(kBassPulse),
@@ -92,7 +112,7 @@ TEST_CASE("ProjectMEngine satisfies the IVisualizerEngine contract", "[projectm]
 }
 
 TEST_CASE("ProjectMEngine loads .milk presets and rejects missing ones", "[projectm]") {
-  context().make_current();
+  require_gl();
   ProjectMEngine engine;
   CHECK_FALSE(engine.load_preset(preset(""), {}));
   CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/missing.milk"), {}));
@@ -129,7 +149,7 @@ TEST_CASE("ProjectMEngine output is bit-exact for identical input", "[projectm]"
 TEST_CASE("ProjectMEngine cross-fades deterministically", "[projectm]") {
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   auto run = [&] {
-    context().make_current();
+    require_gl();
     OffscreenFramebuffer fbo(kWidth, kHeight);
     ProjectMEngine engine;
     REQUIRE(engine.load_preset(preset(kBassPulse), {}));
@@ -164,7 +184,7 @@ TEST_CASE("ProjectMEngine reacts to a click track far more than to silence", "[p
 }
 
 TEST_CASE("ProjectMEngine applies mesh size before and after creation", "[projectm]") {
-  context().make_current();
+  require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
   ProjectMEngine engine;
@@ -183,7 +203,7 @@ TEST_CASE("ProjectMEngine applies mesh size before and after creation", "[projec
 }
 
 TEST_CASE("ProjectMEngine follows target resizes", "[projectm]") {
-  context().make_current();
+  require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   ProjectMEngine engine;
   REQUIRE(engine.load_preset(preset(kBassPulse), {}));
@@ -210,7 +230,7 @@ TEST_CASE("ProjectMEngine clamps negative and non-finite frame times", "[project
   constexpr double kInf = std::numeric_limits<double>::infinity();
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   auto run = [&](const std::vector<core::FrameTime>& times) {
-    context().make_current();
+    require_gl();
     OffscreenFramebuffer fbo(kWidth, kHeight);
     ProjectMEngine engine;
     REQUIRE(engine.load_preset(preset(kShaderGlow), {}));
@@ -241,9 +261,10 @@ TEST_CASE("ProjectMEngine clamps negative and non-finite frame times", "[project
 // FPS derived from delta_seconds is clamped to [1, 1000] instead of overflowing or reaching 0.
 // The fixture's border color follows the preset's `fps` variable.
 TEST_CASE("ProjectMEngine clamps the FPS derived from delta_seconds", "[projectm]") {
+  require_gl(); // A skip inside the CHECKs below would count as a failure.
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   auto run = [&](double delta) {
-    context().make_current();
+    require_gl();
     OffscreenFramebuffer fbo(kWidth, kHeight);
     ProjectMEngine engine;
     REQUIRE(engine.load_preset(preset(kFpsBorder), {}));
@@ -272,7 +293,7 @@ TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {
 }
 
 TEST_CASE("ProjectMEngine reports preset load failures via on_preset_error", "[projectm]") {
-  context().make_current();
+  require_gl();
   std::string reported_preset;
   std::string reported_reason;
   ProjectMConfig config;

@@ -56,6 +56,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: recursive
       - name: Activate MSVC toolchain
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -76,7 +78,11 @@ jobs:
             ${{ runner.os }}-deps-
       - name: Run C++20 build and check gate on Windows
         shell: pwsh
-        run: python x check
+        run: |
+          python x check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Without the submodule CMake would quietly build without libprojectM.
+          if (-not (Test-Path build/windows-msvc/hosts/desktop/projectM-4.dll)) { throw "projectM-4.dll was not built" }
       - name: Print failure logs
         if: failure()
         shell: pwsh

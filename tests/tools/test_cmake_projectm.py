@@ -54,6 +54,14 @@ class ProjectMSourcesPresentTest(unittest.TestCase):
         )
         self.assertIn('CMAKE_CONFIGURE_DEPENDS "${_projectm_patch}"', text)
 
+    def test_cached_build_shared_libs_is_hidden_from_dependencies(self) -> None:
+        # libprojectM caches BUILD_SHARED_LIBS=ON; without this, a reconfigure builds Catch2.dll.
+        text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("\nset(BUILD_SHARED_LIBS OFF)\n", text)
+        self.assertLess(
+            text.index("set(BUILD_SHARED_LIBS OFF)"), text.index("FetchContent_MakeAvailable(")
+        )
+
     def test_debug_o2_leaves_debug_flags_and_sanitizers_alone(self) -> None:
         text = (REPO_ROOT / "adapters" / "engine_projectm" / "CMakeLists.txt").read_text(
             encoding="utf-8"
