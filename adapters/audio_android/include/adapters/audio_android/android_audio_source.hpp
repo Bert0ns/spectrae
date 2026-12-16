@@ -41,6 +41,7 @@ struct AndroidAudioStats {
   std::uint64_t stale_dropped_frames = 0;
   std::uint64_t sanitized_samples = 0;
   std::uint64_t mode_switches = 0;
+  std::uint64_t push_calls = 0; // Blocks the capture backend delivered.
 };
 
 // Native side of Android audio capture: the Kotlin capture thread pushes PCM, the render thread

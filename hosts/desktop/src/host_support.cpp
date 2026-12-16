@@ -12,7 +12,6 @@
 #include <utility>
 
 namespace spectrae::hosts::desktop {
-namespace {
 
 std::string json_string(std::string_view text) {
   std::string out = "\"";
@@ -42,8 +41,6 @@ std::string json_string(std::string_view text) {
 std::string json_number(double value) {
   return std::isfinite(value) ? std::format("{:.3f}", value) : "null";
 }
-
-} // namespace
 
 std::optional<std::string> BuiltinPresetRepository::read_preset_text(std::string_view id) {
   for (const core::PresetMetadata& preset : presets_) {

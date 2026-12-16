@@ -47,6 +47,7 @@ struct AndroidAudioSource::Impl {
     if (finished.load(std::memory_order_acquire)) {
       return 0;
     }
+    push_calls.fetch_add(1U, std::memory_order_relaxed);
     const std::size_t writable = std::min(frames, ring.available_write() / channels);
     std::array<float, kScratchSamples> scratch{};
     const std::size_t batch_frames = scratch.size() / channels;
@@ -91,6 +92,7 @@ struct AndroidAudioSource::Impl {
   std::atomic<std::uint64_t> stale_dropped_frames{0};
   std::atomic<std::uint64_t> sanitized_samples{0};
   std::atomic<std::uint64_t> mode_switches{0};
+  std::atomic<std::uint64_t> push_calls{0};
 };
 
 AndroidAudioSource::AndroidAudioSource(AndroidAudioConfig config)
@@ -189,6 +191,7 @@ AndroidAudioStats AndroidAudioSource::stats() const noexcept {
       .stale_dropped_frames = impl_->stale_dropped_frames.load(std::memory_order_relaxed),
       .sanitized_samples = impl_->sanitized_samples.load(std::memory_order_relaxed),
       .mode_switches = impl_->mode_switches.load(std::memory_order_relaxed),
+      .push_calls = impl_->push_calls.load(std::memory_order_relaxed),
   };
 }
 
