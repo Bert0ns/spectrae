@@ -16,6 +16,8 @@
 #include "adapters/audio_wasapi/wasapi_audio_source.hpp"
 #endif
 
+#include <SDL3/SDL_filesystem.h>
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -44,8 +46,23 @@ std::filesystem::path fixture_presets_dir() {
   return std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) / "fixtures" / "presets";
 }
 
-std::unique_ptr<ports::IPresetRepository> make_repository(EngineKind kind,
-                                                          const DesktopCliOptions& options) {
+// The pack a release archive ships next to the executable.
+std::optional<std::filesystem::path> packaged_manifest() {
+  const char* base = SDL_GetBasePath(); // UTF-8
+  if (base == nullptr) {
+    return std::nullopt;
+  }
+  return bundled_manifest(
+      std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(base))));
+}
+
+std::filesystem::path manifest_dir_of(const std::filesystem::path& manifest) {
+  return manifest.has_parent_path() ? manifest.parent_path() : std::filesystem::path(".");
+}
+
+std::unique_ptr<ports::IPresetRepository>
+make_repository(EngineKind kind, const DesktopCliOptions& options,
+                const std::optional<std::filesystem::path>& manifest) {
   if (kind != EngineKind::ProjectM) {
     if (options.manifest) {
       std::cerr << "spectrae_desktop: --manifest lists MilkDrop presets; the "
@@ -53,19 +70,19 @@ std::unique_ptr<ports::IPresetRepository> make_repository(EngineKind kind,
     }
     return std::make_unique<BuiltinPresetRepository>(native_builtin_presets());
   }
-  if (!options.manifest) {
+  if (!manifest) {
     return std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
   }
-  const std::filesystem::path manifest = *options.manifest;
-  const std::filesystem::path manifest_dir =
-      manifest.has_parent_path() ? manifest.parent_path() : std::filesystem::path(".");
+  const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
   const std::filesystem::path prefs = options.prefs.value_or(manifest_dir / "preferences.json");
   return std::make_unique<PathResolvingRepository>(
-      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(manifest, prefs),
+      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest, prefs),
       options.presets_dir.value_or(manifest_dir));
 }
 
-std::unique_ptr<ports::IVisualizerEngine> make_engine(EngineKind kind) {
+std::unique_ptr<ports::IVisualizerEngine>
+make_engine(EngineKind kind, [[maybe_unused]] const DesktopCliOptions& options,
+            [[maybe_unused]] const std::optional<std::filesystem::path>& manifest) {
   switch (kind) {
   case EngineKind::None:
     return nullptr;
@@ -77,7 +94,18 @@ std::unique_ptr<ports::IVisualizerEngine> make_engine(EngineKind kind) {
 #endif
   case EngineKind::ProjectM:
 #if SPECTRAE_DESKTOP_HAS_PROJECTM
-    return std::make_unique<adapters::engine_projectm::ProjectMEngine>();
+  {
+    adapters::engine_projectm::ProjectMConfig config;
+    if (manifest) {
+      const std::filesystem::path textures =
+          options.presets_dir.value_or(manifest_dir_of(*manifest)) / "textures";
+      std::error_code ec;
+      if (std::filesystem::is_directory(textures, ec)) {
+        config.texture_search_paths.push_back(textures.string());
+      }
+    }
+    return std::make_unique<adapters::engine_projectm::ProjectMEngine>(std::move(config));
+  }
 #else
     break;
 #endif
@@ -157,8 +185,15 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
                                         std::uint64_t seed) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->kind = kind;
-  pipeline->repository = make_repository(kind, options);
-  pipeline->engine = make_engine(kind);
+  std::optional<std::filesystem::path> manifest = options.manifest;
+  if (!manifest && kind == EngineKind::ProjectM) {
+    manifest = packaged_manifest();
+    if (manifest) {
+      std::cerr << "spectrae_desktop: playing the bundled preset pack\n";
+    }
+  }
+  pipeline->repository = make_repository(kind, options, manifest);
+  pipeline->engine = make_engine(kind, options, manifest);
   app::DirectorConfig config;
   config.seed = seed;
   pipeline->session = std::make_unique<app::Session>(

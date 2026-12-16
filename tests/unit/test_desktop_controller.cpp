@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -1030,4 +1031,18 @@ TEST_CASE("looping audio replays its clip and resolving repository fixes paths",
   const std::vector<core::PresetMetadata> presets = resolving.list_presets();
   REQUIRE(presets.size() == 3);
   CHECK(std::filesystem::path(presets[0].path) == std::filesystem::path("presets") / "a.milk");
+}
+
+TEST_CASE("a preset pack next to the executable is found", "[desktop]") {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "spectrae_bundled_manifest_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "presets");
+
+  CHECK_FALSE(hosts::desktop::bundled_manifest(dir).has_value());
+  CHECK_FALSE(hosts::desktop::bundled_manifest({}).has_value());
+
+  std::ofstream(dir / "presets" / "manifest.json") << "{}";
+  CHECK(hosts::desktop::bundled_manifest(dir) == dir / "presets" / "manifest.json");
+  fs::remove_all(dir);
 }

@@ -42,6 +42,10 @@ private:
 // Every *.milk file directly in `dir`, sorted by file name, with absolute paths.
 [[nodiscard]] std::vector<core::PresetMetadata> milk_presets_in(const std::filesystem::path& dir);
 
+// `exe_dir`/presets/manifest.json when it exists: the pack a release archive ships.
+[[nodiscard]] std::optional<std::filesystem::path>
+bundled_manifest(const std::filesystem::path& exe_dir);
+
 // Wraps a repository whose preset paths are relative (manifest.json) and resolves them against
 // `base_dir`, so engines can open them. Absolute paths pass through.
 class PathResolvingRepository final : public ports::IPresetRepository {
