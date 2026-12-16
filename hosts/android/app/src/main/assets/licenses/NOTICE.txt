@@ -1,5 +1,13 @@
-Spectrae Third-Party Software Notices
-=====================================
+Spectrae
+========
+
+Copyright (C) 2026 Davide Bertoni
+License: GNU Affero General Public License, Version 3 only (AGPL-3.0-only)
+Full license text: assets/licenses/AGPL-3.0.txt
+Source: https://github.com/Bert0ns/spectrae
+
+Third-Party Software Notices
+============================
 
 This application includes and dynamically links the following open-source libraries:
 

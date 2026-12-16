@@ -7,6 +7,7 @@ AI coding agents write most of this repo. Read this first.
 - English only: code, identifiers, comments, docs, commits, and issues.
 - Read [`docs/design.md`](docs/design.md) before starting. If a change contradicts it, update `docs/design.md` and the matching ADR in `docs/adr/` in the same PR.
 - Keep everything headless and agent-operable: no interactive prompts, zero external costs, free OSS dependencies and GitHub Actions only.
+- Spectrae is `AGPL-3.0-only` ([ADR-0005](docs/adr/0005-agpl-3-only-license.md)). Add only AGPL-compatible dependencies; source files need no license header.
 - Prefer `adb.exe` over `adb` from WSL when available.
 
 ## Workflow: spec, issues, pull requests
