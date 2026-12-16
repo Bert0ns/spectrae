@@ -1,4 +1,4 @@
-"""`./x android`: find the toolchain and build the arm64-v8a debug APK."""
+"""`./x android`: find the toolchain and build the arm64-v8a debug or release APK."""
 
 from __future__ import annotations
 
@@ -16,10 +16,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from xlib import apk_check, common, lock, procutil
+from xlib import apk_check, common, lock, procutil, release
 
 ANDROID_DIR = common.REPO_ROOT / "hosts" / "android"
 ANDROID_APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+RELEASE_APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "release" / "app-release-unsigned.apk"
 ANDROID_NDK_VERSION = "27.1.12297006"
 ANDROID_MIN_CMAKE = (3, 25)
 # Must match the SDL3 pin in CMakeLists.txt: Gradle compiles SDL's Java sources from this tree.
@@ -122,7 +123,12 @@ def ensure_sdl3_source(cache: Path) -> Path:
     return target
 
 
-def gradle_command(jobs: int, cache: Path, system_name: str | None = None) -> list[str]:
+def gradle_command(
+    jobs: int,
+    cache: Path,
+    system_name: str | None = None,
+    release_version: release.Version | None = None,
+) -> list[str]:
     sys_name = system_name if system_name is not None else platform.system()
     wrapper = ANDROID_DIR / ("gradlew.bat" if sys_name == "Windows" else "gradlew")
     return [
@@ -132,12 +138,24 @@ def gradle_command(jobs: int, cache: Path, system_name: str | None = None) -> li
         "--console=plain",
         f"-Pspectrae.depsCache={cache.as_posix()}",
         f"-Pspectrae.jobs={jobs}",
-        "assembleDebug",
+        *(
+            [
+                f"-Pspectrae.versionName={release_version.name}",
+                f"-Pspectrae.versionCode={release_version.code}",
+                "assembleRelease",
+            ]
+            if release_version
+            else ["assembleDebug"]
+        ),
     ]
 
 
-def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
+def run_android(
+    jobs: int, release_version: release.Version | None = None
+) -> tuple[int, dict[str, Any], list[str]]:
     jobs = max(1, jobs)
+    variant = "release" if release_version else "debug"
+    built_apk = RELEASE_APK if release_version else ANDROID_APK
     sdk = find_android_sdk()
     ndk = find_android_ndk(sdk)
     cmake_dir, cmake_version = find_cmake_dir(sdk)
@@ -146,7 +164,7 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
         "command": "android",
         "status": "fail",
         "abi": "arm64-v8a",
-        "variant": "debug",
+        "variant": variant,
         "jobs": jobs,
         "sdk": str(sdk) if sdk else None,
         "ndk": str(ndk) if ndk else None,
@@ -184,15 +202,18 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
     env = os.environ.copy()
     env["ANDROID_HOME"] = str(sdk)
     env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
-    cmd = [*procutil.throttle_prefix(include_ionice=True), *gradle_command(jobs, cache)]
+    cmd = [
+        *procutil.throttle_prefix(include_ionice=True),
+        *gradle_command(jobs, cache, release_version=release_version),
+    ]
     start = time.monotonic()
     log = ""
     with lock.acquire_build_lock():
         try:
             ensure_sdl3_source(cache)
             ensure_local_properties(ANDROID_DIR / "local.properties", sdk, cmake_dir)
-            if ANDROID_APK.exists():
-                ANDROID_APK.unlink()
+            if built_apk.exists():
+                built_apk.unlink()
             proc = subprocess.run(
                 cmd,
                 cwd=ANDROID_DIR,
@@ -211,15 +232,15 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
     payload["duration_s"] = round(time.monotonic() - start, 2)
     log_path = common.write_log("android", log)
     payload["log"] = common.rel_path(log_path)
-    ok = payload["gradle_rc"] == 0 and ANDROID_APK.is_file()
+    ok = payload["gradle_rc"] == 0 and built_apk.is_file()
     if ok:
-        apk_error = apk_check.check_apk(ANDROID_APK, apk_check.find_zipalign(sdk), payload)
+        apk_error = apk_check.check_apk(built_apk, apk_check.find_zipalign(sdk), payload)
         if apk_error:
             ok = False
             payload["error"] = apk_error
     if ok:
-        payload["apk"] = common.rel_path(ANDROID_APK)
-        payload["apk_bytes"] = ANDROID_APK.stat().st_size
+        payload["apk"] = common.rel_path(built_apk)
+        payload["apk_bytes"] = built_apk.stat().st_size
         payload["status"] = "ok"
     elif payload["gradle_rc"] == 0 and not payload["error"]:
         payload["error"] = "gradle succeeded but produced no APK"
@@ -228,7 +249,7 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
     if ok:
         size_mb = payload["apk_bytes"] / (1024 * 1024)
         lines = [
-            f"android: ok (arm64-v8a debug APK, {size_mb:.1f} MiB, jobs={jobs}, "
+            f"android: ok (arm64-v8a {variant} APK, {size_mb:.1f} MiB, jobs={jobs}, "
             f"{payload['duration_s']:.2f}s)",
             f"apk: {payload['apk']}",
         ]
@@ -252,6 +273,13 @@ def default_android_jobs(cpu_count: int | None = None) -> int:
 
 def cmd_android(args: argparse.Namespace) -> int:
     jobs = args.jobs if args.jobs is not None else default_android_jobs()
-    rc, _payload, lines = run_android(jobs)
+    release_version = None
+    if args.release:
+        try:
+            release_version = release.parse_tag(args.tag or release.DRY_RUN_TAG)
+        except ValueError as exc:
+            common.emit_summary([f"android: fail ({exc})"])
+            return 1
+    rc, _payload, lines = run_android(jobs, release_version)
     common.emit_summary(lines)
     return rc

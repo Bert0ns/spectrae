@@ -1,0 +1,247 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag (vX.Y.Z[-alpha|-beta|-rc]); required when dry_run is off
+        type: string
+        default: ''
+      dry_run:
+        description: Build and upload workflow artifacts only, publish nothing
+        type: boolean
+        default: true
+  # A dry run whenever the release pipeline itself changes.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/xlib/release*.py
+      - tools/xlib/android.py
+      - tools/xlib/apk_check.py
+      - tools/pack/build_notice.py
+      - tools/pack/licenses/**
+      - '**/CMakeLists.txt'
+      - cmake/**
+      - CMakePresets.json
+      - hosts/android/app/build.gradle.kts
+
+permissions:
+  contents: read
+
+# One run per tag. Only superseded pull request runs are cancelled, never a release.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      publish: ${{ steps.plan.outputs.publish }}
+      ref: ${{ steps.plan.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate the tag and decide whether to publish
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: ./x release plan --event "$EVENT" --tag "$TAG" --dry-run "$DRY_RUN"
+
+  # The full PR gate on the released commit. Pull requests already run it through ci.yml.
+  verify:
+    needs: plan
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+
+  linux:
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          submodules: recursive
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev libdecor-0-dev
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/spectrae-deps
+          key: ${{ runner.os }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
+      - name: Build
+        run: ./x build --preset linux-dist
+      - name: Package and run the packaged selftest
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: ./x release package linux --tag "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: out/release/
+          if-no-files-found: error
+      - name: Print failure logs
+        if: failure()
+        run: tail -n 200 out/build.log out/release.json out/release-selftest.log || true
+
+  windows:
+    needs: plan
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          submodules: recursive
+      - name: Activate MSVC toolchain
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Ensure Ninja is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            python -m pip install --quiet ninja
+          }
+          ninja --version
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/spectrae-deps
+          key: ${{ runner.os }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
+      - name: Build
+        shell: pwsh
+        run: python x build --preset windows-dist
+      - name: Package and run the packaged selftest
+        shell: pwsh
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: python x release package windows --tag "$env:TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: out/release/
+          if-no-files-found: error
+      - name: Print failure logs
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($f in @("out/build.log", "out/release.json", "out/release-selftest.log")) {
+            if (Test-Path $f) {
+              Write-Host "=== $f ==="
+              Get-Content $f -Tail 200
+            }
+          }
+
+  android:
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the pinned Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Cache Gradle and FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spectrae-deps
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ${{ runner.os }}-release-android-${{ hashFiles('CMakeLists.txt', 'hosts/android/**/*.gradle.kts', 'hosts/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Build the release APK
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: ./x android --release --tag "$TAG"
+      - name: Sign, verify 16 KB alignment, and package
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          REQUIRE: ${{ needs.plan.outputs.publish == 'true' && '--require-signing' || '' }}
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: ./x release package android --tag "$TAG" $REQUIRE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: out/release/
+          if-no-files-found: error
+      - name: Print failure logs
+        if: failure()
+        run: tail -n 200 out/android.log out/release.json || true
+
+  bundle:
+    needs: [plan, verify, linux, windows, android]
+    # `verify` is skipped on pull requests, which would otherwise skip this job too.
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksum the artifacts
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          REQUIRE: ${{ needs.plan.outputs.publish == 'true' && '--require-signing' || '' }}
+        run: |
+          ./x release checksums --tag "$TAG" --dir dist $REQUIRE
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          cp out/release_notes.md release_notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spectrae-${{ needs.plan.outputs.version }}
+          path: |
+            dist/
+            release_notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, bundle]
+    if: ${{ !cancelled() && !failure() && github.event_name != 'pull_request' && needs.bundle.result == 'success' && needs.plan.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spectrae-${{ needs.plan.outputs.version }}
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" dist/* --verify-tag --title "Spectrae $TAG" \
+            --notes-file release_notes.md --generate-notes "${flags[@]}"
