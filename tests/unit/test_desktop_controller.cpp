@@ -5,6 +5,7 @@
 #include "hosts/desktop/overlay_layer.hpp"
 #include "ports/i_clock.hpp"
 #include "ui/layout.hpp"
+#include "ui/software_raster.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
 
@@ -15,6 +16,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -626,6 +629,226 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
   CHECK(layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
   CHECK_FALSE(
       layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
+}
+
+TEST_CASE("overlay raster shrinks only for dense viewports past the long-edge cap", "[desktop]") {
+  using hosts::desktop::overlay_raster_size;
+  // Desktop and 1x screens keep a full-resolution raster.
+  const auto desktop = overlay_raster_size(ui::desktop_viewport());
+  CHECK((desktop.width == 1280U && desktop.height == 720U));
+  const auto plain_4k = overlay_raster_size({"4k", 3840, 2160, 1.0F, false});
+  CHECK((plain_4k.width == 3840U && plain_4k.height == 2160U));
+  const auto small_dense = overlay_raster_size({"small", 800, 1000, 3.0F, false});
+  CHECK((small_dense.width == 800U && small_dense.height == 1000U));
+
+  // SM-F966B main display: 1968x2184 at density 2.625 caps the long edge at 1024 (17.2 MB -> 3.8
+  // MB).
+  const ui::Viewport fold{"android", 1968, 2184, 2.625F, false};
+  const auto folded = overlay_raster_size(fold);
+  CHECK(folded.height == hosts::desktop::kOverlayRasterMaxEdge);
+  CHECK(folded.width == 923U);
+  const double full_bytes = 1968.0 * 2184.0 * 4.0;
+  const double raster_bytes = static_cast<double>(folded.width) * folded.height * 4.0;
+  CHECK(full_bytes / raster_bytes >= 4.0);
+
+  // Never below one pixel per dp: a 2x 4K screen rasterizes at 1920x1080, not at the cap.
+  const auto retina = overlay_raster_size({"retina", 3840, 2160, 2.0F, false});
+  CHECK((retina.width == 1920U && retina.height == 1080U));
+
+  // A zero-height dense viewport keeps its (empty) size instead of growing a 1 px row.
+  const auto empty = overlay_raster_size({"empty", 2000, 0, 3.0F, false});
+  CHECK((empty.width == 2000U && empty.height == 0U));
+}
+
+TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit tests",
+          "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::Viewport fold{"android", 1968, 2184, 2.625F, false};
+  controller.set_viewport(fold);
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.handle_key(Key::H);
+  REQUIRE(controller.state().overlay_visible);
+
+  hosts::desktop::OverlayLayer layer;
+  REQUIRE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),
+                        ui::InputMode::Touch));
+  const ui::RgbaImage& small = layer.image();
+  REQUIRE(small.width == 923U);
+  REQUIRE(small.height == 1024U);
+  REQUIRE(layer.has_content());
+  CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),
+                            ui::InputMode::Touch));
+
+  // The reference: the same overlay at full resolution.
+  ui::RgbaImage full = ui::make_solid_image(fold.width, fold.height, {0, 0, 0, 0});
+  ui::SoftwareOverlayRenderer(full).render_overlay(controller.state(), fold, ui::InputMode::Touch);
+
+  const float sx = static_cast<float>(small.width) / static_cast<float>(fold.width);
+  const float sy = static_cast<float>(small.height) / static_cast<float>(fold.height);
+  const auto pixel = [](const ui::RgbaImage& img, float x, float y) {
+    const std::size_t i =
+        (static_cast<std::size_t>(y) * img.width + static_cast<std::size_t>(x)) * 4U;
+    return std::array<std::uint8_t, 4>{img.rgba[i], img.rgba[i + 1], img.rgba[i + 2],
+                                       img.rgba[i + 3]};
+  };
+
+  // Every button's fill (between border and label) lands where the hit test expects it.
+  const ui::LayoutResult layout =
+      ui::compute_layout(controller.state(), fold, ui::InputMode::Touch);
+  std::size_t buttons = 0;
+  for (const ui::WidgetBox& w : layout.widgets) {
+    if (!w.touch_target) {
+      continue;
+    }
+    ++buttons;
+    const float x = w.rect.x + w.rect.w * 0.5F;
+    const float y = w.rect.y + w.rect.h * 0.15F;
+    INFO(w.id);
+    CHECK(pixel(small, x * sx, y * sy) == pixel(full, x, y));
+    CHECK(pixel(small, x * sx, y * sy)[3] > 0U);
+  }
+  CHECK(buttons >= 6U);
+  // The visualization between the top bar and the dock stays clear in both.
+  CHECK(pixel(full, 984.0F, 1200.0F)[3] == 0U);
+  CHECK(pixel(small, 984.0F * sx, 1200.0F * sy)[3] == 0U);
+
+  // A tap where the scaled raster shows NEXT, mapped back to viewport pixels, presses NEXT.
+  const auto next = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                 [](const ui::WidgetBox& w) { return w.id == "next"; });
+  REQUIRE(next != layout.widgets.end());
+  const float raster_x = std::round((next->rect.x + next->rect.w * 0.5F) * sx);
+  const float raster_y = std::round((next->rect.y + next->rect.h * 0.5F) * sy);
+  const std::string before = rig.current_id();
+  controller.handle_pointer_click(raster_x / sx, raster_y / sy);
+  CHECK(rig.current_id() != before);
+}
+
+TEST_CASE("frame stats only bump the revision when the printed HUD text changes", "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::H);
+  controller.set_frame_stats(59.6F, 0.75F);
+  const std::uint64_t revision = controller.revision();
+  CHECK(controller.state().fps == 60.0F);
+
+  controller.set_frame_stats(60.4F, 0.7504F);
+  CHECK(controller.revision() == revision);
+  CHECK(controller.state().fps == 60.0F);
+  CHECK(controller.state().internal_scale == 0.75F);
+
+  controller.set_frame_stats(58.4F, 0.75F);
+  CHECK(controller.revision() == revision + 1U);
+  CHECK(controller.state().fps == 58.0F);
+}
+
+TEST_CASE("frame cost is the larger of tick CPU time and the newest GPU time", "[desktop]") {
+  hosts::desktop::FrameCostTracker cost;
+  CHECK(cost.cost_ms(3.0) == 3.0);
+  CHECK(cost.cost_ms(std::numeric_limits<double>::quiet_NaN()) == 0.0);
+
+  cost.add_gpu_sample(12.0);
+  CHECK(cost.cost_ms(3.0) == 12.0);
+  // No new GPU result yet: the newest one is held.
+  cost.add_gpu_sample(std::nullopt);
+  CHECK(cost.cost_ms(3.0) == 12.0);
+  CHECK(cost.cost_ms(20.0) == 20.0);
+  cost.add_gpu_sample(-1.0);
+  cost.add_gpu_sample(std::numeric_limits<double>::infinity());
+  CHECK(cost.cost_ms(1.0) == 12.0);
+
+  // A reset forgets the held GPU time.
+  cost.reset();
+  CHECK(cost.cost_ms(1.0) == 1.0);
+  cost.add_gpu_sample(6.0);
+  CHECK(cost.cost_ms(1.0) == 6.0);
+}
+
+TEST_CASE("GPU query ring skips frames when full and drains discarded results unused",
+          "[desktop]") {
+  hosts::desktop::GpuQueryRing ring(2);
+  CHECK_FALSE(ring.next_to_collect().has_value());
+  CHECK(ring.begin() == std::optional<std::size_t>{0});
+  CHECK_FALSE(ring.begin().has_value());           // Already open.
+  CHECK_FALSE(ring.next_to_collect().has_value()); // The open query has no result yet.
+  ring.end();
+  CHECK(ring.begin() == std::optional<std::size_t>{1});
+  ring.end();
+  CHECK_FALSE(ring.begin().has_value()); // Both in flight: this frame goes unmeasured.
+  CHECK_FALSE(ring.active());
+  REQUIRE(ring.next_to_collect() == std::optional<std::size_t>{0});
+  CHECK(ring.collect());
+
+  // Discarding covers the closed query still in flight and the open one, not later ones.
+  CHECK(ring.begin() == std::optional<std::size_t>{0});
+  ring.discard_in_flight();
+  ring.end();
+  REQUIRE(ring.next_to_collect() == std::optional<std::size_t>{1});
+  CHECK_FALSE(ring.collect());
+  REQUIRE(ring.next_to_collect() == std::optional<std::size_t>{0});
+  CHECK_FALSE(ring.collect());
+  CHECK(ring.begin() == std::optional<std::size_t>{1});
+  ring.end();
+  REQUIRE(ring.next_to_collect() == std::optional<std::size_t>{1});
+  CHECK(ring.collect());
+  CHECK_FALSE(ring.next_to_collect().has_value());
+  CHECK_FALSE(ring.collect());
+}
+
+namespace {
+
+// The host frame loop against a GPU whose results arrive 3 frames late and whose frame time is
+// 18 ms at full scale, falling with the pixel count (13.8 ms at 0.875, between the watermarks).
+// Returns the lowest scale the governor reached in 200 frames.
+float lowest_simulated_scale(bool discard_on_scale_change) {
+  constexpr int kLatency = 3;
+  constexpr std::size_t kSlots = 4; // GpuFrameTimer::kQueriesInFlight
+  app::AdaptiveResolutionGovernor governor;
+  hosts::desktop::GpuQueryRing ring(kSlots);
+  hosts::desktop::FrameCostTracker cost;
+  std::array<double, kSlots> result_ms{};
+  std::array<int, kSlots> ready_at{};
+  double frame_cost_ms = 0.0;
+  float lowest = governor.current().scale;
+  for (int frame = 0; frame < 200; ++frame) {
+    std::optional<double> newest;
+    while (const auto slot = ring.next_to_collect()) {
+      if (ready_at[*slot] > frame) {
+        break;
+      }
+      if (ring.collect()) {
+        newest = result_ms[*slot];
+      }
+    }
+    cost.add_gpu_sample(newest);
+    const auto slot = ring.begin();
+    const float scale_before = governor.current().scale;
+    governor.observe(static_cast<float>(frame_cost_ms)); // Session::tick, then render.
+    const float scale = governor.current().scale;
+    lowest = std::min(lowest, scale);
+    if (slot) {
+      result_ms[*slot] = 18.0 * scale * scale;
+      ready_at[*slot] = frame + kLatency;
+    }
+    ring.end();
+    frame_cost_ms = cost.cost_ms(2.0);
+    if (discard_on_scale_change && scale != scale_before) {
+      ring.discard_in_flight();
+      cost.reset();
+      frame_cost_ms = 0.0;
+    }
+  }
+  return lowest;
+}
+
+} // namespace
+
+TEST_CASE("discarding in-flight GPU results on a scale change prevents a cascading step-down",
+          "[desktop]") {
+  // Kept, the full-scale frames still in flight at the step-down fill the new window's p95 and
+  // force a second step the lighter scale never needed.
+  CHECK(lowest_simulated_scale(false) < 0.875F);
+  CHECK(lowest_simulated_scale(true) == 0.875F);
 }
 
 TEST_CASE("SteadyClock clamps stalls to one 0.25s step with no catch-up burst", "[desktop]") {

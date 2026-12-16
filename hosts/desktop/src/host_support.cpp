@@ -149,6 +149,53 @@ core::FrameTime SteadyClock::tick_at(TimePoint now) {
   return current_;
 }
 
+void FrameCostTracker::add_gpu_sample(std::optional<double> gpu_ms) {
+  if (gpu_ms && std::isfinite(*gpu_ms) && *gpu_ms >= 0.0) {
+    gpu_ms_ = *gpu_ms;
+  }
+}
+
+double FrameCostTracker::cost_ms(double cpu_ms) const {
+  const double cpu = (std::isfinite(cpu_ms) && cpu_ms > 0.0) ? cpu_ms : 0.0;
+  return std::max(cpu, gpu_ms_);
+}
+
+void FrameCostTracker::reset() {
+  gpu_ms_ = 0.0;
+}
+
+std::optional<std::size_t> GpuQueryRing::begin() {
+  if (slots_ == 0 || active_ || issued_ - collected_ >= slots_) {
+    return std::nullopt;
+  }
+  active_ = true;
+  return static_cast<std::size_t>(issued_++ % slots_);
+}
+
+void GpuQueryRing::end() {
+  active_ = false;
+}
+
+std::optional<std::size_t> GpuQueryRing::next_to_collect() const {
+  // The open query has no result yet.
+  const std::uint64_t closed = active_ ? issued_ - 1 : issued_;
+  if (collected_ >= closed) {
+    return std::nullopt;
+  }
+  return static_cast<std::size_t>(collected_ % slots_);
+}
+
+bool GpuQueryRing::collect() {
+  if (!next_to_collect()) {
+    return false;
+  }
+  return collected_++ >= discard_before_;
+}
+
+void GpuQueryRing::discard_in_flight() {
+  discard_before_ = issued_;
+}
+
 FramePercentiles frame_percentiles(std::vector<double> frame_ms) {
   if (frame_ms.empty()) {
     return {};

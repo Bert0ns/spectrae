@@ -875,5 +875,82 @@ TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, 
   }
 }
 
+TEST_CASE("Scaled rasterizer drops glyph cells wholly off the top-left edge and bad scales",
+          "[ui][raster]") {
+  const auto alpha_sum = [](const ui::RgbaImage& img) {
+    unsigned total = 0;
+    for (std::size_t i = 3; i < img.rgba.size(); i += 4U) {
+      total += img.rgba[i];
+    }
+    return total;
+  };
+  ui::DrawList list;
+  list.width = 32;
+  list.height = 32;
+  list.texts.push_back(
+      {.text = "W", .x = -40.0F, .y = -40.0F, .color_rgba = ColorRgba{255, 255, 255, 255}});
+
+  // At half scale every cell sits near (-20, -20): nothing may land on row or column 0.
+  ui::RgbaImage target = ui::make_solid_image(16, 16, {0, 0, 0, 0});
+  ui::rasterize_draw_list(target, list, 0.5F, 0.5F);
+  CHECK(alpha_sum(target) == 0U);
+
+  // The same glyph on screen does draw, so the check above is not vacuous.
+  list.texts.front().x = 4.0F;
+  list.texts.front().y = 4.0F;
+  ui::rasterize_draw_list(target, list, 0.5F, 0.5F);
+  CHECK(alpha_sum(target) > 0U);
+
+  list.rects.push_back(
+      {.rect = {0.0F, 0.0F, 32.0F, 32.0F}, .fill_rgba = ColorRgba{255, 255, 255, 255}});
+  for (const float bad : {std::numeric_limits<float>::infinity(),
+                          std::numeric_limits<float>::quiet_NaN(), 0.0F, -0.5F}) {
+    ui::RgbaImage untouched = ui::make_solid_image(16, 16, {0, 0, 0, 0});
+    ui::rasterize_draw_list(untouched, list, bad, 0.5F);
+    ui::rasterize_draw_list(untouched, list, 0.5F, bad);
+    CHECK(alpha_sum(untouched) == 0U);
+  }
+}
+
+TEST_CASE("Scaled rasterizer scales clip rects with the draw list", "[ui][raster]") {
+  const auto alpha_at = [](const ui::RgbaImage& img, std::uint32_t x, std::uint32_t y) {
+    return img.rgba[(std::size_t{y} * img.width + x) * 4U + 3U];
+  };
+  const auto any_alpha_from_column = [](const ui::RgbaImage& img, std::uint32_t first) {
+    for (std::uint32_t y = 0; y < img.height; ++y) {
+      for (std::uint32_t x = first; x < img.width; ++x) {
+        if (img.rgba[(std::size_t{y} * img.width + x) * 4U + 3U] != 0U) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const ui::Rect left_half{0.0F, 0.0F, 32.0F, 64.0F}; // Viewport pixels of a 64x64 list.
+  ui::DrawList list;
+  list.width = 64;
+  list.height = 64;
+  list.texts.push_back({.text = "WWWWWWWW",
+                        .x = 0.0F,
+                        .y = 0.0F,
+                        .clip_rect = left_half,
+                        .color_rgba = ColorRgba{255, 255, 255, 255}});
+
+  // Unclipped, this text runs past the middle; clipped, it stops at target column 16.
+  ui::RgbaImage text = ui::make_solid_image(32, 32, {0, 0, 0, 0});
+  ui::rasterize_draw_list(text, list, 0.5F, 0.5F);
+  CHECK(any_alpha_from_column(text, 0));
+  CHECK_FALSE(any_alpha_from_column(text, 16));
+
+  list.texts.clear();
+  list.rects.push_back({.rect = {0.0F, 0.0F, 64.0F, 64.0F},
+                        .clip_rect = left_half,
+                        .fill_rgba = ColorRgba{255, 255, 255, 255}});
+  ui::RgbaImage rect = ui::make_solid_image(32, 32, {0, 0, 0, 0});
+  ui::rasterize_draw_list(rect, list, 0.5F, 0.5F);
+  CHECK(alpha_at(rect, 15, 31) == 255U);
+  CHECK_FALSE(any_alpha_from_column(rect, 16));
+}
+
 } // namespace
 } // namespace spectrae

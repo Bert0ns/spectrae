@@ -188,5 +188,52 @@ TEST_CASE("AdaptiveResolutionGovernor prevents oscillation under quadratic pixel
   REQUIRE(governor.current().scale == Catch::Approx(1.00F));
 }
 
+TEST_CASE("AdaptiveResolutionGovernor starts and resets at the configured initial scale",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.initial_scale = 0.70F; // Rounds down to the 0.625 step.
+  cfg.up_hold_frames = 5;
+  cfg.cooldown_frames = 0;
+  app::AdaptiveResolutionGovernor governor(cfg);
+  REQUIRE(governor.current().scale == Catch::Approx(0.625F));
+  REQUIRE(governor.compute_internal_dimensions(1968, 2184).width == 1230U);
+
+  // Headroom still raises it toward max_scale.
+  for (int i = 0; i < 5; ++i) {
+    governor.observe(2.0F);
+  }
+  REQUIRE(governor.current().scale == Catch::Approx(0.75F));
+  governor.reset();
+  REQUIRE(governor.current().scale == Catch::Approx(0.625F));
+
+  // Clamped to [min_scale, max_scale]; NaN keeps the default (max_scale).
+  cfg.initial_scale = 0.1F;
+  REQUIRE(app::AdaptiveResolutionGovernor(cfg).current().scale == Catch::Approx(0.50F));
+  cfg.min_scale = 0.75F;
+  REQUIRE(app::AdaptiveResolutionGovernor(cfg).current().scale == Catch::Approx(0.75F));
+  cfg.initial_scale = std::numeric_limits<float>::quiet_NaN();
+  REQUIRE(app::AdaptiveResolutionGovernor(cfg).current().scale == Catch::Approx(1.00F));
+}
+
+TEST_CASE("initial_scale_for_output caps dense outputs near a 1280x720 pixel budget",
+          "[app][governor]") {
+  REQUIRE(app::initial_scale_for_output(1920, 1080) == 1.0F);
+  REQUIRE(app::initial_scale_for_output(1280, 720) == 1.0F);
+  REQUIRE(app::initial_scale_for_output(0, 0) == 1.0F);
+
+  // SM-F966B main display: 4.3 MP starts at the 0.5 step, about 1.07 MP rendered.
+  const float fold = app::initial_scale_for_output(1968, 2184);
+  REQUIRE(fold == Catch::Approx(std::sqrt(1280.0 * 720.0 / (1968.0 * 2184.0))));
+  app::GovernorConfig cfg;
+  cfg.initial_scale = fold;
+  const app::AdaptiveResolutionGovernor governor(cfg);
+  REQUIRE(governor.current().scale == Catch::Approx(0.50F));
+  const app::Dimensions dims = governor.compute_internal_dimensions(1968, 2184);
+  REQUIRE(static_cast<double>(dims.width) * dims.height <= 1.1e6);
+
+  // 2560x1440: sqrt(921600 / 3686400) = 0.5.
+  REQUIRE(app::initial_scale_for_output(2560, 1440) == Catch::Approx(0.5F));
+}
+
 } // namespace
 } // namespace spectrae

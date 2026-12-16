@@ -99,6 +99,52 @@ private:
   core::FrameTime current_{};
 };
 
+// The frame cost fed to the adaptive resolution governor without stalling the GPU: the larger of
+// the CPU time of the engine tick (projectM evaluates its equations on the CPU) and the GPU time of
+// the newest measured frame (GpuFrameTimer). GPU results arrive a few frames late, so the newest
+// one is held until the next replaces it.
+class FrameCostTracker {
+public:
+  void add_gpu_sample(std::optional<double> gpu_ms);
+  [[nodiscard]] double cost_ms(double cpu_ms) const;
+  // Forgets the held GPU time. Pair it with GpuFrameTimer::discard_in_flight() whenever the GPU
+  // work changes (render scale, engine), so results measured before it never count.
+  void reset();
+
+private:
+  double gpu_ms_ = 0.0;
+};
+
+// GpuFrameTimer's ring of timer queries without the GL calls, so the bookkeeping is testable:
+// which slot the next frame uses, which slot to read next, and whether its result still counts.
+class GpuQueryRing {
+public:
+  explicit GpuQueryRing(std::size_t slots) : slots_(slots) {}
+
+  // The slot for the next frame's query, or nullopt when every slot is still in flight (that frame
+  // goes unmeasured) or a query is already open.
+  [[nodiscard]] std::optional<std::size_t> begin();
+  // Closes the open query, if any.
+  void end();
+  [[nodiscard]] bool active() const {
+    return active_;
+  }
+  // The oldest slot whose result has not been read yet.
+  [[nodiscard]] std::optional<std::size_t> next_to_collect() const;
+  // Marks that slot read; returns false when its result was discarded and must be ignored.
+  bool collect();
+  // Every query issued so far, the open one included, measured work that no longer counts: their
+  // results are still drained but ignored. Queries begun later are unaffected.
+  void discard_in_flight();
+
+private:
+  std::size_t slots_;
+  std::uint64_t issued_ = 0;         // Queries begun so far.
+  std::uint64_t collected_ = 0;      // Queries whose result was read.
+  std::uint64_t discard_before_ = 0; // Results of queries issued before this are ignored.
+  bool active_ = false;
+};
+
 // JSON value helpers shared by the host selftest reports: a quoted, escaped string, and a number
 // with three decimals (null when not finite).
 [[nodiscard]] std::string json_string(std::string_view text);

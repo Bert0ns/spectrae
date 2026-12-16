@@ -374,8 +374,10 @@ void DesktopController::set_engine_label(std::string label) {
 }
 
 void DesktopController::set_frame_stats(float fps, float internal_scale) {
-  state_.fps = fps;
-  state_.internal_scale = internal_scale;
+  // Kept at the precision the HUD prints ("60 FPS | 0.75x"), so jitter below it never bumps the
+  // revision and re-rasterizes an overlay that would look the same.
+  state_.fps = std::round(fps);
+  state_.internal_scale = std::round(internal_scale * 100.0F) / 100.0F;
   sync();
 }
 

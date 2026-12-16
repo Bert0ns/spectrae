@@ -90,6 +90,7 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   target_include_directories(spectrae_render_tests PRIVATE ${SPECTRAE_GLES3_INCLUDE_DIR})
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
+    spectrae_host_gl
     ${SPECTRAE_GLESV2_LIBRARY}
   )
 endif()
