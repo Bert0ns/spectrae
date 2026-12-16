@@ -1,0 +1,227 @@
+#include "runtime.hpp"
+
+#include "adapters/preset_manifest/preset_manifest_repository.hpp"
+#include "hosts/desktop/host_support.hpp"
+
+#if SPECTRAE_DESKTOP_HAS_GL
+#include "adapters/engine_native/native_shader_engine.hpp"
+#endif
+#if SPECTRAE_DESKTOP_HAS_PROJECTM
+#include "adapters/engine_projectm/projectm_engine.hpp"
+#endif
+#if SPECTRAE_DESKTOP_HAS_PULSE
+#include "adapters/audio_pulse/pulse_audio_source.hpp"
+#endif
+#if SPECTRAE_DESKTOP_HAS_WASAPI
+#include "adapters/audio_wasapi/wasapi_audio_source.hpp"
+#endif
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+namespace spectrae::hosts::desktop {
+namespace {
+
+constexpr double kSyntheticClipSeconds = 8.0;
+
+std::string upper(std::string_view text) {
+  std::string out(text);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  return out;
+}
+
+std::filesystem::path fixture_presets_dir() {
+  const std::filesystem::path local = "fixtures/presets";
+  std::error_code ec;
+  if (std::filesystem::is_directory(local, ec)) {
+    return local;
+  }
+  return std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) / "fixtures" / "presets";
+}
+
+std::unique_ptr<ports::IPresetRepository> make_repository(EngineKind kind,
+                                                          const DesktopCliOptions& options) {
+  if (kind != EngineKind::ProjectM) {
+    if (options.manifest) {
+      std::cerr << "spectrae_desktop: --manifest lists MilkDrop presets; the "
+                << engine_kind_name(kind) << " engine plays its built-in presets\n";
+    }
+    return std::make_unique<BuiltinPresetRepository>(native_builtin_presets());
+  }
+  if (!options.manifest) {
+    return std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
+  }
+  const std::filesystem::path manifest = *options.manifest;
+  const std::filesystem::path manifest_dir =
+      manifest.has_parent_path() ? manifest.parent_path() : std::filesystem::path(".");
+  const std::filesystem::path prefs = options.prefs.value_or(manifest_dir / "preferences.json");
+  return std::make_unique<PathResolvingRepository>(
+      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(manifest, prefs),
+      options.presets_dir.value_or(manifest_dir));
+}
+
+std::unique_ptr<ports::IVisualizerEngine> make_engine(EngineKind kind) {
+  switch (kind) {
+  case EngineKind::None:
+    return nullptr;
+  case EngineKind::Native:
+#if SPECTRAE_DESKTOP_HAS_GL
+    return std::make_unique<adapters::engine_native::NativeShaderEngine>();
+#else
+    break;
+#endif
+  case EngineKind::ProjectM:
+#if SPECTRAE_DESKTOP_HAS_PROJECTM
+    return std::make_unique<adapters::engine_projectm::ProjectMEngine>();
+#else
+    break;
+#endif
+  }
+  throw std::runtime_error("engine not built: " + std::string(engine_kind_name(kind)));
+}
+
+std::unique_ptr<ports::IAudioSource> synthetic_source() {
+  return std::make_unique<LoopingAudioSource>(std::make_unique<ports::MemoryAudioSource>(
+      make_synthetic_audio(kSyntheticClipSeconds), "synthetic"));
+}
+
+} // namespace
+
+bool engine_built(EngineKind kind) {
+  switch (kind) {
+  case EngineKind::None:
+    return true;
+  case EngineKind::Native:
+    return SPECTRAE_DESKTOP_HAS_GL != 0;
+  case EngineKind::ProjectM:
+    return SPECTRAE_DESKTOP_HAS_PROJECTM != 0;
+  }
+  return false;
+}
+
+std::string_view engine_kind_name(EngineKind kind) {
+  switch (kind) {
+  case EngineKind::None:
+    return "none";
+  case EngineKind::Native:
+    return "native";
+  case EngineKind::ProjectM:
+    return "projectm";
+  }
+  return "none";
+}
+
+std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error) {
+  switch (choice) {
+  case EngineChoice::Auto:
+    if (engine_built(EngineKind::ProjectM)) {
+      return EngineKind::ProjectM;
+    }
+    return engine_built(EngineKind::Native) ? EngineKind::Native : EngineKind::None;
+  case EngineChoice::None:
+    return EngineKind::None;
+  case EngineChoice::Native:
+    if (engine_built(EngineKind::Native)) {
+      return EngineKind::Native;
+    }
+    error = "the native engine needs GLES 3.0 (SPECTRAE_ENABLE_HEADLESS_EGL)";
+    return std::nullopt;
+  case EngineChoice::ProjectM:
+    if (engine_built(EngineKind::ProjectM)) {
+      return EngineKind::ProjectM;
+    }
+    error = "built without libprojectM (SPECTRAE_ENABLE_PROJECTM)";
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+EngineKind other_engine(EngineKind current) {
+  if (current == EngineKind::Native && engine_built(EngineKind::ProjectM)) {
+    return EngineKind::ProjectM;
+  }
+  if (current == EngineKind::ProjectM && engine_built(EngineKind::Native)) {
+    return EngineKind::Native;
+  }
+  return current;
+}
+
+std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,
+                                        ports::IClock& clock, ports::IAudioSource* audio,
+                                        std::uint64_t seed) {
+  auto pipeline = std::make_unique<Pipeline>();
+  pipeline->kind = kind;
+  pipeline->repository = make_repository(kind, options);
+  pipeline->engine = make_engine(kind);
+  app::DirectorConfig config;
+  config.seed = seed;
+  pipeline->session = std::make_unique<app::Session>(
+      clock, audio, pipeline->engine.get(), pipeline->repository.get(), nullptr, nullptr, config);
+  pipeline->session->start();
+  return pipeline;
+}
+
+AudioSetup make_audio(const DesktopCliOptions& options) {
+  AudioSetup setup;
+  std::string spec = options.audio;
+  if (spec.empty()) {
+    spec = options.selftest ? "synthetic" : "live";
+  }
+
+  // Live capture of what the machine is playing: PulseAudio/PipeWire monitor on Linux, WASAPI
+  // loopback on Windows. "pulse" is accepted as an alias.
+  if (spec == "live" || spec == "pulse") {
+    std::string error = "no live capture backend on this platform";
+#if SPECTRAE_DESKTOP_HAS_PULSE
+    adapters::audio_pulse::PulseOpenResult live =
+        adapters::audio_pulse::PulseAudioSource::create_live();
+    if (live) {
+      setup.source = std::move(live.source);
+      setup.id = "pulse";
+      setup.label = "AUDIO: PULSE MONITOR";
+      return setup;
+    }
+    error = live.error;
+#elif SPECTRAE_DESKTOP_HAS_WASAPI
+    adapters::audio_wasapi::WasapiOpenResult live =
+        adapters::audio_wasapi::WasapiAudioSource::create_live();
+    if (live) {
+      setup.source = std::move(live.source);
+      setup.id = "wasapi";
+      setup.label = "AUDIO: WASAPI LOOPBACK";
+      return setup;
+    }
+    error = live.error;
+#endif
+    std::cerr << "spectrae_desktop: live capture unavailable (" << error
+              << "); using synthetic audio\n";
+    setup.banner = "NO LIVE AUDIO - PLAYING TEST SIGNAL";
+    spec = "synthetic";
+  }
+
+  if (spec == "synthetic") {
+    setup.source = synthetic_source();
+    setup.id = "synthetic";
+    setup.label = "AUDIO: SYNTHETIC";
+    return setup;
+  }
+
+  std::optional<ports::WavFileSource> wav = ports::WavFileSource::open(spec);
+  if (!wav) {
+    setup.error = "cannot read WAV file: " + spec;
+    return setup;
+  }
+  const std::string name = std::filesystem::path(spec).filename().string();
+  setup.source =
+      std::make_unique<LoopingAudioSource>(std::make_unique<ports::WavFileSource>(std::move(*wav)));
+  setup.id = "wav:" + name;
+  setup.label = "AUDIO: " + upper(name);
+  return setup;
+}
+
+} // namespace spectrae::hosts::desktop

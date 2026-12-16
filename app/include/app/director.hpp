@@ -66,6 +66,10 @@ public:
   [[nodiscard]] const core::PresetMetadata* current_preset() const;
   [[nodiscard]] const core::SpectrumSnapshot& latest_spectrum() const;
   [[nodiscard]] ResolutionDecision latest_resolution() const;
+  // The sub-rectangle (from the bottom-left corner) of an output target that step() rendered into
+  // at the current scale, so the host can upscale it to the swapchain.
+  [[nodiscard]] Dimensions internal_dimensions(std::uint32_t output_w,
+                                               std::uint32_t output_h) const;
   [[nodiscard]] const core::PresetCatalog& catalog() const;
   [[nodiscard]] std::uint64_t presets_loaded() const;
 

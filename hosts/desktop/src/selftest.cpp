@@ -1,0 +1,293 @@
+#include "hosts/desktop/desktop_controller.hpp"
+#include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/overlay_layer.hpp"
+#include "modes.hpp"
+#include "runtime.hpp"
+
+#include "adapters/render_gl/image_buffer.hpp"
+#include "ports/i_clock.hpp"
+#include "ui/software_raster.hpp"
+
+#if SPECTRAE_DESKTOP_HAS_GL
+#include "adapters/render_gl/headless_egl.hpp"
+#include "gl_compositor.hpp"
+#endif
+
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace spectrae::hosts::desktop {
+namespace {
+
+constexpr double kFrameSeconds = 1.0 / 60.0;
+constexpr std::uint64_t kSelftestSeed = 20;
+
+using Ms = std::chrono::duration<double, std::milli>;
+
+// Drives scripted input over the run and records what the overlay did on each frame.
+class Script {
+public:
+  Script(DesktopController& controller, SelftestReport& report, bool expect_fullscreen)
+      : controller_(controller), report_(report) {
+    const ui::UiState& initial = controller.state();
+    report.starts_pure_fullscreen = initial.fullscreen == expect_fullscreen &&
+                                    !initial.overlay_visible && !initial.preset_drawer_open;
+  }
+
+  // Applies the input for frame `index` and advances the controller one frame. Returns true when
+  // the host should switch engines now.
+  bool before_frame(std::uint32_t index) {
+    const std::uint32_t n = report_.frames_requested;
+    const auto at = [&](std::uint32_t num, std::uint32_t den) { return index == n * num / den; };
+    bool switch_engine = false;
+    if (at(1, 3)) {
+      controller_.handle_key(Key::H);
+      controller_.handle_key(Key::Right);
+    }
+    if (at(1, 2)) {
+      controller_.handle_key(Key::D);
+      controller_.handle_key(Key::V);
+    }
+    if (at(2, 3)) {
+      controller_.handle_key(Key::Escape); // Closes the drawer.
+      controller_.handle_key(Key::Escape); // Hides the overlay.
+      controller_.handle_key(Key::L);
+    }
+    if (at(5, 6)) {
+      switch_engine = controller_.handle_key(Key::E) == HostRequest::ToggleEngine;
+    }
+    controller_.tick(kFrameSeconds);
+    return switch_engine;
+  }
+
+  void after_frame(bool overlay_drawn, bool non_black, double ms) {
+    ++report_.frames_rendered;
+    if (controller_.state().overlay_visible) {
+      ++report_.overlay_visible_frames;
+    } else {
+      ++report_.overlay_hidden_frames;
+    }
+    report_.overlay_drawn_frames += overlay_drawn ? 1U : 0U;
+    report_.non_black_frames += non_black ? 1U : 0U;
+    frame_ms_.push_back(ms);
+  }
+
+  void finish(const Pipeline& pipeline) {
+    report_.timing = frame_percentiles(frame_ms_);
+    report_.final_scale = pipeline.session->director().latest_resolution().scale;
+    report_.presets_loaded = presets_loaded_ + pipeline.session->stats().presets_loaded;
+    report_.escape_quits_when_hidden = !controller_.state().overlay_visible &&
+                                       controller_.handle_key(Key::Escape) == HostRequest::Quit;
+  }
+
+  // Keeps the preset count of a pipeline that is about to be replaced.
+  void retire(const Pipeline& pipeline) {
+    presets_loaded_ += pipeline.session->stats().presets_loaded;
+  }
+
+private:
+  DesktopController& controller_;
+  SelftestReport& report_;
+  std::vector<double> frame_ms_;
+  std::uint64_t presets_loaded_ = 0;
+};
+
+bool is_screenshot_frame(const DesktopCliOptions& options, std::uint32_t index) {
+  return options.screenshot && index == options.frames / 2;
+}
+
+void save_screenshot(const std::filesystem::path& path, adapters::render_gl::ImageBuffer image) {
+  std::error_code ec;
+  if (path.has_parent_path()) {
+    std::filesystem::create_directories(path.parent_path(), ec);
+  }
+  if (!adapters::render_gl::write_png_file(path, image)) {
+    throw std::runtime_error("cannot write screenshot " + path.string());
+  }
+}
+
+ui::Viewport selftest_viewport(const DesktopCliOptions& options) {
+  return ui::Viewport{"desktop", options.width, options.height, 1.0F, false};
+}
+
+// No GL engine (Windows today, or --engine none): Session and the overlay over a test pattern.
+void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestReport& report) {
+  ports::FixedClock clock(kFrameSeconds);
+  std::unique_ptr<Pipeline> pipeline =
+      make_pipeline(EngineKind::None, options, clock, audio.source.get(), kSelftestSeed);
+  DesktopController controller(options.fullscreen);
+  controller.set_viewport(selftest_viewport(options));
+  controller.set_audio_label(audio.label);
+  controller.set_audio_banner(audio.banner);
+  controller.bind_director(&pipeline->session->director());
+  report.renderer = "software";
+  Script script(controller, report, options.fullscreen);
+
+  const ui::RgbaImage base = ui::make_test_pattern(options.width, options.height);
+  ui::RgbaImage frame = base;
+  std::optional<std::uint64_t> composed_revision;
+  bool composed_has_overlay = false;
+  for (std::uint32_t i = 0; i < options.frames; ++i) {
+    script.before_frame(i);
+    const auto start = std::chrono::steady_clock::now();
+    pipeline->session->tick({0, options.width, options.height});
+    const ui::UiState& state = controller.state();
+    if (composed_revision != controller.revision()) {
+      frame = base;
+      if (state.overlay_visible) {
+        ui::SoftwareOverlayRenderer renderer(frame);
+        renderer.render_overlay(state, controller.viewport(), ui::InputMode::Pointer);
+      }
+      composed_has_overlay = state.overlay_visible && frame.rgba != base.rgba;
+      composed_revision = controller.revision();
+    }
+    const double ms = Ms(std::chrono::steady_clock::now() - start).count();
+    bool non_black = false;
+    for (std::size_t p = 0; p + 2 < frame.rgba.size() && !non_black; p += 4) {
+      non_black = frame.rgba[p] != 0U || frame.rgba[p + 1] != 0U || frame.rgba[p + 2] != 0U;
+    }
+    if (is_screenshot_frame(options, i)) {
+      save_screenshot(*options.screenshot, {frame.width, frame.height, frame.rgba});
+    }
+    script.after_frame(composed_has_overlay, non_black, ms);
+  }
+  script.finish(*pipeline);
+}
+
+#if SPECTRAE_DESKTOP_HAS_GL
+void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
+            SelftestReport& report) {
+  using adapters::render_gl::HeadlessEglContext;
+  using adapters::render_gl::OffscreenFramebuffer;
+
+  HeadlessEglContext context;
+  report.renderer = context.renderer();
+  report.gl = true;
+  ports::FixedClock clock(kFrameSeconds);
+  const std::uint32_t w = options.width;
+  const std::uint32_t h = options.height;
+  // The "swapchain" the window would present, and the engine's adaptive-scale target.
+  OffscreenFramebuffer output(w, h);
+  OffscreenFramebuffer internal(w, h);
+  GlCompositor compositor;
+  OverlayLayer overlay;
+
+  std::unique_ptr<Pipeline> pipeline =
+      make_pipeline(kind, options, clock, audio.source.get(), kSelftestSeed);
+  DesktopController controller(options.fullscreen);
+  controller.set_viewport(selftest_viewport(options));
+  controller.set_audio_label(audio.label);
+  controller.set_audio_banner(audio.banner);
+  controller.bind_director(&pipeline->session->director());
+  Script script(controller, report, options.fullscreen);
+
+  double last_ms = 0.0;
+  for (std::uint32_t i = 0; i < options.frames; ++i) {
+    if (script.before_frame(i)) {
+      const EngineKind next = other_engine(pipeline->kind);
+      if (next != pipeline->kind) {
+        script.retire(*pipeline);
+        controller.bind_director(nullptr);
+        pipeline.reset();
+        pipeline = make_pipeline(next, options, clock, audio.source.get(), kSelftestSeed);
+        controller.bind_director(&pipeline->session->director());
+        ++report.engine_switches;
+      }
+    }
+    const auto start = std::chrono::steady_clock::now();
+    pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
+    const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
+    compositor.blit(internal.target().framebuffer, dims.width, dims.height,
+                    output.target().framebuffer, w, h);
+    bool drawn = false;
+    const ui::UiState& state = controller.state();
+    if (state.overlay_visible) {
+      const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
+      compositor.draw_overlay(overlay.image(), changed, output.target().framebuffer, w, h);
+      drawn = overlay.has_content();
+    }
+    GlCompositor::finish();
+    last_ms = Ms(std::chrono::steady_clock::now() - start).count();
+    adapters::render_gl::ImageBuffer pixels = output.read_pixels();
+    const bool non_black = !pixels.is_all_black();
+    if (is_screenshot_frame(options, i)) {
+      save_screenshot(*options.screenshot, std::move(pixels));
+    }
+    controller.set_frame_stats(60.0F, pipeline->session->director().latest_resolution().scale);
+    script.after_frame(drawn, non_black, last_ms);
+  }
+  script.finish(*pipeline);
+  // Engines free GL objects, so they go before the context.
+  controller.bind_director(nullptr);
+  pipeline.reset();
+}
+#endif
+
+} // namespace
+
+int run_selftest(const DesktopCliOptions& options) {
+  SelftestReport report;
+  report.width = options.width;
+  report.height = options.height;
+  report.frames_requested = options.frames;
+
+  AudioSetup audio = make_audio(options);
+  report.audio_source = audio.id;
+  std::string engine_error;
+  const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
+  report.engine = kind ? std::string(engine_kind_name(*kind)) : std::string("unavailable");
+
+  if (!audio.error.empty()) {
+    report.error = audio.error;
+  } else if (!kind) {
+    report.error = engine_error;
+  } else {
+    try {
+      if (*kind == EngineKind::None) {
+        run_software(options, audio, report);
+      } else {
+#if SPECTRAE_DESKTOP_HAS_GL
+        run_gl(options, *kind, audio, report);
+#endif
+      }
+    } catch (const std::exception& e) {
+      report.error = e.what();
+    }
+  }
+
+  const bool passed = evaluate_selftest(report);
+  std::error_code ec;
+  if (options.out.has_parent_path()) {
+    std::filesystem::create_directories(options.out.parent_path(), ec);
+  }
+  std::ofstream file(options.out);
+  file << selftest_json(report);
+  if (!file) {
+    std::cerr << "spectrae_desktop: cannot write " << options.out.string() << "\n";
+    return 1;
+  }
+
+  std::cout << std::format("desktop selftest: {} (engine={}, frames={}/{}, p50={:.2f}ms, "
+                           "p95={:.2f}ms, scale={:.3f})\n",
+                           passed ? "pass" : "fail", report.engine, report.frames_rendered,
+                           report.frames_requested, report.timing.p50_ms, report.timing.p95_ms,
+                           report.final_scale);
+  std::cout << "report: " << options.out.string() << "\n";
+  for (std::size_t i = 0; i < report.failures.size() && i < 6; ++i) {
+    std::cout << "  - " << report.failures[i] << "\n";
+  }
+  return passed ? 0 : 1;
+}
+
+} // namespace spectrae::hosts::desktop

@@ -1,0 +1,140 @@
+#include "hosts/desktop/desktop_cli.hpp"
+
+#include <charconv>
+#include <cstddef>
+#include <format>
+#include <system_error>
+
+namespace spectrae::hosts::desktop {
+
+std::optional<std::uint32_t> parse_bounded_u32(std::string_view text, std::uint32_t min_value,
+                                               std::uint32_t max_value) {
+  if (text.empty() || text.front() < '0' || text.front() > '9') {
+    return std::nullopt;
+  }
+  std::uint64_t value = 0;
+  const char* end = text.data() + text.size();
+  const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+  if (ec != std::errc{} || ptr != end || value < min_value || value > max_value) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(value);
+}
+
+std::string_view engine_choice_name(EngineChoice choice) {
+  switch (choice) {
+  case EngineChoice::Auto:
+    return "auto";
+  case EngineChoice::Native:
+    return "native";
+  case EngineChoice::ProjectM:
+    return "projectm";
+  case EngineChoice::None:
+    return "none";
+  }
+  return "auto";
+}
+
+std::string usage_text() {
+  return "usage: spectrae_desktop [--windowed|--fullscreen] [--width W] [--height H]\n"
+         "                        [--engine auto|native|projectm|none] [--audio live|synthetic|"
+         "PATH.wav]\n"
+         "                        [--manifest PATH] [--prefs PATH] [--presets-dir DIR]\n"
+         "       spectrae_desktop --selftest [--frames N] [--width W] [--height H] [--out PATH]\n"
+         "                        [--screenshot PATH.png] [--engine ...] [--audio ...]\n"
+         "                        [--manifest PATH]\n"
+         "\n"
+         "keys: F/F11 fullscreen, H toggle overlay, Space/Tab/click show overlay,\n"
+         "      Right/N next, Left/P previous, L lock, V favorite, B ban, D preset list,\n"
+         "      E switch engine, Esc close list > hide overlay > quit, Q quit\n";
+}
+
+CliParseResult parse_cli(std::span<const std::string_view> args) {
+  DesktopCliOptions opts;
+  const auto fail = [](std::string message) { return CliParseResult{std::nullopt, message}; };
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::string_view arg = args[i];
+    const auto value = [&]() -> std::optional<std::string_view> {
+      if (i + 1 >= args.size()) {
+        return std::nullopt;
+      }
+      return args[++i];
+    };
+    const auto bounded = [&](std::uint32_t& out, std::uint32_t lo, std::uint32_t hi) -> bool {
+      const std::optional<std::string_view> text = value();
+      if (!text) {
+        return false;
+      }
+      const std::optional<std::uint32_t> parsed = parse_bounded_u32(*text, lo, hi);
+      if (!parsed) {
+        return false;
+      }
+      out = *parsed;
+      return true;
+    };
+
+    if (arg == "-h" || arg == "--help") {
+      opts.show_help = true;
+    } else if (arg == "--selftest") {
+      opts.selftest = true;
+    } else if (arg == "--windowed") {
+      opts.fullscreen = false;
+    } else if (arg == "--fullscreen") {
+      opts.fullscreen = true;
+    } else if (arg == "--frames") {
+      if (!bounded(opts.frames, 1, kMaxFrames)) {
+        return fail(std::format("--frames needs an integer in [1, {}]", kMaxFrames));
+      }
+      opts.frames_given = true;
+    } else if (arg == "--width" || arg == "--height") {
+      std::uint32_t& target = (arg == "--width") ? opts.width : opts.height;
+      if (!bounded(target, kMinDimension, kMaxDimension)) {
+        return fail(
+            std::format("{} needs an integer in [{}, {}]", arg, kMinDimension, kMaxDimension));
+      }
+      opts.size_given = true;
+    } else if (arg == "--engine") {
+      const std::optional<std::string_view> name = value();
+      if (name == "auto") {
+        opts.engine = EngineChoice::Auto;
+      } else if (name == "native") {
+        opts.engine = EngineChoice::Native;
+      } else if (name == "projectm") {
+        opts.engine = EngineChoice::ProjectM;
+      } else if (name == "none") {
+        opts.engine = EngineChoice::None;
+      } else {
+        return fail("--engine needs auto, native, projectm, or none");
+      }
+    } else if (arg == "--audio" || arg == "--manifest" || arg == "--prefs" ||
+               arg == "--presets-dir" || arg == "--out" || arg == "--screenshot") {
+      const std::optional<std::string_view> text = value();
+      if (!text || text->empty()) {
+        return fail(std::format("{} needs a value", arg));
+      }
+      if (arg == "--audio") {
+        opts.audio = std::string(*text);
+      } else if (arg == "--manifest") {
+        opts.manifest = std::filesystem::path(*text);
+      } else if (arg == "--prefs") {
+        opts.prefs = std::filesystem::path(*text);
+      } else if (arg == "--presets-dir") {
+        opts.presets_dir = std::filesystem::path(*text);
+      } else if (arg == "--screenshot") {
+        opts.screenshot = std::filesystem::path(*text);
+      } else {
+        opts.out = std::filesystem::path(*text);
+      }
+    } else {
+      return fail(std::format("unknown argument: {}", arg));
+    }
+  }
+
+  if ((opts.prefs || opts.presets_dir) && !opts.manifest) {
+    return fail("--prefs and --presets-dir need --manifest");
+  }
+  return CliParseResult{opts, {}};
+}
+
+} // namespace spectrae::hosts::desktop

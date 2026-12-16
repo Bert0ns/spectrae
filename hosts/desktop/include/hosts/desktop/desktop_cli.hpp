@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace spectrae::hosts::desktop {
+
+enum class EngineChoice : std::uint8_t {
+  Auto,     // projectM when built, otherwise the native engine.
+  Native,   // NativeShaderEngine.
+  ProjectM, // ProjectMEngine (needs SPECTRAE_ENABLE_PROJECTM).
+  None,     // No GL engine: a frozen test pattern behind the overlay (software presentation).
+};
+
+struct DesktopCliOptions {
+  bool show_help = false;
+  bool selftest = false;
+  std::uint32_t frames = 120;
+  // True when --frames was given. The window then quits after that many frames.
+  bool frames_given = false;
+  std::uint32_t width = 640;
+  std::uint32_t height = 360;
+  // True when --width or --height was given. Without it the window opens at 1280x720.
+  bool size_given = false;
+  // Empty picks the mode default: live capture (PulseAudio on Linux, WASAPI loopback on Windows)
+  // for the window, synthetic for --selftest. Otherwise "live" ("pulse" is an alias),
+  // "synthetic", or a WAV file path.
+  std::string audio;
+  EngineChoice engine = EngineChoice::Auto;
+  std::optional<std::filesystem::path> manifest;
+  // Favorite and ban flags; defaults to preferences.json next to the manifest.
+  std::optional<std::filesystem::path> prefs;
+  // Directory the manifest's preset paths are relative to; defaults to the manifest's directory.
+  std::optional<std::filesystem::path> presets_dir;
+  std::filesystem::path out = "out/desktop_selftest.json";
+  // --selftest only: a PNG of the frame where the overlay and preset drawer are open (frame N/2).
+  std::optional<std::filesystem::path> screenshot;
+  bool fullscreen = true;
+};
+
+struct CliParseResult {
+  std::optional<DesktopCliOptions> options;
+  std::string error; // Set when options is empty.
+};
+
+inline constexpr std::uint32_t kMaxFrames = 1'000'000;
+inline constexpr std::uint32_t kMinDimension = 16;
+inline constexpr std::uint32_t kMaxDimension = 16384;
+
+// Parses the arguments after argv[0]. Rejects unknown flags, missing values, and counts that are
+// negative, zero, malformed, or out of range.
+[[nodiscard]] CliParseResult parse_cli(std::span<const std::string_view> args);
+
+// A decimal integer in [min_value, max_value] with no sign, spaces, or trailing characters.
+[[nodiscard]] std::optional<std::uint32_t>
+parse_bounded_u32(std::string_view text, std::uint32_t min_value, std::uint32_t max_value);
+
+[[nodiscard]] std::string_view engine_choice_name(EngineChoice choice);
+
+[[nodiscard]] std::string usage_text();
+
+} // namespace spectrae::hosts::desktop

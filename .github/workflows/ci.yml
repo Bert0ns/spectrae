@@ -18,7 +18,8 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config clang-format libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev
+          sudo apt-get install -y ninja-build pkg-config clang-format libegl1-mesa-dev libgles2-mesa-dev libegl-mesa0 libgl1-mesa-dri libpulse-dev \
+            libx11-dev libxext-dev libwayland-dev libxkbcommon-dev
       - name: Cache FetchContent dependencies
         uses: actions/cache@v4
         with:
