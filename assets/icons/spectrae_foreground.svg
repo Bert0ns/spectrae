@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="cloak-clip">
+      <path d="M 181 272 L 141 296 L 112 385 C 122 368, 138 368, 148 386 C 158 404, 164 410, 173 410 C 182 410, 188 404, 198 386 C 208 368, 222 368, 232 386 C 242 404, 248 410, 256 410 C 264 410, 270 404, 280 386 C 290 368, 304 368, 314 386 C 324 404, 330 410, 339 410 C 348 410, 354 404, 364 386 C 374 368, 390 368, 400 385 L 371 296 L 331 272 L 256 322 Z"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cloak-clip)">
+    <rect x="90" y="260" width="166" height="170" fill="#B45CFF"/>
+    <rect x="256" y="260" width="166" height="170" fill="#FF7A1A"/>
+    <polygon points="159,285 189,297 171,322 141,296" fill="#FF7A1A"/>
+    <polygon points="171,322 187,420 144,420" fill="#FF7A1A"/>
+    <polygon points="331,272 353,285 256,322" fill="#B45CFF"/>
+    <polygon points="341,322 368,420 341,420" fill="#B45CFF"/>
+  </g>
+
+  <polygon points="256,102 192,144 153,240 192,212 256,165" fill="#B45CFF"/>
+  <polygon points="153,240 192,212 202,261 256,322 181,272" fill="#FF7A1A"/>
+  <polygon points="256,102 320,144 359,240 320,212 256,165" fill="#FF7A1A"/>
+  <polygon points="320,144 359,240 320,212 299,165" fill="#B45CFF"/>
+  <polygon points="359,240 320,212 310,261 256,322 331,272" fill="#FF7A1A"/>
+
+  <path d="M 213 216 L 245 228 C 238 240, 214 238, 213 216 Z" fill="#FFFFFF"/>
+  <path d="M 299 216 L 267 228 C 274 240, 298 238, 299 216 Z" fill="#FFFFFF"/>
+</svg>

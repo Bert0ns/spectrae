@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar notification icon for CaptureForegroundService (24dp monochrome alpha mask). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:translateX="-64"
+        android:translateY="-64"
+        android:scaleX="1.25"
+        android:scaleY="1.25">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M256,102 L192,144 L153,240 L181,272 L141,296 L112,385 C122,368 138,368 148,386 C158,404 164,410 173,410 C182,410 188,404 198,386 C208,368 222,368 232,386 C242,404 248,410 256,410 C264,410 270,404 280,386 C290,368 304,368 314,386 C324,404 330,410 339,410 C348,410 354,404 364,386 C374,368 390,368 400,385 L371,296 L331,272 L359,240 L320,144 Z M256,165 L192,212 L202,261 L256,322 L310,261 L320,212 Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M213,216 L245,228 C238,240 214,238 213,216 Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M299,216 L267,228 C274,240 298,238 299,216 Z" />
+    </group>
+</vector>

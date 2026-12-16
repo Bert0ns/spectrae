@@ -5,7 +5,7 @@
     <shortcut
         android:shortcutId="playback"
         android:enabled="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/shortcut_playback_short"
         android:shortcutLongLabel="@string/shortcut_playback_long">
         <intent
@@ -18,7 +18,7 @@
     <shortcut
         android:shortcutId="visualizer"
         android:enabled="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/shortcut_visualizer_short"
         android:shortcutLongLabel="@string/shortcut_visualizer_long">
         <intent
@@ -31,7 +31,7 @@
     <shortcut
         android:shortcutId="microphone"
         android:enabled="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/shortcut_microphone_short"
         android:shortcutLongLabel="@string/shortcut_microphone_long">
         <intent
