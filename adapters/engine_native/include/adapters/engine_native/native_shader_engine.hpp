@@ -7,8 +7,9 @@
 
 namespace spectrae::adapters::engine_native {
 
-// A GLSL ES 3.0 spectrum visualizer drawn as one fullscreen triangle. It draws into whatever
-// framebuffer the host passes, so the same code runs on headless EGL, SDL3 desktop, and Android.
+// A spectrum visualizer drawn as one fullscreen triangle, in GLSL that builds on both OpenGL ES 3.0
+// and OpenGL 3.3 Core. It draws into whatever framebuffer the host passes, so the same code runs on
+// headless EGL, SDL3 desktop, and Android.
 //
 // Output depends only on the submitted PCM, the FrameTime, the preset, and the target size.
 // render_frame() does not change engine state, so rendering the same frame twice gives the same

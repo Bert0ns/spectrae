@@ -1,6 +1,7 @@
 #include "adapters/engine_projectm/projectm_engine.hpp"
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "contract/visualizer_engine_contract.hpp"
 #include "core/clock.hpp"
 #include "core/wav.hpp"

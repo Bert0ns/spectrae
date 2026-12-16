@@ -1,13 +1,15 @@
 #include "adapters/engine_native/native_shader_engine.hpp"
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/clock.hpp"
 #include "core/wav.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "spectrae_gl/gl.hpp"
 #include "ui/software_raster.hpp"
 
-#include <GLES3/gl3.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -37,6 +39,12 @@ constexpr std::size_t kFrames = 60;
 // One context for the whole test binary: EGL displays are process-wide anyway.
 HeadlessEglContext& context() {
   static HeadlessEglContext ctx;
+  return ctx;
+}
+
+// Desktop OpenGL 3.3 Core, what the Windows host runs.
+HeadlessEglContext& core_context() {
+  static HeadlessEglContext ctx(adapters::render_gl::HeadlessGlApi::GlCore33);
   return ctx;
 }
 
@@ -263,7 +271,9 @@ TEST_CASE("NativeShaderEngine treats non-finite PCM as silence", "[render][engin
 
 TEST_CASE("GpuFrameTimer reports frame GPU time without blocking, or stays off cleanly",
           "[render][egl]") {
-  context().make_current();
+  const bool core33 = GENERATE(false, true);
+  INFO("OpenGL 3.3 Core: " << core33);
+  (core33 ? core_context() : context()).make_current();
   OffscreenFramebuffer fbo(64, 64);
   hosts::desktop::GpuFrameTimer timer;
   REQUIRE(glGetError() == GL_NO_ERROR);
@@ -308,7 +318,9 @@ TEST_CASE("GpuFrameTimer reports frame GPU time without blocking, or stays off c
 
 TEST_CASE("GlCompositor stretches a reduced-resolution overlay over the whole output",
           "[render][egl]") {
-  context().make_current();
+  const bool core33 = GENERATE(false, true);
+  INFO("OpenGL 3.3 Core: " << core33);
+  (core33 ? core_context() : context()).make_current();
   OffscreenFramebuffer fbo(64, 48);
   hosts::desktop::GlCompositor compositor;
   glBindFramebuffer(GL_FRAMEBUFFER, fbo.target().framebuffer);
@@ -340,6 +352,28 @@ TEST_CASE("GlCompositor stretches a reduced-resolution overlay over the whole ou
   CHECK(red_at(32, 20) < 255);
   CHECK(glGetError() == GL_NO_ERROR);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+TEST_CASE("OpenGL 3.3 Core renders the native engine exactly like GLES 3.0", "[render][engine]") {
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.1}, 440.0);
+  const auto render = [&](HeadlessEglContext& ctx, std::string_view id) {
+    ctx.make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    NativeShaderEngine engine;
+    REQUIRE(engine.load_preset(preset(id), {}));
+    engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+    engine.render_frame({1.0, 1.0 / 60.0, 60}, fbo.target());
+    return fbo.read_pixels();
+  };
+  core_context().make_current();
+  REQUIRE_FALSE(gl::is_gles_version(gl::current_version()));
+  for (const std::string_view id :
+       {NativeShaderEngine::kSpectrumBars, NativeShaderEngine::kRadialWave}) {
+    INFO("preset: " << id);
+    const ImageBuffer core33 = render(core_context(), id);
+    CHECK_FALSE(core33.is_all_black());
+    CHECK(core33.rgba == render(context(), id).rgba);
+  }
 }
 
 } // namespace

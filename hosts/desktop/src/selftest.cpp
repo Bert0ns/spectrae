@@ -9,8 +9,14 @@
 #include "ui/software_raster.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
-#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
+#include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#if defined(_WIN32)
+#include "sdl_session.hpp"
+#else
+#include "adapters/render_gl/headless_egl.hpp"
+#endif
 #endif
 
 #include <chrono>
@@ -121,7 +127,8 @@ ui::Viewport selftest_viewport(const DesktopCliOptions& options) {
   return ui::Viewport{"desktop", options.width, options.height, 1.0F, false};
 }
 
-// No GL engine (Windows today, or --engine none): Session and the overlay over a test pattern.
+// No GL engine (--engine none, or Windows without a GPU driver): Session and the overlay over a
+// test pattern.
 void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestReport& report) {
   ports::FixedClock clock(kFrameSeconds);
   std::unique_ptr<Pipeline> pipeline =
@@ -166,12 +173,28 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
 }
 
 #if SPECTRAE_DESKTOP_HAS_GL
+#if defined(_WIN32)
+// WGL only creates a context for a window, so a hidden one stands in for headless EGL.
+class SelftestGlContext {
+public:
+  [[nodiscard]] std::string renderer() const {
+    return window_.renderer();
+  }
+
+private:
+  SdlSession sdl_;
+  GlWindow window_{64, 64, SDL_WINDOW_HIDDEN};
+};
+#else
+using SelftestGlContext = adapters::render_gl::HeadlessEglContext;
+#endif
+
+// Throws GlUnavailable before touching `report` when the machine has no usable GL context.
 void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
             SelftestReport& report) {
-  using adapters::render_gl::HeadlessEglContext;
   using adapters::render_gl::OffscreenFramebuffer;
 
-  HeadlessEglContext context;
+  const SelftestGlContext context;
   report.renderer = context.renderer();
   report.gl = true;
   ports::FixedClock clock(kFrameSeconds);
@@ -254,12 +277,25 @@ int run_selftest(const DesktopCliOptions& options) {
     report.error = engine_error;
   } else {
     try {
-      if (*kind == EngineKind::None) {
-        run_software(options, audio, report);
-      } else {
+      bool software = *kind == EngineKind::None;
 #if SPECTRAE_DESKTOP_HAS_GL
-        run_gl(options, *kind, audio, report);
+      if (!software) {
+        try {
+          run_gl(options, *kind, audio, report);
+        } catch (const GlUnavailable& e) {
+          // Windows CI runners have no OpenGL 3.3 driver. An explicitly requested engine still
+          // fails.
+          if (options.engine != EngineChoice::Auto) {
+            throw;
+          }
+          std::cerr << "spectrae_desktop: " << e.what() << "; running the software selftest\n";
+          report.engine = engine_kind_name(EngineKind::None);
+          software = true;
+        }
+      }
 #endif
+      if (software) {
+        run_software(options, audio, report);
       }
     } catch (const std::exception& e) {
       report.error = e.what();

@@ -38,7 +38,7 @@ include(FetchContent)
 option(SPECTRAE_BUILD_TESTS "Build Spectrae unit and contract tests" ON)
 
 # Headless EGL + OpenGL ES 3.0 rendering (Mesa llvmpipe in CI). On by default when the EGL and
-# GLESv2 headers and libraries are found; Windows has neither, so only the portable parts build.
+# GLESv2 headers and libraries are found; Windows has neither and uses SPECTRAE_ENABLE_DESKTOP_GL.
 set(_spectrae_egl_default OFF)
 if(NOT WIN32)
   find_path(SPECTRAE_EGL_INCLUDE_DIR EGL/egl.h)
@@ -57,9 +57,22 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL AND NOT _spectrae_egl_default)
                       "libGLESv2 (sudo apt install -y libegl1-mesa-dev libgles2-mesa-dev)")
 endif()
 
+# OpenGL 3.3 Core for the Windows desktop host. Entry points are loaded at runtime through WGL
+# (adapters/render_gl/gl_api), so it needs no GL SDK and the build never depends on a GPU driver.
+option(SPECTRAE_ENABLE_DESKTOP_GL "Build the OpenGL 3.3 Core renderer for Windows" ${WIN32})
+if(SPECTRAE_ENABLE_DESKTOP_GL AND NOT WIN32)
+  message(FATAL_ERROR "SPECTRAE_ENABLE_DESKTOP_GL is Windows only (WGL); other platforms use "
+                      "SPECTRAE_ENABLE_HEADLESS_EGL")
+endif()
+# Either backend gives the native engine, GlCompositor, and OffscreenFramebuffer.
+set(SPECTRAE_HAS_GL OFF)
+if(SPECTRAE_ENABLE_HEADLESS_EGL OR SPECTRAE_ENABLE_DESKTOP_GL)
+  set(SPECTRAE_HAS_GL ON)
+endif()
+
 # libprojectM v4 (LGPL-2.1, shared library) behind adapters/engine_projectm. Needs the GLES 3.0 stack
-# and the pinned submodule (git submodule update --init --recursive). Windows stays off until the
-# desktop host wires desktop OpenGL (M3).
+# and the pinned submodule (git submodule update --init --recursive). Windows stays off until
+# its DLL build lands (#55).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SpectraeProjectM.cmake")
 spectrae_projectm_sources_present("${CMAKE_CURRENT_SOURCE_DIR}/third_party/projectm"
                                   _spectrae_projectm_sources)

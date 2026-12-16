@@ -2,7 +2,7 @@
 
 #include "hosts/desktop/host_support.hpp"
 
-#include <GLES3/gl3.h>
+#include "spectrae_gl/gl.hpp"
 
 #include <array>
 #include <format>
@@ -13,8 +13,9 @@
 namespace spectrae::hosts::desktop {
 namespace {
 
+// Shader bodies have no #version line: compile() puts the one for the current context first.
 // One fullscreen triangle; the overlay image's first row is the top of the screen.
-constexpr const char* kVertexShader = R"(#version 300 es
+constexpr const char* kVertexShader = R"(
 out vec2 v_uv;
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -23,8 +24,10 @@ void main() {
 }
 )";
 
-constexpr const char* kFragmentShader = R"(#version 300 es
+constexpr const char* kFragmentShader = R"(
+#ifdef GL_ES
 precision mediump float;
+#endif
 uniform sampler2D u_overlay;
 in vec2 v_uv;
 out vec4 o_color;
@@ -42,7 +45,8 @@ void check_gl(const char* what) {
 
 GLuint compile(GLenum type, const char* source) {
   const GLuint shader = glCreateShader(type);
-  glShaderSource(shader, 1, &source, nullptr);
+  const std::array<const char*, 2> parts{gl::glsl_version_line(gl::current_version()), source};
+  glShaderSource(shader, static_cast<GLsizei>(parts.size()), parts.data(), nullptr);
   glCompileShader(shader);
   GLint ok = GL_FALSE;
   glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -192,10 +196,11 @@ void GlCompositor::finish() {
 
 namespace {
 
-// From GL_EXT_disjoint_timer_query; GLES3/gl3.h does not define them.
-constexpr GLenum kTimeElapsedExt = 0x88BF;
+// Core in desktop OpenGL 3.3; on GLES from GL_EXT_disjoint_timer_query (same values), which
+// GLES3/gl3.h does not define. Only the extension has the disjoint flag.
+constexpr GLenum kTimeElapsed = 0x88BF;
+constexpr GLenum kQueryCounterBits = 0x8864;
 constexpr GLenum kGpuDisjointExt = 0x8FBB;
-constexpr GLenum kQueryCounterBitsExt = 0x8864;
 
 bool has_extension(std::string_view name) {
   GLint count = 0;
@@ -221,38 +226,48 @@ struct GpuFrameTimer::Impl {
   std::array<GLuint, GpuFrameTimer::kQueriesInFlight> queries{};
   GpuQueryRing ring{GpuFrameTimer::kQueriesInFlight};
   bool supported = false;
+  bool has_disjoint = false;
+
+  // True when a GPU clock change or similar event made the results in flight meaningless.
+  [[nodiscard]] bool disjoint() const {
+    GLint value = 0;
+    if (has_disjoint) {
+      glGetIntegerv(kGpuDisjointExt, &value);
+    }
+    return value != 0;
+  }
 
   ~Impl() {
     if (!supported) {
       return;
     }
     if (ring.active()) {
-      glEndQuery(kTimeElapsedExt);
+      glEndQuery(kTimeElapsed);
     }
     glDeleteQueries(static_cast<GLsizei>(queries.size()), queries.data());
   }
 };
 
 GpuFrameTimer::GpuFrameTimer() : impl_(std::make_unique<Impl>()) {
-  if (!has_extension("GL_EXT_disjoint_timer_query")) {
+  impl_->has_disjoint = gl::is_gles_version(gl::current_version());
+  if (impl_->has_disjoint && !has_extension("GL_EXT_disjoint_timer_query")) {
     drain_gl_errors();
     return;
   }
-  // Some drivers list the extension but reject the ES 3.0 query entry points for it, or report a
-  // zero-bit counter that never yields a time: probe once, so either turns the timer off instead of
-  // surfacing as a GL error (or a stream of zeros) in the frame.
+  // Some drivers list the GLES extension but reject the ES 3.0 query entry points for it, or report
+  // a zero-bit counter that never yields a time: probe once, so either turns the timer off instead
+  // of surfacing as a GL error (or a stream of zeros) in the frame.
   drain_gl_errors();
   GLint bits = 0;
-  glGetQueryiv(kTimeElapsedExt, kQueryCounterBitsExt, &bits);
+  glGetQueryiv(kTimeElapsed, kQueryCounterBits, &bits);
   if (glGetError() != GL_NO_ERROR || bits <= 0) {
     drain_gl_errors();
     return;
   }
   glGenQueries(static_cast<GLsizei>(impl_->queries.size()), impl_->queries.data());
-  glBeginQuery(kTimeElapsedExt, impl_->queries[0]);
-  glEndQuery(kTimeElapsedExt);
-  GLint disjoint = 0;
-  glGetIntegerv(kGpuDisjointExt, &disjoint);
+  glBeginQuery(kTimeElapsed, impl_->queries[0]);
+  glEndQuery(kTimeElapsed);
+  (void)impl_->disjoint();
   if (glGetError() != GL_NO_ERROR) {
     glDeleteQueries(static_cast<GLsizei>(impl_->queries.size()), impl_->queries.data());
     drain_gl_errors();
@@ -277,7 +292,7 @@ void GpuFrameTimer::begin() {
   }
   // With every query still in flight, skip this frame rather than wait for one.
   if (const auto slot = impl_->ring.begin()) {
-    glBeginQuery(kTimeElapsedExt, impl_->queries[*slot]);
+    glBeginQuery(kTimeElapsed, impl_->queries[*slot]);
   }
 }
 
@@ -285,7 +300,7 @@ void GpuFrameTimer::end() {
   if (!impl_->ring.active()) {
     return;
   }
-  glEndQuery(kTimeElapsedExt);
+  glEndQuery(kTimeElapsed);
   impl_->ring.end();
 }
 
@@ -298,10 +313,7 @@ std::optional<double> GpuFrameTimer::poll() {
   if (!t.supported) {
     return std::nullopt;
   }
-  GLint disjoint = 0;
-  glGetIntegerv(kGpuDisjointExt, &disjoint);
-  if (disjoint != 0) {
-    // A frequency change or similar event made the results in flight meaningless.
+  if (t.disjoint()) {
     t.ring.discard_in_flight();
   }
   std::optional<double> latest;

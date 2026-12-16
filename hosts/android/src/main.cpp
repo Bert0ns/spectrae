@@ -9,7 +9,7 @@
 #include "adapters/audio_android/android_audio_source.hpp"
 #include "adapters/engine_native/native_shader_engine.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
-#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "app/session.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"

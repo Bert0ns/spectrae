@@ -8,6 +8,7 @@
 #include "adapters/engine_projectm/projectm_engine.hpp"
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/wav.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"

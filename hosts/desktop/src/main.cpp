@@ -7,12 +7,14 @@
 #include "hosts/desktop/overlay_layer.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
+#include "sdl_session.hpp"
 
 #include "ui/layout.hpp"
 #include "ui/software_raster.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
-#include "adapters/render_gl/headless_egl.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
+#include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
 #endif
 
@@ -228,22 +230,6 @@ private:
   bool cursor_visible_ = true;
 };
 
-struct SdlSession {
-  bool ok = false;
-  SdlSession() {
-#if defined(__linux__)
-    // GLES through EGL on X11 too, so libGLESv2 entry points match the current context.
-    SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
-#endif
-    ok = SDL_Init(SDL_INIT_VIDEO);
-  }
-  ~SdlSession() {
-    SDL_Quit();
-  }
-  SdlSession(const SdlSession&) = delete;
-  SdlSession& operator=(const SdlSession&) = delete;
-};
-
 std::uint64_t random_seed() {
   std::random_device device;
   return (static_cast<std::uint64_t>(device()) << 32U) ^ device();
@@ -254,8 +240,8 @@ int fail(std::string_view what) {
   return 1;
 }
 
-SDL_WindowFlags window_flags(const DesktopCliOptions& options, SDL_WindowFlags extra) {
-  SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | extra;
+SDL_WindowFlags window_flags(const DesktopCliOptions& options) {
+  SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
   if (options.fullscreen) {
     flags |= SDL_WINDOW_FULLSCREEN;
   }
@@ -263,24 +249,11 @@ SDL_WindowFlags window_flags(const DesktopCliOptions& options, SDL_WindowFlags e
 }
 
 #if SPECTRAE_DESKTOP_HAS_GL
+// Throws GlUnavailable when the machine has no usable GL context.
 int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio) {
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-  const int width = static_cast<int>(effective_window_width(options));
-  const int height = static_cast<int>(effective_window_height(options));
-  SDL_Window* window =
-      SDL_CreateWindow("Spectrae", width, height, window_flags(options, SDL_WINDOW_OPENGL));
-  if (window == nullptr) {
-    return fail("SDL_CreateWindow");
-  }
-  SDL_GLContext gl = SDL_GL_CreateContext(window);
-  if (gl == nullptr) {
-    SDL_DestroyWindow(window);
-    return fail("SDL_GL_CreateContext (GLES 3.0)");
-  }
-  SDL_GL_MakeCurrent(window, gl);
+  const GlWindow gl(static_cast<int>(effective_window_width(options)),
+                    static_cast<int>(effective_window_height(options)), window_flags(options));
+  SDL_Window* window = gl.window();
   SDL_GL_SetSwapInterval(1);
 
   int exit_code = 0;
@@ -372,8 +345,6 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     std::cerr << "spectrae_desktop: " << e.what() << "\n";
     exit_code = 1;
   }
-  SDL_GL_DestroyContext(gl);
-  SDL_DestroyWindow(window);
   return exit_code;
 }
 #endif
@@ -384,7 +355,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio) {
   const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
   SDL_Renderer* renderer = nullptr;
-  if (!SDL_CreateWindowAndRenderer("Spectrae", width, height, window_flags(options, 0), &window,
+  if (!SDL_CreateWindowAndRenderer("Spectrae", width, height, window_flags(options), &window,
                                    &renderer)) {
     return fail("SDL_CreateWindowAndRenderer");
   }
@@ -474,7 +445,15 @@ int run_window(const DesktopCliOptions& options) {
   }
 #if SPECTRAE_DESKTOP_HAS_GL
   if (*kind != EngineKind::None) {
-    return run_window_gl(options, *kind, audio);
+    try {
+      return run_window_gl(options, *kind, audio);
+    } catch (const GlUnavailable& e) {
+      std::cerr << "spectrae_desktop: " << e.what() << "\n";
+      if (options.engine != EngineChoice::Auto) {
+        return 1;
+      }
+      std::cerr << "spectrae_desktop: showing the overlay without an engine\n";
+    }
   }
 #endif
   return run_window_software(options, audio);

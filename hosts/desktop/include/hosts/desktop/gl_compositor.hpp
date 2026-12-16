@@ -10,8 +10,8 @@
 namespace spectrae::hosts::desktop {
 
 // Presents a frame: upscales the engine's internal render to the output framebuffer, then
-// alpha-blends the overlay texture on top. Needs a current GLES 3.0 context for its lifetime.
-// Throws std::runtime_error if a shader fails to build or a GL call fails.
+// alpha-blends the overlay texture on top. Needs a current GLES 3.0 or OpenGL 3.3 Core context
+// for its lifetime. Throws std::runtime_error if a shader fails to build or a GL call fails.
 class GlCompositor {
 public:
   GlCompositor();
@@ -37,10 +37,11 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-// Measures the GPU time of whole frames with GL_EXT_disjoint_timer_query without ever waiting for
-// the GPU: a few queries stay in flight and each result is read only once the driver reports it
-// available, frames later. A frame that finds every query in flight goes unmeasured. Without the
-// extension it does nothing and poll() always returns nullopt. Needs a current GLES 3.0 context.
+// Measures the GPU time of whole frames with timer queries (core in OpenGL 3.3, on GLES 3.0 from
+// GL_EXT_disjoint_timer_query) without ever waiting for the GPU: a few queries stay in flight and
+// each result is read only once the driver reports it available, frames later. A frame that finds
+// every query in flight goes unmeasured. Without timer queries it does nothing and poll() always
+// returns nullopt. Needs a current GLES 3.0 or OpenGL 3.3 Core context.
 class GpuFrameTimer {
 public:
   static constexpr std::size_t kQueriesInFlight = 4;

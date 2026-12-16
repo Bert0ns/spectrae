@@ -4,6 +4,7 @@
 #endif
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
+#include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/audio_features.hpp"
 #include "core/clock.hpp"
 #include "ports/i_audio_source.hpp"
