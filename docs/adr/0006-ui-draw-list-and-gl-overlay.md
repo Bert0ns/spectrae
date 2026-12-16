@@ -16,8 +16,11 @@ The approved UI ([`docs/ui/spec.md`](../ui/spec.md)) needs real type, icons, thu
 1. **`compute_layout()` and `DrawList` stay the single description of the UI.** Lints, hit tests, focus, the gallery, and every renderer read the same data.
 2. **`DrawList` becomes one ordered list of commands:** rounded rectangle, text run, icon, image, and arc. Later commands cover earlier ones.
 3. **Text uses Archivo through `stb_truetype`, icons use SVG files through `nanosvg`.** Both are single headers with permissive licenses (public domain or MIT, and zlib). Font instances and icons are embedded at build time, so `ui/` needs no file access and works headless. Text measurement uses the same font data as drawing.
-4. **Two renderers.** `SoftwareOverlayRenderer` stays for the gallery, tests, and hosts without GL. A new `GlOverlayRenderer` in the `spectrae_host_gl` library draws the same commands at native resolution: rounded rectangles and arcs from signed distances in the shader, glyphs and icons from one alpha atlas, thumbnails from textures. Only new glyphs and thumbnails are uploaded.
+4. **Two renderers.** `SoftwareOverlayRenderer` stays for the gallery, tests, and hosts without GL. A new `GlOverlayRenderer` in the `spectrae_host_gl` library draws the same commands at native resolution: rounded rectangles and arcs from signed distances in the shader, glyphs and icons from one alpha atlas, thumbnails and the multicolor logo from RGBA textures. Only new glyphs and images are uploaded.
+   - GLES 3.0 cannot index samplers per instance, so each image command is its own draw call and splits the batch around it. At most about 20 images are visible at once, so this is cheap enough. If it is not on Fire TV, put thumbnails in a `GL_TEXTURE_2D_ARRAY`.
+   - The list holds layout, not animation. The arc for the time left and the fade and slide of a panel carry an animation tag, and the renderer reads their current value when it draws. They never force a new layout or upload.
 5. **A hidden overlay still costs nothing:** no layout, draw call, or upload.
+6. **A covered visual costs nothing either.** While an opaque full-screen screen is open, the host skips the engine's frame. Those frames are kept out of the adaptive resolution governor.
 
 Rejected: Dear ImGui, because it would bring a second layout and input model that the lints and the gallery cannot see; an icon font, because building one adds a font toolchain; native Android views, because the UI must be the same C++ on every platform.
 
