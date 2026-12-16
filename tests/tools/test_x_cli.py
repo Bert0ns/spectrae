@@ -3,70 +3,98 @@
 from __future__ import annotations
 
 import argparse
-import importlib.machinery
-import importlib.util
+import os
+import platform
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from xlib_path import REPO_ROOT
+
+from xlib import (
+    build,
+    check,
+    cli,
+    common,
+    doctor,
+    format_check,
+    gallery,
+    lint_deps,
+    lock,
+    procutil,
+    react,
+    test,
+    triage,
+)
 
 
-def load_x_module():
-    loader = importlib.machinery.SourceFileLoader("spectrae_x_cli", str(REPO_ROOT / "x"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-X = load_x_module()
+class XEntrypointTest(unittest.TestCase):
+    def test_x_runs_the_package_from_any_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # A copy of the entrypoint and package, so the real out/ reports stay untouched.
+            copy = Path(tmp) / "repo"
+            shutil.copytree(REPO_ROOT / "tools" / "xlib", copy / "tools" / "xlib")
+            shutil.copy(REPO_ROOT / "x", copy / "x")
+            (copy / "core").mkdir()
+            (copy / "core" / "bad.cpp").write_text('#include "app/session.hpp"\n', encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(copy / "x"), "lint-deps"],
+                cwd=tmp,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("lint-deps: fail (1 violations)", proc.stdout)
+            self.assertTrue((copy / "out" / "lint-deps.json").is_file())
 
 
 class XCliTest(unittest.TestCase):
     def test_default_preset_by_platform(self) -> None:
-        self.assertEqual(X.default_preset("Linux"), "linux-debug")
-        self.assertEqual(X.default_preset("Windows"), "windows-msvc")
-        self.assertEqual(X.default_preset("Darwin"), "linux-debug")
+        self.assertEqual(build.default_preset("Linux"), "linux-debug")
+        self.assertEqual(build.default_preset("Windows"), "windows-msvc")
+        self.assertEqual(build.default_preset("Darwin"), "linux-debug")
 
     def test_default_jobs_throttled(self) -> None:
-        self.assertEqual(X.default_jobs(1), 2)
-        self.assertEqual(X.default_jobs(2), 2)
-        self.assertEqual(X.default_jobs(4), 2)
-        self.assertEqual(X.default_jobs(6), 3)
-        self.assertEqual(X.default_jobs(8), 3)
-        self.assertEqual(X.default_jobs(16), 3)
-        self.assertEqual(X.default_jobs(0), 2)
+        self.assertEqual(procutil.default_jobs(1), 2)
+        self.assertEqual(procutil.default_jobs(2), 2)
+        self.assertEqual(procutil.default_jobs(4), 2)
+        self.assertEqual(procutil.default_jobs(6), 3)
+        self.assertEqual(procutil.default_jobs(8), 3)
+        self.assertEqual(procutil.default_jobs(16), 3)
+        self.assertEqual(procutil.default_jobs(0), 2)
 
     def test_throttle_prefix_non_linux_is_empty(self) -> None:
-        self.assertEqual(X.throttle_prefix(include_ionice=True, system_name="Windows"), [])
-        self.assertEqual(X.throttle_prefix(include_ionice=False, system_name="Windows"), [])
+        self.assertEqual(procutil.throttle_prefix(include_ionice=True, system_name="Windows"), [])
+        self.assertEqual(procutil.throttle_prefix(include_ionice=False, system_name="Windows"), [])
 
     def test_load_preset_info_reads_cmake_presets(self) -> None:
-        linux_dir, linux_cfg = X.load_preset_info("linux-debug")
+        linux_dir, linux_cfg = build.load_preset_info("linux-debug")
         self.assertEqual(linux_dir, REPO_ROOT / "build" / "linux-debug")
         self.assertIsNone(linux_cfg)
 
-        win_dir, win_cfg = X.load_preset_info("windows-msvc")
+        win_dir, win_cfg = build.load_preset_info("windows-msvc")
         self.assertEqual(win_dir, REPO_ROOT / "build" / "windows-msvc")
         self.assertIsNone(win_cfg)
 
     def test_acquire_build_lock_creates_parent_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lock_path = Path(tmp) / "nested" / "spectrae-build.lock"
-            with X.acquire_build_lock(lock_path):
+            with lock.acquire_build_lock(lock_path):
                 self.assertTrue(lock_path.parent.is_dir())
 
-    @unittest.skipIf(X.fcntl is None, "fcntl locking is POSIX-only")
+    @unittest.skipIf(lock.fcntl is None, "fcntl locking is POSIX-only")
     def test_acquire_build_lock_is_mutually_exclusive(self) -> None:
         import fcntl
 
         with tempfile.TemporaryDirectory() as tmp:
             lock_path = Path(tmp) / "nested" / "spectrae-build.lock"
-            with X.acquire_build_lock(lock_path):
+            with lock.acquire_build_lock(lock_path):
                 with lock_path.open("a+", encoding="utf-8") as contender:
                     with self.assertRaises(BlockingIOError):
                         fcntl.flock(contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -89,13 +117,13 @@ class XCliTest(unittest.TestCase):
                 )
 
             with (
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=[]),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
-                mock.patch.object(X, "write_log", return_value=REPO_ROOT / "out" / "test.log"),
-                mock.patch.object(X, "write_json", return_value=REPO_ROOT / "out" / "test.json"),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "write_log", return_value=REPO_ROOT / "out" / "test.log"),
+                mock.patch.object(common, "write_json", return_value=REPO_ROOT / "out" / "test.json"),
             ):
-                rc, payload, lines = X.run_test("linux-debug", test_filter="missing_xyz")
+                rc, payload, lines = test.run_test("linux-debug", test_filter="missing_xyz")
 
             self.assertEqual(rc, 1)
             self.assertEqual(payload["status"], "fail")
@@ -114,13 +142,13 @@ class XCliTest(unittest.TestCase):
             return REPO_ROOT / "out" / "doctor.json"
 
         with (
-            mock.patch.object(X, "probe_cmd", return_value=(True, "ok")),
-            mock.patch.object(X, "probe_header", return_value=True),
-            mock.patch.object(X.shutil, "which", return_value="/usr/bin/adb"),
-            mock.patch.object(X, "write_json", side_effect=fake_write_json),
-            mock.patch.object(X, "emit_summary"),
+            mock.patch.object(procutil, "probe_cmd", return_value=(True, "ok")),
+            mock.patch.object(doctor, "probe_header", return_value=True),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/adb"),
+            mock.patch.object(common, "write_json", side_effect=fake_write_json),
+            mock.patch.object(common, "emit_summary"),
         ):
-            rc = X.cmd_doctor(argparse.Namespace())
+            rc = doctor.cmd_doctor(argparse.Namespace())
 
         self.assertEqual(rc, 0)
         checks = captured["payload"]["checks"]  # type: ignore[index]
@@ -140,14 +168,14 @@ class XCliTest(unittest.TestCase):
             return REPO_ROOT / "out" / f"{name}.json"
 
         with (
-            mock.patch.object(X.platform, "system", return_value="Linux"),
-            mock.patch.object(X, "probe_cmd", side_effect=fake_probe_cmd),
-            mock.patch.object(X, "probe_header", return_value=True),
-            mock.patch.object(X.shutil, "which", return_value="/usr/bin/adb"),
-            mock.patch.object(X, "write_json", side_effect=fake_write_json),
-            mock.patch.object(X, "emit_summary"),
+            mock.patch.object(platform, "system", return_value="Linux"),
+            mock.patch.object(procutil, "probe_cmd", side_effect=fake_probe_cmd),
+            mock.patch.object(doctor, "probe_header", return_value=True),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/adb"),
+            mock.patch.object(common, "write_json", side_effect=fake_write_json),
+            mock.patch.object(common, "emit_summary"),
         ):
-            rc = X.cmd_doctor(argparse.Namespace())
+            rc = doctor.cmd_doctor(argparse.Namespace())
 
         self.assertEqual(rc, 0)
         checks = {item["name"]: item for item in captured["payload"]["checks"]}  # type: ignore[index]
@@ -178,7 +206,7 @@ class XCliTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 3)
             self.assertTrue(all(v["rule"] == "pulse-isolation" for v in violations))
             self.assertEqual(
@@ -198,8 +226,8 @@ class XCliTest(unittest.TestCase):
             captured["payload"] = payload
             return REPO_ROOT / "out" / f"{name}.json"
 
-        with mock.patch.object(X, "write_json", side_effect=fake_write_json):
-            rc, payload, lines = X.run_react("windows-msvc", system_name="Windows")
+        with mock.patch.object(common, "write_json", side_effect=fake_write_json):
+            rc, payload, lines = react.run_react("windows-msvc", system_name="Windows")
 
         self.assertEqual(rc, 0)
         self.assertEqual(captured["name"], "react")
@@ -251,13 +279,13 @@ class XCliTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="spectrae_react: ok\n")
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=["nice", "-n", "15"]),
-                mock.patch.dict(X.os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=["nice", "-n", "15"]),
+                mock.patch.dict(os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_react("linux-debug", system_name="Linux")
+                rc, payload, lines = react.run_react("linux-debug", system_name="Linux")
 
             self.assertEqual(rc, 0)
             self.assertEqual(payload["status"], "ok")
@@ -303,12 +331,12 @@ class XCliTest(unittest.TestCase):
                 )
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=["nice", "-n", "15"]),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=["nice", "-n", "15"]),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_gallery("linux-debug", system_name="Linux")
+                rc, payload, lines = gallery.run_gallery("linux-debug", system_name="Linux")
 
             self.assertEqual(manifest_existed_before_run, [False])
             self.assertEqual(rc, 0)
@@ -338,18 +366,18 @@ class XCliTest(unittest.TestCase):
             )
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=[]),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
                 mock.patch.object(
-                    X.subprocess,
+                    subprocess,
                     "run",
                     return_value=subprocess.CompletedProcess(
                         args=[], returncode=2, stdout="spectrae_gallery error: boom\n"
                     ),
                 ),
             ):
-                rc, payload, lines = X.run_gallery("linux-debug", system_name="Linux")
+                rc, payload, lines = gallery.run_gallery("linux-debug", system_name="Linux")
 
             self.assertEqual(rc, 1)
             self.assertEqual(payload["status"], "fail")
@@ -386,12 +414,12 @@ class XCliTest(unittest.TestCase):
                 )
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=[]),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_fail_run),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.object(subprocess, "run", side_effect=fake_fail_run),
             ):
-                rc, payload, lines = X.run_gallery("windows-msvc", system_name="Windows")
+                rc, payload, lines = gallery.run_gallery("windows-msvc", system_name="Windows")
 
             self.assertEqual(rc, 1)
             self.assertEqual(payload["status"], "fail")
@@ -400,8 +428,8 @@ class XCliTest(unittest.TestCase):
             self.assertIn("gallery: fail", lines[0])
 
     def test_run_triage_skips_on_windows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(X, "OUT_DIR", Path(tmp)):
-            rc, payload, lines = X.run_triage("windows-msvc", system_name="Windows")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "OUT_DIR", Path(tmp)):
+            rc, payload, lines = triage.run_triage("windows-msvc", system_name="Windows")
         self.assertEqual(rc, 0)
         self.assertEqual(payload["status"], "skipped")
         self.assertIn("triage: skipped", lines[0])
@@ -409,10 +437,10 @@ class XCliTest(unittest.TestCase):
     def test_run_triage_skips_when_projectm_is_off(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(X, "OUT_DIR", Path(tmp)),
-            mock.patch.object(X, "load_preset_info", return_value=(Path(tmp) / "build", None)),
+            mock.patch.object(common, "OUT_DIR", Path(tmp)),
+            mock.patch.object(build, "load_preset_info", return_value=(Path(tmp) / "build", None)),
         ):
-            rc, payload, lines = X.run_triage("linux-debug", ensure_build=False, system_name="Linux")
+            rc, payload, lines = triage.run_triage("linux-debug", ensure_build=False, system_name="Linux")
         self.assertEqual(rc, 0)
         self.assertEqual(payload["status"], "skipped")
         self.assertIn("SPECTRAE_ENABLE_PROJECTM=OFF", lines[0])
@@ -425,16 +453,16 @@ class XCliTest(unittest.TestCase):
             with zipfile.ZipFile(zip_path, "w") as archive:
                 archive.writestr("pack/a.milk", "[preset00]\n")
             dest = Path(tmp) / "cache"
-            X.extract_zip_cached(zip_path, dest)
+            triage.extract_zip_cached(zip_path, dest)
             self.assertTrue((dest / "pack" / "a.milk").is_file())
 
             (dest / "pack" / "a.milk").unlink()
-            X.extract_zip_cached(zip_path, dest)
+            triage.extract_zip_cached(zip_path, dest)
             self.assertFalse((dest / "pack" / "a.milk").exists(), "unchanged zip is not re-extracted")
 
             with zipfile.ZipFile(zip_path, "w") as archive:
                 archive.writestr("pack/b.milk", "[preset00]\n" * 4)
-            X.extract_zip_cached(zip_path, dest)
+            triage.extract_zip_cached(zip_path, dest)
             self.assertTrue((dest / "pack" / "b.milk").is_file())
 
     def test_run_triage_extracts_assets_and_summarizes_manifest(self) -> None:
@@ -475,14 +503,14 @@ class XCliTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok\n")
 
             with (
-                mock.patch.object(X, "REPO_ROOT", root),
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=[]),
-                mock.patch.dict(X.os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "REPO_ROOT", root),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.dict(os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_triage("linux-debug", limit=30, seed=42, system_name="Linux")
+                rc, payload, lines = triage.run_triage("linux-debug", limit=30, seed=42, system_name="Linux")
 
             cmd = recorded["cmd"]
             env = recorded["env"]
@@ -538,14 +566,14 @@ class XCliTest(unittest.TestCase):
                 )
 
             with (
-                mock.patch.object(X, "REPO_ROOT", root),
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X, "load_preset_info", return_value=(build_dir, None)),
-                mock.patch.object(X, "throttle_prefix", return_value=[]),
-                mock.patch.dict(X.os.environ, {"LP_NUM_THREADS": "4"}),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "REPO_ROOT", root),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.dict(os.environ, {"LP_NUM_THREADS": "4"}),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_triage("linux-debug", system_name="Linux")
+                rc, payload, lines = triage.run_triage("linux-debug", system_name="Linux")
 
             self.assertEqual(rc, 1)
             self.assertEqual(payload["status"], "fail")
@@ -558,7 +586,7 @@ class XCliTest(unittest.TestCase):
             self.assertEqual(env.get("LP_NUM_THREADS"), "4", "a caller's LP_NUM_THREADS wins")
 
     def test_triage_rejects_negative_limit_and_seed(self) -> None:
-        parser = X.build_parser()
+        parser = cli.build_parser()
         self.assertEqual(parser.parse_args(["triage", "--limit", "20", "--seed", "0"]).limit, 20)
         for flag in ("--limit", "--seed"):
             with (
@@ -577,30 +605,30 @@ class XCliTest(unittest.TestCase):
             return REPO_ROOT / "out" / f"{name}.json"
 
         with (
-            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(lint_deps, "scan_dependencies", return_value=[]),
             mock.patch.object(
-                X,
+                format_check,
                 "run_format",
                 return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
             ),
-            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(check, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
-                X,
+                build,
                 "run_build",
                 return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
             ),
             mock.patch.object(
-                X,
+                test,
                 "run_test",
                 return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
             ),
             mock.patch.object(
-                X,
+                react,
                 "run_react",
                 return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
             ),
             mock.patch.object(
-                X,
+                gallery,
                 "run_gallery",
                 return_value=(
                     0,
@@ -608,10 +636,10 @@ class XCliTest(unittest.TestCase):
                     ["gallery: ok"],
                 ),
             ),
-            mock.patch.object(X, "write_json", side_effect=fake_write_json),
-            mock.patch.object(X, "emit_summary"),
+            mock.patch.object(common, "write_json", side_effect=fake_write_json),
+            mock.patch.object(common, "emit_summary"),
         ):
-            rc = X.cmd_check(argparse.Namespace())
+            rc = check.cmd_check(argparse.Namespace())
 
         self.assertEqual(rc, 0)
         step_names = [s["step"] for s in captured["payload"]["steps"]]  # type: ignore[index]
@@ -639,30 +667,30 @@ class XCliTest(unittest.TestCase):
         ]
 
         with (
-            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(lint_deps, "scan_dependencies", return_value=[]),
             mock.patch.object(
-                X,
+                format_check,
                 "run_format",
                 return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
             ),
-            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(check, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
-                X,
+                build,
                 "run_build",
                 return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
             ),
             mock.patch.object(
-                X,
+                test,
                 "run_test",
                 return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
             ),
             mock.patch.object(
-                X,
+                react,
                 "run_react",
                 return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
             ),
             mock.patch.object(
-                X,
+                gallery,
                 "run_gallery",
                 return_value=(
                     1,
@@ -670,10 +698,10 @@ class XCliTest(unittest.TestCase):
                     gallery_fail_lines,
                 ),
             ),
-            mock.patch.object(X, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
-            mock.patch.object(X, "emit_summary", side_effect=fake_emit),
+            mock.patch.object(common, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
+            mock.patch.object(common, "emit_summary", side_effect=fake_emit),
         ):
-            rc = X.cmd_check(argparse.Namespace())
+            rc = check.cmd_check(argparse.Namespace())
 
         self.assertEqual(rc, 1)
         self.assertLessEqual(len(emitted), 10)
@@ -693,30 +721,30 @@ class XCliTest(unittest.TestCase):
         ]
 
         with (
-            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(lint_deps, "scan_dependencies", return_value=[]),
             mock.patch.object(
-                X,
+                format_check,
                 "run_format",
                 return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
             ),
-            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(check, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
-                X,
+                build,
                 "run_build",
                 return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
             ),
             mock.patch.object(
-                X,
+                test,
                 "run_test",
                 return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
             ),
             mock.patch.object(
-                X,
+                react,
                 "run_react",
                 return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
             ),
             mock.patch.object(
-                X,
+                gallery,
                 "run_gallery",
                 return_value=(
                     1,
@@ -724,10 +752,10 @@ class XCliTest(unittest.TestCase):
                     gallery_fail_lines,
                 ),
             ),
-            mock.patch.object(X, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
-            mock.patch.object(X, "emit_summary", side_effect=emitted.extend),
+            mock.patch.object(common, "write_json", return_value=REPO_ROOT / "out" / "check.json"),
+            mock.patch.object(common, "emit_summary", side_effect=emitted.extend),
         ):
-            rc = X.cmd_check(argparse.Namespace())
+            rc = check.cmd_check(argparse.Namespace())
 
         self.assertEqual(rc, 1)
         self.assertLessEqual(len(emitted), 10)
@@ -764,7 +792,7 @@ class XCliTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("", encoding="utf-8")
 
-            discovered = [p.relative_to(root).as_posix() for p in X.discover_format_files(root)]
+            discovered = [p.relative_to(root).as_posix() for p in format_check.discover_format_files(root)]
             self.assertEqual(discovered, sorted(expected))
 
     def test_run_format_passes_on_clean_files(self) -> None:
@@ -781,11 +809,11 @@ class XCliTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="")
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_format(root=root, system_name="Linux")
+                rc, payload, lines = format_check.run_format(root=root, system_name="Linux")
 
             self.assertEqual(rc, 0)
             self.assertEqual(payload["status"], "ok")
@@ -816,15 +844,15 @@ class XCliTest(unittest.TestCase):
             )
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
                 mock.patch.object(
-                    X.subprocess,
+                    subprocess,
                     "run",
                     return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=diag),
                 ),
             ):
-                rc, payload, lines = X.run_format(root=root, system_name="Linux")
+                rc, payload, lines = format_check.run_format(root=root, system_name="Linux")
 
             self.assertEqual(rc, 1)
             self.assertEqual(payload["status"], "fail")
@@ -840,12 +868,12 @@ class XCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "out"
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X.shutil, "which", return_value=None),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(shutil, "which", return_value=None),
             ):
-                rc_win, payload_win, lines_win = X.run_format(system_name="Windows")
-                rc_lin, payload_lin, lines_lin = X.run_format(system_name="Linux")
-                rc_direct_win, payload_direct_win, _ = X.run_format(
+                rc_win, payload_win, lines_win = format_check.run_format(system_name="Windows")
+                rc_lin, payload_lin, lines_lin = format_check.run_format(system_name="Linux")
+                rc_direct_win, payload_direct_win, _ = format_check.run_format(
                     system_name="Windows", skip_missing_on_windows=False
                 )
 
@@ -874,11 +902,11 @@ class XCliTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="")
 
             with (
-                mock.patch.object(X, "OUT_DIR", out_dir),
-                mock.patch.object(X.shutil, "which", return_value="/usr/bin/clang-format"),
-                mock.patch.object(X.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
-                rc, payload, lines = X.run_format(fix=True, root=root, system_name="Linux")
+                rc, payload, lines = format_check.run_format(fix=True, root=root, system_name="Linux")
 
             self.assertEqual(rc, 0)
             self.assertEqual(payload["status"], "ok")
@@ -896,9 +924,9 @@ class XCliTest(unittest.TestCase):
             return REPO_ROOT / "out" / f"{name}.json"
 
         with (
-            mock.patch.object(X, "scan_dependencies", return_value=[]),
+            mock.patch.object(lint_deps, "scan_dependencies", return_value=[]),
             mock.patch.object(
-                X,
+                format_check,
                 "run_format",
                 return_value=(
                     1,
@@ -911,24 +939,24 @@ class XCliTest(unittest.TestCase):
                     ],
                 ),
             ),
-            mock.patch.object(X, "run_tool_unit_tests", return_value=(True, "OK")),
+            mock.patch.object(check, "run_tool_unit_tests", return_value=(True, "OK")),
             mock.patch.object(
-                X,
+                build,
                 "run_build",
                 return_value=(0, {"status": "ok", "duration_s": 1.0}, ["build: ok"]),
             ),
             mock.patch.object(
-                X,
+                test,
                 "run_test",
                 return_value=(0, {"status": "ok", "summary": "passed"}, ["test: ok"]),
             ),
             mock.patch.object(
-                X,
+                react,
                 "run_react",
                 return_value=(0, {"status": "ok", "summary": "2 presets ok"}, ["react: ok"]),
             ),
             mock.patch.object(
-                X,
+                gallery,
                 "run_gallery",
                 return_value=(
                     0,
@@ -936,10 +964,10 @@ class XCliTest(unittest.TestCase):
                     ["gallery: ok"],
                 ),
             ),
-            mock.patch.object(X, "write_json", side_effect=fake_write_json),
-            mock.patch.object(X, "emit_summary", side_effect=emitted.extend),
+            mock.patch.object(common, "write_json", side_effect=fake_write_json),
+            mock.patch.object(common, "emit_summary", side_effect=emitted.extend),
         ):
-            rc = X.cmd_check(argparse.Namespace())
+            rc = check.cmd_check(argparse.Namespace())
 
         self.assertEqual(rc, 1)
         self.assertLessEqual(len(emitted), 10)

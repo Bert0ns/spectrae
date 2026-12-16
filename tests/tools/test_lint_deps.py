@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+import xlib_path  # noqa: F401 (puts tools/ on sys.path)
 
-
-def load_x_module():
-    loader = importlib.machinery.SourceFileLoader("spectrae_x", str(REPO_ROOT / "x"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-X = load_x_module()
+from xlib import lint_deps
 
 
 class LintDepsTest(unittest.TestCase):
@@ -59,7 +47,7 @@ class LintDepsTest(unittest.TestCase):
                 "hosts/desktop/main.cpp",
                 '#include "adapters/engine_projectm/projectm_engine.hpp"\n#include "ui/overlay.hpp"\n',
             )
-            self.assertEqual(X.scan_dependencies(root), [])
+            self.assertEqual(lint_deps.scan_dependencies(root), [])
 
     def test_skips_build_and_gradle_cache_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,9 +60,9 @@ class LintDepsTest(unittest.TestCase):
                     f"hosts/android/app/{cache}/x/generated.cpp",
                     "#include <projectM-4/projectM.h>\n",
                 )
-            self.assertEqual(X.scan_dependencies(root), [])
+            self.assertEqual(lint_deps.scan_dependencies(root), [])
             self._write(root, "ui/src/bad.cpp", bad)
-            self.assertEqual(len(X.scan_dependencies(root)), 1)
+            self.assertEqual(len(lint_deps.scan_dependencies(root)), 1)
 
     def test_rejects_ui_depending_on_adapters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +72,7 @@ class LintDepsTest(unittest.TestCase):
                 "ui/bad.cpp",
                 '#include "adapters/render_gl/image_buffer.hpp"\n',
             )
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 1)
             self.assertEqual(violations[0]["rule"], "module-boundary")
 
@@ -92,7 +80,7 @@ class LintDepsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._write(root, "core/bad.cpp", '#include "ports/engine.hpp"\n')
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 1)
             self.assertEqual(violations[0]["rule"], "module-boundary")
 
@@ -104,7 +92,7 @@ class LintDepsTest(unittest.TestCase):
                 "adapters/engine_native/bad.cpp",
                 '#include "adapters/engine_projectm/projectm_engine.hpp"\n',
             )
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 1)
             self.assertEqual(violations[0]["rule"], "no-cross-adapter")
 
@@ -113,7 +101,7 @@ class LintDepsTest(unittest.TestCase):
             root = Path(tmp)
             self._write(root, "app/leak.cpp", "#include <projectM-4/projectM.h>\n")
             self._write(root, "hosts/desktop/leak.cpp", '#include "projectM-4/projectM.h"\n')
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 2)
             self.assertTrue(all(v["rule"] == "projectm-isolation" for v in violations))
 
@@ -125,7 +113,7 @@ class LintDepsTest(unittest.TestCase):
                 "app/CMakeLists.txt",
                 "target_link_libraries(spectrae_app PRIVATE spectrae_ui projectM)\n",
             )
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             rules = {v["rule"] for v in violations}
             self.assertIn("projectm-isolation", rules)
             self.assertIn("cmake-boundary", rules)
@@ -145,7 +133,7 @@ class LintDepsTest(unittest.TestCase):
                 '#include "core/audio_ring_buffer.hpp"\n'
                 "#include <miniaudio.h>\n",
             )
-            self.assertEqual(X.scan_dependencies(root), [])
+            self.assertEqual(lint_deps.scan_dependencies(root), [])
 
             self._write(root, "app/leak_wasapi.cpp", "#include <miniaudio.h>\n")
             self._write(root, "hosts/desktop/leak_wasapi.cpp", "#include <audioclient.h>\n")
@@ -159,7 +147,7 @@ class LintDepsTest(unittest.TestCase):
                 "app/CMakeLists.txt",
                 "target_link_libraries(spectrae_app PRIVATE miniaudio)\n",
             )
-            violations = X.scan_dependencies(root)
+            violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 5)
             self.assertTrue(all(v["rule"] == "wasapi-isolation" for v in violations))
 
