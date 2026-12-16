@@ -214,6 +214,15 @@ def classify_module(rel_path: Path) -> tuple[str | None, str | None]:
     return top, sub
 
 
+def walk_module_files(top: Path) -> list[Path]:
+    """Files under `top`, sorted, skipping build outputs and Gradle/NDK caches."""
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(top):
+        dirnames[:] = [d for d in dirnames if d not in FORMAT_EXCLUDED_DIRS]
+        files += [Path(dirpath) / name for name in filenames]
+    return sorted(files)
+
+
 def scan_dependencies(root: Path) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
 
@@ -222,9 +231,7 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
         if not mod_dir.is_dir():
             continue
 
-        for file_path in sorted(mod_dir.rglob("*")):
-            if not file_path.is_file():
-                continue
+        for file_path in walk_module_files(mod_dir):
             rel = file_path.relative_to(root)
             src_mod, src_adapter = classify_module(rel)
             if src_mod is None:
@@ -1435,16 +1442,93 @@ def elf_min_load_align(data: bytes) -> int | None:
     return min(aligns) if aligns else None
 
 
-def apk_page_misaligned_libs(apk: Path, required: int = ANDROID_PAGE_ALIGN) -> list[str]:
-    """Native libraries in the APK whose LOAD segments are not aligned for 16 KB pages."""
-    bad: list[str] = []
-    with zipfile.ZipFile(apk) as archive:
-        for name in archive.namelist():
-            if name.startswith("lib/") and name.endswith(".so"):
-                align = elf_min_load_align(archive.read(name))
-                if align is None or align < required:
-                    bad.append(f"{name} (LOAD align {align:#x})" if align else name)
-    return bad
+ANDROID_ABI_LIB_DIR = "lib/arm64-v8a/"
+
+
+def zip_data_offset(raw: Any, info: zipfile.ZipInfo) -> int:
+    """Where an entry's data starts: its local header's name and extra lengths can differ from
+    the central directory's, so read them from the local header itself."""
+    raw.seek(info.header_offset)
+    header = raw.read(30)
+    if len(header) < 30 or header[:4] != b"PK\x03\x04":
+        raise zipfile.BadZipFile(f"bad local header for {info.filename}")
+    name_len, extra_len = struct.unpack_from("<HH", header, 26)
+    return info.header_offset + 30 + name_len + extra_len
+
+
+def apk_native_lib_report(apk: Path, required: int = ANDROID_PAGE_ALIGN) -> dict[str, list[str]]:
+    """The arm64-v8a native libraries in the APK, the empty ones, and those not ready for 16 KB
+    pages: a LOAD segment aligned below 16 KB, or stored uncompressed at a ZIP offset that is not
+    a multiple of 16 KB. Raises zipfile.BadZipFile for a damaged APK."""
+    libs: list[str] = []
+    empty: list[str] = []
+    misaligned: list[str] = []
+    with zipfile.ZipFile(apk) as archive, apk.open("rb") as raw:
+        for info in archive.infolist():
+            name = info.filename
+            if not (name.startswith("lib/") and name.endswith(".so")):
+                continue
+            if name.startswith(ANDROID_ABI_LIB_DIR):
+                libs.append(name)
+                if info.file_size == 0:
+                    empty.append(name)
+                    continue
+            align = elf_min_load_align(archive.read(name))
+            if align is None or align < required:
+                misaligned.append(f"{name} (LOAD align {align:#x})" if align else name)
+            elif info.compress_type == zipfile.ZIP_STORED:
+                offset = zip_data_offset(raw, info)
+                if offset % required:
+                    misaligned.append(f"{name} (ZIP offset {offset:#x})")
+    return {"native_libs": libs, "empty_libs": empty, "page_misaligned_libs": misaligned}
+
+
+def find_zipalign(sdk: Path | None) -> Path | None:
+    """zipalign from the newest SDK build-tools, which supports -P (35.0.0 and later)."""
+    if sdk is None or not (sdk / "build-tools").is_dir():
+        return None
+
+    def version_key(path: Path) -> tuple[int, ...]:
+        return tuple(int(part) if part.isdigit() else -1 for part in path.name.split("."))
+
+    exe = "zipalign.exe" if platform.system() == "Windows" else "zipalign"
+    for tools in sorted((sdk / "build-tools").iterdir(), key=version_key, reverse=True):
+        if (tools / exe).is_file():
+            return tools / exe
+    return None
+
+
+def check_apk(apk: Path, zipalign: Path | None, payload: dict[str, Any]) -> str | None:
+    """Fills the APK checks into the payload and returns the first failure, or None."""
+    try:
+        report = apk_native_lib_report(apk)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return f"APK is not a readable ZIP: {exc}"
+    payload.update(report)
+    payload["zipalign"] = str(zipalign) if zipalign else None
+    if not report["native_libs"]:
+        return f"no {ANDROID_ABI_LIB_DIR}*.so in the APK"
+    if report["empty_libs"]:
+        return "empty native libraries: " + ", ".join(report["empty_libs"])
+    if report["page_misaligned_libs"]:
+        return "not 16 KB page aligned: " + ", ".join(report["page_misaligned_libs"])
+    if zipalign is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [str(zipalign), "-c", "-P", "16", "4", str(apk)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"zipalign failed to run: {exc}"
+    payload["zipalign_rc"] = proc.returncode
+    if proc.returncode != 0:
+        return "zipalign -c -P 16 rejected the APK"
+    return None
 
 
 def gradle_command(jobs: int, cache: Path, system_name: str | None = None) -> list[str]:
@@ -1538,11 +1622,10 @@ def run_android(jobs: int) -> tuple[int, dict[str, Any], list[str]]:
     payload["log"] = _rel_path(log_path)
     ok = payload["gradle_rc"] == 0 and ANDROID_APK.is_file()
     if ok:
-        misaligned = apk_page_misaligned_libs(ANDROID_APK)
-        payload["page_misaligned_libs"] = misaligned
-        if misaligned:
+        apk_error = check_apk(ANDROID_APK, find_zipalign(sdk), payload)
+        if apk_error:
             ok = False
-            payload["error"] = "not 16 KB page aligned: " + ", ".join(misaligned)
+            payload["error"] = apk_error
     if ok:
         payload["apk"] = _rel_path(ANDROID_APK)
         payload["apk_bytes"] = ANDROID_APK.stat().st_size

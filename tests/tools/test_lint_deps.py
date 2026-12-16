@@ -61,6 +61,21 @@ class LintDepsTest(unittest.TestCase):
             )
             self.assertEqual(X.scan_dependencies(root), [])
 
+    def test_skips_build_and_gradle_cache_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = '#include "adapters/render_gl/image_buffer.hpp"\n'
+            for cache in (".cxx", ".gradle", ".kotlin", "build"):
+                self._write(root, f"ui/{cache}/generated.cpp", bad)
+                self._write(
+                    root,
+                    f"hosts/android/app/{cache}/x/generated.cpp",
+                    "#include <projectM-4/projectM.h>\n",
+                )
+            self.assertEqual(X.scan_dependencies(root), [])
+            self._write(root, "ui/src/bad.cpp", bad)
+            self.assertEqual(len(X.scan_dependencies(root)), 1)
+
     def test_rejects_ui_depending_on_adapters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

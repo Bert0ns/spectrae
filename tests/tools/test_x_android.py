@@ -44,11 +44,19 @@ def make_elf(load_aligns: list[int]) -> bytes:
     return bytes(header + phdrs)
 
 
-def write_apk(path: Path, libs: dict[str, bytes]) -> None:
+def write_apk(path: Path, libs: dict[str, bytes], align: int | None = 16384) -> None:
+    """Stores the libraries uncompressed, padded to `align` like zipalign -P 16 (None: no padding)."""
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("classes.dex", b"dex")
         for name, data in libs.items():
-            archive.writestr(name, data)
+            info = zipfile.ZipInfo(name)
+            info.compress_type = zipfile.ZIP_STORED
+            if align is not None:
+                # An Android alignment extra field (0xD935) padded so the data starts aligned.
+                start = archive.fp.tell() + 30 + len(name.encode()) + 6
+                pad = -start % align
+                info.extra = struct.pack("<HHH", 0xD935, 2 + pad, align // 1024) + bytes(pad)
+            archive.writestr(info, data)
 
 
 def make_sdk(root: Path, ndk: bool = True) -> Path:
@@ -122,16 +130,31 @@ class XAndroidTest(unittest.TestCase):
         self.assertEqual(X.default_android_jobs(32), 2)
         self.assertEqual(X.default_android_jobs(1), 2)
 
-    def _run(self, tmp: Path, gradle_rc: int, apk_libs: dict[str, bytes] | None):
+    def _run(
+        self,
+        tmp: Path,
+        gradle_rc: int,
+        apk_libs: dict[str, bytes] | None,
+        *,
+        apk_bytes: bytes | None = None,
+        zip_align: int | None = 16384,
+        zipalign_rc: int | None = None,
+    ):
+        """Runs ./x android with Gradle faked. `zipalign_rc` None means no zipalign in the SDK."""
         sdk = make_sdk(tmp)
         apk = tmp / "app-debug.apk"
         out_dir = tmp / "out"
+        zipalign = tmp / "zipalign"
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
-            if apk_libs is not None:
-                write_apk(apk, apk_libs)
+            if cmd[0] == str(zipalign):
+                return subprocess.CompletedProcess(cmd, zipalign_rc, stdout="")
+            if apk_bytes is not None:
+                apk.write_bytes(apk_bytes)
+            elif apk_libs is not None:
+                write_apk(apk, apk_libs, zip_align)
             return subprocess.CompletedProcess(cmd, gradle_rc, stdout="BUILD\n* What went wrong:\nboom\n")
 
         with contextlib.ExitStack() as stack:
@@ -139,6 +162,13 @@ class XAndroidTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(X, "ANDROID_APK", apk))
             stack.enter_context(mock.patch.object(X, "ANDROID_DIR", tmp))
             stack.enter_context(mock.patch.object(X, "find_android_sdk", return_value=sdk))
+            # Hermetic: no JDK needs to be on PATH, and zipalign is faked or absent.
+            stack.enter_context(mock.patch.dict(X.os.environ, {"JAVA_HOME": str(tmp / "jdk")}))
+            stack.enter_context(
+                mock.patch.object(
+                    X, "find_zipalign", return_value=None if zipalign_rc is None else zipalign
+                )
+            )
             stack.enter_context(
                 mock.patch.object(X, "find_cmake_dir", return_value=(Path("/usr"), "3.28.3"))
             )
@@ -186,6 +216,63 @@ class XAndroidTest(unittest.TestCase):
             report["page_misaligned_libs"], ["lib/arm64-v8a/libspectrae.so (LOAD align 0x1000)"]
         )
         self.assertIn("16 KB", lines[0])
+
+    def test_run_android_rejects_libraries_at_unaligned_zip_offsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384])}
+            rc, _payload, lines, report, _calls = self._run(Path(tmp), 0, libs, zip_align=None)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(report["page_misaligned_libs"]), 1)
+        self.assertIn("ZIP offset", report["page_misaligned_libs"][0])
+        self.assertIn("16 KB", lines[0])
+
+    def test_run_android_rejects_missing_or_empty_native_libraries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, _lines, report, _calls = self._run(Path(tmp), 0, {})
+        self.assertEqual(rc, 1)
+        self.assertIn("lib/arm64-v8a/", report["error"])
+        with tempfile.TemporaryDirectory() as tmp:
+            libs = {
+                "lib/arm64-v8a/libSDL3.so": make_elf([16384]),
+                "lib/arm64-v8a/libspectrae.so": b"",
+            }
+            rc, _payload, _lines, report, _calls = self._run(Path(tmp), 0, libs)
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["empty_libs"], ["lib/arm64-v8a/libspectrae.so"])
+
+    def test_run_android_reports_a_damaged_apk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, lines, report, _calls = self._run(
+                Path(tmp), 0, None, apk_bytes=b"not a zip"
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "fail")
+        self.assertIn("not a readable ZIP", report["error"])
+        self.assertLessEqual(len(lines), 10)
+
+    def test_run_android_runs_zipalign_check(self) -> None:
+        libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384])}
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, _lines, report, calls = self._run(Path(tmp), 0, libs, zipalign_rc=0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[-1][1:4], ["-c", "-P", "16"])
+        self.assertEqual(report["zipalign_rc"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, _lines, report, _calls = self._run(Path(tmp), 0, libs, zipalign_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("zipalign", report["error"])
+
+    def test_find_zipalign_picks_newest_build_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = make_sdk(Path(tmp))
+            self.assertIsNone(X.find_zipalign(sdk))
+            exe = "zipalign.exe" if X.platform.system() == "Windows" else "zipalign"
+            for version in ("9.0.0", "35.0.0", "36.0.0-rc1"):
+                (sdk / "build-tools" / version).mkdir(parents=True)
+            for version in ("9.0.0", "35.0.0"):
+                (sdk / "build-tools" / version / exe).write_bytes(b"")
+            self.assertEqual(X.find_zipalign(sdk), sdk / "build-tools" / "35.0.0" / exe)
+            self.assertIsNone(X.find_zipalign(None))
 
     def test_elf_min_load_align(self) -> None:
         self.assertEqual(X.elf_min_load_align(make_elf([65536, 16384])), 16384)
