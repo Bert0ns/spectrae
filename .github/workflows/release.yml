@@ -22,10 +22,7 @@ on:
       - tools/xlib/apk_check.py
       - tools/pack/build_notice.py
       - tools/pack/licenses/**
-      - '**/CMakeLists.txt'
-      - cmake/**
       - CMakePresets.json
-      - hosts/android/app/build.gradle.kts
 
 permissions:
   contents: read
