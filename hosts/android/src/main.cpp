@@ -270,6 +270,8 @@ void load_settings(App& app) {
 
 // Before the app goes to the background or ends: Android may kill it without another callback.
 void flush_settings(App& app) {
+  // A choice made since the last frame has not reached the keeper yet.
+  app.keeper->update(app.controller.settings());
   if (!app.keeper->flush()) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not save settings.json");
   }

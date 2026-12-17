@@ -615,6 +615,18 @@ TEST_CASE("Spectrum bars disable the visual's actions and lead back to MilkDrop"
   CHECK(spectrum.director().is_locked());
 }
 
+TEST_CASE("Spectrum bars stay past the auto-advance time", "[desktop][spectrum]") {
+  Rig spectrum(hosts::desktop::native_builtin_presets());
+  REQUIRE(spectrum.director().select_preset("native:radial_wave"));
+  spectrum.controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
+  const int past_two_changes =
+      static_cast<int>(2.0 * spectrum.director().auto_advance_seconds()) + 5;
+  for (int second = 0; second < past_two_changes; ++second) {
+    spectrum.run(1);
+    REQUIRE(spectrum.current_id() == "native:spectrum_bars");
+  }
+}
+
 TEST_CASE("hiding the last visual shows Spectrum bars, and Undo still brings it back",
           "[desktop][spectrum]") {
   using Switch = hosts::desktop::SpectrumStandIn::Switch;

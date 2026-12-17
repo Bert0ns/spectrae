@@ -1,6 +1,7 @@
 #include "hosts/desktop/desktop_controller.hpp"
 
 #include "core/preset_catalog.hpp"
+#include "hosts/desktop/host_support.hpp"
 #include "ui/layout.hpp"
 
 #include <algorithm>
@@ -223,6 +224,11 @@ void DesktopController::bind_director(app::Director* director, core::VisualStyle
   }
   if (visuals() != listed) {
     forget_visuals();
+  }
+  // Spectrum bars is one visual: hold it, or the schedule moves on to the other native preset.
+  if (director != nullptr && spectrum_bars() && director->select_preset(kSpectrumBarsId) &&
+      !director->is_locked()) {
+    director->toggle_lock();
   }
   sync();
 }

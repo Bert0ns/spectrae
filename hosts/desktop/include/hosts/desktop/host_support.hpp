@@ -36,6 +36,9 @@ private:
   std::vector<core::PresetMetadata> presets_;
 };
 
+// The native preset that is the Spectrum bars style.
+inline constexpr std::string_view kSpectrumBarsId = "native:spectrum_bars";
+
 // NativeShaderEngine's presets; the id doubles as the path.
 [[nodiscard]] std::vector<core::PresetMetadata> native_builtin_presets();
 
