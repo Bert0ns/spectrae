@@ -37,6 +37,9 @@ public:
   // forward to IFrameSink.
   bool tick(const ports::RenderTarget& output_target, double observed_gpu_ms = 0.0,
             std::span<const std::uint8_t> rendered_rgba = {});
+  // The same for a frame in which an opaque screen covers the visual (Director::step_covered). It
+  // does not count as rendered.
+  bool tick_covered();
 
   [[nodiscard]] SessionStats stats() const;
   [[nodiscard]] Director& director();

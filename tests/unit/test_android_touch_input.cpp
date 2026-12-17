@@ -121,34 +121,34 @@ TEST_CASE("the touch tracker follows one finger and a second finger cancels", "[
 TEST_CASE("taps reveal, trigger, and hide the touch overlay", "[android]") {
   Rig rig;
   const ui::UiState& state = rig.controller.state();
-  REQUIRE_FALSE(state.overlay_visible);
+  REQUIRE_FALSE(state.overlay_visible());
 
   // A tap anywhere on the pure visualization only reveals the overlay.
   const std::string first = rig.current_id();
   apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  CHECK(state.overlay_visible);
+  CHECK(state.overlay_visible());
   CHECK(rig.current_id() == first);
 
   // A tap on Next switches the preset and keeps the overlay up.
   apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "next"));
   CHECK(rig.current_id() != first);
-  CHECK(state.overlay_visible);
+  CHECK(state.overlay_visible());
 
   apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "prev"));
   CHECK(rig.current_id() == first);
 
   apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "play_pause_lock"));
-  CHECK(state.is_locked);
+  CHECK(state.locked);
 
-  // It still auto-hides after 3 s.
-  rig.controller.tick(3.1);
-  CHECK_FALSE(state.overlay_visible);
+  // It still auto-hides after 5 s.
+  rig.controller.tick(5.1);
+  CHECK_FALSE(state.overlay_visible());
 
   // A tap on the visualization while the overlay is up hides it at once.
   apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  REQUIRE(state.overlay_visible);
+  REQUIRE(state.overlay_visible());
   apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  CHECK_FALSE(state.overlay_visible);
+  CHECK_FALSE(state.overlay_visible());
 }
 
 TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
@@ -157,7 +157,7 @@ TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
   apply_gesture(rig.controller, Gesture::SwipeLeft, {});
   const std::string second = rig.current_id();
   CHECK(second != first);
-  CHECK_FALSE(rig.controller.state().overlay_visible);
+  CHECK_FALSE(rig.controller.state().overlay_visible());
   apply_gesture(rig.controller, Gesture::SwipeRight, {});
   CHECK(rig.current_id() == first);
   apply_gesture(rig.controller, Gesture::None, {});
@@ -166,40 +166,14 @@ TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
 
 TEST_CASE("tapping the engine button requests an engine toggle and keeps overlay up", "[android]") {
   Rig rig;
-  rig.controller.set_engine_label("MILKDROP");
+  rig.controller.bind_director(&rig.session.director(), core::VisualStyle::Milkdrop, true);
   apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  REQUIRE(rig.controller.state().overlay_visible);
+  REQUIRE(rig.controller.state().overlay_visible());
 
   const hosts::desktop::HostRequest req =
       apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "engine_toggle"));
   CHECK(req == hosts::desktop::HostRequest::ToggleEngine);
-  CHECK(rig.controller.state().overlay_visible);
-}
-
-TEST_CASE("tapping pin_overlay pins the touch overlay and protects against accidental canvas hide",
-          "[android]") {
-  Rig rig;
-  apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  REQUIRE(rig.controller.state().overlay_visible);
-  REQUIRE_FALSE(rig.controller.state().overlay_pinned);
-
-  apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "pin_overlay"));
-  CHECK(rig.controller.state().overlay_pinned);
-  CHECK(rig.controller.state().overlay_visible);
-
-  // Stays visible past 3s and ignores empty canvas taps while pinned.
-  rig.controller.tick(10.0);
-  CHECK(rig.controller.state().overlay_visible);
-  apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  CHECK(rig.controller.state().overlay_visible);
-  CHECK(rig.controller.state().overlay_pinned);
-
-  // Tapping pin_overlay again unpins and lets auto-hide resume.
-  apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "pin_overlay"));
-  CHECK_FALSE(rig.controller.state().overlay_pinned);
-  CHECK(rig.controller.state().overlay_visible);
-  rig.controller.tick(3.1);
-  CHECK_FALSE(rig.controller.state().overlay_visible);
+  CHECK(rig.controller.state().overlay_visible());
 }
 
 TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset tap-to-select",
@@ -225,13 +199,13 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   controller.set_input_mode(ui::InputMode::Touch);
   controller.bind_director(&session.director());
 
-  // Open overlay and preset drawer.
+  // Open the controls and the library.
   apply_gesture(controller, Gesture::Tap, {540.0F, 1200.0F});
   apply_gesture(controller, Gesture::Tap, widget_center(controller, "presets_drawer"));
-  REQUIRE(controller.state().preset_drawer_open);
-  REQUIRE(controller.state().drawer_presets.size() == 32);
+  REQUIRE(controller.state().screen == ui::UiScreen::Library);
+  REQUIRE(controller.state().visuals.size() == 32);
 
-  const std::string initial_preset = controller.state().preset_name;
+  const std::string initial_preset = session.director().current_preset()->name;
   const TouchPoint start = widget_center(controller, "drawer_item_2");
   REQUIRE(controller.is_point_in_drawer(start.x, start.y));
 
@@ -263,13 +237,13 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   CHECK(*drag_up == Gesture::None);
   CHECK_FALSE(tracker.is_dragging_drawer());
   apply_gesture(controller, *drag_up, {start.x, start.y - 1000.0F});
-  CHECK(controller.state().preset_name == initial_preset);
+  CHECK(session.director().current_preset()->name == initial_preset);
 
   // 2. A short tap (below drag threshold) inside the scrolled drawer selects the exact scrolled
   // row cleanly.
   // Pick a visible scrolled row well past index 0 (e.g. drawer_item_8).
   const TouchPoint tap_target = widget_center(controller, "drawer_item_8");
-  const std::string expected_name = controller.state().drawer_presets[8];
+  const std::string expected_name = controller.state().visuals[8].title;
   tracker.down(2, tap_target, 0, controller.is_point_in_drawer(tap_target.x, tap_target.y));
   CHECK(tracker.motion(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, kDensity) == 0.0F);
   CHECK_FALSE(tracker.is_dragging_drawer());
@@ -278,7 +252,7 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   REQUIRE(tap_up.has_value());
   CHECK(*tap_up == Gesture::Tap);
   apply_gesture(controller, *tap_up, {tap_target.x + 4.0F, tap_target.y + 10.0F});
-  CHECK(controller.state().preset_name == expected_name);
+  CHECK(session.director().current_preset()->name == expected_name);
 
   // 3. Motion starting outside the drawer never emits scroll deltas.
   tracker.down(3, {540.0F, 100.0F}, 0, false);

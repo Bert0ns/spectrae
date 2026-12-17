@@ -34,10 +34,10 @@ struct WidgetBox {
 
 struct FocusLink {
   std::string from;
-  std::string up;
-  std::string down;
-  std::string left;
-  std::string right;
+  std::string up{};
+  std::string down{};
+  std::string left{};
+  std::string right{};
 };
 
 struct DrawerScrollInfo {
@@ -54,6 +54,8 @@ struct LayoutResult {
   Viewport viewport{};
   InputMode input_mode = InputMode::Pointer;
   bool overlay_visible = true;
+  bool visual_covered = false; // An opaque background fills the viewport.
+  bool focus_visible = false;  // Draw the ring around focused_id.
   std::string initial_focus_id;
   std::string focused_id;
   DrawerScrollInfo drawer_scroll{};

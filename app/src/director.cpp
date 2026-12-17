@@ -52,33 +52,48 @@ void Director::refresh_device_info() {
   }
 }
 
+std::size_t Director::consume_audio(const core::FrameTime& time) {
+  if (audio_source_ == nullptr) {
+    return 0;
+  }
+  const std::size_t channels = static_cast<std::size_t>(audio_channels_);
+  std::size_t desired_frames = audio_chunk_frames_;
+  if (time.delta_seconds > 0.0 && audio_sample_rate_ > 0U) {
+    const double exact = static_cast<double>(audio_sample_rate_) * time.delta_seconds;
+    desired_frames =
+        std::clamp<std::size_t>(static_cast<std::size_t>(std::max(1.0, std::floor(exact + 0.5))),
+                                1U, kMaxAudioFramesPerStep);
+  }
+  const std::size_t desired_samples = desired_frames * channels;
+  const std::size_t read_samples =
+      audio_source_->read(std::span<float>(audio_scratch_.data(), desired_samples));
+  if (read_samples > 0) {
+    bass_shelf_.process(std::span<float>(audio_scratch_.data(), read_samples));
+    const core::AudioFrame frame{std::span<const float>(audio_scratch_.data(), read_samples),
+                                 audio_sample_rate_, audio_channels_};
+    analyzer_.process(frame);
+    if (engine_ != nullptr) {
+      engine_->submit_audio(frame);
+    }
+  }
+  return read_samples;
+}
+
+std::size_t Director::step_covered(const core::FrameTime& time) {
+  const std::size_t samples = consume_audio(time);
+  if (!scheduler_.current().empty()) {
+    if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
+      apply_preset_change(*change);
+    }
+    forget_stopped_preset();
+  }
+  return samples;
+}
+
 StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget& output_target,
                           double observed_gpu_ms, std::span<const std::uint8_t> rendered_rgba) {
   StepResult result{};
-
-  if (audio_source_ != nullptr) {
-    const std::size_t channels = static_cast<std::size_t>(audio_channels_);
-    std::size_t desired_frames = audio_chunk_frames_;
-    if (time.delta_seconds > 0.0 && audio_sample_rate_ > 0U) {
-      const double exact = static_cast<double>(audio_sample_rate_) * time.delta_seconds;
-      desired_frames =
-          std::clamp<std::size_t>(static_cast<std::size_t>(std::max(1.0, std::floor(exact + 0.5))),
-                                  1U, kMaxAudioFramesPerStep);
-    }
-    const std::size_t desired_samples = desired_frames * channels;
-    const std::size_t read_samples =
-        audio_source_->read(std::span<float>(audio_scratch_.data(), desired_samples));
-    result.audio_samples_consumed = read_samples;
-    if (read_samples > 0) {
-      bass_shelf_.process(std::span<float>(audio_scratch_.data(), read_samples));
-      const core::AudioFrame frame{std::span<const float>(audio_scratch_.data(), read_samples),
-                                   audio_sample_rate_, audio_channels_};
-      analyzer_.process(frame);
-      if (engine_ != nullptr) {
-        engine_->submit_audio(frame);
-      }
-    }
-  }
+  result.audio_samples_consumed = consume_audio(time);
 
   if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
     result.preset_loaded = apply_preset_change(*change);

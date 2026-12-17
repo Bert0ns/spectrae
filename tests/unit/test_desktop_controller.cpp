@@ -3,6 +3,7 @@
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
+#include "hosts/desktop/settings_keeper.hpp"
 #include "ports/i_clock.hpp"
 #include "ui/layout.hpp"
 #include "ui/software_raster.hpp"
@@ -26,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace spectrae;
@@ -33,6 +35,9 @@ using hosts::desktop::DesktopController;
 using hosts::desktop::HostRequest;
 using hosts::desktop::Key;
 using hosts::desktop::KeyBinding;
+using ui::UiAction;
+using ui::UiMessage;
+using ui::UiScreen;
 
 namespace {
 
@@ -44,18 +49,44 @@ std::vector<core::PresetMetadata> test_presets() {
   };
 }
 
+std::vector<core::PresetMetadata> numbered_presets(int count) {
+  std::vector<core::PresetMetadata> presets;
+  for (int i = 0; i < count; ++i) {
+    const std::string idx = std::to_string(i);
+    presets.push_back({.id = "p" + idx,
+                       .name = "Preset " + idx,
+                       .path = "p" + idx + ".milk",
+                       .tier = core::PresetTier::TvSafe});
+  }
+  return presets;
+}
+
 // A running session with its first preset loaded, bound to a controller.
 struct Rig {
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository{test_presets()};
+  hosts::desktop::BuiltinPresetRepository repository;
   app::Session session{clock, nullptr, &engine, &repository};
   DesktopController controller;
 
-  Rig() {
+  explicit Rig(std::vector<core::PresetMetadata> presets = test_presets(),
+               double step_seconds = 1.0)
+      : clock(step_seconds), repository(std::move(presets)) {
     session.start();
     session.tick({0, 640, 360});
     controller.bind_director(&session.director());
+  }
+
+  [[nodiscard]] app::Director& director() {
+    return session.director();
+  }
+
+  // Runs session and controller together, one second at a time.
+  void run(int seconds) {
+    for (int i = 0; i < seconds; ++i) {
+      session.tick({0, 640, 360});
+      controller.tick(1.0);
+    }
   }
 
   [[nodiscard]] std::string current_id() const {
@@ -66,7 +97,7 @@ struct Rig {
 
 ui::Rect widget_rect(const DesktopController& controller, std::string_view id) {
   const ui::LayoutResult layout =
-      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
   for (const ui::WidgetBox& widget : layout.widgets) {
     if (widget.id == id) {
       return widget.rect;
@@ -75,6 +106,20 @@ ui::Rect widget_rect(const DesktopController& controller, std::string_view id) {
   FAIL("widget not found: " << id);
   return {};
 }
+
+HostRequest click(DesktopController& controller, std::string_view id) {
+  const ui::Rect rect = widget_rect(controller, id);
+  return controller.handle_pointer_click(rect.x + rect.w / 2.0F, rect.y + rect.h / 2.0F);
+}
+
+void open(DesktopController& controller, UiScreen screen) {
+  controller.dispatch(UiAction::OpenScreen, {.screen = screen});
+  REQUIRE(controller.state().screen == screen);
+}
+
+constexpr std::array kSheets{UiScreen::Library,  UiScreen::Mood,    UiScreen::More,
+                             UiScreen::Settings, UiScreen::NoSound, UiScreen::SoundSource,
+                             UiScreen::About};
 
 hosts::desktop::CliParseResult parse(std::initializer_list<std::string_view> args) {
   const std::vector<std::string_view> list(args);
@@ -86,92 +131,203 @@ hosts::desktop::CliParseResult parse(std::initializer_list<std::string_view> arg
 TEST_CASE("desktop controller starts as the pure full-screen visualization", "[desktop]") {
   const DesktopController controller;
   CHECK(controller.state().fullscreen);
-  CHECK_FALSE(controller.state().overlay_visible);
-  CHECK_FALSE(controller.state().preset_drawer_open);
+  CHECK(controller.state().screen == UiScreen::None);
+  CHECK_FALSE(controller.state().has_content());
 
   const DesktopController windowed(false);
   CHECK_FALSE(windowed.state().fullscreen);
-  CHECK_FALSE(windowed.state().overlay_visible);
+  CHECK_FALSE(windowed.state().has_content());
 }
 
 TEST_CASE("desktop keys map to UiActions and host commands", "[desktop]") {
   using hosts::desktop::binding_for;
-  using ui::UiAction;
   const auto ui_action = [](Key key) {
     const KeyBinding binding = binding_for(key);
     REQUIRE(binding.kind == KeyBinding::Kind::Ui);
     return binding.action;
+  };
+  const auto opened = [&](Key key) {
+    REQUIRE(ui_action(key) == UiAction::OpenScreen);
+    return binding_for(key).args.screen;
   };
   CHECK(ui_action(Key::F) == UiAction::ToggleFullscreen);
   CHECK(ui_action(Key::F11) == UiAction::ToggleFullscreen);
   CHECK(ui_action(Key::H) == UiAction::ToggleOverlay);
   CHECK(ui_action(Key::Space) == UiAction::ShowOverlay);
   CHECK(ui_action(Key::Tab) == UiAction::ShowOverlay);
+  CHECK(ui_action(Key::Enter) == UiAction::ShowOverlay);
   CHECK(ui_action(Key::Right) == UiAction::NextPreset);
   CHECK(ui_action(Key::N) == UiAction::NextPreset);
   CHECK(ui_action(Key::Left) == UiAction::PrevPreset);
   CHECK(ui_action(Key::P) == UiAction::PrevPreset);
   CHECK(ui_action(Key::L) == UiAction::ToggleLock);
   CHECK(ui_action(Key::V) == UiAction::ToggleFavorite);
-  CHECK(ui_action(Key::B) == UiAction::BanPreset);
-  CHECK(ui_action(Key::D) == UiAction::TogglePresetDrawer);
-  CHECK(ui_action(Key::I) == UiAction::ToggleOverlayPin);
-  CHECK(binding_for(Key::E).kind == KeyBinding::Kind::ToggleEngine);
-  CHECK(binding_for(Key::Escape).kind == KeyBinding::Kind::Escape);
+  CHECK(ui_action(Key::Up) == UiAction::ToggleFavorite);
+  CHECK(ui_action(Key::B) == UiAction::HideVisual);
+  CHECK(ui_action(Key::Z) == UiAction::Undo);
+  CHECK(ui_action(Key::E) == UiAction::ToggleEngine);
+  CHECK(opened(Key::D) == UiScreen::Library);
+  CHECK(opened(Key::Down) == UiScreen::Library);
+  CHECK(opened(Key::M) == UiScreen::Mood);
+  CHECK(opened(Key::S) == UiScreen::Settings);
+  CHECK(binding_for(Key::Escape).kind == KeyBinding::Kind::Back);
   CHECK(binding_for(Key::Q).kind == KeyBinding::Kind::Quit);
 }
 
-TEST_CASE("overlay shows on input and auto-hides after 3 seconds", "[desktop]") {
-  DesktopController controller;
-  CHECK(controller.handle_key(Key::Space) == HostRequest::None);
-  CHECK(controller.state().overlay_visible);
-  controller.tick(2.9);
-  CHECK(controller.state().overlay_visible);
-  controller.tick(0.2);
-  CHECK_FALSE(controller.state().overlay_visible);
-
-  // H toggles, Tab only shows.
-  controller.handle_key(Key::H);
-  CHECK(controller.state().overlay_visible);
-  controller.handle_key(Key::Tab);
-  CHECK(controller.state().overlay_visible);
-  controller.handle_key(Key::H);
-  CHECK_FALSE(controller.state().overlay_visible);
-}
-
-TEST_CASE("an open preset drawer keeps the overlay up", "[desktop]") {
-  DesktopController controller;
-  controller.handle_key(Key::D);
-  CHECK(controller.state().overlay_visible);
-  CHECK(controller.state().preset_drawer_open);
-  for (int i = 0; i < 20; ++i) {
-    controller.tick(0.5);
+TEST_CASE("Back closes the sheet, then the controls, then the app", "[desktop][screens]") {
+  for (const UiScreen sheet : kSheets) {
+    for (const bool from_controls : {false, true}) {
+      INFO("sheet=" << static_cast<int>(sheet) << " from_controls=" << from_controls);
+      DesktopController controller;
+      if (from_controls) {
+        controller.handle_key(Key::Space);
+        REQUIRE(controller.state().screen == UiScreen::Controls);
+      }
+      open(controller, sheet);
+      CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
+      CHECK(controller.state().screen == UiScreen::Controls);
+      CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
+      CHECK(controller.state().screen == UiScreen::None);
+      CHECK(controller.handle_key(Key::Escape) == HostRequest::Quit);
+    }
   }
-  CHECK(controller.state().overlay_visible);
-
-  controller.handle_key(Key::D);
-  CHECK_FALSE(controller.state().preset_drawer_open);
-  controller.tick(3.1);
-  CHECK_FALSE(controller.state().overlay_visible);
-}
-
-TEST_CASE("Esc closes the drawer, then hides the overlay, then quits", "[desktop]") {
-  DesktopController controller;
-  controller.handle_key(Key::D);
-  REQUIRE(controller.state().preset_drawer_open);
-
-  CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
-  CHECK_FALSE(controller.state().preset_drawer_open);
-  CHECK(controller.state().overlay_visible);
-
-  CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
-  CHECK_FALSE(controller.state().overlay_visible);
-
-  CHECK(controller.handle_key(Key::Escape) == HostRequest::Quit);
 
   // Q quits whatever is on screen.
-  controller.handle_key(Key::D);
+  DesktopController controller;
+  open(controller, UiScreen::Library);
   CHECK(controller.handle_key(Key::Q) == HostRequest::Quit);
+}
+
+TEST_CASE("sheets opened from Settings return there, and nothing nests deeper",
+          "[desktop][screens]") {
+  for (const UiScreen sheet : kSheets) {
+    if (sheet == UiScreen::Settings) {
+      continue;
+    }
+    INFO("sheet=" << static_cast<int>(sheet));
+    const bool returns =
+        sheet == UiScreen::Mood || sheet == UiScreen::SoundSource || sheet == UiScreen::About;
+    DesktopController controller;
+    open(controller, UiScreen::Settings);
+    open(controller, sheet);
+    controller.handle_key(Key::Escape);
+    CHECK(controller.state().screen == (returns ? UiScreen::Settings : UiScreen::Controls));
+    if (returns) {
+      controller.handle_key(Key::Escape);
+      CHECK(controller.state().screen == UiScreen::Controls);
+    }
+  }
+
+  // One level only: from a sheet over Settings to another sheet, and out.
+  DesktopController controller;
+  open(controller, UiScreen::Settings);
+  open(controller, UiScreen::About);
+  open(controller, UiScreen::Mood);
+  controller.handle_key(Key::Escape);
+  CHECK(controller.state().screen == UiScreen::Controls);
+
+  // Leaving everything forgets the way back.
+  open(controller, UiScreen::Settings);
+  open(controller, UiScreen::Mood);
+  controller.handle_key(Key::H);
+  CHECK(controller.state().screen == UiScreen::None);
+  open(controller, UiScreen::Mood);
+  controller.handle_key(Key::Escape);
+  CHECK(controller.state().screen == UiScreen::Controls);
+}
+
+TEST_CASE("the key of an open sheet closes it", "[desktop][screens]") {
+  DesktopController controller;
+  for (const auto& [key, screen] :
+       {std::pair{Key::D, UiScreen::Library}, std::pair{Key::M, UiScreen::Mood},
+        std::pair{Key::S, UiScreen::Settings}}) {
+    controller.handle_key(key);
+    CHECK(controller.state().screen == screen);
+    controller.handle_key(key);
+    CHECK(controller.state().screen == UiScreen::Controls);
+  }
+}
+
+TEST_CASE("the first-run screen only lets the user accept, resize, or leave",
+          "[desktop][screens]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  open(controller, UiScreen::FirstRun);
+  const std::string playing = rig.current_id();
+  for (const Key key : {Key::H, Key::Space, Key::N, Key::P, Key::L, Key::V, Key::B, Key::Z, Key::D,
+                        Key::M, Key::S, Key::E, Key::Right, Key::Up, Key::Down}) {
+    CHECK(controller.handle_key(key) == HostRequest::None);
+  }
+  CHECK(controller.state().screen == UiScreen::FirstRun);
+  CHECK(rig.current_id() == playing);
+  CHECK_FALSE(rig.director().is_locked());
+  CHECK(controller.handle_key(Key::F) == HostRequest::ApplyFullscreen);
+  CHECK(controller.handle_pointer_click(2.0F, 2.0F) == HostRequest::None);
+  controller.tick(600.0);
+  CHECK(controller.state().screen == UiScreen::FirstRun);
+  CHECK(controller.handle_key(Key::Escape) == HostRequest::Quit);
+
+  controller.dispatch(UiAction::CloseScreen);
+  CHECK(controller.state().screen == UiScreen::None);
+  CHECK(controller.state().message == UiMessage::FirstRunHint);
+  controller.tick(2.3);
+  CHECK(controller.state().message == UiMessage::None);
+
+  controller.set_viewport(ui::tv_viewport());
+  open(controller, UiScreen::FirstRun);
+  controller.dispatch(UiAction::CloseScreen);
+  CHECK(controller.state().message == UiMessage::None); // A TV has no tap to explain.
+}
+
+TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
+  for (const bool tv : {false, true}) {
+    INFO("tv=" << tv);
+    const double timeout = tv ? 8.0 : 5.0;
+    DesktopController controller;
+    controller.set_viewport(tv ? ui::tv_viewport() : ui::desktop_viewport());
+    controller.handle_key(Key::Space);
+    controller.tick(timeout - 0.1);
+    CHECK(controller.state().overlay_visible());
+    controller.handle_pointer_motion(); // Restarts the timeout.
+    controller.tick(timeout - 0.1);
+    CHECK(controller.state().overlay_visible());
+    controller.tick(0.2);
+    CHECK_FALSE(controller.state().overlay_visible());
+    controller.handle_pointer_motion();
+    CHECK_FALSE(controller.state().overlay_visible());
+  }
+
+  // H toggles, Space only shows.
+  DesktopController controller;
+  controller.handle_key(Key::H);
+  CHECK(controller.state().screen == UiScreen::Controls);
+  controller.handle_key(Key::Space);
+  CHECK(controller.state().screen == UiScreen::Controls);
+  controller.handle_key(Key::H);
+  CHECK(controller.state().screen == UiScreen::None);
+}
+
+TEST_CASE("an open sheet stays, pauses the schedule, and restarts auto-hide on closing",
+          "[desktop][overlay]") {
+  for (const UiScreen sheet : kSheets) {
+    INFO("sheet=" << static_cast<int>(sheet));
+    Rig rig;
+    const std::string playing = rig.current_id();
+    open(rig.controller, sheet);
+    rig.run(120);
+    CHECK(rig.controller.state().screen == sheet);
+    CHECK(rig.director().is_paused());
+    CHECK(rig.current_id() == playing);
+
+    rig.controller.handle_key(Key::Escape);
+    CHECK_FALSE(rig.director().is_paused());
+    rig.run(4);
+    CHECK(rig.controller.state().overlay_visible());
+    rig.run(1);
+    CHECK_FALSE(rig.controller.state().overlay_visible());
+    rig.run(20);
+    CHECK(rig.current_id() != playing);
+  }
 }
 
 TEST_CASE("fullscreen and engine keys ask the host to act", "[desktop]") {
@@ -181,10 +337,10 @@ TEST_CASE("fullscreen and engine keys ask the host to act", "[desktop]") {
   CHECK(controller.handle_key(Key::F11) == HostRequest::ApplyFullscreen);
   CHECK(controller.state().fullscreen);
   CHECK(controller.handle_key(Key::E) == HostRequest::ToggleEngine);
-  CHECK_FALSE(controller.state().overlay_visible);
+  CHECK_FALSE(controller.state().overlay_visible());
 }
 
-TEST_CASE("preset keys drive the director without revealing the overlay", "[desktop]") {
+TEST_CASE("preset keys drive the director without revealing the controls", "[desktop]") {
   Rig rig;
   const ui::UiState& state = rig.controller.state();
   REQUIRE_FALSE(rig.current_id().empty());
@@ -193,410 +349,623 @@ TEST_CASE("preset keys drive the director without revealing the overlay", "[desk
   const std::string first = rig.current_id();
   rig.controller.handle_key(Key::Right);
   CHECK(rig.current_id() != first);
-  CHECK_FALSE(state.overlay_visible);
-
   rig.controller.handle_key(Key::Left);
   CHECK(rig.current_id() == first);
-
   rig.controller.handle_key(Key::L);
-  CHECK(rig.session.director().is_locked());
-
-  rig.controller.handle_key(Key::V);
-  CHECK(rig.session.director().current_preset()->favorite);
-
-  const std::string before_ban = rig.current_id();
-  rig.controller.handle_key(Key::B);
-  CHECK(rig.current_id() != before_ban);
-  CHECK(rig.session.director().catalog().find(before_ban)->banned);
-
-  // While hidden, preset changes never bump the overlay revision or rebuild the drawer.
+  CHECK(rig.director().is_locked());
+  // Nothing on screen, so nothing to draw again.
   CHECK(rig.controller.revision() == hidden_rev);
-  CHECK(state.drawer_presets.empty());
+  CHECK(state.screen == UiScreen::None);
 
-  // Revealing the overlay syncs the director's latest state at once.
+  rig.controller.handle_key(Key::Up);
+  CHECK(rig.director().current_preset()->favorite);
+  CHECK(state.screen == UiScreen::None);
+  rig.controller.handle_key(Key::V);
+  CHECK_FALSE(rig.director().current_preset()->favorite);
+  CHECK(state.screen == UiScreen::None);
+
+  const std::string hidden = rig.current_id();
+  rig.controller.handle_key(Key::B);
+  CHECK(rig.current_id() != hidden);
+  CHECK(rig.director().catalog().find(hidden)->banned);
+  CHECK(state.screen == UiScreen::None);
+  rig.controller.handle_key(Key::Z);
+  CHECK(rig.current_id() == hidden);
+  CHECK(state.screen == UiScreen::None);
+
+  // Showing the controls syncs the director's latest state at once.
   rig.controller.handle_key(Key::H);
-  CHECK(state.overlay_visible);
-  CHECK(state.preset_name == rig.session.director().current_preset()->name);
-  CHECK(state.is_locked);
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(state.visual_id == hidden);
+  CHECK(state.title == rig.director().current_preset()->name);
+  CHECK(state.locked);
   CHECK(rig.controller.revision() > hidden_rev);
 }
 
-TEST_CASE("UiState lists the playable presets in stable catalog order", "[desktop]") {
-  Rig rig;
-  const ui::UiState& state = rig.controller.state();
-  // Hidden by default: drawer is not scanned until opened.
-  CHECK(state.drawer_presets.empty());
-
-  rig.controller.handle_key(Key::D);
-  REQUIRE(state.overlay_visible);
-  REQUIRE(state.preset_drawer_open);
-  REQUIRE(state.drawer_presets == std::vector<std::string>{"ALPHA", "BRAVO", "CHARLIE"});
-  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), state.preset_name) !=
-        state.drawer_presets.end());
-  CHECK((state.preset_tier == "TV-SAFE" || state.preset_tier == "DESKTOP"));
-
-  const app::Dimensions full = rig.session.director().internal_dimensions(640, 360);
-  CHECK(full.width == 640);
-  CHECK(full.height == 360);
-
-  rig.controller.set_audio_label("AUDIO: SYNTHETIC");
-  rig.controller.set_frame_stats(59.0F, 0.75F);
-  CHECK(state.audio_source_label == "AUDIO: SYNTHETIC");
-  CHECK(state.fps == 59.0F);
-  CHECK(state.internal_scale == 0.75F);
-}
-
-TEST_CASE("sync fast-paths while hidden and refreshes drawer on catalog changes", "[desktop]") {
+TEST_CASE("messages show one at a time, for their own time", "[desktop][messages]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
-  // Hidden: ticks and frame stats never bump revision or scan the drawer.
-  const std::uint64_t hidden_rev = controller.revision();
-  controller.tick(1.0 / 60.0);
-  controller.set_frame_stats(45.0F, 0.85F);
-  CHECK(controller.revision() == hidden_rev);
-  CHECK(state.drawer_presets.empty());
+  controller.dispatch(UiAction::LikeOnly);
+  CHECK(state.message == UiMessage::Liked);
+  CHECK(state.heart);
+  controller.tick(0.6);
+  CHECK(state.heart);
+  controller.tick(0.2);
+  CHECK_FALSE(state.heart);
+  controller.tick(1.3);
+  CHECK(state.message == UiMessage::Liked);
+  controller.tick(0.2);
+  CHECK(state.message == UiMessage::None);
 
-  // Overlay visible without drawer: header syncs, drawer still skipped.
-  controller.handle_key(Key::H);
-  CHECK(state.overlay_visible);
-  CHECK_FALSE(state.preset_drawer_open);
-  CHECK(state.drawer_presets.empty());
-  CHECK(state.fps == 45.0F);
-  CHECK(state.internal_scale == 0.85F);
+  // LikeOnly never takes a like away; the toggle does.
+  controller.dispatch(UiAction::LikeOnly);
+  CHECK(rig.director().current_preset()->favorite);
+  CHECK(state.message == UiMessage::None);
+  controller.handle_key(Key::V);
+  CHECK_FALSE(rig.director().current_preset()->favorite);
+  CHECK(state.message == UiMessage::Unliked);
+  CHECK_FALSE(state.heart);
 
-  // Opening the drawer populates the full catalog in stable order.
-  controller.handle_key(Key::D);
-  const std::vector<std::string> expected_order{"ALPHA", "BRAVO", "CHARLIE"};
-  REQUIRE(state.drawer_presets == expected_order);
-  const std::string first_name = state.preset_name;
-  const std::uint64_t open_rev = controller.revision();
+  // The next message replaces it and gets its full time.
+  controller.tick(2.0);
+  controller.handle_key(Key::V);
+  CHECK(state.message == UiMessage::Liked);
+  controller.tick(2.0);
+  CHECK(state.message == UiMessage::Liked);
 
-  // Unchanged ticks while open do not bump revision.
-  controller.tick(1.0 / 60.0);
-  CHECK(controller.revision() == open_rev);
-
-  // Switching presets while open updates preset_name and bumps revision without reordering rows.
-  controller.handle_key(Key::Right);
-  CHECK(state.preset_name != first_name);
-  CHECK(state.drawer_presets == expected_order);
-  CHECK(controller.revision() > open_rev);
-
-  // Banning removes the banned preset from the drawer while keeping the remaining order intact.
-  const std::string banned_name = state.preset_name;
-  controller.handle_key(Key::B);
-  REQUIRE(state.drawer_presets.size() == 2);
-  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), banned_name) ==
-        state.drawer_presets.end());
-  CHECK(std::find(state.drawer_presets.begin(), state.drawer_presets.end(), state.preset_name) !=
-        state.drawer_presets.end());
-
-  // Hiding the overlay bumps revision once, then stays quiet on subsequent hidden ticks.
-  const std::uint64_t before_hide = controller.revision();
-  controller.handle_key(Key::H);
-  CHECK_FALSE(state.overlay_visible);
-  CHECK(controller.revision() == before_hide + 1U);
-  controller.tick(1.0 / 60.0);
-  controller.set_frame_stats(30.0F, 0.5F);
-  CHECK(controller.revision() == before_hide + 1U);
+  // Opening a sheet clears the message.
+  open(controller, UiScreen::More);
+  CHECK(state.message == UiMessage::None);
+  CHECK_FALSE(state.heart);
 }
 
-TEST_CASE("pointer clicks reveal the overlay, press buttons, and hide on empty space",
-          "[desktop]") {
+TEST_CASE("Never show this again leaves More and offers Undo", "[desktop][messages]") {
   Rig rig;
   DesktopController& controller = rig.controller;
-  controller.set_viewport(ui::desktop_viewport());
+  const ui::UiState& state = controller.state();
+  const std::string hidden = rig.current_id();
+  open(controller, UiScreen::More);
+  controller.dispatch(UiAction::HideVisual);
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(state.hidden_count == 1U);
+  CHECK(rig.current_id() != hidden);
+  CHECK_FALSE(rig.director().is_paused());
+
+  // Undo pauses auto-hide. The controls go 5 seconds of their own time later.
+  controller.tick(5.9);
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(state.message == UiMessage::Hidden);
+  controller.tick(0.2);
+  CHECK(state.message == UiMessage::None);
+  CHECK(state.screen == UiScreen::Controls);
+  controller.tick(5.0);
+  CHECK(state.screen == UiScreen::None);
+
+  // Too late: Z does nothing any more.
+  controller.handle_key(Key::Z);
+  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.current_id() != hidden);
+}
+
+TEST_CASE("Undo goes back to the hidden visual after more changes, and outlives the controls",
+          "[desktop][messages]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.handle_key(Key::Space);
+  const std::string hidden = rig.current_id();
+  controller.handle_key(Key::B);
+  controller.handle_key(Key::N);
+  controller.handle_key(Key::N);
+  controller.handle_key(Key::V); // A like does not take Undo away.
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(state.heart);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.screen == UiScreen::None);
+  controller.tick(5.5);
+  REQUIRE(state.message == UiMessage::Hidden);
+  REQUIRE(state.has_content());
+
+  // Its button works without the controls and does not bring them back.
+  click(controller, "undo");
+  CHECK(rig.current_id() == hidden);
+  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(state.message == UiMessage::None);
+  CHECK(state.screen == UiScreen::None);
+
+  // Hiding two in a row: Undo brings back the last one.
+  controller.handle_key(Key::B);
+  controller.tick(4.0);
+  const std::string second = rig.current_id();
+  controller.handle_key(Key::B);
+  controller.tick(4.0);
+  CHECK(state.message == UiMessage::Hidden);
+  controller.handle_key(Key::Z);
+  CHECK(rig.current_id() == second);
+  CHECK(rig.director().hidden_count() == 1U);
+
+  controller.dispatch(UiAction::UnhideAll);
+  CHECK(rig.director().hidden_count() == 0U);
+}
+
+TEST_CASE("a clean screen shows no message or heart without the controls, except Undo",
+          "[desktop][messages]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_settings({.keep_screen_clean = true});
+
+  controller.handle_key(Key::V);
+  CHECK(rig.director().current_preset()->favorite);
+  CHECK_FALSE(state.has_content());
+  controller.handle_key(Key::Space); // The controls bring it up while it lasts.
+  CHECK(state.message == UiMessage::Liked);
+  controller.handle_key(Key::Escape);
+  CHECK_FALSE(state.has_content());
+
+  controller.tick(3.0);
+  controller.handle_key(Key::B);
+  CHECK(state.message == UiMessage::Hidden);
+  controller.handle_key(Key::V);
+  CHECK_FALSE(state.heart);
+  CHECK(state.message == UiMessage::Hidden);
+}
+
+TEST_CASE("the pool and the pace apply at once and reach the settings", "[desktop][playback]") {
+  std::vector<core::PresetMetadata> presets = test_presets();
+  presets[0].avg_motion = 0.001F; // Calm.
+  presets[1].avg_motion = 0.03F;  // Flow.
+  presets[2].avg_motion = 0.03F;
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  open(controller, UiScreen::Mood);
+
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
+  CHECK(rig.current_id() == "a");
+  CHECK(state.pool == core::PlaybackPool::Calm);
+  CHECK(controller.settings().pool == core::PlaybackPool::Calm);
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(state.message == UiMessage::None);
+
+  // Empty pools change nothing and say why.
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Wild});
+  CHECK(state.message == UiMessage::MoodPoolEmpty);
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Liked});
+  CHECK(state.message == UiMessage::LikedPoolEmpty);
+  CHECK(state.pool == core::PlaybackPool::Calm);
+  CHECK(controller.settings().pool == core::PlaybackPool::Calm);
+
+  controller.dispatch(UiAction::SetPace, {.seconds = 60});
+  CHECK(rig.director().auto_advance_seconds() == 60.0);
+  CHECK(state.interval_seconds == 60);
+  CHECK(controller.settings().auto_advance_seconds == 60);
+  controller.dispatch(UiAction::SetPace, {.seconds = -1});
+  CHECK(controller.settings().auto_advance_seconds == core::kMinAutoAdvanceSeconds);
+}
+
+TEST_CASE("Spectrum bars disable the visual's actions and lead back to MilkDrop",
+          "[desktop][spectrum]") {
+  Rig milkdrop;
+  Rig spectrum({{.id = "native:bars", .name = "Bars", .path = "native:bars"}});
+  DesktopController& controller = milkdrop.controller;
+  const ui::UiState& state = controller.state();
+  app::Director& visuals = milkdrop.director();
+  const auto show_spectrum = [&] {
+    controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
+  };
+  show_spectrum();
+  controller.handle_key(Key::Space);
+  CHECK(state.title == "Spectrum bars");
+  CHECK(state.author.empty());
+  CHECK_FALSE(state.seconds_left.has_value());
+  CHECK(state.ring_progress == 0.0F);
+  CHECK_FALSE(state.visual_actions_enabled());
+
+  for (const Key key : {Key::L, Key::V, Key::B}) {
+    CHECK(controller.handle_key(key) == HostRequest::None);
+  }
+  controller.dispatch(UiAction::LikeOnly);
+  CHECK_FALSE(spectrum.director().is_locked());
+  CHECK_FALSE(spectrum.director().current_preset()->favorite);
+  CHECK(spectrum.director().hidden_count() == 0U);
+  CHECK(state.message == UiMessage::None);
+
+  CHECK(controller.handle_key(Key::N) == HostRequest::ToggleEngine);
+  CHECK(controller.handle_key(Key::P) == HostRequest::ToggleEngine);
+
+  // The library lists the MilkDrop visuals. Picking one plays it there.
+  open(controller, UiScreen::Library);
+  CHECK_FALSE(controller.needs_milkdrop_director());
+  REQUIRE(state.visuals.size() == 3U);
+  const std::string other = milkdrop.current_id() == "a" ? "b" : "a";
+  CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = other}) ==
+        HostRequest::ToggleEngine);
+  CHECK(milkdrop.current_id() == other);
+  CHECK(state.screen == UiScreen::Controls);
+
+  // A pool does the same, unless it is empty.
+  open(controller, UiScreen::Mood);
+  CHECK(controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Liked}) ==
+        HostRequest::None);
+  CHECK(state.message == UiMessage::LikedPoolEmpty);
+  CHECK(controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Flow}) ==
+        HostRequest::ToggleEngine);
+  CHECK(visuals.pool() == core::PlaybackPool::Flow);
+
+  // So does Undo of a visual hidden just before the switch.
+  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::B);
+  show_spectrum();
+  REQUIRE(state.message == UiMessage::Hidden);
+  CHECK(controller.handle_key(Key::Z) == HostRequest::ToggleEngine);
+  CHECK(milkdrop.current_id() == other);
+  CHECK(visuals.hidden_count() == 0U);
+
+  // A host with only the native engine plays its presets like any visuals.
+  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, false);
+  CHECK(state.title == "Bars");
+  CHECK(controller.handle_key(Key::N) == HostRequest::None);
+  CHECK(controller.handle_key(Key::L) == HostRequest::None);
+  CHECK(spectrum.director().is_locked());
+}
+
+TEST_CASE("Spectrum bars stay past the auto-advance time", "[desktop][spectrum]") {
+  Rig spectrum(hosts::desktop::native_builtin_presets());
+  REQUIRE(spectrum.director().select_preset("native:radial_wave"));
+  spectrum.controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
+  const int past_two_changes =
+      static_cast<int>(2.0 * spectrum.director().auto_advance_seconds()) + 5;
+  for (int second = 0; second < past_two_changes; ++second) {
+    spectrum.run(1);
+    REQUIRE(spectrum.current_id() == "native:spectrum_bars");
+  }
+}
+
+TEST_CASE("hiding the last visual shows Spectrum bars, and Undo still brings it back",
+          "[desktop][spectrum]") {
+  using Switch = hosts::desktop::SpectrumStandIn::Switch;
+  Rig milkdrop({{.id = "only", .name = "Only", .path = "only.milk"}});
+  Rig spectrum({{.id = "native:bars", .name = "Bars", .path = "native:bars"}});
+  DesktopController& controller = milkdrop.controller;
+  app::Director& visuals = milkdrop.director();
+  hosts::desktop::SpectrumStandIn stand_in;
+  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
+
+  controller.handle_key(Key::B);
+  REQUIRE(stand_in.update(&visuals, true, controller.settings()) == Switch::ToSpectrum);
+  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
+  CHECK(controller.state().message == UiMessage::Hidden);
+  CHECK(controller.settings().style == core::VisualStyle::Milkdrop);
+
+  CHECK(controller.handle_key(Key::Z) == HostRequest::ToggleEngine);
+  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
+  CHECK(stand_in.update(&visuals, true, controller.settings()) == Switch::None);
+  CHECK(milkdrop.current_id() == "only");
+}
+
+TEST_CASE("starting with Spectrum bars asks for the MilkDrop visuals when a screen needs them",
+          "[desktop][spectrum]") {
+  Rig milkdrop;
+  Rig spectrum;
+  DesktopController controller;
+  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
+  CHECK_FALSE(controller.needs_milkdrop_director());
+  open(controller, UiScreen::Library);
+  CHECK(controller.needs_milkdrop_director());
+  CHECK(controller.state().visuals.empty());
+  controller.set_milkdrop_director(&milkdrop.director());
+  CHECK_FALSE(controller.needs_milkdrop_director());
+  CHECK(controller.state().visuals.size() == 3U);
+
+  // Null forgets every director, so the host may destroy them.
+  controller.bind_director(nullptr);
+  CHECK(controller.state().visuals.empty());
+  CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = "a"}) == HostRequest::None);
+}
+
+TEST_CASE("the library lists the playable visuals in stable catalog order", "[desktop][library]") {
+  std::vector<core::PresetMetadata> presets = test_presets();
+  presets[1].author = "Someone";
+  presets[1].thumbnail = "thumbs/b.webp";
+  presets[1].avg_motion = 0.5F;
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.handle_key(Key::H);
+  CHECK(state.visuals.empty()); // Not read before the library opens.
+
+  controller.handle_key(Key::D);
+  REQUIRE(state.visuals.size() == 3U);
+  CHECK(state.visuals[0].title == "ALPHA");
+  CHECK(state.visuals[0].mood == core::Mood::Flow);
+  CHECK(state.visuals[1] == ui::VisualItem{.id = "b",
+                                           .title = "BRAVO",
+                                           .author = "Someone",
+                                           .mood = core::Mood::Wild,
+                                           .thumbnail = "thumbs/b.webp"});
+  CHECK(state.visuals[2].id == "c");
+  const std::uint64_t opened = controller.revision();
+  controller.tick(1.0 / 60.0);
+  CHECK(controller.revision() == opened);
+
+  // Other visuals and likes update it without reordering.
+  controller.handle_key(Key::N);
+  CHECK(state.visual_id == rig.current_id());
+  controller.handle_key(Key::V);
+  const auto playing =
+      std::find_if(state.visuals.begin(), state.visuals.end(),
+                   [&](const ui::VisualItem& v) { return v.id == rig.current_id(); });
+  REQUIRE(playing != state.visuals.end());
+  CHECK(playing->liked);
+  CHECK(state.visuals[0].id == "a");
+  CHECK(controller.revision() > opened);
+
+  // A hidden visual leaves the list.
+  const std::string hidden = rig.current_id();
+  controller.handle_key(Key::B);
+  CHECK(state.screen == UiScreen::Controls);
+  controller.handle_key(Key::D);
+  REQUIRE(state.visuals.size() == 2U);
+  CHECK(std::none_of(state.visuals.begin(), state.visuals.end(),
+                     [&](const ui::VisualItem& v) { return v.id == hidden; }));
+}
+
+TEST_CASE("clicks show the controls, press buttons, and hide or close beside them", "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
 
   CHECK(controller.handle_pointer_click(640.0F, 360.0F) == HostRequest::None);
-  CHECK(controller.state().overlay_visible);
+  CHECK(state.screen == UiScreen::Controls);
   const std::string first = rig.current_id();
-
-  const ui::Rect next = widget_rect(controller, "next");
-  controller.handle_pointer_click(next.x + next.w / 2.0F, next.y + next.h / 2.0F);
+  click(controller, "next");
   CHECK(rig.current_id() != first);
-  CHECK(controller.state().overlay_visible);
+  CHECK(state.screen == UiScreen::Controls);
 
-  const ui::Rect drawer = widget_rect(controller, "presets_drawer");
-  controller.handle_pointer_click(drawer.x + 1.0F, drawer.y + 1.0F);
-  CHECK(controller.state().preset_drawer_open);
-
-  // Clicking a preset-drawer row jumps directly to that preset, keeps the overlay/drawer open,
-  // and leaves the catalog row order unchanged.
-  REQUIRE(controller.state().drawer_presets.size() >= 2);
-  const std::vector<std::string> order_before = controller.state().drawer_presets;
-  const std::string before_row_click = rig.current_id();
-  const std::size_t target_idx =
-      (controller.state().drawer_presets[0] == controller.state().preset_name) ? 1U : 0U;
-  const std::string expected_name = controller.state().drawer_presets[target_idx];
-  const ui::Rect target_row = widget_rect(controller, "drawer_item_" + std::to_string(target_idx));
-  controller.handle_pointer_click(target_row.x + target_row.w / 2.0F,
-                                  target_row.y + target_row.h / 2.0F);
-  CHECK(controller.state().overlay_visible);
-  CHECK(controller.state().preset_drawer_open);
-  CHECK(rig.current_id() != before_row_click);
-  CHECK(controller.state().preset_name == expected_name);
-  CHECK(controller.state().drawer_presets == order_before);
-  CHECK(rig.engine.loaded_presets().back() == rig.current_id());
-
-  // Previous returns to the preset playing before the drawer row click.
+  // Picking a visual plays it, closes the library, and shows the controls.
+  click(controller, "presets_drawer");
+  REQUIRE(state.screen == UiScreen::Library);
+  const std::size_t target = state.visuals[0].id == state.visual_id ? 1U : 0U;
+  const std::string target_id = state.visuals[target].id;
+  const std::string before = rig.current_id();
+  click(controller, "drawer_item_" + std::to_string(target));
+  CHECK(rig.current_id() == target_id);
+  CHECK(rig.engine.loaded_presets().back() == target_id);
+  CHECK(state.screen == UiScreen::Controls);
   controller.handle_key(Key::Left);
-  CHECK(rig.current_id() == before_row_click);
+  CHECK(rig.current_id() == before);
 
-  controller.handle_pointer_click(drawer.x + 1.0F, drawer.y + 1.0F);
-  CHECK_FALSE(controller.state().preset_drawer_open);
+  // The panel keeps the library open; the close button and the visual beside it close it.
+  click(controller, "presets_drawer");
+  click(controller, "drawer_header");
+  CHECK(state.screen == UiScreen::Library);
+  click(controller, "close");
+  CHECK(state.screen == UiScreen::Controls);
+  click(controller, "presets_drawer");
+  controller.handle_pointer_click(100.0F, 360.0F);
+  CHECK(state.screen == UiScreen::Controls);
 
-  // The middle of a 1280x720 viewport is empty: the visualization itself.
+  // With only the controls up, a click on the visual hides them.
   controller.handle_pointer_click(640.0F, 360.0F);
-  CHECK_FALSE(controller.state().overlay_visible);
+  CHECK(state.screen == UiScreen::None);
 
-  // Motion keeps a visible overlay up but never reveals a hidden one.
-  controller.handle_pointer_motion();
-  CHECK_FALSE(controller.state().overlay_visible);
-  controller.handle_key(Key::Space);
-  controller.tick(2.5);
-  controller.handle_pointer_motion();
-  controller.tick(2.5);
-  CHECK(controller.state().overlay_visible);
+  // Where the library covers everything, there is no visual to click on.
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Library);
+  CHECK(controller.visual_covered());
+  controller.handle_pointer_click(2.0F, 2.0F);
+  CHECK(state.screen == UiScreen::Library);
 }
 
-TEST_CASE(
-    "pin overlay button and shortcut keep overlay visible until unpinned or explicitly hidden",
-    "[desktop]") {
+TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desktop][focus]") {
   Rig rig;
   DesktopController& controller = rig.controller;
-  controller.set_viewport(ui::desktop_viewport());
+  const ui::UiState& state = controller.state();
 
-  // Pressing I pins and reveals the overlay immediately.
-  const std::uint64_t rev0 = controller.revision();
-  CHECK(controller.handle_key(Key::I) == HostRequest::None);
-  CHECK(controller.state().overlay_visible);
-  CHECK(controller.state().overlay_pinned);
-  CHECK(controller.revision() > rev0);
+  controller.handle_key(Key::Tab); // Hidden: only shows the controls.
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK_FALSE(state.focus_visible);
+  const std::string first = rig.current_id();
+  controller.handle_key(Key::Enter); // Nothing has the focus yet.
+  CHECK(rig.current_id() == first);
 
-  // Stays visible indefinitely across ticks.
-  for (int i = 0; i < 40; ++i) {
-    controller.tick(1.0);
-  }
-  CHECK(controller.state().overlay_visible);
-  CHECK(controller.state().overlay_pinned);
+  // Tab reaches every button once and wraps.
+  std::vector<std::string> order;
+  do {
+    controller.handle_key(Key::Tab);
+    REQUIRE(state.focus_visible);
+    order.push_back(state.focused_id);
+  } while (order.size() < 7U && (order.size() == 1U || order.back() != order.front()));
+  CHECK(order == std::vector<std::string>{"prev", "play_pause_lock", "next", "favorite", "ban",
+                                          "presets_drawer", "prev"});
+  controller.handle_key(Key::Tab);
+  controller.handle_key(Key::Enter);
+  CHECK(state.locked);
 
-  // Clicking empty visualization space does NOT accidentally hide a pinned overlay.
-  controller.handle_pointer_click(640.0F, 360.0F);
-  CHECK(controller.state().overlay_visible);
-  CHECK(controller.state().overlay_pinned);
+  // Arrows still act on the visual.
+  controller.handle_key(Key::Right);
+  CHECK(rig.current_id() != first);
+  CHECK(state.focused_id == "play_pause_lock");
 
-  // Clicking the pin_overlay button unpins and restarts the 3s inactivity timer.
-  const ui::Rect pin = widget_rect(controller, "pin_overlay");
-  const std::uint64_t rev_pinned = controller.revision();
-  controller.handle_pointer_click(pin.x + pin.w / 2.0F, pin.y + pin.h / 2.0F);
-  CHECK(controller.state().overlay_visible);
-  CHECK_FALSE(controller.state().overlay_pinned);
-  CHECK(controller.revision() > rev_pinned);
-
-  controller.tick(2.5);
-  CHECK(controller.state().overlay_visible);
-  controller.tick(0.6);
-  CHECK_FALSE(controller.state().overlay_visible);
-
-  // Explicit H or Escape unpins and hides cleanly.
-  controller.handle_key(Key::I);
-  REQUIRE(controller.state().overlay_pinned);
-  controller.handle_key(Key::H);
-  CHECK_FALSE(controller.state().overlay_visible);
-  CHECK_FALSE(controller.state().overlay_pinned);
-
-  controller.handle_key(Key::I);
-  REQUIRE(controller.state().overlay_pinned);
-  CHECK(controller.handle_key(Key::Escape) == HostRequest::None);
-  CHECK_FALSE(controller.state().overlay_visible);
-  CHECK_FALSE(controller.state().overlay_pinned);
+  // A click hides the focus again.
+  click(controller, "next");
+  CHECK_FALSE(state.focus_visible);
 }
 
-TEST_CASE(
-    "scrollable preset drawer lists all 32+ presets, clamps scroll, and selects scrolled rows",
-    "[desktop]") {
-  std::vector<core::PresetMetadata> many;
-  many.reserve(35);
-  for (int i = 0; i < 35; ++i) {
-    const std::string idx = std::to_string(i);
-    many.push_back({.id = "p" + idx,
-                    .name = "Preset " + idx,
-                    .path = "p" + idx + ".milk",
-                    .tier = core::PresetTier::TvSafe});
+TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
+  Rig rig(numbered_presets(35));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const std::string playing = rig.current_id();
+  controller.handle_key(Key::Down);
+  REQUIRE(state.screen == UiScreen::Library);
+  controller.handle_key(Key::Down);
+  CHECK(state.focused_id == "drawer_item_0");
+  for (int i = 0; i < 50; ++i) {
+    controller.handle_key(Key::Down);
   }
-  ports::FixedClock clock;
-  contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(many);
-  app::Session session(clock, nullptr, &engine, &repository);
-  session.start();
-  session.tick({0, 1280, 720});
+  CHECK(state.focused_id == "drawer_item_34");
+  CHECK(rig.current_id() == playing);
+  const auto fully_visible = [&](std::string_view id) {
+    const ui::Rect list = ui::compute_layout(state, controller.viewport(), controller.input_mode())
+                              .drawer_scroll.list_rect;
+    const ui::Rect row = widget_rect(controller, id);
+    return row.y >= list.y - 0.1F && row.y + row.h <= list.y + list.h + 0.1F;
+  };
+  CHECK(fully_visible("drawer_item_34"));
+  for (int i = 0; i < 20; ++i) {
+    controller.handle_key(Key::Up);
+  }
+  CHECK(state.focused_id == "drawer_item_14");
+  CHECK(fully_visible("drawer_item_14"));
+  controller.handle_key(Key::Enter);
+  CHECK(rig.current_id() == "p14");
+  CHECK(state.screen == UiScreen::Controls);
 
-  DesktopController controller;
-  controller.set_viewport(ui::desktop_viewport());
-  controller.bind_director(&session.director());
+  open(controller, UiScreen::Library);
+  for (int i = 0; i < 3; ++i) {
+    controller.handle_key(Key::Up);
+  }
+  CHECK(state.focused_id == "close");
+  controller.handle_key(Key::Enter);
+  CHECK(state.screen == UiScreen::Controls);
+}
 
-  // Scrolling while drawer is closed is a no-op.
-  const std::uint64_t closed_rev = controller.revision();
+TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo",
+          "[desktop][focus]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_viewport(ui::tv_viewport());
+  controller.set_input_mode(ui::InputMode::DPad);
+  const std::string first = rig.current_id();
+
+  controller.handle_key(Key::Right); // Hidden: changes the visual.
+  CHECK(rig.current_id() != first);
+  CHECK(state.screen == UiScreen::None);
+  controller.handle_key(Key::Enter);
+  CHECK(state.screen == UiScreen::Controls);
+  const std::string second = rig.current_id();
+  controller.handle_key(Key::Right);
+  CHECK(rig.current_id() == second);
+  CHECK(state.focused_id == "play_pause_lock");
+
+  controller.dispatch(UiAction::HideVisual);
+  CHECK(state.focused_id == "undo");
+  controller.handle_key(Key::Enter);
+  CHECK(rig.current_id() == second);
+  CHECK(state.focused_id.empty());
+
+  // Also without the controls.
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::B);
+  REQUIRE(state.screen == UiScreen::None);
+  controller.handle_key(Key::Enter);
+  CHECK(rig.current_id() == second);
+  CHECK(state.screen == UiScreen::None);
+}
+
+TEST_CASE("the library scrolls within its range and picks scrolled rows", "[desktop][library]") {
+  Rig rig(numbered_presets(35));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  // Scrolling a closed library is a no-op.
+  const std::uint64_t closed = controller.revision();
   controller.scroll_drawer(100.0F);
-  CHECK(controller.revision() == closed_rev);
-  CHECK(controller.state().drawer_scroll_offset == 0.0F);
+  CHECK(controller.revision() == closed);
+  CHECK(state.drawer_scroll_offset == 0.0F);
 
   controller.handle_key(Key::D);
-  REQUIRE(controller.state().preset_drawer_open);
-  REQUIRE(controller.state().drawer_presets.size() == 35);
-
-  const ui::LayoutResult initial_layout =
-      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
-  REQUIRE(initial_layout.drawer_scroll.max_scroll > 0.0F);
-  CHECK(controller.is_point_in_drawer(initial_layout.drawer_scroll.drawer_rect.x + 10.0F,
-                                      initial_layout.drawer_scroll.drawer_rect.y + 10.0F));
+  REQUIRE(state.visuals.size() == 35U);
+  const ui::DrawerScrollInfo scroll =
+      ui::compute_layout(state, controller.viewport(), ui::InputMode::Pointer).drawer_scroll;
+  REQUIRE(scroll.max_scroll > 0.0F);
+  CHECK(controller.is_point_in_drawer(scroll.drawer_rect.x + 10.0F, scroll.drawer_rect.y + 10.0F));
   CHECK_FALSE(controller.is_point_in_drawer(10.0F, 360.0F));
 
-  // Negative scroll clamps to 0 without bumping revision; NaN is ignored.
-  const std::uint64_t rev_top = controller.revision();
+  // Negative scroll clamps to 0 without a new revision; NaN is ignored.
+  const std::uint64_t top = controller.revision();
   controller.scroll_drawer(-50.0F);
-  CHECK(controller.state().drawer_scroll_offset == 0.0F);
-  CHECK(controller.revision() == rev_top);
   controller.scroll_drawer(std::numeric_limits<float>::quiet_NaN());
-  CHECK(controller.state().drawer_scroll_offset == 0.0F);
-  CHECK(controller.revision() == rev_top);
+  CHECK(state.drawer_scroll_offset == 0.0F);
+  CHECK(controller.revision() == top);
 
-  // Scroll all the way to the bottom and verify the last preset (index 34) is hit-testable.
-  controller.scroll_drawer(initial_layout.drawer_scroll.max_scroll + 1000.0F);
-  CHECK(controller.state().drawer_scroll_offset ==
-        Catch::Approx(initial_layout.drawer_scroll.max_scroll));
-  CHECK(controller.revision() > rev_top);
-
-  const std::vector<std::string> original_order = controller.state().drawer_presets;
-  const float bottom_scroll = controller.state().drawer_scroll_offset;
-  const std::string expected_last_name = controller.state().drawer_presets[34];
-  const ui::Rect row34 = widget_rect(controller, "drawer_item_34");
-  const ui::LayoutResult scrolled_layout =
-      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
-  // Click inside the visible (clipped) region of row 34.
-  const float click_y = std::max(row34.y + 4.0F, scrolled_layout.drawer_scroll.list_rect.y + 4.0F);
-  controller.handle_pointer_click(row34.x + row34.w * 0.5F, click_y);
-  CHECK(controller.state().preset_name == expected_last_name);
-  CHECK(controller.state().drawer_presets == original_order);
-  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(bottom_scroll));
-
-  // Scroll back near the top so a row is partially clipped under the header, and verify clicking
-  // the header does NOT accidentally select the clipped row behind it.
-  controller.scroll_drawer(-bottom_scroll + 20.0F);
-  const std::string before_header_click = controller.state().preset_name;
-  const ui::Rect header = widget_rect(controller, "drawer_header");
-  controller.handle_pointer_click(header.x + header.w * 0.5F, header.y + header.h - 2.0F);
-  CHECK(controller.state().preset_name == before_header_click);
-  CHECK(controller.state().preset_drawer_open);
-
-  // Closing the drawer resets scroll offset.
-  controller.handle_key(Key::D);
-  CHECK_FALSE(controller.state().preset_drawer_open);
-  CHECK(controller.state().drawer_scroll_offset == 0.0F);
-}
-
-TEST_CASE("preset changes preserve scrolled drawer order and offset", "[desktop]") {
-  std::vector<core::PresetMetadata> many;
-  many.reserve(35);
-  for (int i = 0; i < 35; ++i) {
-    const std::string idx = std::to_string(i);
-    many.push_back({.id = "p" + idx,
-                    .name = "Preset " + idx,
-                    .path = "p" + idx + ".milk",
-                    .tier = core::PresetTier::TvSafe});
-  }
-  ports::FixedClock clock(1.0);
-  contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(many);
-  app::Session session(clock, nullptr, &engine, &repository);
-  session.start();
-  session.tick({0, 1280, 720});
-
-  DesktopController controller;
-  controller.set_viewport(ui::desktop_viewport());
-  controller.bind_director(&session.director());
-
-  controller.handle_key(Key::D);
-  REQUIRE(controller.state().preset_drawer_open);
-  REQUIRE(controller.state().drawer_presets.size() == 35);
-  const std::vector<std::string> catalog_order = controller.state().drawer_presets;
-  CHECK(catalog_order[0] == "Preset 0");
-  CHECK(catalog_order[34] == "Preset 34");
-
-  // Scroll to the middle of the list.
   controller.scroll_drawer(620.0F);
-  const float saved_offset = controller.state().drawer_scroll_offset;
-  REQUIRE(saved_offset == Catch::Approx(620.0F));
+  CHECK(state.drawer_scroll_offset == Catch::Approx(620.0F));
+  CHECK(controller.revision() > top);
 
-  // Manual preset advance preserves row order and scroll offset.
-  const std::string before_next = controller.state().preset_name;
-  controller.handle_key(Key::Right);
-  CHECK(controller.state().preset_name != before_next);
-  CHECK(controller.state().drawer_presets == catalog_order);
-  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
+  // Changing the visual, or waiting, keeps the order and the position.
+  const std::vector<ui::VisualItem> order = state.visuals;
+  controller.handle_key(Key::N);
+  const std::string playing = rig.current_id();
+  rig.run(40);
+  CHECK(rig.current_id() == playing);
+  CHECK(state.visuals == order);
+  CHECK(state.drawer_scroll_offset == Catch::Approx(620.0F));
 
-  // Auto-advance (advancing Session past 20 s) also preserves row order and scroll offset.
-  const std::string before_auto = controller.state().preset_name;
-  for (int sec = 0; sec < 25; ++sec) {
-    session.tick({0, 1280, 720});
-    controller.tick(1.0);
-  }
-  CHECK(controller.state().preset_name != before_auto);
-  CHECK(controller.state().drawer_presets == catalog_order);
-  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
+  // A row half under the header does not take the header's click.
+  click(controller, "drawer_header");
+  CHECK(rig.current_id() == playing);
+  CHECK(state.screen == UiScreen::Library);
 
-  // Tapping a visible scrolled row selects that exact preset without moving the list.
-  const ui::LayoutResult layout =
-      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
-  std::size_t target_idx = 0;
-  ui::Rect target_rect{};
-  bool found_visible = false;
-  for (const ui::WidgetBox& w : layout.widgets) {
-    if (w.id.starts_with("drawer_item_") && w.label != controller.state().preset_name &&
-        w.rect.y >= layout.drawer_scroll.list_rect.y &&
-        w.rect.y + w.rect.h <=
-            layout.drawer_scroll.list_rect.y + layout.drawer_scroll.list_rect.h) {
-      target_idx = static_cast<std::size_t>(std::stoul(w.id.substr(12)));
-      target_rect = w.rect;
-      found_visible = true;
-      break;
-    }
-  }
-  REQUIRE(found_visible);
-  REQUIRE(target_idx > 0U);
-  controller.handle_pointer_click(target_rect.x + target_rect.w * 0.5F,
-                                  target_rect.y + target_rect.h * 0.5F);
-  CHECK(controller.state().preset_name == catalog_order[target_idx]);
-  CHECK(session.director().current_preset()->id == "p" + std::to_string(target_idx));
-  CHECK(controller.state().drawer_presets == catalog_order);
-  CHECK(controller.state().drawer_scroll_offset == Catch::Approx(saved_offset));
-
-  // Active highlight moves to the selected row in the layout.
-  const ui::LayoutResult after_select =
-      ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Pointer);
-  const std::string selected_id = "drawer_item_" + std::to_string(target_idx);
-  bool selected_row_active = false;
-  for (const ui::WidgetBox& w : after_select.widgets) {
-    if (w.id == selected_id) {
-      selected_row_active = w.active;
-    }
-  }
-  CHECK(selected_row_active);
+  controller.scroll_drawer(scroll.max_scroll + 1000.0F);
+  CHECK(state.drawer_scroll_offset == Catch::Approx(scroll.max_scroll));
+  click(controller, "drawer_item_34");
+  CHECK(rig.current_id() == "p34");
+  CHECK(state.drawer_scroll_offset == 0.0F);
 }
 
-TEST_CASE("controller revision only changes with overlay content", "[desktop]") {
-  DesktopController controller;
+TEST_CASE("the revision changes only with what is drawn", "[desktop]") {
+  Rig rig(test_presets(), 0.25);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
   const std::uint64_t start = controller.revision();
   controller.tick(1.0 / 60.0);
+  controller.set_frame_stats(45.0F, 0.85F);
   CHECK(controller.revision() == start);
+
   controller.handle_key(Key::H);
-  CHECK(controller.revision() > start);
-  const std::uint64_t shown = controller.revision();
-  controller.set_frame_stats(controller.state().fps, controller.state().internal_scale);
-  CHECK(controller.revision() == shown);
+  CHECK(controller.revision() == start + 1U);
+  CHECK(state.fps == 45.0F);
+
+  // The countdown text changes once per second; the ring in between does not count.
+  REQUIRE(state.seconds_left == 20);
+  std::uint64_t changes = 0;
+  std::uint64_t last = controller.revision();
+  float ring = state.ring_progress;
+  bool ring_moves = true;
+  for (int i = 0; i < 16; ++i) {
+    rig.session.tick({0, 640, 360});
+    controller.tick(0.25);
+    ring_moves = ring_moves && state.ring_progress > ring;
+    ring = state.ring_progress;
+    changes += controller.revision() - last;
+    last = controller.revision();
+  }
+  CHECK(ring_moves);
+  CHECK(changes == 4U);
+  CHECK(state.seconds_left == 16);
+
+  // The library does not show the numbers of the controls.
+  open(controller, UiScreen::Library);
+  const std::uint64_t opened = controller.revision();
   controller.set_frame_stats(30.0F, 1.0F);
-  CHECK(controller.revision() > shown);
+  CHECK(controller.revision() == opened);
+
+  // Hiding counts once, and then nothing does.
+  controller.handle_key(Key::H);
+  CHECK(controller.revision() == opened + 1U);
+  controller.tick(1.0 / 60.0);
+  controller.set_frame_stats(60.0F, 0.5F);
+  CHECK(controller.revision() == opened + 1U);
 }
 
 TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "[desktop]") {
@@ -671,7 +1040,7 @@ TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit 
   controller.set_viewport(fold);
   controller.set_input_mode(ui::InputMode::Touch);
   controller.handle_key(Key::H);
-  REQUIRE(controller.state().overlay_visible);
+  REQUIRE(controller.state().overlay_visible());
 
   hosts::desktop::OverlayLayer layer;
   REQUIRE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),

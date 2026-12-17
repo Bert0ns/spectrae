@@ -1,6 +1,7 @@
 #include "hosts/desktop/desktop_controller.hpp"
 
 #include "core/preset_catalog.hpp"
+#include "hosts/desktop/host_support.hpp"
 #include "ui/layout.hpp"
 
 #include <algorithm>
@@ -17,37 +18,58 @@ namespace spectrae::hosts::desktop {
 namespace {
 
 using ui::UiAction;
+using ui::UiMessage;
+using ui::UiScreen;
 
-// Fields that change the overlay's pixels. `focused_id` is left out: the pointer UI never sets it.
+constexpr double kHeartSeconds = 0.7;
+
+// Compares what the layout of the open screen draws. `ring_progress` is left out: renderers read it
+// when they draw.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
-  return a.overlay_visible == b.overlay_visible && a.overlay_pinned == b.overlay_pinned &&
-         a.preset_name == b.preset_name && a.preset_tier == b.preset_tier &&
-         a.is_favorite == b.is_favorite && a.is_locked == b.is_locked &&
-         a.audio_source_label == b.audio_source_label &&
-         a.audio_status_banner == b.audio_status_banner && a.engine_label == b.engine_label &&
-         a.fps == b.fps && a.internal_scale == b.internal_scale &&
-         a.preset_drawer_open == b.preset_drawer_open &&
-         (!a.preset_drawer_open || (a.drawer_presets == b.drawer_presets &&
-                                    a.drawer_scroll_offset == b.drawer_scroll_offset));
+  if (a.screen != b.screen || a.message != b.message || a.heart != b.heart ||
+      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible) {
+    return false;
+  }
+  switch (a.screen) {
+  case UiScreen::None:
+    return true;
+  case UiScreen::Controls:
+    return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
+           a.tier == b.tier && a.liked == b.liked && a.locked == b.locked && a.style == b.style &&
+           a.can_switch_style == b.can_switch_style && a.pool == b.pool &&
+           a.seconds_left == b.seconds_left && a.fps == b.fps &&
+           a.internal_scale == b.internal_scale && a.audio_source_label == b.audio_source_label &&
+           a.audio_status_banner == b.audio_status_banner;
+  case UiScreen::Library:
+    return a.visual_id == b.visual_id && a.visuals == b.visuals &&
+           a.drawer_scroll_offset == b.drawer_scroll_offset;
+  default:
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
+           a.hidden_count == b.hidden_count;
+  }
 }
 
 bool contains(const ui::Rect& rect, float x, float y) {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
 }
 
-bool drawer_matches_catalog(const core::PresetCatalog& catalog,
-                            const std::vector<std::string>& drawer_ids) {
+bool same_visuals(const core::PresetCatalog& catalog, const std::vector<ui::VisualItem>& visuals) {
   std::size_t idx = 0;
   for (const core::PresetMetadata& preset : catalog.presets()) {
     if (!core::is_eligible(preset, core::PresetTier::DesktopOnly)) {
       continue;
     }
-    if (idx >= drawer_ids.size() || drawer_ids[idx] != preset.id) {
+    if (idx >= visuals.size() || visuals[idx].id != preset.id ||
+        visuals[idx].liked != preset.favorite) {
       return false;
     }
     ++idx;
   }
-  return idx == drawer_ids.size();
+  return idx == visuals.size();
+}
+
+const std::string& title_of(const core::PresetMetadata& preset) {
+  return preset.name.empty() ? preset.id : preset.name;
 }
 
 bool hit_widget(const ui::WidgetBox& widget, float x, float y) {
@@ -78,38 +100,72 @@ std::optional<std::size_t> drawer_item_index(std::string_view id) {
   return index;
 }
 
-std::optional<UiAction> action_for_widget(std::string_view id) {
+std::string drawer_item_id(std::size_t index) {
+  return "drawer_item_" + std::to_string(index);
+}
+
+KeyBinding ui_action(UiAction action, ui::UiActionArgs args = {}) {
+  return {KeyBinding::Kind::Ui, action, std::move(args)};
+}
+
+KeyBinding open_action(UiScreen screen) {
+  return ui_action(UiAction::OpenScreen, {.screen = screen});
+}
+
+std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "prev") {
-    return UiAction::PrevPreset;
+    return ui_action(UiAction::PrevPreset);
   }
   if (id == "next") {
-    return UiAction::NextPreset;
+    return ui_action(UiAction::NextPreset);
   }
   if (id == "play_pause_lock") {
-    return UiAction::ToggleLock;
+    return ui_action(UiAction::ToggleLock);
   }
   if (id == "favorite") {
-    return UiAction::ToggleFavorite;
+    return ui_action(UiAction::ToggleFavorite);
   }
   if (id == "ban") {
-    return UiAction::BanPreset;
+    return ui_action(UiAction::HideVisual);
   }
   if (id == "presets_drawer") {
-    return UiAction::TogglePresetDrawer;
+    return open_action(UiScreen::Library);
   }
   if (id == "engine_toggle") {
-    return UiAction::ToggleEngine;
+    return ui_action(UiAction::ToggleEngine);
   }
-  if (id == "pin_overlay") {
-    return UiAction::ToggleOverlayPin;
+  if (id == "close") {
+    return ui_action(UiAction::CloseScreen);
+  }
+  if (id == "undo") {
+    return ui_action(UiAction::Undo);
   }
   return std::nullopt;
+}
+
+std::optional<ui::DPadKey> arrow(Key key) {
+  switch (key) {
+  case Key::Up:
+    return ui::DPadKey::Up;
+  case Key::Down:
+    return ui::DPadKey::Down;
+  case Key::Left:
+    return ui::DPadKey::Left;
+  case Key::Right:
+    return ui::DPadKey::Right;
+  default:
+    return std::nullopt;
+  }
+}
+
+// Sheets that Settings links to and that go back to it.
+bool returns_to_settings(UiScreen screen) {
+  return screen == UiScreen::Mood || screen == UiScreen::SoundSource || screen == UiScreen::About;
 }
 
 } // namespace
 
 KeyBinding binding_for(Key key) {
-  const auto ui_action = [](UiAction action) { return KeyBinding{KeyBinding::Kind::Ui, action}; };
   switch (key) {
   case Key::F:
   case Key::F11:
@@ -118,6 +174,7 @@ KeyBinding binding_for(Key key) {
     return ui_action(UiAction::ToggleOverlay);
   case Key::Space:
   case Key::Tab:
+  case Key::Enter:
     return ui_action(UiAction::ShowOverlay);
   case Key::Right:
   case Key::N:
@@ -128,208 +185,397 @@ KeyBinding binding_for(Key key) {
   case Key::L:
     return ui_action(UiAction::ToggleLock);
   case Key::V:
+  case Key::Up:
     return ui_action(UiAction::ToggleFavorite);
   case Key::B:
-    return ui_action(UiAction::BanPreset);
+    return ui_action(UiAction::HideVisual);
+  case Key::Z:
+    return ui_action(UiAction::Undo);
   case Key::D:
-    return ui_action(UiAction::TogglePresetDrawer);
+  case Key::Down:
+    return open_action(UiScreen::Library);
+  case Key::M:
+    return open_action(UiScreen::Mood);
+  case Key::S:
+    return open_action(UiScreen::Settings);
   case Key::E:
-    return KeyBinding{KeyBinding::Kind::ToggleEngine, UiAction::ToggleOverlay};
-  case Key::I:
-    return ui_action(UiAction::ToggleOverlayPin);
+    return ui_action(UiAction::ToggleEngine);
   case Key::Escape:
-    return KeyBinding{KeyBinding::Kind::Escape, UiAction::HideOverlay};
+    return {KeyBinding::Kind::Back, UiAction::CloseScreen, {}};
   case Key::Q:
-    return KeyBinding{KeyBinding::Kind::Quit, UiAction::HideOverlay};
+    return {KeyBinding::Kind::Quit, UiAction::CloseScreen, {}};
   }
   return ui_action(UiAction::ShowOverlay);
 }
 
-std::string_view tier_label(const core::PresetMetadata& preset) {
-  switch (preset.tier) {
-  case core::PresetTier::TvSafe:
-    return "TV-SAFE";
-  case core::PresetTier::DesktopOnly:
-    return "DESKTOP";
-  case core::PresetTier::Blocked:
-    return "BLOCKED";
-  }
-  return "";
-}
-
-DesktopController::DesktopController(bool fullscreen, double overlay_timeout_seconds)
-    : auto_hide_(overlay_timeout_seconds) {
+DesktopController::DesktopController(bool fullscreen) {
   state_.fullscreen = fullscreen;
   sync();
 }
 
-void DesktopController::bind_director(app::Director* director) {
+void DesktopController::bind_director(app::Director* director, core::VisualStyle style,
+                                      bool can_switch_style) {
+  const app::Director* const listed = visuals();
   director_ = director;
-  drawer_dirty_ = true;
+  state_.style = style;
+  state_.can_switch_style = can_switch_style;
+  if (director == nullptr || style == core::VisualStyle::Milkdrop) {
+    milkdrop_ = director;
+  }
+  if (visuals() != listed) {
+    forget_visuals();
+  }
+  // Spectrum bars is one visual: hold it, or the schedule moves on to the other native preset.
+  if (director != nullptr && spectrum_bars() && director->select_preset(kSpectrumBarsId) &&
+      !director->is_locked()) {
+    director->toggle_lock();
+  }
+  sync();
+}
+
+bool DesktopController::needs_milkdrop_director() const {
+  return spectrum_bars() && milkdrop_ == nullptr &&
+         (state_.screen == UiScreen::Library || state_.screen == UiScreen::Mood);
+}
+
+void DesktopController::set_milkdrop_director(app::Director* director) {
+  milkdrop_ = director;
+  forget_visuals();
+  sync();
+}
+
+void DesktopController::set_settings(core::UserSettings settings) {
+  settings_ = std::move(settings);
   sync();
 }
 
 HostRequest DesktopController::handle_key(Key key) {
+  const std::optional<ui::DPadKey> direction = arrow(key);
+  if (direction && (ui::is_sheet(state_.screen) ||
+                    (state_.screen == UiScreen::Controls && input_mode_ == ui::InputMode::DPad))) {
+    move_focus(*direction);
+    return HostRequest::None;
+  }
+  if (key == Key::Tab && state_.screen != UiScreen::None) {
+    focus_next();
+    return HostRequest::None;
+  }
+  if (key == Key::Enter && (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
+    return press(layout().focused_id);
+  }
   const KeyBinding binding = binding_for(key);
   switch (binding.kind) {
   case KeyBinding::Kind::Ui:
-    return dispatch(binding.action);
+    // The key of an open sheet closes it again.
+    if (binding.action == UiAction::OpenScreen && binding.args.screen == state_.screen) {
+      return dispatch(UiAction::CloseScreen);
+    }
+    return dispatch(binding.action, binding.args);
   case KeyBinding::Kind::Quit:
     return HostRequest::Quit;
-  case KeyBinding::Kind::ToggleEngine:
-    return HostRequest::ToggleEngine;
-  case KeyBinding::Kind::Escape:
-    if (state_.preset_drawer_open) {
-      state_.preset_drawer_open = false;
-      state_.drawer_scroll_offset = 0.0F;
-      auto_hide_.on_user_activity();
-      sync();
-      return HostRequest::None;
-    }
-    if (auto_hide_.is_visible()) {
-      return dispatch(UiAction::HideOverlay);
-    }
-    return HostRequest::Quit;
+  case KeyBinding::Kind::Back:
+    return go_back();
   }
   return HostRequest::None;
 }
 
+HostRequest DesktopController::go_back() {
+  if (state_.screen == UiScreen::None || state_.screen == UiScreen::FirstRun) {
+    return HostRequest::Quit;
+  }
+  return dispatch(UiAction::CloseScreen);
+}
+
+HostRequest DesktopController::press(std::string_view widget_id) {
+  if (const std::optional<std::size_t> index = drawer_item_index(widget_id);
+      index && *index < state_.visuals.size()) {
+    return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*index].id});
+  }
+  if (const std::optional<KeyBinding> action = action_for_widget(widget_id)) {
+    return dispatch(action->action, action->args);
+  }
+  // A panel or label: keep the overlay up.
+  return dispatch(UiAction::ShowOverlay);
+}
+
 HostRequest DesktopController::handle_pointer_click(float x, float y) {
-  if (!auto_hide_.is_visible()) {
-    return dispatch(UiAction::ShowOverlay);
-  }
-  const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
+  state_.focus_visible = false;
+  const ui::LayoutResult current = layout();
   // Later widgets draw on top, so search from the back.
-  for (auto it = layout.widgets.rbegin(); it != layout.widgets.rend(); ++it) {
-    if (!hit_widget(*it, x, y)) {
-      continue;
+  for (auto it = current.widgets.rbegin(); it != current.widgets.rend(); ++it) {
+    if (hit_widget(*it, x, y)) {
+      return press(it->id);
     }
-    if (const std::optional<std::size_t> index = drawer_item_index(it->id)) {
-      if (director_ != nullptr && *index < drawer_preset_ids_.size()) {
-        const std::string target_id = drawer_preset_ids_[*index];
-        director_->select_preset(target_id);
-      }
-      return dispatch(UiAction::SelectPreset);
-    }
-    if (const std::optional<UiAction> action = action_for_widget(it->id)) {
-      return dispatch(*action);
-    }
-    // A panel or label: keep the overlay up.
-    return dispatch(UiAction::ShowOverlay);
   }
-  if (auto_hide_.is_pinned()) {
-    return dispatch(UiAction::ShowOverlay);
+  if (state_.screen == UiScreen::Controls) {
+    return dispatch(UiAction::HideOverlay);
   }
-  return dispatch(UiAction::HideOverlay);
+  if (ui::is_sheet(state_.screen) && !visual_covered()) {
+    return dispatch(UiAction::CloseScreen);
+  }
+  return dispatch(UiAction::ShowOverlay);
 }
 
 void DesktopController::handle_pointer_motion() {
-  if (auto_hide_.is_visible()) {
-    auto_hide_.on_user_activity();
-  }
+  auto_hide_.restart();
+}
+
+ui::LayoutResult DesktopController::layout() const {
+  return ui::compute_layout(state_, viewport_, input_mode_);
 }
 
 void DesktopController::scroll_drawer(float delta_y) {
-  if (!state_.overlay_visible || !state_.preset_drawer_open || !std::isfinite(delta_y)) {
+  if (state_.screen != UiScreen::Library || !std::isfinite(delta_y)) {
     return;
   }
-  const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
-  state_.drawer_scroll_offset = std::clamp(layout.drawer_scroll.scroll_offset + delta_y, 0.0F,
-                                           layout.drawer_scroll.max_scroll);
-  auto_hide_.on_user_activity();
+  const ui::DrawerScrollInfo scroll = layout().drawer_scroll;
+  state_.drawer_scroll_offset = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
   sync();
 }
 
 bool DesktopController::is_point_in_drawer(float x, float y) const {
-  if (!state_.overlay_visible || !state_.preset_drawer_open) {
-    return false;
-  }
-  const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
-  return layout.drawer_scroll.open && contains(layout.drawer_scroll.drawer_rect, x, y);
+  return state_.screen == UiScreen::Library && contains(layout().drawer_scroll.drawer_rect, x, y);
 }
 
-HostRequest DesktopController::dispatch(UiAction action) {
+void DesktopController::open_screen(UiScreen screen) {
+  if (screen == state_.screen) {
+    return;
+  }
+  const bool from_settings = state_.screen == UiScreen::Settings && returns_to_settings(screen);
+  return_to_ = from_settings ? UiScreen::Settings : UiScreen::Controls;
+  set_screen(screen);
+}
+
+void DesktopController::close_screen() {
+  if (state_.screen == UiScreen::FirstRun) {
+    set_screen(UiScreen::None);
+    if (!viewport_.is_tv) {
+      show_message(UiMessage::FirstRunHint);
+    }
+  } else if (ui::is_sheet(state_.screen)) {
+    set_screen(std::exchange(return_to_, UiScreen::Controls));
+  } else {
+    set_screen(UiScreen::None);
+  }
+}
+
+void DesktopController::set_screen(UiScreen screen) {
+  if (screen == state_.screen) {
+    return;
+  }
+  state_.screen = screen;
+  state_.drawer_scroll_offset = 0.0F;
+  state_.focused_id.clear();
+  state_.focus_visible = state_.focus_visible && screen != UiScreen::None;
+  if (ui::is_sheet(screen)) {
+    clear_message();
+  }
+}
+
+void DesktopController::show_message(UiMessage message) {
+  if (message == UiMessage::Liked) {
+    heart_left_ = kHeartSeconds;
+  }
+  if (message_ == UiMessage::Hidden && message != UiMessage::Hidden) {
+    return; // Nothing takes Undo away before its time is up.
+  }
+  message_ = message;
+  message_left_ = ui::message_seconds(message);
+}
+
+void DesktopController::clear_message() {
+  message_ = UiMessage::None;
+  message_left_ = 0.0;
+  heart_left_ = 0.0;
+  if (state_.focused_id == "undo") {
+    state_.focused_id.clear();
+  }
+}
+
+void DesktopController::hide_visual() {
+  const core::PresetMetadata* current =
+      director_ != nullptr ? director_->current_preset() : nullptr;
+  if (spectrum_bars() || current == nullptr) {
+    return;
+  }
+  undo_id_ = current->id;
+  director_->ban_current();
+  if (ui::is_sheet(state_.screen)) {
+    set_screen(UiScreen::Controls);
+  }
+  show_message(UiMessage::Hidden);
+  if (input_mode_ == ui::InputMode::DPad) {
+    state_.focused_id = "undo";
+  }
+}
+
+void DesktopController::move_focus(ui::DPadKey direction) {
+  auto_hide_.restart();
+  const ui::LayoutResult current = layout();
+  const std::optional<std::size_t> row = drawer_item_index(current.focused_id);
+  if (!current.focus_visible) {
+    state_.focus_visible = true;
+    state_.focused_id = current.focused_id;
+  } else if (row && direction == ui::DPadKey::Down && *row + 1 < state_.visuals.size()) {
+    state_.focused_id = drawer_item_id(*row + 1);
+  } else if (row && direction == ui::DPadKey::Up && *row > 0) {
+    state_.focused_id = drawer_item_id(*row - 1);
+  } else {
+    const ui::DPadKey keys[1]{direction};
+    state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
+  }
+  // The layout only has the rows in view, so bring the focused one there.
+  if (const std::optional<std::size_t> target = drawer_item_index(state_.focused_id)) {
+    const ui::DrawerScrollInfo& scroll = current.drawer_scroll;
+    const float top = static_cast<float>(*target) * scroll.item_stride;
+    const float row_h =
+        scroll.content_height - static_cast<float>(state_.visuals.size() - 1U) * scroll.item_stride;
+    state_.drawer_scroll_offset = std::clamp(
+        scroll.scroll_offset, std::min(std::max(top + row_h - scroll.list_rect.h, 0.0F), top), top);
+  }
+  sync();
+}
+
+void DesktopController::focus_next() {
+  auto_hide_.restart();
+  const ui::LayoutResult current = layout();
+  std::vector<std::string_view> ids;
+  for (const ui::WidgetBox& widget : current.widgets) {
+    if (widget.visible && widget.focusable) {
+      ids.push_back(widget.id);
+    }
+  }
+  if (ids.empty()) {
+    return;
+  }
+  auto it = std::find(ids.begin(), ids.end(), current.focused_id);
+  if (current.focus_visible && it != ids.end()) {
+    ++it;
+  }
+  state_.focused_id = it != ids.end() ? *it : ids.front();
+  state_.focus_visible = true;
+  sync();
+}
+
+HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs& args) {
+  if (state_.screen == UiScreen::FirstRun && action != UiAction::CloseScreen &&
+      action != UiAction::ToggleFullscreen) {
+    return HostRequest::None;
+  }
+  // Picking a visual while Spectrum bars play switches back to MilkDrop.
+  const HostRequest to_milkdrop = spectrum_bars() ? HostRequest::ToggleEngine : HostRequest::None;
   HostRequest request = HostRequest::None;
-  bool keep_alive = true;
   switch (action) {
   case UiAction::ToggleOverlay:
-    auto_hide_.toggle();
-    keep_alive = false;
+    set_screen(state_.screen == UiScreen::None ? UiScreen::Controls : UiScreen::None);
     break;
   case UiAction::HideOverlay:
-    auto_hide_.hide_now();
-    keep_alive = false;
+    set_screen(UiScreen::None);
     break;
   case UiAction::ShowOverlay:
-    auto_hide_.on_user_activity();
+    if (state_.screen == UiScreen::None) {
+      set_screen(UiScreen::Controls);
+    }
+    break;
+  case UiAction::OpenScreen:
+    open_screen(args.screen);
+    break;
+  case UiAction::CloseScreen:
+    close_screen();
     break;
   case UiAction::ToggleFullscreen:
     state_.fullscreen = !state_.fullscreen;
     request = HostRequest::ApplyFullscreen;
     break;
   case UiAction::NextPreset:
-    if (director_ != nullptr) {
-      director_->next_preset();
+  case UiAction::PrevPreset:
+    if (spectrum_bars()) {
+      request = to_milkdrop;
+    } else if (director_ != nullptr) {
+      action == UiAction::NextPreset ? director_->next_preset() : director_->previous_preset();
     }
     break;
-  case UiAction::PrevPreset:
-    if (director_ != nullptr) {
-      director_->previous_preset();
+  case UiAction::SelectPreset:
+    if (visuals() != nullptr && visuals()->select_preset(args.visual_id)) {
+      set_screen(UiScreen::Controls);
+      request = to_milkdrop;
     }
     break;
   case UiAction::ToggleLock:
-    if (director_ != nullptr) {
+    if (director_ != nullptr && !spectrum_bars()) {
       director_->toggle_lock();
     }
     break;
   case UiAction::ToggleFavorite:
-    if (director_ != nullptr) {
+  case UiAction::LikeOnly: {
+    const core::PresetMetadata* current =
+        director_ != nullptr && !spectrum_bars() ? director_->current_preset() : nullptr;
+    if (current != nullptr && (action == UiAction::ToggleFavorite || !current->favorite)) {
       director_->toggle_favorite();
+      show_message(current->favorite ? UiMessage::Liked : UiMessage::Unliked);
     }
     break;
-  case UiAction::BanPreset:
-    if (director_ != nullptr) {
-      director_->ban_current();
-      drawer_dirty_ = true;
+  }
+  case UiAction::HideVisual:
+    hide_visual();
+    break;
+  case UiAction::Undo:
+    if (message_ == UiMessage::Hidden) {
+      clear_message();
+      if (visuals() != nullptr) {
+        visuals()->unhide(undo_id_);
+        visuals()->select_preset(undo_id_);
+        request = to_milkdrop;
+      }
     }
     break;
-  case UiAction::TogglePresetDrawer:
-    state_.preset_drawer_open = !state_.preset_drawer_open;
-    state_.drawer_scroll_offset = 0.0F;
-    if (state_.preset_drawer_open) {
-      drawer_dirty_ = true;
-      auto_hide_.on_user_activity();
+  case UiAction::UnhideAll:
+    if (visuals() != nullptr) {
+      visuals()->unhide_all();
     }
     break;
-  case UiAction::SelectPreset:
-    // Drawer selection invokes Director::select_preset() before dispatching this action to keep
-    // the overlay alive and re-sync projected state.
+  case UiAction::SetPool:
+    if (visuals() == nullptr) {
+      break;
+    }
+    if (visuals()->set_pool(args.pool)) {
+      settings_.pool = args.pool;
+      request = to_milkdrop;
+    } else {
+      show_message(args.pool == core::PlaybackPool::Liked ? UiMessage::LikedPoolEmpty
+                                                          : UiMessage::MoodPoolEmpty);
+    }
+    break;
+  case UiAction::SetPace:
+    settings_.auto_advance_seconds =
+        std::clamp(args.seconds, core::kMinAutoAdvanceSeconds, core::kMaxAutoAdvanceSeconds);
+    for (app::Director* director : {director_, milkdrop_}) {
+      if (director != nullptr) {
+        director->set_auto_advance_seconds(settings_.auto_advance_seconds);
+      }
+    }
     break;
   case UiAction::ToggleEngine:
     request = HostRequest::ToggleEngine;
     break;
-  case UiAction::ToggleOverlayPin:
-    auto_hide_.toggle_pinned();
-    keep_alive = false;
-    break;
   }
-  // Acting on a visible overlay restarts its timeout; preset keys never reveal a hidden one.
-  if (keep_alive && auto_hide_.is_visible()) {
-    auto_hide_.on_user_activity();
-  }
-  if (!auto_hide_.is_visible()) {
-    state_.preset_drawer_open = false;
-    state_.drawer_scroll_offset = 0.0F;
-  }
+  auto_hide_.restart();
   sync();
   return request;
 }
 
 void DesktopController::tick(double dt_seconds) {
-  auto_hide_.tick(dt_seconds, state_.preset_drawer_open);
-  if (!auto_hide_.is_visible()) {
-    state_.preset_drawer_open = false;
-    state_.drawer_scroll_offset = 0.0F;
+  const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
+  if (state_.screen != UiScreen::None &&
+      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || message_ == UiMessage::Hidden)) {
+    set_screen(UiScreen::None);
+  }
+  heart_left_ = std::max(heart_left_ - dt, 0.0);
+  message_left_ -= dt;
+  if (message_ != UiMessage::None && message_left_ <= 0.0) {
+    const double heart_left = heart_left_;
+    clear_message();
+    heart_left_ = heart_left;
   }
   sync();
 }
@@ -340,10 +586,10 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
                        viewport.text_scale != viewport_.text_scale ||
                        viewport.is_tv != viewport_.is_tv;
   viewport_ = viewport;
-  if (changed && state_.overlay_visible && state_.preset_drawer_open &&
-      state_.drawer_scroll_offset > 0.0F) {
-    const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
-    state_.drawer_scroll_offset = layout.drawer_scroll.scroll_offset;
+  auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
+                                        : ui::OverlayAutoHide::kTimeoutSeconds);
+  if (changed && state_.drawer_scroll_offset > 0.0F) {
+    state_.drawer_scroll_offset = layout().drawer_scroll.scroll_offset;
     sync();
   }
 }
@@ -369,11 +615,6 @@ void DesktopController::set_audio_banner(std::string banner) {
   sync();
 }
 
-void DesktopController::set_engine_label(std::string label) {
-  state_.engine_label = std::move(label);
-  sync();
-}
-
 void DesktopController::set_frame_stats(float fps, float internal_scale) {
   // Kept at the precision the HUD prints ("60 FPS | 0.75x"), so jitter below it never bumps the
   // revision and re-rasterizes an overlay that would look the same.
@@ -382,91 +623,86 @@ void DesktopController::set_frame_stats(float fps, float internal_scale) {
   sync();
 }
 
-void DesktopController::refresh_drawer() {
-  state_.drawer_presets.clear();
-  drawer_preset_ids_.clear();
-  if (director_ == nullptr) {
-    state_.drawer_scroll_offset = 0.0F;
-    return;
-  }
-  // All playable presets in stable catalog order so switching presets never reorders rows or
-  // resets the user's scroll position.
-  const std::vector<const core::PresetMetadata*> eligible =
-      director_->catalog().eligible_for_tier(core::PresetTier::DesktopOnly);
-  state_.drawer_presets.reserve(eligible.size());
-  drawer_preset_ids_.reserve(eligible.size());
-  for (const core::PresetMetadata* preset : eligible) {
-    state_.drawer_presets.push_back(preset->name.empty() ? preset->id : preset->name);
-    drawer_preset_ids_.push_back(preset->id);
-  }
-  if (state_.drawer_scroll_offset > 0.0F) {
-    const ui::LayoutResult layout = ui::compute_layout(state_, viewport_, input_mode_);
-    state_.drawer_scroll_offset = layout.drawer_scroll.scroll_offset;
+// The listed director changed: its ids mean nothing to the next one.
+void DesktopController::forget_visuals() {
+  state_.visuals.clear();
+  state_.drawer_scroll_offset = 0.0F;
+  if (message_ == UiMessage::Hidden) {
+    clear_message();
   }
 }
 
-void DesktopController::sync() {
-  state_.overlay_visible = auto_hide_.is_visible();
-  state_.overlay_pinned = auto_hide_.is_pinned();
-  if (!state_.overlay_visible) {
-    state_.preset_drawer_open = false;
-    state_.drawer_scroll_offset = 0.0F;
-    if (last_synced_.overlay_visible) {
-      ++revision_;
-      last_synced_.overlay_visible = false;
-      last_synced_.overlay_pinned = false;
-      last_synced_.preset_drawer_open = false;
-      last_synced_.drawer_scroll_offset = 0.0F;
-    }
+void DesktopController::refresh_visuals() {
+  // All playable visuals in stable catalog order, so switching between them never reorders rows or
+  // resets the user's scroll position.
+  const app::Director* const source = visuals();
+  if (source == nullptr || same_visuals(source->catalog(), state_.visuals)) {
     return;
   }
+  state_.visuals.clear();
+  for (const core::PresetMetadata* preset :
+       source->catalog().eligible_for_tier(core::PresetTier::DesktopOnly)) {
+    state_.visuals.push_back({.id = preset->id,
+                              .title = title_of(*preset),
+                              .author = preset->author,
+                              .mood = core::mood_of(*preset),
+                              .liked = preset->favorite,
+                              .thumbnail = preset->thumbnail});
+  }
+  if (state_.drawer_scroll_offset > 0.0F) {
+    state_.drawer_scroll_offset = layout().drawer_scroll.scroll_offset;
+  }
+}
 
-  if (director_ == nullptr) {
-    state_.preset_name.clear();
-    state_.preset_tier.clear();
-    state_.is_favorite = false;
-    state_.is_locked = false;
-    if (state_.preset_drawer_open &&
-        (drawer_dirty_ || !state_.drawer_presets.empty() || !drawer_preset_ids_.empty())) {
-      state_.drawer_presets.clear();
-      drawer_preset_ids_.clear();
-      state_.drawer_scroll_offset = 0.0F;
-      drawer_director_ = nullptr;
-      drawer_dirty_ = false;
-    }
-  } else {
-    state_.is_locked = director_->is_locked();
-    const core::PresetMetadata* current = director_->current_preset();
-    if (current != nullptr) {
-      const std::string_view name =
-          current->name.empty() ? std::string_view(current->id) : std::string_view(current->name);
-      if (state_.preset_name != name) {
-        state_.preset_name.assign(name);
-      }
-      const std::string_view tier = tier_label(*current);
-      if (state_.preset_tier != tier) {
-        state_.preset_tier.assign(tier);
-      }
-      state_.is_favorite = current->favorite;
-    } else {
-      state_.preset_name.clear();
-      state_.preset_tier.clear();
-      state_.is_favorite = false;
-    }
-
-    if (state_.preset_drawer_open) {
-      if (drawer_dirty_ || drawer_director_ != director_ ||
-          !drawer_matches_catalog(director_->catalog(), drawer_preset_ids_)) {
-        if (drawer_director_ != director_) {
-          state_.drawer_scroll_offset = 0.0F;
-        }
-        refresh_drawer();
-        drawer_director_ = director_;
-        drawer_dirty_ = false;
-      }
+void DesktopController::project_playback() {
+  const core::PresetMetadata* current = nullptr;
+  state_.locked = false;
+  state_.seconds_left.reset();
+  state_.ring_progress = 0.0F;
+  if (director_ != nullptr && !spectrum_bars()) {
+    current = director_->current_preset();
+    state_.locked = director_->is_locked();
+    if (const std::optional<double> left = director_->seconds_until_next()) {
+      state_.seconds_left = ui::countdown_seconds(*left);
+      state_.ring_progress = static_cast<float>(1.0 - *left / director_->auto_advance_seconds());
     }
   }
+  if (current != nullptr) {
+    state_.visual_id = current->id;
+    state_.title = title_of(*current);
+    state_.author = current->author;
+    state_.tier = current->tier;
+    state_.liked = current->favorite;
+  } else {
+    state_.visual_id.clear();
+    state_.title = spectrum_bars() ? "Spectrum bars" : "";
+    state_.author.clear();
+    state_.tier = core::PresetTier::TvSafe;
+    state_.liked = false;
+  }
+  if (const app::Director* const source = visuals()) {
+    state_.pool = source->pool();
+    state_.hidden_count = source->hidden_count();
+  } else {
+    state_.pool = settings_.pool;
+    state_.hidden_count = 0;
+  }
+  state_.interval_seconds = settings_.auto_advance_seconds;
+}
 
+void DesktopController::sync() {
+  const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
+  state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
+  state_.heart = !keep_clean && heart_left_ > 0.0;
+  if (director_ != nullptr) {
+    director_->set_paused(ui::is_sheet(state_.screen));
+  }
+  if (state_.has_content()) {
+    project_playback();
+    if (state_.screen == UiScreen::Library) {
+      refresh_visuals();
+    }
+  }
   if (!same_overlay_content(last_synced_, state_)) {
     ++revision_;
     last_synced_ = state_;

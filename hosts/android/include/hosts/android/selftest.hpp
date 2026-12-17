@@ -71,7 +71,7 @@ public:
     return options_;
   }
 
-  // Applies the scripted input due before the next frame: show the overlay, open the drawer,
+  // Applies the scripted input due before the next frame: show the controls, open the library,
   // toggle the engine twice when `can_toggle_engine` is true (ProjectM -> Native -> ProjectM),
   // then close both.
   desktop::HostRequest before_frame(desktop::DesktopController& controller,

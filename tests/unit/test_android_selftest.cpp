@@ -47,7 +47,7 @@ void drive(Selftest& test, DesktopController& controller, std::uint8_t a, std::u
       odd = !odd;
     }
     controller.tick(kFrame);
-    test.add_frame(kFrame, 4.0, controller.state().overlay_visible);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
   }
 }
 
@@ -111,8 +111,7 @@ TEST_CASE("a healthy run shows and hides the overlay and passes", "[android][sel
   drive(test, controller, 40, 200);
 
   REQUIRE(test.frames() == 180U);
-  REQUIRE_FALSE(controller.state().overlay_visible);
-  REQUIRE_FALSE(controller.state().preset_drawer_open);
+  REQUIRE_FALSE(controller.state().overlay_visible());
   REQUIRE(test.failures().empty());
   const std::string json = test.json({});
   REQUIRE(contains(json, "\"status\": \"pass\""));
@@ -168,7 +167,7 @@ TEST_CASE("selftest scripts engine switches and reports engine telemetry when to
       odd = !odd;
     }
     controller.tick(kFrame);
-    test.add_frame(kFrame, 4.0, controller.state().overlay_visible);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
   }
 
   REQUIRE(toggles == 2U);

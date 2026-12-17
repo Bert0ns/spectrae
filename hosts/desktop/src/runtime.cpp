@@ -215,6 +215,15 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
   return pipeline;
 }
 
+core::VisualStyle engine_style(EngineKind kind) {
+  return kind == EngineKind::Native ? core::VisualStyle::Spectrum : core::VisualStyle::Milkdrop;
+}
+
+void bind_pipeline(DesktopController& controller, Pipeline& pipeline) {
+  controller.bind_director(&pipeline.session->director(), engine_style(pipeline.kind),
+                           other_engine(pipeline.kind) != pipeline.kind);
+}
+
 AudioSetup make_audio(const DesktopCliOptions& options) {
   AudioSetup setup;
   std::string spec = options.audio;

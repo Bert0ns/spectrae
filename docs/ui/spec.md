@@ -135,7 +135,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 - Hidden at start. Shown by a tap, a click, `Space`/`Tab`, or OK on a remote.
 - Hides after 5 seconds without input, 8 on TV. There is no setting for it. Any input restarts the timer, pointer movement included. An open sheet or a visible Undo pauses it.
-- There is no pin. A tap on the visual hides the overlay.
+- A tap on the visual hides the overlay.
 - Changing the visual by swipe, arrow, or by itself never shows a hidden overlay.
 - Back order: sheet, then controls, then leave the app. Closing a sheet shows the controls.
 - A sheet opened from Settings (mood, sound source, About) returns to Settings when it closes. Nothing nests deeper than that.
@@ -155,7 +155,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 | Stay | none | `L` | none |
 | Leave | Back | `Esc` | Back |
 
-With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` presses. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits. `I` (pin) is removed.
+With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` presses. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. Swipes that start in Android's system gesture area are ignored.
 
@@ -224,7 +224,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
-Opening a sheet clears the message. Undo restores the visual and goes back to it. It works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except `Hidden` with `Undo`, and "No sound yet" does not open by itself.
+Opening a sheet clears the message. A newer message replaces the current one, except that only another `Hidden` replaces `Hidden`, so Undo is never lost early (a like during that time still shows the heart). Undo restores the visual and goes back to it. It works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except `Hidden` with `Undo`, and "No sound yet" does not open by itself.
 
 ### No sound
 

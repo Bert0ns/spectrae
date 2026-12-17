@@ -1,13 +1,13 @@
 #pragma once
 
 #include "app/director.hpp"
+#include "core/user_settings.hpp"
+#include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace spectrae::hosts::desktop {
 
@@ -21,28 +21,33 @@ enum class Key : std::uint8_t {
   Tab,
   Escape,
   Q,
+  Enter,
   Right,
   N,
   Left,
   P,
+  Up,
+  Down,
   L,
   V,
   B,
   D,
   E,
-  I,
+  M,
+  S,
+  Z,
 };
 
-// What a key means before any state is consulted.
+// What a key means while it neither moves nor presses the focus.
 struct KeyBinding {
   enum class Kind : std::uint8_t {
-    Ui,           // Dispatch `action`.
-    Escape,       // Close the drawer, else hide the overlay, else quit.
-    Quit,         // Quit at once.
-    ToggleEngine, // Ask the host to switch visualizer engines.
+    Ui,   // Dispatch `action` with `args`.
+    Back, // Close the sheet, else hide the controls, else quit.
+    Quit, // Quit at once.
   };
   Kind kind = Kind::Ui;
-  ui::UiAction action = ui::UiAction::ToggleOverlay;
+  ui::UiAction action = ui::UiAction::ShowOverlay;
+  ui::UiActionArgs args{};
 };
 
 [[nodiscard]] KeyBinding binding_for(Key key);
@@ -55,32 +60,47 @@ enum class HostRequest : std::uint8_t {
   ToggleEngine,
 };
 
-// Pure desktop control logic: maps input to UiActions, applies them to the bound Director, drives
-// OverlayAutoHide, and projects everything into a UiState. Time only comes from tick().
+// The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
+// decides which screen is open and which message shows, and projects everything into a UiState.
+// Time only comes from tick().
 class DesktopController {
 public:
-  explicit DesktopController(
-      bool fullscreen = true,
-      double overlay_timeout_seconds = ui::OverlayAutoHide::kDefaultTimeoutSeconds);
+  explicit DesktopController(bool fullscreen = true);
 
-  // The director whose presets the UI shows and controls; may be null. Rebind after the host
-  // rebuilds its session (for example on an engine switch).
-  void bind_director(app::Director* director);
+  // The director that plays now, and the style it draws. Rebind after an engine switch. Pass null
+  // before destroying any director bound earlier: the last MilkDrop one is kept, because the UI
+  // still lists and picks its visuals while Spectrum bars play. `can_switch_style` is false when
+  // the host has only one engine; the UI then treats its presets like any visuals.
+  void bind_director(app::Director* director, core::VisualStyle style = core::VisualStyle::Milkdrop,
+                     bool can_switch_style = false);
+  // True when Spectrum bars play and the open screen needs the visuals of a MilkDrop director that
+  // does not exist yet. The host then builds one and passes it on, without showing it.
+  [[nodiscard]] bool needs_milkdrop_director() const;
+  void set_milkdrop_director(app::Director* director);
 
+  // The stored choices this class reads and changes. The host loads and saves them.
+  void set_settings(core::UserSettings settings);
+  [[nodiscard]] const core::UserSettings& settings() const {
+    return settings_;
+  }
+
+  // Arrows move the focus in a sheet, and with a remote (InputMode::DPad) in the controls too.
+  // Anywhere else they act on the visual.
   HostRequest handle_key(Key key);
-  // Pointer position in viewport pixels. A click while the overlay is hidden only reveals it; a
-  // click on a button triggers it; a click on empty space hides the overlay unless it is pinned.
+  // Pointer position in viewport pixels. A click on a button triggers it. On the visual it shows or
+  // hides the controls, or closes the sheet beside it.
   HostRequest handle_pointer_click(float x, float y);
-  // Keeps a visible overlay on screen; never reveals a hidden one.
+  // Keeps visible controls on screen; never reveals hidden ones.
   void handle_pointer_motion();
-  // Scrolls the open preset drawer vertically by `delta_y` viewport pixels (positive scrolls down
-  // to later presets), clamping to the valid range and bumping `revision()` if the offset changes.
+  // Scrolls the open library vertically by `delta_y` viewport pixels (positive scrolls down to
+  // later visuals), clamping to the valid range and bumping `revision()` if the offset changes.
   void scroll_drawer(float delta_y);
-  // True when the overlay and preset drawer are open and `(x, y)` lies inside the drawer panel.
+  // True when the library is open and `(x, y)` lies inside its panel.
   [[nodiscard]] bool is_point_in_drawer(float x, float y) const;
-  HostRequest dispatch(ui::UiAction action);
+  // While the first-run screen is open, only CloseScreen and ToggleFullscreen do anything.
+  HostRequest dispatch(ui::UiAction action, const ui::UiActionArgs& args = {});
 
-  // Advances the overlay inactivity timer and refreshes the projected state.
+  // Advances the message and auto-hide timers and refreshes the projected state.
   void tick(double dt_seconds);
 
   void set_viewport(const ui::Viewport& viewport);
@@ -90,7 +110,6 @@ public:
   void set_fullscreen(bool fullscreen);
   void set_audio_label(std::string label);
   void set_audio_banner(std::string banner);
-  void set_engine_label(std::string label);
   void set_frame_stats(float fps, float internal_scale);
 
   [[nodiscard]] const ui::UiState& state() const {
@@ -102,6 +121,11 @@ public:
   [[nodiscard]] ui::InputMode input_mode() const {
     return input_mode_;
   }
+  // True while an opaque full-screen screen hides the visual. The host then calls
+  // Session::tick_covered() and measures no frame cost.
+  [[nodiscard]] bool visual_covered() const {
+    return ui::covers_visual(state_.screen, viewport_);
+  }
   // Increments whenever state() changes in a way that alters the overlay's pixels, so hosts can
   // skip re-rasterizing an unchanged overlay.
   [[nodiscard]] std::uint64_t revision() const {
@@ -109,23 +133,46 @@ public:
   }
 
 private:
+  // Spectrum bars with MilkDrop to go back to: no visuals of its own to like, hold, or hide.
+  [[nodiscard]] bool spectrum_bars() const {
+    return !state_.visual_actions_enabled();
+  }
+  // The director whose visuals the UI lists and picks; may be null.
+  [[nodiscard]] app::Director* visuals() const {
+    return spectrum_bars() ? milkdrop_ : director_;
+  }
+  [[nodiscard]] ui::LayoutResult layout() const;
+  HostRequest go_back();
+  HostRequest press(std::string_view widget_id);
+  void open_screen(ui::UiScreen screen);
+  void close_screen();
+  void set_screen(ui::UiScreen screen);
+  void show_message(ui::UiMessage message);
+  void clear_message();
+  void hide_visual();
+  void move_focus(ui::DPadKey direction);
+  void focus_next();
+  void forget_visuals();
   void sync();
-  void refresh_drawer();
+  void project_playback();
+  void refresh_visuals();
 
   app::Director* director_ = nullptr;
+  app::Director* milkdrop_ = nullptr;
+  core::UserSettings settings_;
   ui::OverlayAutoHide auto_hide_;
+  // Where a closing sheet goes: Settings when it was opened from there, else the controls.
+  ui::UiScreen return_to_ = ui::UiScreen::Controls;
+  ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
+  double message_left_ = 0.0;
+  double heart_left_ = 0.0;
+  std::string undo_id_; // The visual Undo brings back.
+
   ui::UiState state_;
   ui::UiState last_synced_; // state_ as of the last revision bump.
   ui::Viewport viewport_ = ui::desktop_viewport();
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;
-
-  std::vector<std::string> drawer_preset_ids_;
-  const app::Director* drawer_director_ = nullptr;
-  bool drawer_dirty_ = true;
 };
-
-// Upper-case label for a preset tier, as the overlay shows it.
-[[nodiscard]] std::string_view tier_label(const core::PresetMetadata& preset);
 
 } // namespace spectrae::hosts::desktop

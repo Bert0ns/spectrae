@@ -84,16 +84,29 @@ std::optional<Key> map_key(SDL_Keycode key) {
     return Key::D;
   case SDLK_E:
     return Key::E;
-  case SDLK_I:
-    return Key::I;
+  case SDLK_M:
+    return Key::M;
+  case SDLK_S:
+    return Key::S;
+  case SDLK_Z:
+    return Key::Z;
+  case SDLK_UP:
+    return Key::Up;
+  case SDLK_DOWN:
+    return Key::Down;
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    return Key::Enter;
   default:
     return std::nullopt;
   }
 }
 
-// Holding a preset key repeats it; every other key acts once per press.
-bool repeats(Key key) {
-  return key == Key::Right || key == Key::Left || key == Key::N || key == Key::P;
+// Holding a preset key repeats it, and so does holding an arrow that moves the focus in a sheet.
+// Every other key acts once per press.
+bool repeats(Key key, ui::UiScreen screen) {
+  return key == Key::Right || key == Key::Left || key == Key::N || key == Key::P ||
+         ((key == Key::Up || key == Key::Down) && ui::is_sheet(screen));
 }
 
 struct WindowSize {
@@ -134,7 +147,7 @@ public:
         return false;
       case SDL_EVENT_KEY_DOWN:
         if (const std::optional<Key> key = map_key(event.key.key)) {
-          if (!event.key.repeat || repeats(*key)) {
+          if (!event.key.repeat || repeats(*key, controller_.state().screen)) {
             request = controller_.handle_key(*key);
           }
         }
@@ -150,7 +163,7 @@ public:
         controller_.handle_pointer_motion();
         break;
       case SDL_EVENT_MOUSE_WHEEL:
-        if (controller_.state().preset_drawer_open && event.wheel.y != 0.0F) {
+        if (controller_.state().screen == ui::UiScreen::Library && event.wheel.y != 0.0F) {
           const ui::LayoutResult layout = ui::compute_layout(
               controller_.state(), controller_.viewport(), controller_.input_mode());
           const float fallback_step = 62.0F * window_size(window_).density;
@@ -185,7 +198,8 @@ public:
     return true;
   }
 
-  // Advances overlay timing, updates the viewport, and shows the cursor only with the overlay.
+  // Advances overlay timing, updates the viewport, and shows the cursor only with something to
+  // click.
   WindowSize begin_frame() {
     const auto now = std::chrono::steady_clock::now();
     const double dt = std::clamp(std::chrono::duration<double>(now - last_frame_).count(), 0.0,
@@ -196,11 +210,14 @@ public:
       smoothed_fps_ = smoothed_fps_ * 0.9 + instant_fps * 0.1;
     }
     controller_.tick(dt);
+    keeper_.update(controller_.settings());
     keeper_.tick(dt);
 
     const WindowSize size = window_size(window_);
     controller_.set_viewport(ui::Viewport{"desktop", size.width, size.height, size.density, false});
-    const bool show_cursor = controller_.state().overlay_visible || !controller_.state().fullscreen;
+    const ui::UiState& state = controller_.state();
+    const bool show_cursor =
+        state.overlay_visible() || state.message == ui::UiMessage::Hidden || !state.fullscreen;
     if (show_cursor != cursor_visible_) {
       if (show_cursor) {
         SDL_ShowCursor();
@@ -365,6 +382,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
   try {
     const std::uint64_t seed = random_seed();
     DesktopController controller(options.fullscreen);
+    controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
     WindowLoop loop(window, options, controller, keeper);
@@ -384,24 +402,25 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     std::array<SteadyClock, 2> clocks;
     std::array<std::unique_ptr<Pipeline>, 2> pipelines;
     const auto slot = [](EngineKind k) -> std::size_t { return k == EngineKind::ProjectM ? 0 : 1; };
-    pipelines[slot(kind)] =
-        make_pipeline(kind, options, clocks[slot(kind)], audio_source, seed, keeper.settings());
-    Pipeline* pipeline = pipelines[slot(kind)].get();
-    controller.bind_director(&pipeline->session->director());
+    const auto warm_pipeline = [&](EngineKind k) -> Pipeline* {
+      std::unique_ptr<Pipeline>& warm = pipelines[slot(k)];
+      if (!warm) {
+        warm =
+            make_pipeline(k, options, clocks[slot(k)], audio_source, seed, controller.settings());
+      }
+      return warm.get();
+    };
+    Pipeline* pipeline = warm_pipeline(kind);
+    bind_pipeline(controller, *pipeline);
     SpectrumStandIn stand_in;
 
     double frame_cost_ms = 0.0;
     const auto show_engine = [&](EngineKind next) {
-      std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
-      if (!warm) {
-        warm =
-            make_pipeline(next, options, clocks[slot(next)], audio_source, seed, keeper.settings());
-      }
-      pipeline = warm.get();
+      pipeline = warm_pipeline(next);
       if (telemetry) {
         telemetry->engine_switched();
       }
-      controller.bind_director(&pipeline->session->director());
+      bind_pipeline(controller, *pipeline);
       // GPU results still in flight measured the other engine.
       gpu_timer.discard_in_flight();
       frame_cost.reset();
@@ -418,15 +437,17 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         const EngineKind next = other_engine(pipeline->kind);
         if (next != pipeline->kind) {
           show_engine(next);
-          core::UserSettings settings = keeper.settings();
-          settings.style = next == EngineKind::Native ? core::VisualStyle::Spectrum
-                                                      : core::VisualStyle::Milkdrop;
-          keeper.update(std::move(settings));
+          core::UserSettings settings = controller.settings();
+          settings.style = engine_style(next);
+          controller.set_settings(std::move(settings));
         }
+      }
+      if (controller.needs_milkdrop_director()) {
+        controller.set_milkdrop_director(&warm_pipeline(EngineKind::ProjectM)->session->director());
       }
       const std::unique_ptr<Pipeline>& milkdrop = pipelines[slot(EngineKind::ProjectM)];
       switch (stand_in.update(milkdrop ? &milkdrop->session->director() : nullptr,
-                              pipeline->kind == EngineKind::ProjectM, keeper.settings())) {
+                              pipeline->kind == EngineKind::ProjectM, controller.settings())) {
       case SpectrumStandIn::Switch::ToSpectrum:
         show_engine(EngineKind::Native);
         break;
@@ -440,6 +461,23 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
         internal.resize(size.width, size.height);
+      }
+
+      const ui::UiState& state = controller.state();
+      if (controller.visual_covered()) {
+        // The overlay is opaque: no engine frame, and nothing for the governor to learn from.
+        pipeline->session->tick_covered();
+        gpu_timer.discard_in_flight();
+        frame_cost.reset();
+        frame_cost_ms = 0.0;
+        const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
+        compositor.draw_overlay(overlay.image(), changed, 0, size.width, size.height);
+        SDL_GL_SwapWindow(window);
+        if (telemetry) {
+          telemetry->end_frame(pipeline->session->director(), 0.0, std::nullopt, true);
+        }
+        loop.end_frame(pipeline->session->director().latest_resolution().scale);
+        continue;
       }
 
       // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
@@ -461,8 +499,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
           pipeline->session->director().internal_dimensions(size.width, size.height);
       compositor.blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
                       size.height);
-      const ui::UiState& state = controller.state();
-      if (state.overlay_visible) {
+      if (state.has_content()) {
         const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
         compositor.draw_overlay(overlay.image(), changed, 0, size.width, size.height);
       }
@@ -481,7 +518,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
       SDL_GL_SwapWindow(window);
       if (telemetry) {
-        telemetry->end_frame(pipeline->session->director(), tick_ms, gpu_ms, state.overlay_visible);
+        telemetry->end_frame(pipeline->session->director(), tick_ms, gpu_ms,
+                             state.overlay_visible());
       }
       loop.end_frame(scale);
     }
@@ -519,11 +557,12 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
   try {
     SteadyClock clock;
     DesktopController controller(options.fullscreen);
+    controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
     WindowLoop loop(window, options, controller, keeper);
     std::unique_ptr<Pipeline> pipeline = make_pipeline(
-        EngineKind::None, options, clock, audio.source.get(), random_seed(), keeper.settings());
+        EngineKind::None, options, clock, audio.source.get(), random_seed(), controller.settings());
     controller.bind_director(&pipeline->session->director());
 
     WindowSize size{};
@@ -551,10 +590,14 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
         base = ui::make_test_pattern(size.width, size.height);
         composed_revision.reset();
       }
-      pipeline->session->tick({0, size.width, size.height});
+      if (controller.visual_covered()) {
+        pipeline->session->tick_covered();
+      } else {
+        pipeline->session->tick({0, size.width, size.height});
+      }
       if (composed_revision != controller.revision()) {
         frame = base;
-        if (controller.state().overlay_visible) {
+        if (controller.state().has_content()) {
           ui::SoftwareOverlayRenderer overlay(frame);
           overlay.render_overlay(controller.state(), controller.viewport(), ui::InputMode::Pointer);
         }

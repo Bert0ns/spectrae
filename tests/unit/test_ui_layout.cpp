@@ -31,6 +31,7 @@ using ui::LintReport;
 using ui::LintRule;
 using ui::SceneEvaluation;
 using ui::SceneSpec;
+using ui::UiScreen;
 using ui::UiState;
 using ui::Viewport;
 using ui::WidgetBox;
@@ -46,19 +47,29 @@ template <typename Cmd> std::vector<Cmd> commands_of(const ui::DrawList& list) {
   return found;
 }
 
+std::vector<ui::VisualItem> numbered_visuals(std::size_t count, const std::string& prefix) {
+  std::vector<ui::VisualItem> visuals;
+  for (std::size_t i = 0; i < count; ++i) {
+    visuals.push_back({.id = std::to_string(i), .title = prefix + std::to_string(i)});
+  }
+  return visuals;
+}
+
+UiState library_state(std::vector<ui::VisualItem> visuals) {
+  UiState state{.screen = UiScreen::Library};
+  state.visual_id = visuals.front().id;
+  state.title = visuals.front().title;
+  state.visuals = std::move(visuals);
+  return state;
+}
+
 LayoutResult make_valid_layout(Viewport vp, InputMode mode) {
-  UiState state{
-      .overlay_visible = true,
-      .preset_name = "Test Preset",
-      .preset_tier = "TV-SAFE",
-      .is_favorite = false,
-      .is_locked = false,
+  const UiState state{
+      .screen = UiScreen::Controls,
+      .visual_id = "a",
+      .title = "Test Preset",
+      .seconds_left = 20,
       .audio_source_label = "AUDIO: TEST",
-      .audio_status_banner = "",
-      .fps = 60.0F,
-      .internal_scale = 1.0F,
-      .preset_drawer_open = false,
-      .drawer_presets = {"Preset A", "Preset B"},
       .focused_id = "prev",
   };
   return ui::compute_layout(state, vp, mode);
@@ -73,7 +84,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::array<Viewport, 3> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 8);
+  REQUIRE(scenes.size() == 11);
 
   for (const SceneSpec& scene : scenes) {
     for (const Viewport& vp : viewports) {
@@ -85,7 +96,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
       CHECK(eval.lint.touch_target_size_ok);
       CHECK(eval.lint.contrast_ratio_ok);
       CHECK(eval.lint.passed());
-      if (!scene.state.overlay_visible) {
+      if (!scene.state.has_content()) {
         continue;
       }
       CHECK_FALSE(eval.layout.widgets.empty());
@@ -97,7 +108,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
 
 TEST_CASE("Hidden overlay produces empty widget and draw lists", "[ui][layout]") {
   UiState state;
-  state.overlay_visible = false;
+  state.screen = UiScreen::None;
   const LayoutResult layout = ui::compute_layout(state, ui::desktop_viewport(), InputMode::Pointer);
   CHECK(layout.widgets.empty());
   CHECK(layout.focus_links.empty());
@@ -244,20 +255,7 @@ TEST_CASE("Portrait mobile DPad layout connects 3x2 controls and drawer items",
   const std::array<DPadKey, 3> grid_seq{DPadKey::Down, DPadKey::Right, DPadKey::Up};
   CHECK(ui::apply_dpad_sequence(closed, "prev", grid_seq) == "play_pause_lock");
 
-  UiState drawer_state{
-      .overlay_visible = true,
-      .preset_name = "Preset A",
-      .preset_tier = "TV-SAFE",
-      .is_favorite = false,
-      .is_locked = false,
-      .audio_source_label = "AUDIO: TEST",
-      .audio_status_banner = "",
-      .fps = 60.0F,
-      .internal_scale = 1.0F,
-      .preset_drawer_open = true,
-      .drawer_presets = {"Preset A", "Preset B"},
-      .focused_id = "prev",
-  };
+  const UiState drawer_state = library_state(numbered_visuals(2, "Preset "));
   const LayoutResult open =
       ui::compute_layout(drawer_state, ui::mobile_viewport(), InputMode::DPad);
   const LintReport open_report = ui::lint_layout(open);
@@ -265,9 +263,10 @@ TEST_CASE("Portrait mobile DPad layout connects 3x2 controls and drawer items",
   CHECK(open_report.passed());
 
   const std::array<DPadKey, 1> up_key{DPadKey::Up};
-  CHECK(ui::apply_dpad_sequence(open, "prev", up_key).rfind("drawer_item_", 0) == 0);
+  CHECK(open.focused_id == "drawer_item_0");
+  CHECK(ui::apply_dpad_sequence(open, "drawer_item_1", up_key) == "drawer_item_0");
   const std::array<DPadKey, 2> up_back{DPadKey::Up, DPadKey::Back};
-  CHECK(ui::apply_dpad_sequence(open, "prev", up_back) == "presets_drawer");
+  CHECK(ui::apply_dpad_sequence(open, "drawer_item_1", up_back) == "close");
 
   LayoutResult broken = closed;
   broken.widgets.push_back(WidgetBox{
@@ -304,19 +303,21 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items"
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
   CHECK(ui::apply_dpad_sequence(eval.layout, "prev", left_key) == "presets_drawer");
 
-  // With preset drawer open, Up reaches drawer items and Back returns to presets_drawer.
+  // In the library, Down walks the rows, and Back or Up from the first one reaches the close
+  // button.
   const auto drawer_it = std::find_if(scenes.begin(), scenes.end(), [](const SceneSpec& s) {
     return s.id == "preset_drawer_open";
   });
   REQUIRE(drawer_it != scenes.end());
   const LayoutResult drawer_layout =
       ui::compute_layout(drawer_it->state, ui::tv_viewport(), InputMode::DPad);
-  const std::array<DPadKey, 2> up_then_back{DPadKey::Up, DPadKey::Back};
-  CHECK(ui::apply_dpad_sequence(drawer_layout, "presets_drawer", up_then_back) == "presets_drawer");
-  const std::array<DPadKey, 1> just_up{DPadKey::Up};
-  CHECK(
-      ui::apply_dpad_sequence(drawer_layout, "presets_drawer", just_up).rfind("drawer_item_", 0) ==
-      0);
+  const std::array<DPadKey, 1> down{DPadKey::Down};
+  const std::array<DPadKey, 1> up{DPadKey::Up};
+  const std::array<DPadKey, 1> back{DPadKey::Back};
+  CHECK(ui::apply_dpad_sequence(drawer_layout, "close", down) == "drawer_item_0");
+  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_0", down) == "drawer_item_1");
+  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_0", up) == "close");
+  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_1", back) == "close");
 }
 
 TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][raster]") {
@@ -343,7 +344,7 @@ TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][ras
 }
 
 TEST_CASE("fullscreen_pure draws no HUD on desktop, mobile, and TV", "[ui][gallery][overlay]") {
-  CHECK_FALSE(UiState{}.overlay_visible);
+  CHECK_FALSE(UiState{}.has_content());
   CHECK(UiState{}.fullscreen);
 
   const std::vector<SceneSpec> scenes = ui::default_scenes();
@@ -362,62 +363,108 @@ TEST_CASE("fullscreen_pure draws no HUD on desktop, mobile, and TV", "[ui][galle
   }
 }
 
-TEST_CASE("OverlayAutoHide reveals on activity and hides after the timeout", "[ui][overlay]") {
-  ui::OverlayAutoHide overlay;
-  CHECK(overlay.timeout_seconds() == 3.0);
-  CHECK_FALSE(overlay.is_visible());
+TEST_CASE("OverlayAutoHide runs out after the timeout without input", "[ui][overlay]") {
+  ui::OverlayAutoHide timer;
+  CHECK(timer.timeout_seconds() == 5.0);
+  CHECK_FALSE(timer.tick(4.0, false));
+  CHECK_FALSE(timer.tick(0.5, false));
+  timer.restart();
+  CHECK_FALSE(timer.tick(4.5, false));
+  CHECK_FALSE(timer.tick(60.0, true)); // Paused time does not count,
+  CHECK(timer.tick(0.5, false));       // and the rest goes on afterwards.
 
-  overlay.on_user_activity();
-  CHECK(overlay.is_visible());
-  overlay.tick(2.0);
-  overlay.tick(0.5);
-  CHECK(overlay.is_visible());
-  overlay.on_user_activity(); // Restarts the timeout.
-  overlay.tick(2.5);
-  CHECK(overlay.is_visible());
-  overlay.tick(0.5);
-  CHECK_FALSE(overlay.is_visible());
-  overlay.tick(1.0);
-  CHECK_FALSE(overlay.is_visible());
-
-  overlay.toggle();
-  CHECK(overlay.is_visible());
-  overlay.toggle();
-  CHECK_FALSE(overlay.is_visible());
-}
-
-TEST_CASE("OverlayAutoHide stays up while the preset drawer is open", "[ui][overlay]") {
-  ui::OverlayAutoHide overlay;
-  overlay.tick(1.0, true);
-  CHECK_FALSE(overlay.is_visible()); // An open drawer never reveals a hidden overlay.
-
-  overlay.on_user_activity();
-  overlay.tick(60.0, true);
-  CHECK(overlay.is_visible());
-  overlay.tick(2.0); // The timeout restarts when the drawer closes.
-  CHECK(overlay.is_visible());
-  overlay.tick(1.0);
-  CHECK_FALSE(overlay.is_visible());
-
-  overlay.on_user_activity();
-  overlay.hide_now();
-  overlay.tick(1.0, true);
-  CHECK_FALSE(overlay.is_visible());
+  timer.restart();
+  timer.set_timeout(ui::OverlayAutoHide::kTvTimeoutSeconds);
+  CHECK_FALSE(timer.tick(7.9, false));
+  CHECK(timer.tick(0.2, false));
 }
 
 TEST_CASE("OverlayAutoHide ignores negative and NaN time", "[ui][overlay]") {
-  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-  ui::OverlayAutoHide overlay(1.0);
-  overlay.on_user_activity();
-  overlay.tick(0.5);
-  overlay.tick(-10.0);
-  overlay.tick(kNan);
-  CHECK(overlay.is_visible());
-  overlay.tick(0.5);
-  CHECK_FALSE(overlay.is_visible());
+  ui::OverlayAutoHide timer;
+  CHECK_FALSE(timer.tick(4.5, false));
+  CHECK_FALSE(timer.tick(-10.0, false));
+  CHECK_FALSE(timer.tick(std::numeric_limits<double>::quiet_NaN(), false));
+  CHECK(timer.tick(0.5, false));
+}
 
-  CHECK(ui::OverlayAutoHide(kNan).timeout_seconds() == 3.0);
-  CHECK(ui::OverlayAutoHide(-1.0).timeout_seconds() == 3.0);
+TEST_CASE("the countdown shows whole seconds, and minutes above 90 s", "[ui][overlay]") {
+  const auto text = [](double left) { return ui::countdown_text(ui::countdown_seconds(left)); };
+  CHECK(text(0.0) == "0 s");
+  CHECK(text(12.1) == "13 s");
+  CHECK(text(13.0) == "13 s");
+  CHECK(text(90.0) == "90 s");
+  CHECK(text(90.5) == "2 min");
+  CHECK(text(300.0) == "5 min");
+  CHECK(ui::countdown_seconds(241.0) == ui::countdown_seconds(299.0));
+}
+
+TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
+  using ui::covers_visual;
+  using ui::UiScreen;
+  const Viewport phone = ui::mobile_viewport();
+  const Viewport foldable{"foldable", 1968, 2184, 2.625F, false};
+  for (const Viewport& vp : {phone, foldable, ui::desktop_viewport(), ui::tv_viewport()}) {
+    INFO("viewport=" << vp.name);
+    CHECK(covers_visual(UiScreen::FirstRun, vp));
+    CHECK(covers_visual(UiScreen::Library, vp) == (vp.name == "mobile" || vp.is_tv));
+    CHECK(covers_visual(UiScreen::Settings, vp) == (vp.name == "mobile"));
+    for (const UiScreen screen : {UiScreen::None, UiScreen::Controls, UiScreen::Mood,
+                                  UiScreen::More, UiScreen::NoSound, UiScreen::SoundSource}) {
+      CHECK_FALSE(covers_visual(screen, vp));
+    }
+  }
+
+  // What the host skips is really hidden: every pixel of the overlay is opaque.
+  const UiState library{.screen = UiScreen::Library};
+  ui::RgbaImage image = ui::make_solid_image(phone.width, phone.height, {0, 0, 0, 0});
+  ui::SoftwareOverlayRenderer(image).render_overlay(library, phone, InputMode::Touch);
+  bool opaque = true;
+  for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
+    opaque = opaque && image.rgba[i] == 255U;
+  }
+  CHECK(opaque);
+}
+
+TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint]") {
+  using ui::UiScreen;
+  for (const UiScreen screen :
+       {UiScreen::Library, UiScreen::Mood, UiScreen::More, UiScreen::Settings, UiScreen::FirstRun,
+        UiScreen::NoSound, UiScreen::SoundSource, UiScreen::About}) {
+    for (const Viewport& vp : ui::default_viewports()) {
+      const LayoutResult layout =
+          ui::compute_layout(UiState{.screen = screen}, vp, ui::default_input_mode(vp));
+      INFO("viewport=" << vp.name << " screen=" << static_cast<int>(screen));
+      CHECK(ui::lint_layout(layout).passed());
+      const auto has = [&layout](std::string_view id) {
+        return std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                           [id](const WidgetBox& w) { return w.id == id; });
+      };
+      CHECK(has("close"));
+      CHECK_FALSE(has("transport_dock"));
+      CHECK_FALSE(has("next"));
+    }
+  }
+}
+
+TEST_CASE("every message fits on every screen, and only Hidden offers Undo", "[ui][layout][lint]") {
+  using ui::UiMessage;
+  std::vector<Viewport> viewports{{"narrow", 960, 2100, 3.0F, false}};
+  for (const Viewport& vp : ui::default_viewports()) {
+    viewports.push_back(vp);
+  }
+  for (const UiMessage message :
+       {UiMessage::Liked, UiMessage::Unliked, UiMessage::Hidden, UiMessage::LikedPoolEmpty,
+        UiMessage::MoodPoolEmpty, UiMessage::FirstRunHint}) {
+    for (const Viewport& vp : viewports) {
+      const InputMode mode = ui::default_input_mode(vp);
+      const LayoutResult layout = ui::compute_layout(UiState{.message = message}, vp, mode);
+      INFO("viewport=" << vp.name << " message=" << ui::message_text(message, mode));
+      CHECK(ui::lint_layout(layout).passed());
+      REQUIRE(layout.widgets.size() == (message == UiMessage::Hidden ? 2U : 1U));
+      CHECK(layout.widgets.front().label == ui::message_text(message, mode));
+    }
+  }
+  CHECK(ui::message_text(UiMessage::FirstRunHint, InputMode::Pointer) == "Click for controls");
 }
 
 TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme][raster]") {
@@ -536,119 +583,12 @@ TEST_CASE("Software rasterizer preserves premultiplied Porter-Duff alpha on tran
   }
 }
 
-TEST_CASE("OverlayAutoHide pinning keeps overlay visible until unpinned or explicitly hidden",
-          "[ui][overlay]") {
-  ui::OverlayAutoHide overlay(3.0);
-  CHECK_FALSE(overlay.is_pinned());
-  CHECK_FALSE(overlay.is_visible());
-
-  // Pinning reveals the overlay and keeps it visible indefinitely across ticks.
-  overlay.set_pinned(true);
-  CHECK(overlay.is_pinned());
-  CHECK(overlay.is_visible());
-  overlay.tick(100.0);
-  overlay.tick(500.0);
-  CHECK(overlay.is_pinned());
-  CHECK(overlay.is_visible());
-
-  // User activity while pinned preserves pinned state.
-  overlay.on_user_activity();
-  CHECK(overlay.is_pinned());
-  CHECK(overlay.is_visible());
-
-  // Unpinning restarts the inactivity timer from zero so the overlay gets a full timeout.
-  overlay.set_pinned(false);
-  CHECK_FALSE(overlay.is_pinned());
-  CHECK(overlay.is_visible());
-  overlay.tick(2.5);
-  CHECK(overlay.is_visible());
-  overlay.tick(0.5);
-  CHECK_FALSE(overlay.is_visible());
-
-  // toggle_pinned toggles on/off cleanly.
-  overlay.toggle_pinned();
-  CHECK(overlay.is_pinned());
-  CHECK(overlay.is_visible());
-  overlay.tick(10.0);
-  CHECK(overlay.is_visible());
-
-  // Explicit hide_now() unpins and hides cleanly.
-  overlay.hide_now();
-  CHECK_FALSE(overlay.is_pinned());
-  CHECK_FALSE(overlay.is_visible());
-
-  // Explicit toggle() while pinned unpins and hides cleanly.
-  overlay.toggle_pinned();
-  REQUIRE(overlay.is_pinned());
-  overlay.toggle();
-  CHECK_FALSE(overlay.is_pinned());
-  CHECK_FALSE(overlay.is_visible());
-}
-
-TEST_CASE("Pin overlay button renders distinct active state and passes lints on all viewports",
-          "[ui][layout][lint][raster]") {
-  for (const bool pinned : {false, true}) {
-    for (const Viewport& vp : ui::default_viewports()) {
-      UiState state{
-          .overlay_visible = true,
-          .overlay_pinned = pinned,
-          .preset_name = "Geiss - Cosmic Plasma",
-          .preset_tier = "TV-SAFE",
-          .audio_source_label = "AUDIO: VISUALIZER(0)",
-          .engine_label = "MILKDROP",
-          .fps = 60.0F,
-          .internal_scale = 1.0F,
-          .preset_drawer_open = false,
-          .drawer_presets = {"Preset A", "Preset B"},
-          .focused_id = "pin_overlay",
-      };
-      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
-      const LintReport report = ui::lint_layout(layout);
-      INFO("viewport=" << vp.name << " pinned=" << pinned);
-      CHECK(report.passed());
-      const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
-                                   [](const WidgetBox& w) { return w.id == "pin_overlay"; });
-      REQUIRE(it != layout.widgets.end());
-      CHECK(it->label == (pinned ? "PINNED" : "PIN"));
-      CHECK(it->active == pinned);
-    }
-  }
-
-  const Viewport vp = ui::desktop_viewport();
-  UiState unpinned = ui::default_scenes().front().state;
-  unpinned.overlay_pinned = false;
-  UiState pinned = unpinned;
-  pinned.overlay_pinned = true;
-
-  ui::RgbaImage img_unpinned = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
-  ui::RgbaImage img_pinned = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
-  ui::SoftwareOverlayRenderer(img_unpinned).render_overlay(unpinned, vp, InputMode::Pointer);
-  ui::SoftwareOverlayRenderer(img_pinned).render_overlay(pinned, vp, InputMode::Pointer);
-  CHECK(img_pinned.rgba != img_unpinned.rgba);
-}
-
 TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips cleanly",
           "[ui][layout][raster][lint]") {
-  std::vector<std::string> presets;
-  presets.reserve(36);
-  for (int i = 0; i < 36; ++i) {
-    presets.push_back("Preset Row " + std::to_string(i));
-  }
+  const std::vector<ui::VisualItem> presets = numbered_visuals(36, "Preset Row ");
 
   for (const Viewport& vp : ui::default_viewports()) {
-    UiState state{
-        .overlay_visible = true,
-        .preset_name = presets.front(),
-        .preset_tier = "TV-SAFE",
-        .audio_source_label = "AUDIO: VISUALIZER(0)",
-        .engine_label = "MILKDROP",
-        .fps = 60.0F,
-        .internal_scale = 1.0F,
-        .preset_drawer_open = true,
-        .drawer_scroll_offset = 0.0F,
-        .drawer_presets = presets,
-        .focused_id = "prev",
-    };
+    UiState state = library_state(presets);
 
     const InputMode mode = ui::default_input_mode(vp);
     const LayoutResult top = ui::compute_layout(state, vp, mode);
@@ -725,81 +665,40 @@ TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips 
   }
 }
 
-TEST_CASE("Short viewport clips drawer cleanly without overlapping the dock", "[ui][layout]") {
-  std::vector<std::string> presets;
-  presets.reserve(32);
-  for (int i = 0; i < 32; ++i) {
-    presets.push_back("Preset " + std::to_string(i));
-  }
+TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][layout]") {
+  const std::vector<ui::VisualItem> presets = numbered_visuals(32, "Preset ");
 
-  UiState state;
-  state.overlay_visible = true;
-  state.preset_name = presets.front();
-  state.preset_tier = "TV-SAFE";
-  state.audio_source_label = "AUDIO: TEST";
-  state.fps = 60.0F;
-  state.internal_scale = 1.0F;
-  state.preset_drawer_open = true;
-  state.drawer_scroll_offset = 0.0F;
-  state.drawer_presets = presets;
-  state.focused_id = "prev";
+  const UiState state = library_state(presets);
 
-  for (const Viewport vp :
-       {Viewport{"short", 640, 300, 1.0F, false}, Viewport{"ultra_short", 640, 220, 1.0F, false}}) {
+  for (const Viewport& vp :
+       {Viewport{"short", 640, 220, 1.0F, false}, Viewport{"ultra_short", 640, 130, 1.0F, false}}) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
-    const auto find_widget = [&](std::string_view id) -> const WidgetBox* {
-      for (const WidgetBox& w : layout.widgets) {
-        if (w.id == id) {
-          return &w;
-        }
-      }
-      return nullptr;
-    };
-    const WidgetBox* dock = find_widget("transport_dock");
-    const WidgetBox* hide_btn = find_widget("presets_drawer");
-    REQUIRE(dock != nullptr);
-    REQUIRE(hide_btn != nullptr);
-
+    const ui::Rect& panel = layout.drawer_scroll.drawer_rect;
     CHECK(layout.drawer_scroll.open);
-    CHECK(layout.drawer_scroll.list_rect.h == 0.0F);
-    CHECK(layout.drawer_scroll.max_scroll == 0.0F);
-    CHECK(layout.drawer_scroll.drawer_rect.y + layout.drawer_scroll.drawer_rect.h <= dock->rect.y);
+    CHECK(panel.y >= 0.0F);
+    CHECK(panel.y + panel.h <= static_cast<float>(vp.height));
 
+    bool rows = false;
     for (const WidgetBox& w : layout.widgets) {
-      CHECK(w.id.rfind("drawer_item_", 0) != 0);
-      CHECK(w.id != "drawer_scrollbar_track");
-      CHECK(w.id != "drawer_scrollbar_thumb");
-      if (w.id == "preset_drawer" || w.id == "drawer_header") {
-        CHECK(w.rect.y + w.rect.h <= dock->rect.y);
-        CHECK(w.rect.y + w.rect.h <=
-              layout.drawer_scroll.drawer_rect.y + layout.drawer_scroll.drawer_rect.h + 0.01F);
-        CHECK(w.rect.y >= layout.drawer_scroll.drawer_rect.y - 0.01F);
-      }
+      rows = rows || w.id.rfind("drawer_item_", 0) == 0;
+      const float top = w.clip_rect ? std::max(w.rect.y, w.clip_rect->y) : w.rect.y;
+      const float bottom = w.clip_rect
+                               ? std::min(w.rect.y + w.rect.h, w.clip_rect->y + w.clip_rect->h)
+                               : w.rect.y + w.rect.h;
+      CHECK(top >= panel.y - 0.01F);
+      CHECK(bottom <= panel.y + panel.h + 0.01F);
     }
+    CHECK(rows == (vp.name == "short")); // No room for the list: only the header stays.
   }
 }
 
 TEST_CASE("Drawer focus ring expands vertically without clipping first or last visible row",
           "[ui][layout][dpad]") {
-  std::vector<std::string> presets;
-  presets.reserve(20);
-  for (int i = 0; i < 20; ++i) {
-    presets.push_back("Preset " + std::to_string(i));
-  }
+  const std::vector<ui::VisualItem> presets = numbered_visuals(20, "Preset ");
 
   const Viewport vp = ui::tv_viewport();
-  UiState state;
-  state.overlay_visible = true;
-  state.preset_name = presets.front();
-  state.preset_tier = "TV-SAFE";
-  state.audio_source_label = "AUDIO: TEST";
-  state.engine_label = "MILKDROP";
-  state.fps = 60.0F;
-  state.internal_scale = 1.0F;
-  state.preset_drawer_open = true;
-  state.drawer_scroll_offset = 0.0F;
-  state.drawer_presets = presets;
+  UiState state = library_state(presets);
   state.focused_id = "drawer_item_0";
 
   const LayoutResult top_layout = ui::compute_layout(state, vp, InputMode::DPad);
@@ -833,55 +732,28 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
         bot_layout.drawer_scroll.drawer_rect.y + bot_layout.drawer_scroll.drawer_rect.h + 0.01F);
 }
 
-TEST_CASE("Pin overlay D-pad Right does not wrap left to engine toggle", "[ui][dpad]") {
-  UiState state;
-  state.overlay_visible = true;
-  state.preset_name = "Preset A";
-  state.preset_tier = "TV-SAFE";
-  state.audio_source_label = "AUDIO: TEST";
-  state.engine_label = "MILKDROP";
-  state.fps = 60.0F;
-  state.internal_scale = 1.0F;
-  state.preset_drawer_open = false;
-  state.drawer_presets = {"Preset A", "Preset B"};
-  state.focused_id = "pin_overlay";
-  const LayoutResult layout = ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad);
-  CHECK(ui::lint_layout(layout).passed());
-
-  const std::array<DPadKey, 1> right_key{DPadKey::Right};
-  const std::array<DPadKey, 1> left_key{DPadKey::Left};
-  CHECK(ui::apply_dpad_sequence(layout, "pin_overlay", right_key) == "pin_overlay");
-  CHECK(ui::apply_dpad_sequence(layout, "pin_overlay", left_key) == "engine_toggle");
-  CHECK(ui::apply_dpad_sequence(layout, "engine_toggle", right_key) == "pin_overlay");
-}
-
 TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, and TV",
           "[ui][layout][lint]") {
-  for (const bool drawer_open : {false, true}) {
-    for (const std::string& engine_label : {std::string("MILKDROP"), std::string("NATIVE")}) {
-      for (const Viewport& vp : ui::default_viewports()) {
-        UiState state{
-            .overlay_visible = true,
-            .preset_name = "Geiss - Cosmic Plasma",
-            .preset_tier = "TV-SAFE",
-            .audio_source_label = "AUDIO: VISUALIZER(0)",
-            .audio_status_banner = "FALLBACK: Visualizer API active",
-            .engine_label = engine_label,
-            .fps = 60.0F,
-            .internal_scale = 1.0F,
-            .preset_drawer_open = drawer_open,
-            .drawer_presets = {"Preset A", "Preset B"},
-            .focused_id = "prev",
-        };
-        const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
-        const LintReport report = ui::lint_layout(layout);
-        INFO("viewport=" << vp.name << " engine=" << engine_label << " drawer=" << drawer_open);
-        CHECK(report.passed());
-        const bool has_btn =
-            std::any_of(layout.widgets.begin(), layout.widgets.end(),
-                        [](const WidgetBox& w) { return w.id == "engine_toggle" && w.visible; });
-        CHECK(has_btn);
-      }
+  for (const core::VisualStyle style : {core::VisualStyle::Milkdrop, core::VisualStyle::Spectrum}) {
+    for (const Viewport& vp : ui::default_viewports()) {
+      const UiState state{
+          .screen = UiScreen::Controls,
+          .title = "Geiss - Cosmic Plasma",
+          .style = style,
+          .can_switch_style = true,
+          .audio_source_label = "AUDIO: VISUALIZER(0)",
+          .audio_status_banner = "FALLBACK: Visualizer API active",
+          .focused_id = "prev",
+      };
+      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+      INFO("viewport=" << vp.name << " style=" << static_cast<int>(style));
+      CHECK(ui::lint_layout(layout).passed());
+      const auto button =
+          std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                       [](const WidgetBox& w) { return w.id == "engine_toggle" && w.visible; });
+      REQUIRE(button != layout.widgets.end());
+      CHECK(button->label ==
+            (style == core::VisualStyle::Spectrum ? "ENGINE: NATIVE" : "ENGINE: MILKDROP"));
     }
   }
 }
@@ -896,22 +768,21 @@ TEST_CASE("Names too long for their box are cut with an ellipsis on every screen
     viewports.push_back(vp);
   }
   for (const Viewport& vp : viewports) {
-    UiState state;
-    state.overlay_visible = true;
-    state.preset_name = name;
-    state.audio_source_label = "AUDIO: " + name;
-    state.audio_status_banner = "FALLBACK: " + name;
-    state.preset_drawer_open = true;
-    state.drawer_presets = {name};
-    const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
-    INFO("viewport=" << vp.name);
-    CHECK(ui::lint_layout(layout).text_overflow_ok);
+    UiState controls{.screen = UiScreen::Controls};
+    controls.title = name;
+    controls.audio_source_label = "AUDIO: " + name;
+    controls.audio_status_banner = "FALLBACK: " + name;
     std::size_t cut = 0;
-    for (const WidgetBox& w : layout.widgets) {
-      CHECK(w.text_width_px <= w.available_text_width_px);
-      cut += w.label.ends_with("\xE2\x80\xA6") ? 1U : 0U;
+    for (const UiState& state : {controls, library_state({{.id = "a", .title = name}})}) {
+      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+      INFO("viewport=" << vp.name);
+      CHECK(ui::lint_layout(layout).text_overflow_ok);
+      for (const WidgetBox& w : layout.widgets) {
+        CHECK(w.text_width_px <= w.available_text_width_px);
+        cut += w.label.ends_with("\xE2\x80\xA6") ? 1U : 0U;
+      }
     }
-    CHECK(cut >= 3U);
+    CHECK(cut >= 3U); // The banner fits in full on desktop.
   }
 }
 
@@ -1100,7 +971,7 @@ TEST_CASE("Larger system text grows the labels and still fits every scene", "[ui
         vp.text_scale = scale;
         const SceneEvaluation large = ui::evaluate_scene(scene, vp);
         CHECK(large.lint.passed());
-        if (!scene.state.overlay_visible) {
+        if (scene.state.screen != UiScreen::Controls) {
           continue;
         }
         // The top row holds its four labels side by side.

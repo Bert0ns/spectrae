@@ -35,6 +35,14 @@ bool Session::tick(const ports::RenderTarget& output_target, double observed_gpu
   return true;
 }
 
+bool Session::tick_covered() {
+  if (!running_) {
+    return false;
+  }
+  audio_samples_consumed_ += director_.step_covered(clock_.tick());
+  return true;
+}
+
 SessionStats Session::stats() const {
   const ResolutionDecision decision = director_.latest_resolution();
   return SessionStats{frames_rendered_, director_.presets_loaded(), audio_samples_consumed_,

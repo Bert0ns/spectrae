@@ -10,7 +10,7 @@ class IUiOverlayRenderer {
 public:
   virtual ~IUiOverlayRenderer() = default;
 
-  // Draws nothing when `state.overlay_visible` is false.
+  // Draws nothing when `state.has_content()` is false.
   virtual void render_overlay(const UiState& state, const Viewport& viewport, InputMode mode) = 0;
 };
 

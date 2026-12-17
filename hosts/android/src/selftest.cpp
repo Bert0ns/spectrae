@@ -122,9 +122,12 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
       request = controller.handle_key(Key::E);
     }
     ++script_step_;
-  } else if (script_step_ == 2 && at >= 2.0 / 3.0) {
-    controller.handle_key(Key::Escape); // Closes the drawer.
-    controller.handle_key(Key::Escape); // Hides the overlay.
+  } else if (script_step_ == 2 && at >= 7.0 / 12.0) {
+    // Closes the library. On a phone it covers the visual, so the other engine only draws now.
+    controller.handle_key(Key::Escape);
+    ++script_step_;
+  } else if (script_step_ == 3 && at >= 2.0 / 3.0) {
+    controller.handle_key(Key::Escape); // Hides the controls.
     controller.handle_key(Key::L);
     if (can_toggle_engine) {
       request = controller.handle_key(Key::E);

@@ -1,8 +1,14 @@
 #pragma once
 
+#include "core/preset_catalog.hpp"
+#include "core/user_settings.hpp"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectrae::ui {
@@ -35,84 +41,170 @@ enum class DPadKey {
   Back,
 };
 
-// User intents a host maps its input events to.
-enum class UiAction {
+// What is open on top of the visual. Exactly one at a time.
+enum class UiScreen : std::uint8_t {
+  None, // The bare visual.
+  Controls,
+  Library,
+  Mood,
+  More,
+  Settings,
+  FirstRun,
+  NoSound,
+  SoundSource,
+  About,
+};
+
+// Everything except the bare visual and the controls. The controls are hidden while one is open.
+[[nodiscard]] constexpr bool is_sheet(UiScreen screen) {
+  return screen != UiScreen::None && screen != UiScreen::Controls;
+}
+
+// True if the screen is opaque and fills the viewport, so the host can skip the visual's frame.
+[[nodiscard]] bool covers_visual(UiScreen screen, const Viewport& viewport);
+
+// User intents a host maps its input events to. Some take a value from UiActionArgs.
+enum class UiAction : std::uint8_t {
   ToggleOverlay,
   HideOverlay,
   ShowOverlay,
+  OpenScreen, // UiActionArgs::screen
+  CloseScreen,
   ToggleFullscreen,
   NextPreset,
   PrevPreset,
+  SelectPreset, // UiActionArgs::visual_id
   ToggleLock,
   ToggleFavorite,
-  BanPreset,
-  TogglePresetDrawer,
-  SelectPreset,
+  LikeOnly,   // Adds a like, never removes one.
+  HideVisual, // Never show this again. Offers Undo.
+  Undo,
+  UnhideAll,
+  SetPool, // UiActionArgs::pool
+  SetPace, // UiActionArgs::seconds
   ToggleEngine,
-  ToggleOverlayPin,
 };
 
-// Decides when the overlay is on screen. Starts hidden. Time only comes from `tick`, so it is
-// deterministic.
+struct UiActionArgs {
+  UiScreen screen = UiScreen::Controls;
+  std::string visual_id{};
+  core::PlaybackPool pool = core::PlaybackPool::Everything;
+  int seconds = 0;
+};
+
+// Short feedback above the controls, one at a time.
+enum class UiMessage : std::uint8_t {
+  None,
+  Liked,
+  Unliked,
+  Hidden, // Comes with Undo.
+  LikedPoolEmpty,
+  MoodPoolEmpty,
+  FirstRunHint,
+};
+
+[[nodiscard]] std::string_view message_text(UiMessage message, InputMode mode);
+[[nodiscard]] double message_seconds(UiMessage message);
+
+// Time left as the countdown shows it: whole seconds, or whole minutes above 90 s, rounded up.
+// `countdown_seconds` returns the same number for as long as the text stays the same.
+[[nodiscard]] int countdown_seconds(double seconds_left);
+[[nodiscard]] std::string countdown_text(int seconds);
+
+// Counts the time without input while the controls are shown. Time only comes from `tick`, so it
+// is deterministic.
 class OverlayAutoHide {
 public:
-  static constexpr double kDefaultTimeoutSeconds = 3.0;
+  static constexpr double kTimeoutSeconds = 5.0;
+  static constexpr double kTvTimeoutSeconds = 8.0;
 
-  // A negative or NaN timeout falls back to the default.
-  explicit OverlayAutoHide(double timeout_seconds = kDefaultTimeoutSeconds);
-
-  // Shows the overlay and restarts the inactivity timeout.
-  void on_user_activity();
-  // Explicitly hides the overlay and clears any active pin.
-  void hide_now();
-  // Hides (and unpins) when visible, or shows when hidden.
-  void toggle();
-  // Pinning reveals the overlay and keeps it visible across ticks; unpinning restarts the timeout.
-  void set_pinned(bool pinned);
-  void toggle_pinned();
-
-  // Advances the inactivity time; negative or NaN `dt_seconds` counts as 0. A pinned overlay or an
-  // open preset drawer keeps a visible overlay on screen and restarts the timeout, but never
-  // reveals a hidden one.
-  void tick(double dt_seconds, bool preset_drawer_open = false);
-
-  [[nodiscard]] bool is_visible() const {
-    return visible_;
+  void set_timeout(double seconds) {
+    timeout_seconds_ = seconds;
   }
-  [[nodiscard]] bool is_pinned() const {
-    return pinned_;
+  // Any input.
+  void restart() {
+    idle_seconds_ = 0.0;
   }
+  // Returns true once the controls should hide. A negative or NaN `dt_seconds` counts as 0, and so
+  // does all time while `paused`.
+  bool tick(double dt_seconds, bool paused);
+
   [[nodiscard]] double timeout_seconds() const {
     return timeout_seconds_;
   }
 
 private:
-  double timeout_seconds_;
+  double timeout_seconds_ = kTimeoutSeconds;
   double idle_seconds_ = 0.0;
-  bool visible_ = false;
-  bool pinned_ = false;
 };
 
-// The default is the pure visualization: full screen with no HUD.
+// One entry of the library.
+struct VisualItem {
+  std::string id;
+  std::string title;
+  std::string author{};
+  core::Mood mood = core::Mood::Flow;
+  bool liked = false;
+  std::string thumbnail{}; // Image key, empty if there is none.
+
+  bool operator==(const VisualItem&) const = default;
+};
+
+// What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
+// full screen with nothing on top.
 struct UiState {
-  bool overlay_visible = false;
-  bool overlay_pinned = false;
+  UiScreen screen = UiScreen::None;
   bool fullscreen = true; // Window mode for the host; layout does not depend on it.
-  std::string preset_name;
-  std::string preset_tier;
-  bool is_favorite = false;
-  bool is_locked = false;
-  std::string audio_source_label;
-  std::string audio_status_banner;
-  // When non-empty, renders an engine-switch button (e.g. "MILKDROP" or "NATIVE") in the overlay.
-  std::string engine_label;
+
+  // The visual that is playing.
+  std::string visual_id{};
+  std::string title{};
+  std::string author{};
+  core::PresetTier tier = core::PresetTier::TvSafe;
+  bool liked = false;
+  bool locked = false;
+
+  core::VisualStyle style = core::VisualStyle::Milkdrop;
+  // False when this device or build has only one style.
+  bool can_switch_style = false;
+
+  core::PlaybackPool pool = core::PlaybackPool::Everything;
+  int interval_seconds = 20;
+  // From countdown_seconds(). Empty while nothing changes by itself.
+  std::optional<int> seconds_left{};
+  // 0 to 1 over the interval. Moves every frame, so it never counts as a change of the layout.
+  float ring_progress = 0.0F;
+
+  std::vector<VisualItem> visuals{}; // Filled while the library is open.
+  std::size_t hidden_count = 0;
+
+  UiMessage message = UiMessage::None;
+  bool heart = false; // The large heart after a like.
+
   float fps = 60.0F;
   float internal_scale = 1.0F;
-  bool preset_drawer_open = false;
-  // Vertical scroll offset of the preset drawer list in viewport pixels (clamped to [0, max]).
+
+  // Text from the host for the two audio rows of the old HUD. They leave with it (#87).
+  std::string audio_source_label{};
+  std::string audio_status_banner{};
+
+  // Vertical scroll offset of the library list in viewport pixels (clamped to [0, max]).
   float drawer_scroll_offset = 0.0F;
-  std::vector<std::string> drawer_presets;
-  std::string focused_id;
+  std::string focused_id{};
+  // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
+  bool focus_visible = false;
+
+  [[nodiscard]] bool overlay_visible() const {
+    return screen != UiScreen::None;
+  }
+  // True if there is anything to draw: a message can outlive the controls.
+  [[nodiscard]] bool has_content() const {
+    return overlay_visible() || message != UiMessage::None || heart;
+  }
+  // Like, Stay, and Never show this again do nothing for a style without visuals to choose from.
+  [[nodiscard]] bool visual_actions_enabled() const {
+    return !can_switch_style || style == core::VisualStyle::Milkdrop;
+  }
 };
 
 [[nodiscard]] Viewport desktop_viewport();
