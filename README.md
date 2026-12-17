@@ -28,4 +28,4 @@ The previous Flutter prototype lives on the `legacy` branch.
 
 Copyright (C) 2026 Davide Bertoni. Spectrae is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
 
-Third-party code, MilkDrop presets, and textures keep their own terms; see [`NOTICE.txt`](hosts/android/app/src/main/assets/licenses/NOTICE.txt).
+Third-party code, fonts, MilkDrop presets, and textures keep their own terms; see [`NOTICE.txt`](hosts/android/app/src/main/assets/licenses/NOTICE.txt).

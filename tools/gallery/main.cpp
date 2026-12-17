@@ -161,10 +161,10 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
     ui::draw_text_cmd(sheet, ui::DrawTextCmd{
                                  .text = title,
                                  .x = static_cast<float>(cx + 12U),
-                                 .y = static_cast<float>(kOuterPad + 9U),
+                                 .y = static_cast<float>(kOuterPad + 6U),
                                  .max_width = static_cast<float>(kCardW - 24U),
                                  .color_rgba = kTextCyan,
-                                 .pixel_scale = 2U,
+                                 .style = ui::TextStyle::Label,
                              });
   }
 
@@ -191,7 +191,7 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
                                  .y = static_cast<float>(ry + 18U),
                                  .max_width = static_cast<float>(kRowLabelW - 38U),
                                  .color_rgba = kTextLight,
-                                 .pixel_scale = 1U,
+                                 .style = ui::TextStyle::Caption,
                              });
     ui::draw_rect_cmd(sheet, ui::DrawRectCmd{
                                  .rect = {static_cast<float>(kOuterPad + 12U),
@@ -204,10 +204,10 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
     ui::draw_text_cmd(sheet, ui::DrawTextCmd{
                                  .text = row_ok ? "OK" : "FAIL",
                                  .x = static_cast<float>(kOuterPad + 24U),
-                                 .y = static_cast<float>(ry + 49U),
+                                 .y = static_cast<float>(ry + 46U),
                                  .max_width = 56.0F,
                                  .color_rgba = kTextLight,
-                                 .pixel_scale = 2U,
+                                 .style = ui::TextStyle::Label,
                              });
 
     for (std::uint32_t c = 0; c < cols; ++c) {
@@ -228,10 +228,10 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
       ui::draw_text_cmd(sheet, ui::DrawTextCmd{
                                    .text = card_label,
                                    .x = static_cast<float>(cx + 10U),
-                                   .y = static_cast<float>(ry + 7U),
+                                   .y = static_cast<float>(ry + 4U),
                                    .max_width = static_cast<float>(kCardW - 20U),
                                    .color_rgba = kTextLight,
-                                   .pixel_scale = 2U,
+                                   .style = ui::TextStyle::Label,
                                });
 
       const std::uint32_t slot_x = cx + kCardPad;

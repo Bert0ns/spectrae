@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/text.hpp"
 #include "ui/theme.hpp"
 #include "ui/ui_state.hpp"
 
@@ -34,7 +35,7 @@ struct WidgetBox {
   bool center_text = true;
   float text_width_px = 0.0F;
   float available_text_width_px = 0.0F;
-  std::uint32_t text_scale = 2;
+  TextStyle text_style = TextStyle::Label;
   float corner_radius = 8.0F;
 };
 
@@ -56,6 +57,8 @@ struct DrawRectCmd {
   bool is_focus_ring = false;
 };
 
+// One line of text. `x`, `y` is the top left corner of the line box; a positive `max_width` cuts
+// the text off there.
 struct DrawTextCmd {
   std::string text;
   float x = 0.0F;
@@ -63,7 +66,8 @@ struct DrawTextCmd {
   float max_width = 0.0F;
   std::optional<Rect> clip_rect;
   ColorRgba color_rgba{};
-  std::uint32_t pixel_scale = 2;
+  TextStyle style = TextStyle::Label;
+  float density = 1.0F;
 };
 
 struct DrawList {
@@ -94,12 +98,6 @@ struct LayoutResult {
   std::vector<FocusLink> focus_links;
   DrawList draw_list;
 };
-
-inline constexpr std::uint32_t kFontGlyphWidth = 5;
-inline constexpr std::uint32_t kFontGlyphHeight = 7;
-inline constexpr std::uint32_t kFontGlyphAdvance = 6;
-
-[[nodiscard]] float measure_text_width_px(std::string_view text, std::uint32_t pixel_scale);
 
 [[nodiscard]] DrawList build_draw_list(const LayoutResult& layout,
                                        const UiTheme& theme = default_dark_theme());

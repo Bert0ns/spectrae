@@ -699,7 +699,6 @@ TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips 
                              .max_width = 88.0F,
                              .clip_rect = clip,
                              .color_rgba = {0, 255, 0, 255},
-                             .pixel_scale = 2U,
                          });
   for (std::uint32_t y = 0; y < 100; ++y) {
     for (std::uint32_t x = 0; x < 100; ++x) {
@@ -875,7 +874,36 @@ TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, 
   }
 }
 
-TEST_CASE("Scaled rasterizer drops glyph cells wholly off the top-left edge and bad scales",
+TEST_CASE("Names too long for their box are cut with an ellipsis on every screen",
+          "[ui][layout][lint]") {
+  const std::string name = "\xC5\x81ukasz & Rovastar - Hyperkaleidoscope (Glow Mix) [Extended "
+                           "Remix for Very Wide Screens, Second Edition]";
+  std::vector<Viewport> viewports{{"phone_landscape", 2400, 1080, 3.0F, false},
+                                  {"foldable", 1968, 2184, 2.625F, false}};
+  for (const Viewport& vp : ui::default_viewports()) {
+    viewports.push_back(vp);
+  }
+  for (const Viewport& vp : viewports) {
+    UiState state;
+    state.overlay_visible = true;
+    state.preset_name = name;
+    state.audio_source_label = "AUDIO: " + name;
+    state.audio_status_banner = "FALLBACK: " + name;
+    state.preset_drawer_open = true;
+    state.drawer_presets = {name};
+    const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+    INFO("viewport=" << vp.name);
+    CHECK(ui::lint_layout(layout).text_overflow_ok);
+    std::size_t cut = 0;
+    for (const WidgetBox& w : layout.widgets) {
+      CHECK(w.text_width_px <= w.available_text_width_px);
+      cut += w.label.ends_with("\xE2\x80\xA6") ? 1U : 0U;
+    }
+    CHECK(cut >= 3U);
+  }
+}
+
+TEST_CASE("Scaled rasterizer drops glyphs wholly off the top-left edge and bad scales",
           "[ui][raster]") {
   const auto alpha_sum = [](const ui::RgbaImage& img) {
     unsigned total = 0;
@@ -890,7 +918,7 @@ TEST_CASE("Scaled rasterizer drops glyph cells wholly off the top-left edge and 
   list.texts.push_back(
       {.text = "W", .x = -40.0F, .y = -40.0F, .color_rgba = ColorRgba{255, 255, 255, 255}});
 
-  // At half scale every cell sits near (-20, -20): nothing may land on row or column 0.
+  // At half scale the glyph sits near (-20, -20): nothing may land on row or column 0.
   ui::RgbaImage target = ui::make_solid_image(16, 16, {0, 0, 0, 0});
   ui::rasterize_draw_list(target, list, 0.5F, 0.5F);
   CHECK(alpha_sum(target) == 0U);

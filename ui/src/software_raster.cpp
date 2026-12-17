@@ -1,123 +1,14 @@
 #include "ui/software_raster.hpp"
 
+#include "glyphs.hpp"
+
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace spectrae::ui {
 namespace {
-
-// 5x7 ASCII bitmap font for printable ASCII 0x20 (' ') through 0x7E ('~').
-// Each row stores 5 pixels in bits 4..0 (MSB = left).
-// clang-format off
-constexpr std::array<std::array<std::uint8_t, 7>, 95> kFont5x7{{
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ' ' (0x20)
-    {0x04, 0x04, 0x04, 0x04, 0x00, 0x04, 0x00}, // '!'
-    {0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00}, // '"'
-    {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00}, // '#'
-    {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04}, // '$'
-    {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}, // '%'
-    {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D}, // '&'
-    {0x06, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00}, // '''
-    {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}, // '('
-    {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}, // ')'
-    {0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00}, // '*'
-    {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}, // '+'
-    {0x00, 0x00, 0x00, 0x00, 0x06, 0x04, 0x08}, // ','
-    {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}, // '-'
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06}, // '.'
-    {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10}, // '/'
-    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, // '0'
-    {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, // '1'
-    {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F}, // '2'
-    {0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E}, // '3'
-    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, // '4'
-    {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}, // '5'
-    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, // '6'
-    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, // '7'
-    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, // '8'
-    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, // '9'
-    {0x00, 0x06, 0x06, 0x00, 0x06, 0x06, 0x00}, // ':'
-    {0x00, 0x06, 0x06, 0x00, 0x06, 0x04, 0x08}, // ';'
-    {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}, // '<'
-    {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00}, // '='
-    {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}, // '>'
-    {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04}, // '?'
-    {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E}, // '@'
-    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, // 'A'
-    {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}, // 'B'
-    {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, // 'C'
-    {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}, // 'D'
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, // 'E'
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, // 'F'
-    {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}, // 'G'
-    {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, // 'H'
-    {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, // 'I'
-    {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}, // 'J'
-    {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}, // 'K'
-    {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}, // 'L'
-    {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}, // 'M'
-    {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}, // 'N'
-    {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, // 'O'
-    {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}, // 'P'
-    {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}, // 'Q'
-    {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}, // 'R'
-    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}, // 'S'
-    {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, // 'T'
-    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, // 'U'
-    {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}, // 'V'
-    {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}, // 'W'
-    {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}, // 'X'
-    {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}, // 'Y'
-    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}, // 'Z'
-    {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E}, // '['
-    {0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01}, // '\'
-    {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E}, // ']'
-    {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00}, // '^'
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}, // '_'
-    {0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00}, // '`'
-    {0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F}, // 'a'
-    {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E}, // 'b'
-    {0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E}, // 'c'
-    {0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F}, // 'd'
-    {0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E}, // 'e'
-    {0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08}, // 'f'
-    {0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E}, // 'g'
-    {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11}, // 'h'
-    {0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E}, // 'i'
-    {0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C}, // 'j'
-    {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12}, // 'k'
-    {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, // 'l'
-    {0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11}, // 'm'
-    {0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11}, // 'n'
-    {0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E}, // 'o'
-    {0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10}, // 'p'
-    {0x00, 0x00, 0x0D, 0x13, 0x0F, 0x01, 0x01}, // 'q'
-    {0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10}, // 'r'
-    {0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E}, // 's'
-    {0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06}, // 't'
-    {0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D}, // 'u'
-    {0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04}, // 'v'
-    {0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A}, // 'w'
-    {0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11}, // 'x'
-    {0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E}, // 'y'
-    {0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F}, // 'z'
-    {0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02}, // '{'
-    {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, // '|'
-    {0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08}, // '}'
-    {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00}, // '~'
-}};
-// clang-format on
-
-const std::array<std::uint8_t, 7>& glyph_for(char ch) noexcept {
-  const auto code = static_cast<unsigned char>(ch);
-  if (code < 0x20U || code > 0x7EU) {
-    return kFont5x7[static_cast<std::size_t>('?' - 0x20)];
-  }
-  return kFont5x7[static_cast<std::size_t>(code - 0x20U)];
-}
 
 // Porter-Duff source-over into a premultiplied-alpha RGBA target. On opaque targets (dst.a == 255)
 // this reduces to standard straight-alpha blending and keeps dst.a == 255; on transparent targets
@@ -155,77 +46,59 @@ float rounded_box_sdf(float px, float py, float cx, float cy, float half_w, floa
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dx, dy), 0.0F) - radius;
 }
 
-// One glyph cell at a fractional pixel scale: fills [x0, x1) x [y0, y1) rounded to whole pixels,
-// at least one pixel each way, clipped to `clip_x1`.
-// A pixel-space clip box: [x0, x1) x [y0, y1).
-struct PixelClip {
-  int x0 = 0;
-  int y0 = 0;
-  int x1 = 0;
-  int y1 = 0;
-};
-
-void fill_cell(RgbaImage& img, float x0, float y0, float x1, float y1, const PixelClip& clip,
-               ColorRgba color) noexcept {
-  // Round and keep at least 1 px before clipping, so a cell wholly off the top or left edge stays
-  // empty instead of collapsing onto row or column 0.
-  const auto rx0 = static_cast<int>(std::lround(x0));
-  const auto ry0 = static_cast<int>(std::lround(y0));
-  const int rx1 = std::max(static_cast<int>(std::lround(x1)), rx0 + 1);
-  const int ry1 = std::max(static_cast<int>(std::lround(y1)), ry0 + 1);
-  const int px0 = std::max(clip.x0, rx0);
-  const int py0 = std::max(clip.y0, ry0);
-  const int px1 = std::min(clip.x1, rx1);
-  const int py1 = std::min(clip.y1, ry1);
-  for (int y = py0; y < py1; ++y) {
-    for (int x = px0; x < px1; ++x) {
-      blend_pixel(img, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), color);
-    }
-  }
-}
-
-void draw_text_scaled(RgbaImage& target, const DrawTextCmd& cmd, float scale_x,
-                      float scale_y) noexcept {
-  if (target.width == 0 || target.height == 0 || cmd.text.empty() || cmd.pixel_scale == 0U) {
+// Draws a text command whose coordinates are in viewport pixels into a target scaled by `scale_x` x
+// `scale_y`. Glyphs land on quarter pixels horizontally and whole pixels vertically, so the
+// baseline stays crisp.
+void draw_text_scaled(RgbaImage& target, const DrawTextCmd& cmd, float scale_x, float scale_y) {
+  if (!std::isfinite(cmd.x) || !std::isfinite(cmd.y)) {
     return;
   }
-  const auto pixel_scale = static_cast<float>(cmd.pixel_scale);
-  const float cell_w = pixel_scale * scale_x;
-  const float cell_h = pixel_scale * scale_y;
-  // The unscaled path snaps the text origin to a whole viewport pixel; so does this one.
-  const float origin_x = std::round(cmd.x) * scale_x;
-  const float origin_y = std::round(cmd.y) * scale_y;
-  PixelClip clip{0, 0, static_cast<int>(target.width), static_cast<int>(target.height)};
+  float clip_x0 = 0.0F;
+  float clip_y0 = 0.0F;
+  auto clip_x1 = static_cast<float>(target.width);
+  auto clip_y1 = static_cast<float>(target.height);
   if (cmd.max_width > 0.0F) {
-    clip.x1 = std::min(clip.x1, static_cast<int>(std::lround(
-                                    (std::round(cmd.x) + std::floor(cmd.max_width)) * scale_x)));
+    clip_x1 = std::min(clip_x1, std::ceil((cmd.x + cmd.max_width) * scale_x));
   }
   if (cmd.clip_rect.has_value()) {
     const Rect& r = *cmd.clip_rect;
-    clip.x0 = std::max(clip.x0, static_cast<int>(std::floor(r.x * scale_x)));
-    clip.y0 = std::max(clip.y0, static_cast<int>(std::floor(r.y * scale_y)));
-    clip.x1 = std::min(clip.x1, static_cast<int>(std::ceil((r.x + r.w) * scale_x)));
-    clip.y1 = std::min(clip.y1, static_cast<int>(std::ceil((r.y + r.h) * scale_y)));
-  }
-  if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1) {
-    return;
+    clip_x0 = std::max(clip_x0, std::floor(r.x * scale_x));
+    clip_y0 = std::max(clip_y0, std::floor(r.y * scale_y));
+    clip_x1 = std::min(clip_x1, std::ceil((r.x + r.w) * scale_x));
+    clip_y1 = std::min(clip_y1, std::ceil((r.y + r.h) * scale_y));
   }
 
-  for (std::size_t idx = 0; idx < cmd.text.size(); ++idx) {
-    const float gx = origin_x + static_cast<float>(idx * kFontGlyphAdvance) * cell_w;
-    if (std::lround(gx) >= clip.x1) {
+  const float base_y = std::round((cmd.y + baseline(cmd.style, cmd.density)) * scale_y);
+  for (const PlacedGlyph& glyph : place_glyphs(cmd.style, cmd.text, cmd.density)) {
+    const float pen_x =
+        std::round((cmd.x + glyph.x) * scale_x * static_cast<float>(kSubpixelSteps)) /
+        static_cast<float>(kSubpixelSteps);
+    if (!std::isfinite(pen_x)) {
       break;
     }
-    const auto& bitmap = glyph_for(cmd.text[idx]);
-    for (std::uint32_t row = 0; row < kFontGlyphHeight; ++row) {
-      const std::uint8_t bits = bitmap[row];
-      const float y0 = origin_y + static_cast<float>(row) * cell_h;
-      for (std::uint32_t col = 0; col < kFontGlyphWidth; ++col) {
-        if ((bits & (1U << (kFontGlyphWidth - 1U - col))) == 0U) {
-          continue;
-        }
-        const float x0 = gx + static_cast<float>(col) * cell_w;
-        fill_cell(target, x0, y0, x0 + cell_w, y0 + cell_h, clip, cmd.color_rgba);
+    const float whole_x = std::floor(pen_x);
+    const auto subpixel = static_cast<int>((pen_x - whole_x) * static_cast<float>(kSubpixelSteps));
+    const GlyphBitmap& bitmap = glyph_bitmap(cmd.style, glyph.index, cmd.density * scale_x,
+                                             cmd.density * scale_y, subpixel);
+    const float left = whole_x + static_cast<float>(bitmap.left);
+    const float top = base_y + static_cast<float>(bitmap.top);
+    // Clipping in float keeps far off-screen positions out of the integer conversions below.
+    const float x0 = std::max(left, clip_x0);
+    const float y0 = std::max(top, clip_y0);
+    const float x1 = std::min(left + static_cast<float>(bitmap.width), clip_x1);
+    const float y1 = std::min(top + static_cast<float>(bitmap.height), clip_y1);
+    if (!(x0 < x1 && y0 < y1)) {
+      continue;
+    }
+    for (auto y = static_cast<std::uint32_t>(y0); y < static_cast<std::uint32_t>(y1); ++y) {
+      const auto row = static_cast<std::size_t>(static_cast<float>(y) - top) *
+                       static_cast<std::size_t>(bitmap.width);
+      for (auto x = static_cast<std::uint32_t>(x0); x < static_cast<std::uint32_t>(x1); ++x) {
+        const std::uint32_t coverage =
+            bitmap.coverage[row + static_cast<std::size_t>(static_cast<float>(x) - left)];
+        ColorRgba color = cmd.color_rgba;
+        color.a = static_cast<std::uint8_t>((coverage * color.a + 127U) / 255U);
+        blend_pixel(target, x, y, color);
       }
     }
   }
@@ -379,59 +252,7 @@ void draw_rect_cmd(RgbaImage& target, const DrawRectCmd& cmd) {
 }
 
 void draw_text_cmd(RgbaImage& target, const DrawTextCmd& cmd) {
-  if (target.width == 0 || target.height == 0 || cmd.text.empty() || cmd.pixel_scale == 0U) {
-    return;
-  }
-
-  const std::uint32_t scale = cmd.pixel_scale;
-  const int start_x = static_cast<int>(std::lround(cmd.x));
-  const int start_y = static_cast<int>(std::lround(cmd.y));
-  const int max_x = cmd.max_width > 0.0F ? start_x + static_cast<int>(std::floor(cmd.max_width))
-                                         : static_cast<int>(target.width);
-  int clip_x0 = 0;
-  int clip_y0 = 0;
-  int clip_x1 = std::min(static_cast<int>(target.width), max_x);
-  int clip_y1 = static_cast<int>(target.height);
-  if (cmd.clip_rect.has_value()) {
-    const Rect& clip = *cmd.clip_rect;
-    clip_x0 = std::max(clip_x0, static_cast<int>(std::floor(clip.x)));
-    clip_y0 = std::max(clip_y0, static_cast<int>(std::floor(clip.y)));
-    clip_x1 = std::min(clip_x1, static_cast<int>(std::ceil(clip.x + clip.w)));
-    clip_y1 = std::min(clip_y1, static_cast<int>(std::ceil(clip.y + clip.h)));
-  }
-  if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1) {
-    return;
-  }
-
-  for (std::size_t idx = 0; idx < cmd.text.size(); ++idx) {
-    const int gx = start_x + static_cast<int>(idx * kFontGlyphAdvance * scale);
-    if (gx >= clip_x1) {
-      break;
-    }
-    const auto& bitmap = glyph_for(cmd.text[idx]);
-    for (std::uint32_t row = 0; row < kFontGlyphHeight; ++row) {
-      const std::uint8_t bits = bitmap[row];
-      for (std::uint32_t col = 0; col < kFontGlyphWidth; ++col) {
-        if ((bits & (1U << (kFontGlyphWidth - 1U - col))) == 0U) {
-          continue;
-        }
-        for (std::uint32_t sy = 0; sy < scale; ++sy) {
-          const int py = start_y + static_cast<int>(row * scale + sy);
-          if (py < clip_y0 || py >= clip_y1) {
-            continue;
-          }
-          for (std::uint32_t sx = 0; sx < scale; ++sx) {
-            const int px = gx + static_cast<int>(col * scale + sx);
-            if (px < clip_x0 || px >= clip_x1) {
-              continue;
-            }
-            blend_pixel(target, static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py),
-                        cmd.color_rgba);
-          }
-        }
-      }
-    }
-  }
+  draw_text_scaled(target, cmd, 1.0F, 1.0F);
 }
 
 void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list) {

@@ -79,6 +79,7 @@ if(SPECTRAE_ENABLE_PROJECTM)
       COMMAND ${_copy} "${_projectm}/vendor/projectm-eval/LICENSE.md" "${_licenses}/projectm-eval.txt"
       COMMAND ${_copy} "${_projectm}/vendor/hlslparser/LICENSE" "${_licenses}/hlslparser.txt"
       COMMAND ${_copy} "${glew_SOURCE_DIR}/LICENSE.txt" "${_licenses}/GLEW.txt"
+      COMMAND ${_copy} "${PROJECT_SOURCE_DIR}/assets/fonts/OFL.txt" "${_licenses}/OFL-1.1.txt"
       VERBATIM
     )
   endif()

@@ -20,7 +20,8 @@ std::string format_perf_label(float fps, float internal_scale) {
 
 WidgetBox make_box(std::string id, std::string label, Rect rect, ColorRgba fg, ColorRgba bg,
                    ColorRgba border, bool focusable, bool touch_target, bool active,
-                   bool center_text, std::uint32_t text_scale, float h_pad, float radius) {
+                   bool center_text, TextStyle text_style, float density, float h_pad,
+                   float radius) {
   WidgetBox box;
   box.id = std::move(id);
   box.label = std::move(label);
@@ -33,9 +34,9 @@ WidgetBox make_box(std::string id, std::string label, Rect rect, ColorRgba fg, C
   box.visible = true;
   box.active = active;
   box.center_text = center_text;
-  box.text_scale = text_scale;
+  box.text_style = text_style;
   box.corner_radius = radius;
-  box.text_width_px = measure_text_width_px(box.label, text_scale);
+  box.text_width_px = measure_text(text_style, box.label, density);
   box.available_text_width_px = std::max(0.0F, rect.w - 2.0F * h_pad);
   return box;
 }
@@ -59,14 +60,6 @@ const FocusLink* find_link(const LayoutResult& layout, std::string_view id) {
 }
 
 } // namespace
-
-float measure_text_width_px(std::string_view text, std::uint32_t pixel_scale) {
-  if (text.empty() || pixel_scale == 0) {
-    return 0.0F;
-  }
-  const std::size_t px = (text.size() * kFontGlyphAdvance - 1U) * pixel_scale;
-  return static_cast<float>(px);
-}
 
 DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
   DrawList dl;
@@ -124,12 +117,12 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     }
 
     if (!w.label.empty()) {
-      const float text_h = static_cast<float>(kFontGlyphHeight * w.text_scale);
+      const float density = layout.viewport.density_scale;
       const float h_pad = std::max(4.0F, (w.rect.w - w.available_text_width_px) * 0.5F);
       const float tx = w.center_text
                            ? w.rect.x + std::max(h_pad, (w.rect.w - w.text_width_px) * 0.5F)
                            : w.rect.x + h_pad;
-      const float ty = w.rect.y + std::max(0.0F, (w.rect.h - text_h) * 0.5F);
+      const float ty = w.rect.y + (w.rect.h - line_height(w.text_style, density)) * 0.5F;
       dl.texts.push_back(DrawTextCmd{
           .text = w.label,
           .x = tx,
@@ -137,7 +130,8 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
           .max_width = w.available_text_width_px,
           .clip_rect = w.clip_rect,
           .color_rgba = w.fg_rgba,
-          .pixel_scale = w.text_scale,
+          .style = w.text_style,
+          .density = density,
       });
     }
   }
@@ -158,7 +152,10 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   }
 
   const bool is_portrait = viewport.width < viewport.height;
-  const std::uint32_t text_scale = (viewport.density_scale >= 1.5F) ? 3U : 2U;
+  const float density = viewport.density_scale;
+  const TextStyle title_style = viewport.is_tv ? TextStyle::TvRowTitle : TextStyle::Name;
+  const TextStyle label_style = viewport.is_tv ? TextStyle::TvButton : TextStyle::Label;
+  const TextStyle info_style = viewport.is_tv ? TextStyle::TvCardName : TextStyle::Caption;
   const float w = static_cast<float>(viewport.width);
   const float h = static_cast<float>(viewport.height);
 
@@ -172,43 +169,58 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const float safe_y = margin_y;
   const float safe_bottom = h - margin_y;
 
-  const float row_h = is_portrait ? 72.0F : (viewport.is_tv ? 64.0F : 44.0F);
+  const float row_h = std::max(is_portrait ? 72.0F : (viewport.is_tv ? 64.0F : 44.0F),
+                               line_height(title_style, density));
   const float gap = is_portrait ? 16.0F : (viewport.is_tv ? 16.0F : 12.0F);
   const float pill_pad = is_portrait ? 20.0F : (viewport.is_tv ? 16.0F : 12.0F);
   const float radius = is_portrait      ? theme.corner_radius_portrait
                        : viewport.is_tv ? theme.corner_radius_tv
                                         : theme.corner_radius_desktop;
 
+  // Boxes around short fixed labels grow with the text; names and other free text are cut to fit.
+  const auto width_for = [&](TextStyle style, std::string_view text, float min_w) {
+    return std::max(min_w, std::ceil(measure_text(style, text, density) + 2.0F * pill_pad));
+  };
+  const auto cut = [&](TextStyle style, std::string_view text, float box_w, float pad) {
+    return ellipsize(style, text, std::max(0.0F, box_w - 2.0F * pad), density);
+  };
+
   // Top Bar: Row 1 (Brand + Tier + Audio Source + Perf)
-  const float brand_w = is_portrait ? 210.0F : (viewport.is_tv ? 210.0F : 140.0F);
-  const float tier_w = is_portrait ? 190.0F : (viewport.is_tv ? 200.0F : 130.0F);
-  const float perf_w = is_portrait ? 300.0F : (viewport.is_tv ? 310.0F : 210.0F);
   const std::string tier_text = state.preset_tier.empty() ? "CURATED" : state.preset_tier;
   const std::string perf_text = format_perf_label(state.fps, state.internal_scale);
+  const float brand_w =
+      width_for(label_style, "SPECTRAE", is_portrait || viewport.is_tv ? 210.0F : 140.0F);
+  const float tier_w =
+      width_for(info_style, tier_text, is_portrait ? 190.0F : (viewport.is_tv ? 200.0F : 130.0F));
+  // Sized for the widest numbers, so the top bar does not shift while they change.
+  const float perf_min_w = width_for(info_style, "888 FPS | 8.88x",
+                                     is_portrait ? 300.0F : (viewport.is_tv ? 310.0F : 210.0F));
+  const float perf_w = width_for(info_style, perf_text, perf_min_w);
 
   result.widgets.push_back(make_box("brand_title", "SPECTRAE", {safe_x, safe_y, brand_w, row_h},
                                     theme.dark_text, theme.accent_primary, theme.accent_primary,
-                                    false, false, true, true, text_scale, pill_pad, radius));
+                                    false, false, true, true, label_style, density, pill_pad,
+                                    radius));
 
   const float perf_x = safe_x + safe_w - perf_w;
   const float tier_x = perf_x - gap - tier_w;
 
   result.widgets.push_back(make_box("tier_badge", tier_text, {tier_x, safe_y, tier_w, row_h},
                                     theme.text_primary, theme.card_bg, theme.card_border, false,
-                                    false, false, true, text_scale, pill_pad, radius));
+                                    false, false, true, info_style, density, pill_pad, radius));
 
   if (!is_portrait) {
     const float audio_w = viewport.is_tv ? 480.0F : 340.0F;
     const float audio_x = tier_x - gap - audio_w;
-    result.widgets.push_back(make_box("audio_source", state.audio_source_label,
-                                      {audio_x, safe_y, audio_w, row_h}, theme.text_secondary,
-                                      theme.card_bg, theme.card_border, false, false, false, true,
-                                      text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box(
+        "audio_source", cut(info_style, state.audio_source_label, audio_w, pill_pad),
+        {audio_x, safe_y, audio_w, row_h}, theme.text_secondary, theme.card_bg, theme.card_border,
+        false, false, false, true, info_style, density, pill_pad, radius));
   }
 
   result.widgets.push_back(make_box("perf_pill", perf_text, {perf_x, safe_y, perf_w, row_h},
                                     theme.text_secondary, theme.card_bg, theme.card_border, false,
-                                    false, false, true, text_scale, pill_pad, radius));
+                                    false, false, true, info_style, density, pill_pad, radius));
 
   // Top Bar: Row 2 (Preset Title + Pin Toggle + optional Engine Toggle on landscape, plus Portrait
   // rows)
@@ -221,78 +233,79 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   const ColorRgba pin_border = state.overlay_pinned ? theme.accent_primary : theme.card_border;
   const float touch_min =
       (input_mode == InputMode::Touch) ? (48.0F * viewport.density_scale) : 0.0F;
-  const float min_pin_text_w =
-      measure_text_width_px("PINNED", text_scale) + 2.0F * pill_pad + 16.0F;
 
   float title_w = safe_w;
   if (!is_portrait) {
-    const float pin_w = std::max({viewport.is_tv ? 180.0F : 120.0F, min_pin_text_w, touch_min});
+    const float pin_w =
+        std::max(width_for(label_style, "PINNED", viewport.is_tv ? 180.0F : 120.0F), touch_min);
     const float action_h = std::max(row_h, touch_min);
     const float pin_x = safe_x + safe_w - pin_w;
     float engine_w = 0.0F;
     if (has_engine_toggle) {
-      const float min_engine_text_w =
-          measure_text_width_px(engine_btn_label, text_scale) + 2.0F * pill_pad + 16.0F;
-      const float desired_engine_w =
-          std::max({viewport.is_tv ? 420.0F : 340.0F, min_engine_text_w, touch_min});
+      const float desired_engine_w = std::max(
+          width_for(label_style, engine_btn_label, viewport.is_tv ? 420.0F : 340.0F), touch_min);
       engine_w = std::min(desired_engine_w, std::max(0.0F, safe_w - pin_w - gap));
     }
     const float right_used = pin_w + gap + (has_engine_toggle ? (engine_w + gap) : 0.0F);
     title_w = std::max(0.0F, std::min(viewport.is_tv ? 1080.0F : 780.0F, safe_w - right_used));
     const std::string preset_label =
         state.preset_name.empty() ? "PRESET: (none)" : ("PRESET: " + state.preset_name);
-    result.widgets.push_back(make_box("preset_title", preset_label, {safe_x, cur_y, title_w, row_h},
-                                      theme.text_primary, theme.panel_bg, theme.card_border, false,
-                                      false, false, false, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box(
+        "preset_title", cut(title_style, preset_label, title_w, pill_pad),
+        {safe_x, cur_y, title_w, row_h}, theme.text_primary, theme.panel_bg, theme.card_border,
+        false, false, false, false, title_style, density, pill_pad, radius));
     if (has_engine_toggle) {
       const float engine_x = pin_x - gap - engine_w;
       result.widgets.push_back(make_box("engine_toggle", engine_btn_label,
                                         {engine_x, cur_y, engine_w, action_h}, theme.text_primary,
                                         theme.card_bg, theme.accent_primary, true, true, false,
-                                        true, text_scale, pill_pad, radius));
+                                        true, label_style, density, pill_pad, radius));
     }
     result.widgets.push_back(make_box("pin_overlay", pin_label, {pin_x, cur_y, pin_w, action_h},
                                       pin_fg, pin_bg, pin_border, true, true, state.overlay_pinned,
-                                      true, text_scale, pill_pad, radius));
+                                      true, label_style, density, pill_pad, radius));
     cur_y += std::max(row_h, action_h) + gap;
   } else {
     const std::string preset_label =
         state.preset_name.empty() ? "PRESET: (none)" : ("PRESET: " + state.preset_name);
-    result.widgets.push_back(make_box("preset_title", preset_label, {safe_x, cur_y, safe_w, row_h},
-                                      theme.text_primary, theme.panel_bg, theme.card_border, false,
-                                      false, false, false, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box(
+        "preset_title", cut(title_style, preset_label, safe_w, pill_pad),
+        {safe_x, cur_y, safe_w, row_h}, theme.text_primary, theme.panel_bg, theme.card_border,
+        false, false, false, false, title_style, density, pill_pad, radius));
     cur_y += row_h + gap;
-    result.widgets.push_back(make_box("audio_source", state.audio_source_label,
-                                      {safe_x, cur_y, safe_w, row_h}, theme.text_secondary,
-                                      theme.card_bg, theme.card_border, false, false, false, false,
-                                      text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box(
+        "audio_source", cut(info_style, state.audio_source_label, safe_w, pill_pad),
+        {safe_x, cur_y, safe_w, row_h}, theme.text_secondary, theme.card_bg, theme.card_border,
+        false, false, false, false, info_style, density, pill_pad, radius));
     cur_y += row_h + gap;
   }
 
   // Optional fallback / status warning banner.
   if (!state.audio_status_banner.empty()) {
     const float banner_w = is_portrait ? safe_w : title_w;
-    result.widgets.push_back(make_box("audio_banner", state.audio_status_banner,
-                                      {safe_x, cur_y, banner_w, row_h}, theme.dark_text,
-                                      theme.accent_warning, theme.accent_warning, false, false,
-                                      true, false, text_scale, pill_pad, radius));
+    result.widgets.push_back(make_box(
+        "audio_banner", cut(info_style, state.audio_status_banner, banner_w, pill_pad),
+        {safe_x, cur_y, banner_w, row_h}, theme.dark_text, theme.accent_warning,
+        theme.accent_warning, false, false, true, false, info_style, density, pill_pad, radius));
     cur_y += row_h + gap;
   }
 
   if (is_portrait) {
     const float action_h = std::max(row_h, 48.0F * viewport.density_scale);
-    const float pin_w = std::min(safe_w, std::max({220.0F, min_pin_text_w, action_h}));
+    const float pin_w =
+        std::min(safe_w, std::max(width_for(label_style, "PINNED", 220.0F), action_h));
     const float pin_x = safe_x + safe_w - pin_w;
     if (has_engine_toggle) {
-      const float engine_w = std::min(std::max(0.0F, safe_w - pin_w - gap), 460.0F);
+      const float engine_w = std::min(std::max(0.0F, safe_w - pin_w - gap),
+                                      width_for(label_style, engine_btn_label, 460.0F));
       result.widgets.push_back(make_box("engine_toggle", engine_btn_label,
                                         {safe_x, cur_y, engine_w, action_h}, theme.text_primary,
                                         theme.card_bg, theme.accent_primary, true, true, false,
-                                        true, text_scale, pill_pad, radius));
+                                        true, label_style, density, pill_pad, radius));
     }
     result.widgets.push_back(make_box("pin_overlay", pin_label, {pin_x, cur_y, pin_w, action_h},
                                       pin_fg, pin_bg, pin_border, true, true, state.overlay_pinned,
-                                      true, text_scale, pill_pad, radius));
+                                      true, label_style, density, pill_pad, radius));
     cur_y += action_h + gap;
   }
   const float top_bar_bottom = cur_y - gap;
@@ -300,14 +313,15 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   // Bottom Transport Dock
   const float dock_pad = is_portrait ? 20.0F : (viewport.is_tv ? 20.0F : 16.0F);
   const float btn_gap = is_portrait ? 16.0F : (viewport.is_tv ? 16.0F : 12.0F);
-  const float btn_h = is_portrait ? 150.0F : (viewport.is_tv ? 84.0F : 52.0F);
+  const float btn_h = std::max(is_portrait ? 150.0F : (viewport.is_tv ? 84.0F : 52.0F),
+                               line_height(label_style, density));
   const float dock_h =
       is_portrait ? (2.0F * dock_pad + 2.0F * btn_h + btn_gap) : (2.0F * dock_pad + btn_h);
   const float dock_y = safe_bottom - dock_h;
 
   result.widgets.push_back(make_box("transport_dock", "", {safe_x, dock_y, safe_w, dock_h},
                                     theme.text_primary, theme.panel_bg, theme.card_border, false,
-                                    false, false, true, text_scale, dock_pad, radius));
+                                    false, false, true, label_style, density, dock_pad, radius));
 
   struct BtnDef {
     std::string id;
@@ -345,8 +359,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     const ColorRgba border =
         buttons[i].active ? bg : (buttons[i].id == "ban" ? theme.danger_border : theme.card_border);
     result.widgets.push_back(make_box(buttons[i].id, buttons[i].label, {bx, by, btn_w, btn_h}, fg,
-                                      bg, border, true, true, buttons[i].active, true, text_scale,
-                                      10.0F, radius));
+                                      bg, border, true, true, buttons[i].active, true, label_style,
+                                      density, 10.0F, radius));
   }
 
   // Optional Preset Drawer (scrollable when list overflows available vertical space)
@@ -357,9 +371,11 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     const float drawer_x = safe_x + safe_w - drawer_w;
     const float drawer_top = top_bar_bottom + gap;
     const float drawer_bottom = dock_y - gap;
-    const float item_h = is_portrait ? 150.0F : (viewport.is_tv ? 76.0F : 52.0F);
+    const float item_h = std::max(is_portrait ? 150.0F : (viewport.is_tv ? 76.0F : 52.0F),
+                                  line_height(label_style, density));
     const float item_gap = is_portrait ? 16.0F : (viewport.is_tv ? 12.0F : 10.0F);
-    const float header_h = is_portrait ? 64.0F : (viewport.is_tv ? 52.0F : 40.0F);
+    const float header_h = std::max(is_portrait ? 64.0F : (viewport.is_tv ? 52.0F : 40.0F),
+                                    line_height(label_style, density));
     const float stride = item_h + item_gap;
 
     const std::size_t total_items = state.drawer_presets.size();
@@ -406,7 +422,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     if (drawer_h > 0.0F) {
       result.widgets.push_back(make_box("preset_drawer", "", drawer_rect, theme.text_primary,
                                         theme.panel_bg, theme.card_border, false, false, false,
-                                        false, text_scale, drawer_pad, radius));
+                                        false, label_style, density, drawer_pad, radius));
       const float header_pad_y = std::min(drawer_pad, std::max(0.0F, (drawer_h - header_h) * 0.5F));
       const float clamped_header_h =
           std::min(header_h, std::max(0.0F, drawer_h - 2.0F * header_pad_y));
@@ -415,7 +431,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
                                         {drawer_x + drawer_pad, drawer_y + header_pad_y,
                                          drawer_w - 2.0F * drawer_pad, clamped_header_h},
                                         theme.accent_primary, theme.panel_bg, {0, 0, 0, 0}, false,
-                                        false, false, false, text_scale, 8.0F, radius);
+                                        false, false, false, label_style, density, 8.0F, radius);
         if (drawer_h < 2.0F * drawer_pad + header_h) {
           header_box.clip_rect = drawer_rect;
         }
@@ -440,8 +456,9 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
         const ColorRgba fg = is_current ? theme.dark_text : theme.text_primary;
         const ColorRgba border = is_current ? theme.accent_primary : theme.card_border;
         WidgetBox item_box =
-            make_box(item_id, state.drawer_presets[i], {item_x, item_y, item_w, item_h}, fg, bg,
-                     border, true, true, is_current, false, text_scale, 12.0F, radius);
+            make_box(item_id, cut(label_style, state.drawer_presets[i], item_w, 12.0F),
+                     {item_x, item_y, item_w, item_h}, fg, bg, border, true, true, is_current,
+                     false, label_style, density, 12.0F, radius);
         item_box.clip_rect = list_rect;
         result.widgets.push_back(std::move(item_box));
         drawer_ids.push_back(std::move(item_id));
@@ -453,10 +470,10 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
       const float track_y = list_y;
       const float track_h = list_h;
       const float sb_radius = scrollbar_w * 0.5F;
-      result.widgets.push_back(make_box("drawer_scrollbar_track", "",
-                                        {track_x, track_y, scrollbar_w, track_h},
-                                        theme.text_secondary, theme.card_bg, {0, 0, 0, 0}, false,
-                                        false, false, false, text_scale, 0.0F, sb_radius));
+      result.widgets.push_back(
+          make_box("drawer_scrollbar_track", "", {track_x, track_y, scrollbar_w, track_h},
+                   theme.text_secondary, theme.card_bg, {0, 0, 0, 0}, false, false, false, false,
+                   label_style, density, 0.0F, sb_radius));
 
       const float visible_ratio = std::clamp(list_h / content_h, 0.0F, 1.0F);
       const float min_thumb_h =
@@ -468,7 +485,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
       result.widgets.push_back(make_box("drawer_scrollbar_thumb", "",
                                         {track_x, thumb_y, scrollbar_w, thumb_h}, theme.dark_text,
                                         theme.accent_primary, {0, 0, 0, 0}, false, false, true,
-                                        false, text_scale, 0.0F, sb_radius));
+                                        false, label_style, density, 0.0F, sb_radius));
     }
   }
 

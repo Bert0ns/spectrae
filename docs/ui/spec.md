@@ -70,7 +70,7 @@ Archivo (OFL-1.1), static instances at two widths. Do not load fonts from the ne
 | `secondary` | 15 / 20 | 400 | 100% | Author, second lines |
 | `caption` | 14 / 19 | 400 | 100% | Author on library cards |
 
-Nearest available static weight is fine (400, 600, 700). TV styles: name 40, author 22, buttons 22, row titles 24, card names 19. Long names get an ellipsis at the end and never wrap or overflow.
+Nearest available static weight is fine (400, 600, 700). The title styles and `section` use the one wide instance, 700 at 115%. TV styles, size / line: name 40 / 46, author 22 / 28, buttons 22 / 28, row titles 24 / 30, card names 19 / 24. Long names get an ellipsis at the end and never wrap or overflow.
 
 Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`). Text rows grow with it, buttons and icons do not. TV ignores it.
 

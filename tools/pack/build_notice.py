@@ -15,11 +15,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 LICENSE_DIR = Path(__file__).resolve().parent / "licenses"
 ASSETS_DIR = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets"
 PACK_DIR = ASSETS_DIR / "presets"
+FONT_LICENSE = REPO_ROOT / "assets" / "fonts" / "OFL.txt"
 ANDROID_NOTICE = ASSETS_DIR / "licenses" / "NOTICE.txt"
 
 PROJECTM_VERSION = "4.1.8"
 SDL3_VERSION = "3.2.30"
 GLEW_VERSION = "2.2.0"
+STB_TRUETYPE_VERSION = "1.28"
 PLATFORMS = ("linux", "windows", "android")
 
 
@@ -108,6 +110,22 @@ def _sdl_sections(platform_name: str) -> list[str]:
     ]
 
 
+def _text_sections() -> list[str]:
+    return [
+        _section(
+            "Archivo fonts (OFL-1.1)",
+            """Compiled into the Spectrae program as static subsets of the Archivo variable font, made by
+tools/fonts/build_fonts.py in the Spectrae source.
+Upstream source: https://github.com/Omnibus-Type/Archivo""",
+            FONT_LICENSE.read_text(encoding="utf-8").strip(),
+        ),
+        _section(
+            f"stb_truetype {STB_TRUETYPE_VERSION} (public domain or MIT)",
+            "By Sean Barrett / RAD Game Tools, used as public domain. https://github.com/nothings/stb",
+        ),
+    ]
+
+
 def _preset_section(platform_name: str, pack_dir: Path) -> str:
     manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
     textures = sorted(p.name for p in (pack_dir / "textures").glob("*") if p.is_file())
@@ -141,6 +159,7 @@ Third-party software notices
     if with_projectm:
         sections += _projectm_sections(platform_name)
     sections += _sdl_sections(platform_name)
+    sections += _text_sections()
     if platform_name == "windows":
         sections.append(
             _section(
