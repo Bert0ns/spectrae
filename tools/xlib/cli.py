@@ -125,6 +125,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-silence", action="store_true", help="Warn instead of failing without audio signal"
     )
     p_hw.add_argument("--timeout", type=_non_negative_int, default=0, help="Seconds (0 = automatic)")
+    p_hw.add_argument(
+        "--screenshot",
+        choices=("visual", "overlay"),
+        default="visual",
+        help="What the screenshot shows (overlay: use --duration 20 or more)",
+    )
     p_hw.add_argument("--min-fps", type=float, default=50.0)
     p_hw.add_argument("--max-p95-ms", type=float, default=25.0)
     sub.add_parser("dev", help="Developer device convenience helpers (M4)")
