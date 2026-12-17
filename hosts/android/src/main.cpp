@@ -435,6 +435,23 @@ void refresh_viewport(App& app) {
   app.controller.set_viewport(spectrae::ui::Viewport{"android", w, h, app.density, false});
 }
 
+// SDL's safe area covers the insets Android reports for its Back and Home gestures.
+bool from_system_edge(const App& app, android::TouchPoint at) {
+  android::EdgeInsets insets;
+  SDL_Rect safe{};
+  int w = 0;
+  int h = 0;
+  if (SDL_GetWindowSafeArea(app.window, &safe) && SDL_GetWindowSize(app.window, &w, &h) && w > 0 &&
+      h > 0) {
+    const float sx = static_cast<float>(app.width) / static_cast<float>(w);
+    const float sy = static_cast<float>(app.height) / static_cast<float>(h);
+    insets = {static_cast<float>(safe.x) * sx, static_cast<float>(safe.y) * sy,
+              static_cast<float>(w - safe.x - safe.w) * sx,
+              static_cast<float>(h - safe.y - safe.h) * sy};
+  }
+  return android::in_system_gesture_area(at, app.width, app.height, insets, app.density);
+}
+
 // Copies the capture mode into the overlay text: label, and a banner only after a downgrade.
 void refresh_audio_status(App& app) {
   AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
@@ -598,6 +615,7 @@ SDL_AppResult render_frame(App& app) {
     // Two frames in the same tick would give a huge instantaneous rate; cap it.
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
+  android::touch_tick(app.controller, app.touch, now);
   app.controller.tick(dt);
   app.keeper->update(app.controller.settings());
   app.keeper->tick(dt);
@@ -772,8 +790,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   case SDL_EVENT_FINGER_DOWN: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
                                  event->tfinger.y * static_cast<float>(app.height)};
-    app.touch.down(event->tfinger.fingerID, at, event->tfinger.timestamp,
-                   app.controller.is_point_in_drawer(at.x, at.y));
+    android::touch_down(app.controller, app.touch, event->tfinger.fingerID, at,
+                        event->tfinger.timestamp, app.density, from_system_edge(app, at));
     break;
   }
   case SDL_EVENT_FINGER_MOTION: {
@@ -788,10 +806,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   case SDL_EVENT_FINGER_UP: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
                                  event->tfinger.y * static_cast<float>(app.height)};
-    if (const auto gesture =
-            app.touch.up(event->tfinger.fingerID, at, event->tfinger.timestamp, app.density)) {
-      request = android::apply_gesture(app.controller, *gesture, at);
-    }
+    request = android::touch_up(app.controller, app.touch, event->tfinger.fingerID, at,
+                                event->tfinger.timestamp, app.density);
     break;
   }
   case SDL_EVENT_FINGER_CANCELED:

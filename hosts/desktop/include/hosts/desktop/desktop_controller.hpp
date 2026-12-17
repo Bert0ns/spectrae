@@ -97,6 +97,8 @@ public:
   void scroll_drawer(float delta_y);
   // True when the library is open and `(x, y)` lies inside its panel.
   [[nodiscard]] bool is_point_in_drawer(float x, float y) const;
+  // True when nothing of the overlay is under `(x, y)`: no widget, and no opaque screen.
+  [[nodiscard]] bool is_point_on_visual(float x, float y) const;
   // While the first-run screen is open, only CloseScreen and ToggleFullscreen do anything.
   HostRequest dispatch(ui::UiAction action, const ui::UiActionArgs& args = {});
 

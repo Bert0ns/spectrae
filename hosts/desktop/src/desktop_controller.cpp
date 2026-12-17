@@ -337,6 +337,13 @@ bool DesktopController::is_point_in_drawer(float x, float y) const {
   return state_.screen == UiScreen::Library && contains(layout().drawer_scroll.drawer_rect, x, y);
 }
 
+bool DesktopController::is_point_on_visual(float x, float y) const {
+  const ui::LayoutResult current = layout();
+  return !visual_covered() &&
+         std::none_of(current.widgets.begin(), current.widgets.end(),
+                      [x, y](const ui::WidgetBox& widget) { return hit_widget(widget, x, y); });
+}
+
 void DesktopController::open_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;

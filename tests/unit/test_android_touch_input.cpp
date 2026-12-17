@@ -19,8 +19,15 @@
 using namespace spectrae;
 using hosts::android::apply_gesture;
 using hosts::android::classify_stroke;
+using hosts::android::EdgeInsets;
 using hosts::android::Gesture;
+using hosts::android::in_system_gesture_area;
+using hosts::android::touch_down;
+using hosts::android::touch_target;
+using hosts::android::touch_tick;
+using hosts::android::touch_up;
 using hosts::android::TouchPoint;
+using hosts::android::TouchTarget;
 using hosts::android::TouchTracker;
 using hosts::desktop::DesktopController;
 
@@ -70,6 +77,43 @@ TouchPoint widget_center(const DesktopController& controller, std::string_view i
   return {};
 }
 
+// Feeds whole strokes through the same calls the Android host makes. Times are in milliseconds.
+struct Fingers {
+  Rig rig;
+  TouchTracker tracker;
+  std::uint64_t now_ms = 1000;
+
+  void down(TouchPoint at, bool from_system_edge = false, std::uint64_t finger = 1) {
+    touch_down(rig.controller, tracker, finger, at, now_ms * kMs, kDensity, from_system_edge);
+  }
+  hosts::desktop::HostRequest up(TouchPoint at, std::uint64_t finger = 1) {
+    return touch_up(rig.controller, tracker, finger, at, now_ms * kMs, kDensity);
+  }
+  void stroke(TouchPoint from, TouchPoint to, bool from_system_edge = false) {
+    down(from, from_system_edge);
+    now_ms += 100;
+    up(to);
+  }
+  void tap(TouchPoint at) {
+    down(at);
+    now_ms += 50;
+    up(at);
+  }
+  // Frames go by, as in the host's render loop.
+  void wait(std::uint64_t ms) {
+    now_ms += ms;
+    touch_tick(rig.controller, tracker, now_ms * kMs);
+  }
+  [[nodiscard]] ui::UiScreen screen() const {
+    return rig.controller.state().screen;
+  }
+  [[nodiscard]] bool liked() const {
+    return rig.session.director().current_preset()->favorite;
+  }
+};
+
+constexpr TouchPoint kVisual{540.0F, 1200.0F};
+
 } // namespace
 
 TEST_CASE("short strokes are taps and long horizontal strokes are swipes", "[android]") {
@@ -85,6 +129,16 @@ TEST_CASE("short strokes are taps and long horizontal strokes are swipes", "[and
   CHECK(classify_stroke(origin, {200.0F, 1400.0F}, 0.3, kDensity) == Gesture::None);
   CHECK(classify_stroke(origin, {200.0F, 1000.0F}, 1.5, kDensity) == Gesture::None);
 
+  CHECK(classify_stroke(origin, {540.0F, 700.0F}, 0.3, kDensity) == Gesture::SwipeUp);
+  // Swipe up near misses: under 64 dp (192 px), |dy| under 1.5 |dx|, over 1 s. Down is nothing.
+  CHECK(classify_stroke(origin, {500.0F, 808.0F}, 0.3, kDensity) == Gesture::SwipeUp);
+  CHECK(classify_stroke(origin, {500.0F, 809.0F}, 0.3, kDensity) == Gesture::None);
+  CHECK(classify_stroke(origin, {700.0F, 700.0F}, 0.3, kDensity) == Gesture::SwipeUp);
+  CHECK(classify_stroke(origin, {701.0F, 700.0F}, 0.3, kDensity) == Gesture::None);
+  CHECK(classify_stroke(origin, {500.0F, 700.0F}, 1.0, kDensity) == Gesture::SwipeUp);
+  CHECK(classify_stroke(origin, {500.0F, 700.0F}, 1.01, kDensity) == Gesture::None);
+  CHECK(classify_stroke(origin, {500.0F, 1400.0F}, 0.3, kDensity) == Gesture::None);
+
   // Thresholds scale with density: 200 px is a swipe at 1x but not at 4x.
   CHECK(classify_stroke(origin, {300.0F, 1000.0F}, 0.3, 1.0F) == Gesture::SwipeLeft);
   CHECK(classify_stroke(origin, {300.0F, 1000.0F}, 0.3, 4.0F) == Gesture::None);
@@ -97,24 +151,24 @@ TEST_CASE("short strokes are taps and long horizontal strokes are swipes", "[and
 
 TEST_CASE("the touch tracker follows one finger and a second finger cancels", "[android]") {
   TouchTracker tracker;
-  tracker.down(7, {100.0F, 100.0F}, 0);
+  tracker.down(7, {100.0F, 100.0F}, 0, TouchTarget::BesideSheet, kDensity);
   CHECK(tracker.up(7, {100.0F, 100.0F}, 100 * kMs, kDensity) == Gesture::Tap);
 
-  tracker.down(7, {900.0F, 100.0F}, 0);
+  tracker.down(7, {900.0F, 100.0F}, 0, TouchTarget::BesideSheet, kDensity);
   CHECK(tracker.up(7, {300.0F, 120.0F}, 250 * kMs, kDensity) == Gesture::SwipeLeft);
 
   // A pinch: the second finger cancels the first finger's stroke.
-  tracker.down(1, {100.0F, 100.0F}, 0);
-  tracker.down(2, {200.0F, 200.0F}, 10 * kMs);
+  tracker.down(1, {100.0F, 100.0F}, 0, TouchTarget::BesideSheet, kDensity);
+  tracker.down(2, {200.0F, 200.0F}, 10 * kMs, TouchTarget::BesideSheet, kDensity);
   CHECK_FALSE(tracker.up(2, {200.0F, 200.0F}, 50 * kMs, kDensity).has_value());
   CHECK(tracker.up(1, {100.0F, 100.0F}, 60 * kMs, kDensity) == Gesture::None);
 
   // An up for an untracked finger is ignored, and cancel() forgets the stroke.
   CHECK_FALSE(tracker.up(9, {0.0F, 0.0F}, 0, kDensity).has_value());
-  tracker.down(3, {0.0F, 0.0F}, 0);
+  tracker.down(3, {0.0F, 0.0F}, 0, TouchTarget::BesideSheet, kDensity);
   tracker.cancel();
   CHECK_FALSE(tracker.up(3, {0.0F, 0.0F}, kMs, kDensity).has_value());
-  tracker.down(4, {0.0F, 0.0F}, 0);
+  tracker.down(4, {0.0F, 0.0F}, 0, TouchTarget::BesideSheet, kDensity);
   CHECK(tracker.up(4, {0.0F, 0.0F}, kMs, kDensity) == Gesture::Tap);
 }
 
@@ -212,7 +266,8 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   // 1. Vertical drag inside the drawer past threshold (10dp * 3.0 = 30px) enters drag-scroll,
   // emits continuous scroll deltas, and suppresses tap-to-select on finger up.
   TouchTracker tracker;
-  tracker.down(1, start, 0, controller.is_point_in_drawer(start.x, start.y));
+  REQUIRE(touch_target(controller, start) == TouchTarget::Drawer);
+  tracker.down(1, start, 0, TouchTarget::Drawer, kDensity);
   // Small initial jitter (12px < 30px) does not start scrolling yet.
   CHECK(tracker.motion(1, {start.x, start.y - 12.0F}, kDensity) == 0.0F);
   CHECK_FALSE(tracker.is_dragging_drawer());
@@ -244,7 +299,7 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   // Pick a visible scrolled row well past index 0 (e.g. drawer_item_8).
   const TouchPoint tap_target = widget_center(controller, "drawer_item_8");
   const std::string expected_name = controller.state().visuals[8].title;
-  tracker.down(2, tap_target, 0, controller.is_point_in_drawer(tap_target.x, tap_target.y));
+  tracker.down(2, tap_target, 0, touch_target(controller, tap_target), kDensity);
   CHECK(tracker.motion(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, kDensity) == 0.0F);
   CHECK_FALSE(tracker.is_dragging_drawer());
   const std::optional<Gesture> tap_up =
@@ -255,18 +310,237 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   CHECK(session.director().current_preset()->name == expected_name);
 
   // 3. Motion starting outside the drawer never emits scroll deltas.
-  tracker.down(3, {540.0F, 100.0F}, 0, false);
+  tracker.down(3, {540.0F, 100.0F}, 0, TouchTarget::BesideSheet, kDensity);
   CHECK(tracker.motion(3, {540.0F, 500.0F}, kDensity) == 0.0F);
   CHECK_FALSE(tracker.is_dragging_drawer());
   CHECK(tracker.up(3, {540.0F, 500.0F}, 200 * kMs, kDensity) == Gesture::None);
 
   // 4. Second finger cancels an active drawer drag cleanly.
-  tracker.down(4, start, 0, true);
+  tracker.down(4, start, 0, TouchTarget::Drawer, kDensity);
   CHECK(tracker.motion(4, {start.x, start.y - 100.0F}, kDensity) == 100.0F);
   CHECK(tracker.is_dragging_drawer());
-  tracker.down(5, {start.x + 50.0F, start.y}, 50 * kMs, true);
+  tracker.down(5, {start.x + 50.0F, start.y}, 50 * kMs, TouchTarget::Drawer, kDensity);
   CHECK_FALSE(tracker.is_dragging_drawer());
   CHECK(tracker.motion(4, {start.x, start.y - 200.0F}, kDensity) == 0.0F);
   CHECK_FALSE(tracker.up(5, {start.x + 50.0F, start.y}, 80 * kMs, kDensity).has_value());
   CHECK(tracker.up(4, {start.x, start.y - 200.0F}, 90 * kMs, kDensity) == Gesture::None);
+}
+
+TEST_CASE("a tap on the visual acts after the double tap window", "[android]") {
+  Fingers f;
+  f.tap(kVisual);
+  CHECK(f.screen() == ui::UiScreen::None);
+  f.wait(260); // Still time for a second tap.
+  CHECK(f.screen() == ui::UiScreen::None);
+  f.wait(1);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  f.wait(500); // It acts once.
+  CHECK(f.screen() == ui::UiScreen::Controls);
+
+  // Hiding waits too.
+  f.tap(kVisual);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  f.wait(261);
+  CHECK(f.screen() == ui::UiScreen::None);
+}
+
+TEST_CASE("a double tap likes and never removes a like", "[android]") {
+  Fingers f;
+  REQUIRE_FALSE(f.liked());
+  for (int i = 0; i < 2; ++i) {
+    f.tap(kVisual);
+    f.now_ms += 100;
+    f.tap(kVisual);
+    f.wait(1000);
+    CHECK(f.liked());
+    CHECK(f.screen() == ui::UiScreen::None); // Nor does it show the controls.
+  }
+
+  // With the controls up it likes and leaves them up.
+  f.rig.controller.dispatch(ui::UiAction::NextPreset);
+  f.rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  REQUIRE_FALSE(f.liked());
+  f.tap(kVisual);
+  f.tap(kVisual);
+  f.wait(1000);
+  CHECK(f.liked());
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("the second tap has to be within 260 ms and 48 dp", "[android]") {
+  SECTION("at both limits it doubles, even when the finger stays down past the window") {
+    Fingers f;
+    f.tap(kVisual);
+    f.now_ms += 260;
+    f.down({kVisual.x + 144.0F, kVisual.y});
+    f.wait(200);
+    CHECK(f.screen() == ui::UiScreen::None);
+    f.up({kVisual.x + 144.0F, kVisual.y});
+    CHECK(f.liked());
+    CHECK(f.screen() == ui::UiScreen::None);
+  }
+  SECTION("too late: two single taps") {
+    Fingers f;
+    f.tap(kVisual);
+    f.now_ms += 261; // No frame in between: the event time alone decides.
+    f.down(kVisual);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    f.now_ms += 50;
+    f.up(kVisual);
+    f.wait(261);
+    CHECK(f.screen() == ui::UiScreen::None);
+    CHECK_FALSE(f.liked());
+  }
+  SECTION("too far: two single taps") {
+    Fingers f;
+    const TouchPoint far{kVisual.x + 145.0F, kVisual.y};
+    f.tap(kVisual);
+    f.down(far);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    f.now_ms += 50;
+    f.up(far);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    f.wait(261);
+    CHECK(f.screen() == ui::UiScreen::None);
+    CHECK_FALSE(f.liked());
+  }
+}
+
+TEST_CASE("buttons and the visual beside a panel react at once", "[android]") {
+  Fingers f;
+  f.rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  const TouchPoint next = widget_center(f.rig.controller, "next");
+  REQUIRE(touch_target(f.rig.controller, next) == TouchTarget::Panel);
+  REQUIRE(touch_target(f.rig.controller, kVisual) == TouchTarget::Visual);
+
+  // A double tap on a button is two presses and no like.
+  const std::string first = f.rig.current_id();
+  f.tap(next);
+  CHECK(f.rig.current_id() != first);
+  const std::string second = f.rig.current_id();
+  f.tap(next);
+  CHECK(f.rig.current_id() != second);
+  CHECK_FALSE(f.liked());
+
+  // A button pressed right after a tap on the visual is still on screen to be pressed.
+  f.tap(kVisual);
+  f.tap(next);
+  f.wait(1000);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+
+  // A panel beside the visual closes at once on a tap next to it.
+  f.rig.controller.set_viewport({"tablet", 2400, 1600, 2.0F, false});
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  const TouchPoint beside{100.0F, 700.0F};
+  REQUIRE(touch_target(f.rig.controller, beside) == TouchTarget::BesideSheet);
+  f.tap(beside);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("swipe up opens the library without showing the controls", "[android]") {
+  Fingers f;
+  f.stroke(kVisual, {kVisual.x, kVisual.y - 400.0F});
+  CHECK(f.screen() == ui::UiScreen::Library);
+}
+
+TEST_CASE("a tap followed by a swipe does both in order", "[android]") {
+  Fingers f;
+  const std::string first = f.rig.current_id();
+  f.tap(kVisual);
+  f.stroke(kVisual, {kVisual.x - 400.0F, kVisual.y});
+  CHECK(f.screen() == ui::UiScreen::Controls); // The tap.
+  CHECK(f.rig.current_id() != first);          // The swipe.
+  CHECK_FALSE(f.liked());
+  f.wait(1000);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("swipes from panels and system edges are ignored", "[android]") {
+  Fingers f;
+  const std::string first = f.rig.current_id();
+
+  // Android's Home and Back gestures start at an edge.
+  f.stroke({540.0F, 2390.0F}, {540.0F, 1800.0F}, true);
+  f.stroke({10.0F, 1200.0F}, {600.0F, 1200.0F}, true);
+  CHECK(f.screen() == ui::UiScreen::None);
+  CHECK(f.rig.current_id() == first);
+
+  // A drag that starts on the controls is not a swipe on the visual.
+  f.rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  const TouchPoint button = widget_center(f.rig.controller, "next");
+  f.stroke(button, {button.x, button.y - 500.0F});
+  f.stroke(button, {button.x - 500.0F, button.y});
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK(f.rig.current_id() == first);
+
+  // Nor is one inside the library, or on a screen that covers the visual.
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  f.stroke(kVisual, {kVisual.x - 400.0F, kVisual.y});
+  CHECK(f.rig.current_id() == first);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  f.stroke({540.0F, 100.0F}, {140.0F, 100.0F});
+  CHECK(f.rig.current_id() == first);
+}
+
+TEST_CASE("cancelled strokes do nothing", "[android]") {
+  Fingers f;
+  SECTION("a second finger cancels a swipe") {
+    f.down(kVisual);
+    f.down({800.0F, 1200.0F}, false, 2);
+    f.up({540.0F, 600.0F});
+    f.up({800.0F, 600.0F}, 2);
+    CHECK(f.screen() == ui::UiScreen::None);
+  }
+  SECTION("a second finger on the second tap leaves the first a single tap") {
+    f.tap(kVisual);
+    f.down(kVisual);
+    f.down({800.0F, 1200.0F}, false, 2);
+    f.up(kVisual);
+    f.up({800.0F, 1200.0F}, 2);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK_FALSE(f.liked());
+  }
+  SECTION("a second press held too long is not a double tap") {
+    f.tap(kVisual);
+    f.down(kVisual);
+    f.wait(2000);
+    f.up(kVisual);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK_FALSE(f.liked());
+  }
+  SECTION("cancel() forgets a waiting tap") {
+    f.tap(kVisual);
+    f.tracker.cancel();
+    f.wait(1000);
+    CHECK(f.screen() == ui::UiScreen::None);
+  }
+}
+
+TEST_CASE("a tap keeps the controls from hiding while it waits", "[android]") {
+  Fingers f;
+  f.rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  f.rig.controller.tick(4.9);
+  f.tap(kVisual);
+  f.rig.controller.tick(0.2);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  f.wait(261);
+  CHECK(f.screen() == ui::UiScreen::None);
+}
+
+TEST_CASE("the system gesture area is the insets, at least 24 dp", "[android]") {
+  const auto area = [](TouchPoint at, const EdgeInsets& insets) {
+    return in_system_gesture_area(at, 1080, 2400, insets, kDensity);
+  };
+  const EdgeInsets insets{.left = 90.0F, .top = 100.0F, .right = 90.0F, .bottom = 96.0F};
+  CHECK_FALSE(area({540.0F, 1200.0F}, insets));
+  CHECK(area({89.0F, 1200.0F}, insets));
+  CHECK_FALSE(area({91.0F, 1200.0F}, insets));
+  CHECK(area({991.0F, 1200.0F}, insets));
+  CHECK_FALSE(area({989.0F, 1200.0F}, insets));
+  CHECK(area({540.0F, 99.0F}, insets));
+  CHECK(area({540.0F, 2305.0F}, insets));
+  CHECK_FALSE(area({540.0F, 2303.0F}, insets));
+  // Nothing reported: 24 dp (72 px) from every edge all the same.
+  CHECK(area({540.0F, 2329.0F}, {}));
+  CHECK_FALSE(area({540.0F, 2327.0F}, {}));
 }
