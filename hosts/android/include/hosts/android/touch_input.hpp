@@ -69,8 +69,8 @@ private:
   int fingers_down_ = 0;
 };
 
-// Applies a gesture to the overlay controller: a tap goes through the pointer hit test (reveal,
-// button, or hide), and swipes change the preset without revealing a hidden overlay.
+// Applies a gesture to the overlay controller: a tap goes through the pointer hit test (show,
+// button, hide, or close), and swipes change the preset without revealing a hidden overlay.
 desktop::HostRequest apply_gesture(desktop::DesktopController& controller, Gesture gesture,
                                    TouchPoint at);
 

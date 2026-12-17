@@ -212,6 +212,37 @@ TEST_CASE("Session lifecycle gates ticking and tracks stats deterministically", 
   REQUIRE(engine.frames_rendered() == 8U);
 }
 
+TEST_CASE("A covered visual is not rendered or measured, but sound goes on", "[app][session]") {
+  ports::FixedClock clock(1.0 / 60.0);
+  ports::MemoryAudioSource audio(make_sine_wav(48000U, 48000U));
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repository(make_presets());
+  app::Session session(clock, &audio, &engine, &repository);
+  REQUIRE_FALSE(session.tick_covered());
+  session.start();
+
+  // No first visual before anything can be seen of it.
+  REQUIRE(session.tick_covered());
+  REQUIRE(session.director().current_preset() == nullptr);
+  REQUIRE(engine.loaded_presets().empty());
+
+  session.tick({0, 1280, 720});
+  const std::string playing = session.director().current_preset()->id;
+  session.director().set_paused(true);
+  const std::uint64_t submissions = engine.audio_submissions();
+  const std::uint64_t consumed = session.stats().audio_samples_consumed;
+  for (int i = 0; i < 30; ++i) {
+    session.tick_covered();
+  }
+  REQUIRE(engine.frames_rendered() == 1U);
+  REQUIRE(session.stats().frames_rendered == 1U);
+  REQUIRE(session.stats().p95_frame_ms == 0.0F);
+  REQUIRE(engine.audio_submissions() == submissions + 30U);
+  REQUIRE(session.stats().audio_samples_consumed > consumed);
+  REQUIRE(session.director().latest_spectrum().rms > 0.0F);
+  REQUIRE(session.director().current_preset()->id == playing);
+}
+
 TEST_CASE("Session produces identical output for identical seed and inputs", "[app][session]") {
   const auto run_once = []() {
     ports::FixedClock clock(1.0);

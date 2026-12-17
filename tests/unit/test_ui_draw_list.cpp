@@ -566,7 +566,7 @@ TEST_CASE("SoftwareOverlayRenderer takes images and animation values", "[ui][ras
   MapImages images;
   const ui::Viewport vp{"small", 640, 360, 1.0F, false};
   ui::UiState state;
-  state.overlay_visible = true;
+  state.screen = ui::UiScreen::Controls;
   RgbaImage plain = ui::make_solid_image(640, 360, kNone);
   RgbaImage with_inputs = plain;
   ui::SoftwareOverlayRenderer(plain).render_overlay(state, vp, ui::InputMode::Pointer);

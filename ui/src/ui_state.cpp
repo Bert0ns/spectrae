@@ -1,6 +1,7 @@
 #include "ui/ui_state.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace spectrae::ui {
 
@@ -10,54 +11,72 @@ float text_density(const Viewport& viewport) noexcept {
   return viewport.density_scale * (larger ? std::min(viewport.text_scale, kMaxTextScale) : 1.0F);
 }
 
-OverlayAutoHide::OverlayAutoHide(double timeout_seconds)
-    : timeout_seconds_(timeout_seconds >= 0.0 ? timeout_seconds : kDefaultTimeoutSeconds) {}
+namespace {
 
-void OverlayAutoHide::on_user_activity() {
-  visible_ = true;
-  idle_seconds_ = 0.0;
+// Narrower viewports use the dock layout, whose library and settings fill the screen.
+constexpr float kWideDockMinWidthDp = 600.0F;
+constexpr int kMaxCountdownSeconds = 90;
+
+} // namespace
+
+bool covers_visual(UiScreen screen, const Viewport& viewport) {
+  if (screen == UiScreen::FirstRun) {
+    return true;
+  }
+  if (viewport.is_tv) {
+    return screen == UiScreen::Library;
+  }
+  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
+  return (screen == UiScreen::Library || screen == UiScreen::Settings) &&
+         static_cast<float>(viewport.width) / density < kWideDockMinWidthDp;
 }
 
-void OverlayAutoHide::hide_now() {
-  visible_ = false;
-  pinned_ = false;
-  idle_seconds_ = 0.0;
+std::string_view message_text(UiMessage message, InputMode mode) {
+  switch (message) {
+  case UiMessage::None:
+    return {};
+  case UiMessage::Liked:
+    return "Liked. It will come up more often";
+  case UiMessage::Unliked:
+    return "Removed from Liked";
+  case UiMessage::Hidden:
+    return "Hidden";
+  case UiMessage::LikedPoolEmpty:
+    return "Like a few visuals first";
+  case UiMessage::MoodPoolEmpty:
+    return "No visuals in this mood";
+  case UiMessage::FirstRunHint:
+    return mode == InputMode::Pointer ? "Click for controls" : "Tap for controls, swipe to change";
+  }
+  return {};
 }
 
-void OverlayAutoHide::toggle() {
-  if (visible_) {
-    hide_now();
-  } else {
-    on_user_activity();
+double message_seconds(UiMessage message) {
+  switch (message) {
+  case UiMessage::None:
+    return 0.0;
+  case UiMessage::Hidden:
+    return 6.0;
+  default:
+    return 2.2;
   }
 }
 
-void OverlayAutoHide::set_pinned(bool pinned) {
-  pinned_ = pinned;
-  if (pinned_) {
-    visible_ = true;
-  }
-  idle_seconds_ = 0.0;
+int countdown_seconds(double seconds_left) {
+  const int seconds = static_cast<int>(std::ceil(seconds_left));
+  return seconds > kMaxCountdownSeconds ? (seconds + 59) / 60 * 60 : seconds;
 }
 
-void OverlayAutoHide::toggle_pinned() {
-  set_pinned(!pinned_);
+std::string countdown_text(int seconds) {
+  return seconds > kMaxCountdownSeconds ? std::to_string(seconds / 60) + " min"
+                                        : std::to_string(seconds) + " s";
 }
 
-void OverlayAutoHide::tick(double dt_seconds, bool preset_drawer_open) {
-  if (!visible_) {
-    return;
-  }
-  if (pinned_ || preset_drawer_open) {
-    idle_seconds_ = 0.0;
-    return;
-  }
-  if (dt_seconds > 0.0) { // False for NaN.
+bool OverlayAutoHide::tick(double dt_seconds, bool paused) {
+  if (!paused && dt_seconds > 0.0) { // False for NaN.
     idle_seconds_ += dt_seconds;
   }
-  if (idle_seconds_ >= timeout_seconds_) {
-    hide_now();
-  }
+  return !paused && idle_seconds_ >= timeout_seconds_;
 }
 
 Viewport desktop_viewport() {

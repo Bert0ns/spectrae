@@ -59,6 +59,11 @@ public:
   StepResult step(const core::FrameTime& time, const ports::RenderTarget& output_target,
                   double observed_gpu_ms = 0.0, std::span<const std::uint8_t> rendered_rgba = {});
 
+  // One frame while an opaque screen covers the visual: reads and analyzes sound and keeps the
+  // schedule's time, but draws nothing and tells the governor nothing. The first preset is not
+  // picked before the visual shows. Returns the audio samples consumed.
+  std::size_t step_covered(const core::FrameTime& time);
+
   bool next_preset();
   bool previous_preset();
   bool select_preset(std::string_view preset_id);
@@ -116,6 +121,7 @@ public:
   [[nodiscard]] std::uint64_t presets_loaded() const;
 
 private:
+  std::size_t consume_audio(const core::FrameTime& time);
   bool save_preference(std::string_view id);
   // Clears the current preset when the scheduler has nothing left to play.
   void forget_stopped_preset();

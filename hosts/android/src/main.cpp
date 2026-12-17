@@ -81,8 +81,9 @@ const char* engine_report_name(EngineKind kind) {
   return kind == EngineKind::ProjectM ? "projectm" : "native";
 }
 
-const char* engine_ui_label(EngineKind kind) {
-  return kind == EngineKind::ProjectM ? "MILKDROP" : "NATIVE";
+spectrae::core::VisualStyle engine_style(EngineKind kind) {
+  return kind == EngineKind::ProjectM ? spectrae::core::VisualStyle::Milkdrop
+                                      : spectrae::core::VisualStyle::Spectrum;
 }
 
 // Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
@@ -264,20 +265,13 @@ void load_settings(App& app) {
         app.preferences_path.parent_path() / "settings.json");
   }
   app.keeper = std::make_unique<desktop::SettingsKeeper>(std::move(store));
+  app.controller.set_settings(app.keeper->settings());
 }
 
 // Before the app goes to the background or ends: Android may kill it without another callback.
 void flush_settings(App& app) {
   if (!app.keeper->flush()) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not save settings.json");
-  }
-}
-
-void update_engine_label(App& app) {
-  if (app.can_use_projectm) {
-    app.controller.set_engine_label(engine_ui_label(app.active_engine));
-  } else {
-    app.controller.set_engine_label({});
   }
 }
 
@@ -293,8 +287,7 @@ spectrae::app::DirectorConfig director_config(const App& app, std::uint64_t seed
 // Shows an engine stack that is already built.
 void show_pipeline(App& app, EngineKind kind) {
   app.active_engine = kind;
-  app.controller.bind_director(&app.session().director());
-  update_engine_label(app);
+  app.controller.bind_director(&app.session().director(), engine_style(kind), app.can_use_projectm);
   // GPU results still in flight measured the other engine.
   app.discard_frame_cost();
 }
@@ -308,7 +301,7 @@ bool start_native_pipeline(App& app) {
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
         nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
-    desktop::apply_settings(pipeline->session->director(), app.keeper->settings());
+    desktop::apply_settings(pipeline->session->director(), app.controller.settings());
     if (!pipeline->session->start() || !pipeline->session->director().next_preset()) {
       return false;
     }
@@ -319,11 +312,10 @@ bool start_native_pipeline(App& app) {
   return true;
 }
 
-bool start_projectm_pipeline(App& app) {
+// Builds the projectM stack unless it is warm already, without showing it.
+bool build_projectm_pipeline(App& app) {
 #if SPECTRAE_ANDROID_HAS_PROJECTM
   if (app.projectm) {
-    show_pipeline(app, EngineKind::ProjectM);
-    SDL_Log("spectrae: active engine ProjectMEngine (warm)");
     return true;
   }
   if (!app.pack.ok) {
@@ -358,7 +350,7 @@ bool start_projectm_pipeline(App& app) {
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
         nullptr, director_config(app, seed));
-    desktop::apply_settings(pipeline->session->director(), app.keeper->settings());
+    desktop::apply_settings(pipeline->session->director(), app.controller.settings());
     spectrae::app::Director& director = pipeline->session->director();
     // With every preset hidden or skipped the stack is fine: Spectrum bars stands in for it.
     if (!pipeline->session->start() || (!director.next_preset() && !director.emptied_by_user())) {
@@ -368,10 +360,6 @@ bool start_projectm_pipeline(App& app) {
     }
     app.projectm = std::move(pipeline);
     app.can_use_projectm = true;
-    show_pipeline(app, EngineKind::ProjectM);
-    const spectrae::core::PresetMetadata* current = app.session().director().current_preset();
-    SDL_Log("spectrae: active engine ProjectMEngine (pack=%s, preset=%s)", app.pack.version.c_str(),
-            current != nullptr ? current->id.c_str() : "-");
     return true;
   } catch (const std::exception& e) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: ProjectMEngine init failed: %s", e.what());
@@ -381,6 +369,17 @@ bool start_projectm_pipeline(App& app) {
   (void)app;
   return false;
 #endif
+}
+
+bool start_projectm_pipeline(App& app) {
+  if (!build_projectm_pipeline(app)) {
+    return false;
+  }
+  show_pipeline(app, EngineKind::ProjectM);
+  const spectrae::core::PresetMetadata* current = app.session().director().current_preset();
+  SDL_Log("spectrae: active engine ProjectMEngine (pack=%s, preset=%s)", app.pack.version.c_str(),
+          current != nullptr ? current->id.c_str() : "-");
+  return true;
 }
 
 void activate_engine_with_fallback(App& app, EngineKind desired) {
@@ -452,16 +451,17 @@ void log_stats(App& app) {
   AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
   const auto audio =
       source != nullptr ? source->stats() : spectrae::adapters::audio_android::AndroidAudioStats{};
-  SDL_Log(
-      "spectrae: %s frames=%llu fps=%.1f viewport=%ux%u scale=%.2f "
-      "preset=%s overlay=%d audio=\"%s\" banner=\"%s\" pushed=%llu read=%llu",
-      engine_log_name(app.active_engine), static_cast<unsigned long long>(stats.frames_rendered),
-      app.smoothed_fps, app.width, app.height, static_cast<double>(stats.current_scale),
-      preset != nullptr ? preset->id.c_str() : "-", app.controller.state().overlay_visible ? 1 : 0,
-      app.controller.state().audio_source_label.c_str(),
-      app.controller.state().audio_status_banner.c_str(),
-      static_cast<unsigned long long>(audio.pushed_frames),
-      static_cast<unsigned long long>(audio.read_frames));
+  SDL_Log("spectrae: %s frames=%llu fps=%.1f viewport=%ux%u scale=%.2f "
+          "preset=%s overlay=%d audio=\"%s\" banner=\"%s\" pushed=%llu read=%llu",
+          engine_log_name(app.active_engine),
+          static_cast<unsigned long long>(stats.frames_rendered), app.smoothed_fps, app.width,
+          app.height, static_cast<double>(stats.current_scale),
+          preset != nullptr ? preset->id.c_str() : "-",
+          app.controller.state().overlay_visible() ? 1 : 0,
+          app.controller.state().audio_source_label.c_str(),
+          app.controller.state().audio_status_banner.c_str(),
+          static_cast<unsigned long long>(audio.pushed_frames),
+          static_cast<unsigned long long>(audio.read_frames));
 }
 
 void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
@@ -502,6 +502,43 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
   }
 }
 
+void draw_overlay(App& app) {
+  const bool changed =
+      app.overlay.refresh(app.controller.state(), app.controller.viewport(),
+                          app.controller.revision(), spectrae::ui::InputMode::Touch);
+  app.compositor->draw_overlay(app.overlay.image(), changed, 0, app.width, app.height);
+}
+
+// One engine frame on the swapchain, measured for the governor, with the overlay on top.
+void render_visual(App& app) {
+  // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
+  app.frame_cost.add_gpu_sample(app.gpu_timer->poll());
+  app.gpu_timer->begin();
+  const float scale_before = app.session().director().latest_resolution().scale;
+  const EngineKind engine_before = app.active_engine;
+  const spectrae::ports::RenderTarget target = app.internal->target();
+  const std::uint64_t tick_start = SDL_GetTicksNS();
+  tick_with_fallback(app, target);
+  const double tick_ms = static_cast<double>(SDL_GetTicksNS() - tick_start) * 1e-6;
+  const spectrae::app::Dimensions dims =
+      app.session().director().internal_dimensions(app.width, app.height);
+  app.compositor->blit(target.framebuffer, dims.width, dims.height, 0, app.width, app.height);
+  if (app.selftest) {
+    app.selftest->sample(app.width, app.height);
+  }
+  if (app.controller.state().has_content()) {
+    draw_overlay(app);
+  }
+  app.gpu_timer->end();
+  app.frame_cost_ms = app.frame_cost.cost_ms(tick_ms);
+  if (app.active_engine != engine_before ||
+      app.session().director().latest_resolution().scale != scale_before) {
+    // Frames still in flight ran at the old scale (or on the engine a fallback replaced): fed to
+    // the new scale's governor window, heavy ones would trigger a second, cascading step-down.
+    app.discard_frame_cost();
+  }
+}
+
 SDL_AppResult render_frame(App& app) {
   if (app.selftest) {
     const bool can_toggle =
@@ -519,17 +556,25 @@ SDL_AppResult render_frame(App& app) {
       activate_engine_with_fallback(app, next); // Also discards the old engine's frame cost.
       // A fallback is not the user's choice, so it is not stored.
       if (app.active_engine == next) {
-        spectrae::core::UserSettings settings = app.keeper->settings();
-        settings.style = next == EngineKind::Native ? spectrae::core::VisualStyle::Spectrum
-                                                    : spectrae::core::VisualStyle::Milkdrop;
-        app.keeper->update(std::move(settings));
+        spectrae::core::UserSettings settings = app.controller.settings();
+        settings.style = engine_style(next);
+        app.controller.set_settings(std::move(settings));
       }
+    }
+  }
+  if (app.controller.needs_milkdrop_director()) {
+    if (build_projectm_pipeline(app)) {
+      app.controller.set_milkdrop_director(&app.projectm->session->director());
+    } else {
+      app.can_use_projectm = false;
+      show_pipeline(app, EngineKind::Native);
     }
   }
 
   using Switch = desktop::SpectrumStandIn::Switch;
   switch (app.stand_in.update(app.projectm ? &app.projectm->session->director() : nullptr,
-                              app.active_engine == EngineKind::ProjectM, app.keeper->settings())) {
+                              app.active_engine == EngineKind::ProjectM,
+                              app.controller.settings())) {
   case Switch::ToSpectrum:
     activate_engine_with_fallback(app, EngineKind::Native);
     break;
@@ -552,6 +597,7 @@ SDL_AppResult render_frame(App& app) {
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
   app.controller.tick(dt);
+  app.keeper->update(app.controller.settings());
   app.keeper->tick(dt);
   refresh_viewport(app);
 
@@ -563,35 +609,13 @@ SDL_AppResult render_frame(App& app) {
                                    app.session().director().latest_resolution().scale);
   }
 
-  // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
-  app.frame_cost.add_gpu_sample(app.gpu_timer->poll());
-  app.gpu_timer->begin();
-  const float scale_before = app.session().director().latest_resolution().scale;
-  const EngineKind engine_before = app.active_engine;
-  const spectrae::ports::RenderTarget target = app.internal->target();
-  const std::uint64_t tick_start = SDL_GetTicksNS();
-  tick_with_fallback(app, target);
-  const double tick_ms = static_cast<double>(SDL_GetTicksNS() - tick_start) * 1e-6;
-  const spectrae::app::Dimensions dims =
-      app.session().director().internal_dimensions(app.width, app.height);
-  app.compositor->blit(target.framebuffer, dims.width, dims.height, 0, app.width, app.height);
-  if (app.selftest) {
-    app.selftest->sample(app.width, app.height);
-  }
-  const spectrae::ui::UiState& state = app.controller.state();
-  if (state.overlay_visible) {
-    const bool changed =
-        app.overlay.refresh(state, app.controller.viewport(), app.controller.revision(),
-                            spectrae::ui::InputMode::Touch);
-    app.compositor->draw_overlay(app.overlay.image(), changed, 0, app.width, app.height);
-  }
-  app.gpu_timer->end();
-  app.frame_cost_ms = app.frame_cost.cost_ms(tick_ms);
-  if (app.active_engine != engine_before ||
-      app.session().director().latest_resolution().scale != scale_before) {
-    // Frames still in flight ran at the old scale (or on the engine a fallback replaced): fed to
-    // the new scale's governor window, heavy ones would trigger a second, cascading step-down.
+  if (app.controller.visual_covered()) {
+    // The overlay is opaque: no engine frame, and nothing for the governor to learn from.
+    app.session().tick_covered();
     app.discard_frame_cost();
+    draw_overlay(app);
+  } else {
+    render_visual(app);
   }
   if (!SDL_GL_SwapWindow(app.window)) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: SDL_GL_SwapWindow: %s", SDL_GetError());
@@ -616,7 +640,7 @@ SDL_AppResult render_frame(App& app) {
          .width = app.width,
          .height = app.height,
          .display_hz = mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0,
-         .overlay_visible = state.overlay_visible});
+         .overlay_visible = app.controller.state().overlay_visible()});
     return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
   }
   return SDL_APP_CONTINUE;
@@ -772,7 +796,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.touch.cancel();
     break;
   case SDL_EVENT_KEY_DOWN:
-    // Back closes the drawer, then hides the overlay, then leaves the app.
+    // Back closes the sheet, then hides the controls, then leaves the app.
     if (event->key.key == SDLK_AC_BACK || event->key.key == SDLK_ESCAPE) {
       request = app.controller.handle_key(desktop::Key::Escape);
     } else if (event->key.key == SDLK_E) {

@@ -47,8 +47,8 @@ public:
   Script(DesktopController& controller, SelftestReport& report, bool expect_fullscreen)
       : controller_(controller), report_(report) {
     const ui::UiState& initial = controller.state();
-    report.starts_pure_fullscreen = initial.fullscreen == expect_fullscreen &&
-                                    !initial.overlay_visible && !initial.preset_drawer_open;
+    report.starts_pure_fullscreen =
+        initial.fullscreen == expect_fullscreen && !initial.has_content();
   }
 
   // Applies the input for frame `index` and advances the controller one frame. Returns true when
@@ -66,8 +66,8 @@ public:
       controller_.handle_key(Key::V);
     }
     if (at(2, 3)) {
-      controller_.handle_key(Key::Escape); // Closes the drawer.
-      controller_.handle_key(Key::Escape); // Hides the overlay.
+      controller_.handle_key(Key::Escape); // Closes the library.
+      controller_.handle_key(Key::Escape); // Hides the controls.
       controller_.handle_key(Key::L);
     }
     if (at(5, 6)) {
@@ -79,7 +79,7 @@ public:
 
   void after_frame(bool overlay_drawn, bool non_black, double ms) {
     ++report_.frames_rendered;
-    if (controller_.state().overlay_visible) {
+    if (controller_.state().has_content()) { // A message outlives the controls.
       ++report_.overlay_visible_frames;
     } else {
       ++report_.overlay_hidden_frames;
@@ -93,7 +93,7 @@ public:
     report_.timing = frame_percentiles(frame_ms_);
     report_.final_scale = pipeline.session->director().latest_resolution().scale;
     report_.presets_loaded = presets_loaded_ + pipeline.session->stats().presets_loaded;
-    report_.escape_quits_when_hidden = !controller_.state().overlay_visible &&
+    report_.escape_quits_when_hidden = !controller_.state().overlay_visible() &&
                                        controller_.handle_key(Key::Escape) == HostRequest::Quit;
   }
 
@@ -137,7 +137,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&pipeline->session->director());
+  bind_pipeline(controller, *pipeline);
   report.renderer = "software";
   Script script(controller, report, options.fullscreen);
 
@@ -148,15 +148,19 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
   for (std::uint32_t i = 0; i < options.frames; ++i) {
     script.before_frame(i);
     const auto start = std::chrono::steady_clock::now();
-    pipeline->session->tick({0, options.width, options.height});
+    if (controller.visual_covered()) {
+      pipeline->session->tick_covered();
+    } else {
+      pipeline->session->tick({0, options.width, options.height});
+    }
     const ui::UiState& state = controller.state();
     if (composed_revision != controller.revision()) {
       frame = base;
-      if (state.overlay_visible) {
+      if (state.has_content()) {
         ui::SoftwareOverlayRenderer renderer(frame);
         renderer.render_overlay(state, controller.viewport(), ui::InputMode::Pointer);
       }
-      composed_has_overlay = state.overlay_visible && frame.rgba != base.rgba;
+      composed_has_overlay = state.has_content() && frame.rgba != base.rgba;
       composed_revision = controller.revision();
     }
     const double ms = Ms(std::chrono::steady_clock::now() - start).count();
@@ -212,7 +216,7 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&pipeline->session->director());
+  bind_pipeline(controller, *pipeline);
   Script script(controller, report, options.fullscreen);
 
   double last_ms = 0.0;
@@ -224,31 +228,37 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
         controller.bind_director(nullptr);
         pipeline.reset();
         pipeline = make_pipeline(next, options, clock, audio.source.get(), kSelftestSeed);
-        controller.bind_director(&pipeline->session->director());
+        bind_pipeline(controller, *pipeline);
         ++report.engine_switches;
       }
     }
     const auto start = std::chrono::steady_clock::now();
-    pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
-    const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
-    compositor.blit(internal.target().framebuffer, dims.width, dims.height,
-                    output.target().framebuffer, w, h);
+    const bool covered = controller.visual_covered();
+    if (covered) {
+      pipeline->session->tick_covered();
+    } else {
+      pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
+      const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
+      compositor.blit(internal.target().framebuffer, dims.width, dims.height,
+                      output.target().framebuffer, w, h);
+    }
     bool drawn = false;
     const ui::UiState& state = controller.state();
-    if (state.overlay_visible) {
+    if (state.has_content()) {
       const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
       compositor.draw_overlay(overlay.image(), changed, output.target().framebuffer, w, h);
       drawn = overlay.has_content();
     }
     GlCompositor::finish();
-    last_ms = Ms(std::chrono::steady_clock::now() - start).count();
+    const double ms = Ms(std::chrono::steady_clock::now() - start).count();
+    last_ms = covered ? 0.0 : ms;
     adapters::render_gl::ImageBuffer pixels = output.read_pixels();
     const bool non_black = !pixels.is_all_black();
     if (is_screenshot_frame(options, i)) {
       save_screenshot(*options.screenshot, std::move(pixels));
     }
     controller.set_frame_stats(60.0F, pipeline->session->director().latest_resolution().scale);
-    script.after_frame(drawn, non_black, last_ms);
+    script.after_frame(drawn, non_black, ms);
   }
   script.finish(*pipeline);
   // Engines free GL objects, so they go before the context.

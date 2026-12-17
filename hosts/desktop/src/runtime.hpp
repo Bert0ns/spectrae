@@ -3,6 +3,7 @@
 #include "app/session.hpp"
 #include "core/user_settings.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
+#include "hosts/desktop/desktop_controller.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
@@ -50,6 +51,11 @@ make_settings_store(const DesktopCliOptions& options);
 make_pipeline(EngineKind kind, const DesktopCliOptions& options, ports::IClock& clock,
               ports::IAudioSource* audio, std::uint64_t seed,
               const core::UserSettings& settings = {});
+
+[[nodiscard]] core::VisualStyle engine_style(EngineKind kind);
+
+// Makes `pipeline` the one the controller shows.
+void bind_pipeline(DesktopController& controller, Pipeline& pipeline);
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;
