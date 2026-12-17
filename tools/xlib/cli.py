@@ -21,6 +21,13 @@ from xlib import (
 )
 
 
+def _bass_percent(text: str) -> int:
+    value = _non_negative_int(text)
+    if value > 200:
+        raise argparse.ArgumentTypeError(f"must be 0 to 200, got {value}")
+    return value
+
+
 def _non_negative_int(text: str) -> int:
     try:
         value = int(text)
@@ -65,6 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_gallery.add_argument("--out-dir", help="Optional output directory (default: out/gallery)")
     p_react = sub.add_parser("react", help="Run headless audio-reactivity checks")
     p_react.add_argument("--preset", help="CMake preset name")
+    p_react.add_argument(
+        "--bass-reaction", type=_bass_percent, default=100, help="Percent, 0 to 200"
+    )
     p_triage = sub.add_parser("triage", help="Render assets/presets.zip and write a tiered manifest")
     p_triage.add_argument("--preset", help="CMake preset name")
     p_triage.add_argument(

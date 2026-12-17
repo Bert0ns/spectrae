@@ -134,7 +134,8 @@ TEST_CASE("settings keeper works without a store", "[desktop][settings]") {
   CHECK(keeper.settings() == with_pace(10));
 }
 
-TEST_CASE("stored pace and pool apply before the first preset", "[desktop][settings]") {
+TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
+          "[desktop][settings]") {
   std::vector<core::PresetMetadata> presets(3);
   presets[0] = {.id = "calm", .name = "", .path = "calm", .avg_motion = 0.01F};
   presets[1] = {.id = "flow", .name = "", .path = "flow", .avg_motion = 0.03F};
@@ -145,8 +146,10 @@ TEST_CASE("stored pace and pool apply before the first preset", "[desktop][setti
 
   UserSettings settings = with_pace(300);
   settings.pool = core::PlaybackPool::Wild;
+  settings.bass_reaction_percent = 160;
   hosts::desktop::apply_settings(director, settings);
   CHECK(director.auto_advance_seconds() == 300.0);
+  CHECK(director.bass_reaction_percent() == 160);
   director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
   REQUIRE(director.current_preset() != nullptr);
   CHECK(director.current_preset()->id == "wild");

@@ -22,6 +22,7 @@ public:
   void submit_audio(const core::AudioFrame& frame) override {
     audio_submissions_ += 1;
     audio_samples_submitted_ += frame.interleaved_pcm.size();
+    last_audio_.assign(frame.interleaved_pcm.begin(), frame.interleaved_pcm.end());
   }
 
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override {
@@ -51,6 +52,10 @@ public:
 
   [[nodiscard]] std::uint64_t audio_samples_submitted() const {
     return audio_samples_submitted_;
+  }
+
+  [[nodiscard]] const std::vector<float>& last_audio() const {
+    return last_audio_;
   }
 
   [[nodiscard]] std::uint64_t frames_rendered() const {
@@ -89,6 +94,7 @@ private:
   bool supports_mesh_size_ = true;
   std::uint64_t audio_submissions_ = 0;
   std::uint64_t audio_samples_submitted_ = 0;
+  std::vector<float> last_audio_;
   std::uint64_t frames_rendered_ = 0;
   std::vector<std::string> loaded_presets_;
   double last_transition_seconds_ = 0.0;

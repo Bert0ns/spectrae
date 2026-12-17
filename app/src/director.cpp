@@ -45,6 +45,7 @@ void Director::refresh_device_info() {
     if (audio_scratch_.size() < max_samples) {
       audio_scratch_.resize(max_samples);
     }
+    bass_shelf_.set_format(audio_sample_rate_, audio_channels_);
   }
   if (engine_ != nullptr) {
     supports_mesh_size_ = engine_->capabilities().supports_mesh_size;
@@ -69,6 +70,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
         audio_source_->read(std::span<float>(audio_scratch_.data(), desired_samples));
     result.audio_samples_consumed = read_samples;
     if (read_samples > 0) {
+      bass_shelf_.process(std::span<float>(audio_scratch_.data(), read_samples));
       const core::AudioFrame frame{std::span<const float>(audio_scratch_.data(), read_samples),
                                    audio_sample_rate_, audio_channels_};
       analyzer_.process(frame);
@@ -260,6 +262,14 @@ void Director::set_paused(bool paused) {
 
 bool Director::is_paused() const {
   return scheduler_.paused();
+}
+
+void Director::set_bass_reaction_percent(int percent) {
+  bass_shelf_.set_percent(percent);
+}
+
+int Director::bass_reaction_percent() const {
+  return bass_shelf_.percent();
 }
 
 bool Director::toggle_lock() {

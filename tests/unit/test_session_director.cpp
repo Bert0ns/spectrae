@@ -11,6 +11,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -428,6 +429,38 @@ TEST_CASE("Director handles mono and zero-channel audio sources safely", "[app][
   zero_session.start();
   REQUIRE(zero_session.tick({0U, 1280U, 720U}));
   REQUIRE(zero_session.stats().audio_samples_consumed == 512U);
+}
+
+TEST_CASE("Director applies the bass reaction once, to both the analyzer and the engine",
+          "[app][director][audio]") {
+  const core::WavData tone =
+      core::generate_sine({.sample_rate = 48000, .channels = 2, .duration_seconds = 1.0}, 60.0);
+  // Plays 30 frames; returns the last block the engine got and what the analyzer saw.
+  const auto play = [&tone](int percent) {
+    ports::MemoryAudioSource audio(tone);
+    contract::NullVisualizerEngine engine;
+    app::Director director(&audio, &engine);
+    CHECK(director.bass_reaction_percent() == 100);
+    director.set_bass_reaction_percent(percent);
+    CHECK(director.bass_reaction_percent() == percent);
+    for (std::uint64_t i = 0; i < 30; ++i) {
+      director.step({static_cast<double>(i) / 60.0, 1.0 / 60.0, i}, {0U, 640U, 360U});
+    }
+    return std::pair{engine.last_audio(), director.latest_spectrum()};
+  };
+  const auto peak = [](const std::vector<float>& pcm) {
+    return *std::max_element(pcm.begin(), pcm.end());
+  };
+
+  const auto [plain, plain_spectrum] = play(100);
+  CHECK(std::equal(plain.begin(), plain.end(), tone.samples.begin() + 29 * 1600));
+  const auto [cut, cut_spectrum] = play(0);
+  const auto [boost, boost_spectrum] = play(200);
+  // 60 Hz moves by -11.6 dB and +5.8 dB. Filtering twice would double that.
+  CHECK(peak(cut) / peak(plain) == Catch::Approx(0.263).margin(0.02));
+  CHECK(peak(boost) / peak(plain) == Catch::Approx(1.95).margin(0.05));
+  CHECK(cut_spectrum.bass / plain_spectrum.bass == Catch::Approx(0.263).margin(0.02));
+  CHECK(boost_spectrum.bass / plain_spectrum.bass == Catch::Approx(1.95).margin(0.05));
 }
 
 TEST_CASE("Director works with null optional dependencies and read-only repository",
