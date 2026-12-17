@@ -1,12 +1,15 @@
 #include "core/scheduler.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace spectrae::core {
 namespace {
 
 constexpr std::size_t kMaxHistory = 64;
+constexpr double kMinAutoAdvanceSeconds = 5.0;
+constexpr double kMaxAutoAdvanceSeconds = 3600.0;
 
 } // namespace
 
@@ -18,7 +21,7 @@ std::optional<PresetChange> Scheduler::update(const FrameTime& time) {
   if (current_.empty()) {
     return next();
   }
-  if (locked_ || now_seconds_ - last_switch_seconds_ < config_.auto_advance_seconds) {
+  if (locked_ || paused() || elapsed_seconds() < config_.auto_advance_seconds) {
     return std::nullopt;
   }
   return next();
@@ -54,8 +57,48 @@ std::optional<PresetChange> Scheduler::previous() {
   return std::nullopt;
 }
 
+bool Scheduler::has_eligible_in(PlaybackPool pool) const {
+  const std::vector<PresetMetadata>& presets = catalog_.presets();
+  return std::any_of(presets.begin(), presets.end(), [this, pool](const PresetMetadata& preset) {
+    return is_eligible(preset, config_.max_tier) && in_pool(preset, pool);
+  });
+}
+
+void Scheduler::set_auto_advance_seconds(double seconds) {
+  if (std::isfinite(seconds)) {
+    config_.auto_advance_seconds =
+        std::clamp(seconds, kMinAutoAdvanceSeconds, kMaxAutoAdvanceSeconds);
+  }
+}
+
+void Scheduler::set_paused(bool paused_now) {
+  if (paused_now == paused()) {
+    return;
+  }
+  if (paused_now) {
+    paused_elapsed_ = elapsed_seconds();
+  } else {
+    last_switch_seconds_ = now_seconds_ - *paused_elapsed_;
+    paused_elapsed_.reset();
+  }
+}
+
+std::optional<double> Scheduler::seconds_until_next() const {
+  if (locked_ || current_.empty()) {
+    return std::nullopt;
+  }
+  return std::max(config_.auto_advance_seconds - elapsed_seconds(), 0.0);
+}
+
+double Scheduler::elapsed_seconds() const {
+  return paused_elapsed_.value_or(now_seconds_ - last_switch_seconds_);
+}
+
 std::optional<std::string> Scheduler::pick() {
   std::vector<const PresetMetadata*> candidates = catalog_.eligible_for_tier(config_.max_tier);
+  if (has_eligible_in(pool_)) {
+    std::erase_if(candidates, [this](const PresetMetadata* p) { return !in_pool(*p, pool_); });
+  }
   if (candidates.size() > 1) {
     std::erase_if(candidates, [this](const PresetMetadata* p) { return p->id == current_; });
   }
@@ -92,6 +135,9 @@ void Scheduler::push_history(std::string_view next_id) {
 PresetChange Scheduler::switch_to(std::string id) {
   current_ = std::move(id);
   last_switch_seconds_ = now_seconds_;
+  if (paused()) {
+    paused_elapsed_ = 0.0;
+  }
   return PresetChange{current_, config_.transition_seconds};
 }
 

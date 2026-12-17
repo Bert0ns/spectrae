@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -346,6 +347,91 @@ TEST_CASE("PresetManifestRepository strips optional UTF-8 BOM from manifest and 
   CHECK(presets[0].id == "bom_preset");
   CHECK(presets[0].favorite);
   CHECK_FALSE(presets[0].banned);
+}
+
+TEST_CASE("PresetManifestRepository reads author, motion, and thumbnail when present",
+          "[adapters][preset_manifest]") {
+  TempDir tmp;
+  const std::filesystem::path manifest_path = tmp.path / "manifest.json";
+  write_text_file(manifest_path, R"json({
+  "version": 1,
+  "presets": [
+    {"id": "a", "name": "$$$ Royal - Mashup_(13)", "path": "a.milk", "tier": "tv-safe",
+     "avg_motion": 0.009082, "thumbnail": "thumbs/a.webp"},
+    {"id": "b", "name": "Geiss - Molten Glass", "author": "Ryan Geiss", "path": "b.milk",
+     "tier": "tv-safe"},
+    {"id": "c", "name": "Geiss - Wrong Types", "author": 5, "path": "c.milk", "tier": "tv-safe",
+     "avg_motion": "fast", "thumbnail": false},
+    {"id": "dir/Some - id_only", "path": "d.milk", "tier": "tv-safe", "author": ""}
+  ]
+})json");
+
+  PresetManifestRepository repo(manifest_path, {});
+  const std::vector<core::PresetMetadata> presets = repo.list_presets();
+  REQUIRE(presets.size() == 4U);
+
+  CHECK(presets[0].author == "Royal");
+  CHECK(presets[0].name == "Mashup (13)");
+  CHECK(presets[0].avg_motion == 0.009082F);
+  CHECK(presets[0].thumbnail == "thumbs/a.webp");
+
+  CHECK(presets[1].author == "Ryan Geiss");
+  CHECK(presets[1].name == "Molten Glass");
+  CHECK_FALSE(presets[1].avg_motion.has_value());
+  CHECK(presets[1].thumbnail.empty());
+
+  CHECK(presets[2].author == "Geiss");
+  CHECK(presets[2].name == "Wrong Types");
+  CHECK_FALSE(presets[2].avg_motion.has_value());
+  CHECK(presets[2].thumbnail.empty());
+
+  // Without a name the id is shown as it is.
+  CHECK(presets[3].author.empty());
+  CHECK(presets[3].name == "dir/Some - id_only");
+}
+
+TEST_CASE("The bundled pack splits into 9 calm, 16 flow, and 7 wild presets",
+          "[adapters][preset_manifest]") {
+  PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
+  const std::vector<core::PresetMetadata> presets = repo.list_presets();
+  REQUIRE(presets.size() == 32U);
+  const auto count = [&presets](core::Mood mood) {
+    return std::count_if(
+        presets.begin(), presets.end(),
+        [mood](const core::PresetMetadata& preset) { return core::mood_of(preset) == mood; });
+  };
+  CHECK(count(core::Mood::Calm) == 9);
+  CHECK(count(core::Mood::Flow) == 16);
+  CHECK(count(core::Mood::Wild) == 7);
+}
+
+TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest][app]") {
+  TempDir tmp;
+  const std::filesystem::path prefs_path = tmp.path / "prefs.json";
+  contract::NullVisualizerEngine engine;
+  std::string hidden;
+  std::string liked;
+  {
+    PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
+    app::Director director(nullptr, &engine, &repo);
+    director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
+    hidden = director.current_preset()->id;
+    REQUIRE(director.ban_current());
+    liked = director.current_preset()->id;
+    REQUIRE(director.set_favorite(liked, true));
+  }
+  {
+    PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
+    app::Director director(nullptr, &engine, &repo);
+    CHECK(director.hidden_count() == 1U);
+    CHECK(director.catalog().find(hidden)->banned);
+    CHECK(director.set_pool(core::PlaybackPool::Liked));
+    REQUIRE(director.unhide_all());
+  }
+  PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
+  const app::Director director(nullptr, &engine, &repo);
+  CHECK(director.hidden_count() == 0U);
+  CHECK(director.catalog().find(liked)->favorite);
 }
 
 } // namespace

@@ -479,21 +479,37 @@ std::optional<core::PresetMetadata> parse_preset_entry(const JsonValue& entry) {
     return std::nullopt;
   }
 
-  std::string name = id;
+  core::PresetName name{.author = "", .title = id};
   if (const JsonValue* name_val = find_field(obj, "name")) {
     if (!name_val->is_string()) {
       return std::nullopt;
     }
     if (!std::get<std::string>(name_val->data).empty()) {
-      name = std::get<std::string>(name_val->data);
+      name = core::split_preset_name(std::get<std::string>(name_val->data));
     }
   }
 
   core::PresetMetadata meta;
   meta.id = id;
-  meta.name = std::move(name);
+  meta.name = std::move(name.title);
+  meta.author = std::move(name.author);
   meta.path = path;
   meta.tier = *tier;
+
+  // Optional fields: a missing or mistyped value is ignored, so older manifests still load.
+  if (const JsonValue* author_val = find_field(obj, "author");
+      author_val != nullptr && author_val->is_string() &&
+      !std::get<std::string>(author_val->data).empty()) {
+    meta.author = std::get<std::string>(author_val->data);
+  }
+  if (const JsonValue* motion_val = find_field(obj, "avg_motion");
+      motion_val != nullptr && motion_val->is_number()) {
+    meta.avg_motion = static_cast<float>(std::get<double>(motion_val->data));
+  }
+  if (const JsonValue* thumbnail_val = find_field(obj, "thumbnail");
+      thumbnail_val != nullptr && thumbnail_val->is_string()) {
+    meta.thumbnail = std::get<std::string>(thumbnail_val->data);
+  }
 
   if (const JsonValue* fav_val = find_field(obj, "favorite");
       fav_val != nullptr && fav_val->is_bool()) {

@@ -33,17 +33,19 @@ public:
   Scheduler(const PresetCatalog& catalog, SchedulerConfig config, std::uint64_t seed);
 
   // Call once per frame. Picks the first preset on the first call, then advances every
-  // auto_advance_seconds unless locked.
+  // auto_advance_seconds unless locked or paused. Automatic changes and next() pick inside the
+  // pool, or from every eligible preset while the pool has none.
   std::optional<PresetChange> update(const FrameTime& time);
 
   // Manual skip; works even when locked and restarts the auto-advance timer.
   std::optional<PresetChange> next();
 
-  // Returns to the most recent earlier preset that is still eligible.
+  // Returns to the most recent earlier preset that is still eligible, inside the pool or not.
   std::optional<PresetChange> previous();
 
   // Jumps directly to an eligible preset by id; works even when locked and restarts the
-  // auto-advance timer. Returns nullopt if unknown or ineligible.
+  // auto-advance timer. The preset may be outside the pool; the next change returns to the pool.
+  // Returns nullopt if unknown or ineligible.
   std::optional<PresetChange> select_preset(std::string_view preset_id);
 
   // While locked, update() never advances on its own.
@@ -55,12 +57,44 @@ public:
     return locked_;
   }
 
+  // Takes effect on the next pick.
+  void set_pool(PlaybackPool pool) {
+    pool_ = pool;
+  }
+
+  [[nodiscard]] PlaybackPool pool() const {
+    return pool_;
+  }
+
+  // True if the pool holds at least one eligible preset.
+  [[nodiscard]] bool has_eligible_in(PlaybackPool pool) const;
+
+  // Clamped to 5 to 3600 seconds; non-finite values are ignored. The time already played counts
+  // toward the new interval.
+  void set_auto_advance_seconds(double seconds);
+
+  [[nodiscard]] double auto_advance_seconds() const {
+    return config_.auto_advance_seconds;
+  }
+
+  // Freezes the time left until the next automatic change without locking. Manual changes still
+  // work and restart the (frozen) countdown.
+  void set_paused(bool paused_now);
+
+  [[nodiscard]] bool paused() const {
+    return paused_elapsed_.has_value();
+  }
+
+  // Time left as of the last update(). Empty while locked or before the first pick.
+  [[nodiscard]] std::optional<double> seconds_until_next() const;
+
   // Empty until the first pick.
   [[nodiscard]] const std::string& current() const {
     return current_;
   }
 
 private:
+  [[nodiscard]] double elapsed_seconds() const;
   std::optional<std::string> pick();
   void push_history(std::string_view next_id);
   PresetChange switch_to(std::string id);
@@ -72,6 +106,8 @@ private:
   std::vector<std::string> history_;
   double now_seconds_ = 0.0;
   double last_switch_seconds_ = 0.0;
+  std::optional<double> paused_elapsed_; // Time played when paused; empty while running.
+  PlaybackPool pool_ = PlaybackPool::Everything;
   bool locked_ = false;
 };
 

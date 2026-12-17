@@ -137,19 +137,11 @@ bool Director::select_preset(std::string_view preset_id) {
 
 bool Director::toggle_favorite() {
   const core::PresetMetadata* preset = current_preset();
-  if (preset == nullptr) {
-    return false;
-  }
-  const std::string id = preset->id;
-  const bool next_favorite = !preset->favorite;
-  const bool banned = preset->banned;
-  if (!catalog_.set_favorite(id, next_favorite)) {
-    return false;
-  }
-  if (repository_ != nullptr && !repository_->save_preference(id, next_favorite, banned)) {
-    return false;
-  }
-  return true;
+  return preset != nullptr && set_favorite(preset->id, !preset->favorite);
+}
+
+bool Director::set_favorite(std::string_view id, bool favorite) {
+  return catalog_.set_favorite(id, favorite) && save_preference(id);
 }
 
 bool Director::ban_current() {
@@ -157,16 +149,38 @@ bool Director::ban_current() {
   if (preset == nullptr) {
     return false;
   }
-  const std::string id = preset->id;
-  const bool favorite = preset->favorite;
-  if (!catalog_.set_banned(id, true)) {
-    return false;
-  }
-  const bool saved = (repository_ == nullptr) || repository_->save_preference(id, favorite, true);
+  catalog_.set_banned(preset->id, true);
+  const bool saved = save_preference(preset->id);
   if (!next_preset()) {
     active_preset_id_.clear();
   }
   return saved;
+}
+
+bool Director::unhide(std::string_view id) {
+  const core::PresetMetadata* preset = catalog_.find(id);
+  if (preset == nullptr || !preset->banned) {
+    return false;
+  }
+  catalog_.set_banned(id, false);
+  return save_preference(id);
+}
+
+bool Director::unhide_all() {
+  bool saved = true;
+  for (const core::PresetMetadata& preset : catalog_.presets()) {
+    if (preset.banned && !unhide(preset.id)) {
+      saved = false;
+    }
+  }
+  return saved;
+}
+
+std::size_t Director::hidden_count() const {
+  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
+  return static_cast<std::size_t>(
+      std::count_if(presets.begin(), presets.end(),
+                    [](const core::PresetMetadata& preset) { return preset.banned; }));
 }
 
 bool Director::skip_broken_current() {
@@ -174,14 +188,51 @@ bool Director::skip_broken_current() {
   if (preset == nullptr) {
     return false;
   }
-  if (!catalog_.set_banned(preset->id, true)) {
-    return false;
-  }
+  catalog_.set_broken(preset->id, true);
   if (!next_preset()) {
     active_preset_id_.clear();
     return false;
   }
   return true;
+}
+
+bool Director::set_pool(core::PlaybackPool pool) {
+  if (!scheduler_.has_eligible_in(pool)) {
+    return false;
+  }
+  scheduler_.set_pool(pool);
+  // Before the first pick there is nothing to replace: the first step() picks inside the pool.
+  if (!scheduler_.current().empty()) {
+    const core::PresetMetadata* preset = current_preset();
+    if (preset == nullptr || !core::in_pool(*preset, pool)) {
+      next_preset();
+    }
+  }
+  return true;
+}
+
+core::PlaybackPool Director::pool() const {
+  return scheduler_.pool();
+}
+
+void Director::set_auto_advance_seconds(double seconds) {
+  scheduler_.set_auto_advance_seconds(seconds);
+}
+
+double Director::auto_advance_seconds() const {
+  return scheduler_.auto_advance_seconds();
+}
+
+std::optional<double> Director::seconds_until_next() const {
+  return scheduler_.seconds_until_next();
+}
+
+void Director::set_paused(bool paused) {
+  scheduler_.set_paused(paused);
+}
+
+bool Director::is_paused() const {
+  return scheduler_.paused();
 }
 
 bool Director::toggle_lock() {
@@ -221,6 +272,13 @@ std::uint64_t Director::presets_loaded() const {
   return presets_loaded_;
 }
 
+bool Director::save_preference(std::string_view id) {
+  const core::PresetMetadata* preset = catalog_.find(id);
+  return preset != nullptr &&
+         (repository_ == nullptr ||
+          repository_->save_preference(preset->id, preset->favorite, preset->banned));
+}
+
 bool Director::try_load_single(const core::PresetChange& change) {
   const core::PresetMetadata* preset = catalog_.find(change.preset_id);
   if (preset == nullptr) {
@@ -246,7 +304,7 @@ bool Director::apply_preset_change(const core::PresetChange& initial_change,
       return true;
     }
     // Exclude broken presets in memory so the scheduler advances rather than getting stuck.
-    catalog_.set_banned(current_change->preset_id, true);
+    catalog_.set_broken(current_change->preset_id, true);
     current_change = fallback_to_previous ? scheduler_.previous() : scheduler_.next();
   }
   return false;

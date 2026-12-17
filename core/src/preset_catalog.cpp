@@ -1,9 +1,59 @@
 #include "core/preset_catalog.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace spectrae::core {
+namespace {
+
+constexpr float kFlowMinMotion = 0.020F;
+constexpr float kWildMinMotion = 0.045F;
+
+} // namespace
+
+PresetName split_preset_name(std::string_view raw) {
+  constexpr std::string_view kPrefix = "$$$ ";
+  constexpr std::string_view kSeparator = " - ";
+  if (raw.starts_with(kPrefix)) {
+    raw.remove_prefix(kPrefix.size());
+  }
+  PresetName name;
+  if (const std::size_t at = raw.find(kSeparator); at != std::string_view::npos) {
+    name.author = raw.substr(0, at);
+    raw.remove_prefix(at + kSeparator.size());
+  }
+  name.title = raw;
+  std::replace(name.author.begin(), name.author.end(), '_', ' ');
+  std::replace(name.title.begin(), name.title.end(), '_', ' ');
+  return name;
+}
+
+Mood mood_of(const PresetMetadata& preset) {
+  if (!preset.avg_motion || !std::isfinite(*preset.avg_motion)) {
+    return Mood::Flow;
+  }
+  if (*preset.avg_motion < kFlowMinMotion) {
+    return Mood::Calm;
+  }
+  return *preset.avg_motion < kWildMinMotion ? Mood::Flow : Mood::Wild;
+}
+
+bool in_pool(const PresetMetadata& preset, PlaybackPool pool) {
+  switch (pool) {
+  case PlaybackPool::Everything:
+    return true;
+  case PlaybackPool::Liked:
+    return preset.favorite;
+  case PlaybackPool::Calm:
+    return mood_of(preset) == Mood::Calm;
+  case PlaybackPool::Flow:
+    return mood_of(preset) == Mood::Flow;
+  case PlaybackPool::Wild:
+    return mood_of(preset) == Mood::Wild;
+  }
+  return true;
+}
 
 bool PresetCatalog::add(PresetMetadata preset) {
   if (find(preset.id) != nullptr) {
@@ -38,6 +88,15 @@ bool PresetCatalog::set_banned(std::string_view id, bool banned) {
     return false;
   }
   preset->banned = banned;
+  return true;
+}
+
+bool PresetCatalog::set_broken(std::string_view id, bool broken) {
+  PresetMetadata* preset = find_mutable(id);
+  if (preset == nullptr) {
+    return false;
+  }
+  preset->broken = broken;
   return true;
 }
 
