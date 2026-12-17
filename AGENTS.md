@@ -15,7 +15,7 @@ AI coding agents write most of this repo. Read this first.
 1. Define or update the spec in [`docs/design.md`](docs/design.md) (and `docs/adr/`).
 2. Break the spec into small, trackable GitHub issues.
 3. Open **one PR per issue** and link it (`Closes #<n>`). Never open a PR without a GitHub issue.
-4. In T3 Code, run each issue in its own top-level thread in a worktree (not a subagent). Reviews and review-fix checks can run as delegated tasks.
+4. In T3 Code, run each issue in its own top-level thread in a worktree (not a subagent). Reviews can run as delegated tasks; only delegate a re-check after substantial review changes (skip it for small, test-covered fixes).
    - Concurrency sweet spot (measured on the workstation): up to 3 parallel implementation worktrees on disjoint modules, plus 1–2 read-only review/merge agents. All builds go through `./x`, which serializes them with `flock`, caps jobs, and uses the shared `ccache`.
 
 ## Architecture rules
@@ -60,7 +60,7 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 | Strong | Opus 5.5 medium/high, Gemini 4 Neon medium/high | Engine isolation, adaptive resolution, lock-free ring buffer, GL/GLES backend, JNI capture, design decisions, perf work, worker escalations |
 
 - Give simpler worker tasks to Gemini 4 Hydrogen high than Sonnet 5.5 high. Use Opus 5.5 medium for moderate logic and real-device debugging; use Opus 5.5 high or Gemini 4 Neon for the hardest work.
-- Run `code-review` with a different model (and provider when possible) at the tier matching the change. Updating `docs/design.md` alone takes a worker; new design decisions take a strong model; re-checking review fixes takes a worker.
+- Run `code-review` with a different model (and provider when possible) at the tier matching the change. Updating `docs/design.md` alone takes a worker; new design decisions take a strong model; re-checking substantial review fixes takes a worker (skip delegated re-checks for small, test-covered fixes).
 
 ## Commits and pull requests
 
