@@ -1181,6 +1181,34 @@ TEST_CASE("the controls slide in and out over 220 ms, at once with reduced motio
   }
 }
 
+TEST_CASE("the controls ease out on the way out too, and turning back never jumps",
+          "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.panel_reveal == 1.0F);
+  controller.tick(0.055);
+  const float first = state.panel_reveal;
+  controller.tick(0.055);
+  const float second = state.panel_reveal;
+  CHECK(1.0F - first > first - second); // Fast at first, then slower.
+
+  controller.handle_key(Key::H);
+  CHECK(state.panel_reveal == second);
+  controller.tick(0.055);
+  const float back = state.panel_reveal;
+  CHECK(back > second);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.panel_reveal == back);
+  controller.tick(0.3);
+  CHECK_FALSE(state.panel_leaving);
+}
+
 TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing it",
           "[desktop][motion]") {
   Rig rig;
@@ -1253,6 +1281,23 @@ TEST_CASE("a resting pointer hovers a button and gets its tooltip after half a s
   controller.handle_pointer_motion(x, y);
   controller.handle_key(Key::Escape);
   CHECK(state.hovered_id.empty());
+}
+
+TEST_CASE("leaving a button that went away with its message clears the hover",
+          "[desktop][tooltip]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::B);
+  const ui::Rect undo = widget_rect(controller, "undo");
+  controller.handle_pointer_motion(undo.x + undo.w / 2.0F, undo.y + undo.h / 2.0F);
+  REQUIRE(controller.state().hovered_id == "undo");
+  controller.tick(10.0);
+  REQUIRE_FALSE(controller.state().has_content());
+
+  controller.handle_pointer_motion(5.0F, 5.0F);
+  controller.handle_key(Key::B);
+  CHECK(controller.state().hovered_id.empty());
+  CHECK_FALSE(controller.state().tooltip);
 }
 
 TEST_CASE("the buttons of the controls open their sheets", "[desktop]") {

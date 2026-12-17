@@ -1117,7 +1117,8 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
       continue;
     }
     const float d = vp.density_scale;
-    // Side insets leave the 320 dp the layout needs; narrower safe areas are scaled down.
+    // Side insets leave the 320 dp the layout needs; narrower safe areas are scaled down. Phones
+    // with gesture navigation have their own test below.
     const float side = std::clamp((static_cast<float>(vp.width) / d - 320.0F) / 2.0F, 0.0F, 20.0F);
     vp.insets = {.left = side * d, .top = 40.0F * d, .right = side * d, .bottom = 34.0F * d};
     for (const SceneSpec& scene : ui::default_scenes()) {
@@ -1145,6 +1146,47 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
         ui::Insets{20.0F, 40.0F, 40.0F, 60.0F});
   CHECK(ui::safe_area_insets(400, 800, 0, 0, 0, 0, 2.0F) == ui::Insets{});
   CHECK(ui::safe_area_insets(0, 0, 0, 0, 10, 10, 2.0F) == ui::Insets{});
+}
+
+TEST_CASE("phones with gesture navigation keep full-size controls", "[ui][layout][lint]") {
+  // Portrait 1080 px phones of 360, 393, and 411 dp. Only the status bar and the gesture bar take
+  // room: the Back gesture areas at the sides are not part of the layout's insets.
+  struct Phone {
+    Viewport viewport;
+    float stay_dp;
+  };
+  const std::array<Phone, 3> phones{
+      {{{.name = "phone_360", .width = 1080, .height = 2400, .density_scale = 3.0F}, 64.0F},
+       {{.name = "phone_393", .width = 1080, .height = 2400, .density_scale = 2.75F}, 76.0F},
+       {{.name = "phone_411", .width = 1080, .height = 2400, .density_scale = 2.625F}, 76.0F}}};
+  for (const Phone& phone : phones) {
+    Viewport vp = phone.viewport;
+    const float d = vp.density_scale;
+    vp.insets = {.left = 0.0F, .top = 40.0F * d, .right = 0.0F, .bottom = 32.0F * d};
+    for (const SceneSpec& scene : ui::default_scenes()) {
+      INFO("viewport=" << vp.name << " scene=" << scene.id);
+      CHECK(ui::evaluate_scene(scene, vp).lint.passed());
+    }
+    INFO("viewport=" << vp.name);
+    const LayoutResult controls = controls_on(vp);
+    CHECK(widget(controls, "play_pause_lock")->rect.w == Catch::Approx(phone.stay_dp * d));
+  }
+}
+
+TEST_CASE("a message stays above the panel while the controls leave", "[ui][layout]") {
+  UiState state = ui::default_scenes().front().state;
+  state.heart = true;
+  state.message = ui::UiMessage::Liked;
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult shown = controls_on(vp, state);
+    UiState leaving = state;
+    leaving.screen = UiScreen::None;
+    leaving.panel_leaving = true;
+    const LayoutResult going = ui::compute_layout(leaving, vp, ui::default_input_mode(vp));
+    CHECK(widget(going, "message")->rect.y == widget(shown, "message")->rect.y);
+    CHECK(widget(going, "heart")->rect.y == widget(shown, "heart")->rect.y);
+  }
 }
 
 TEST_CASE("below 320 dp the panel is laid out at 320 and scaled down", "[ui][layout]") {

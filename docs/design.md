@@ -102,9 +102,9 @@ Hosts reach the overlay through three types, so its look can change without touc
 
 `ui::form_factor()` picks the shape from the size in dp inside `Viewport::insets`, following the form factor table of the [UI spec](ui/spec.md): dock, wide dock, bar, or TV. Each screen and shape has its own function (`layout_dock`, `layout_bar`, `layout_sheet`, and one each for the performance readout, the heart, messages, and tooltips). The TV shape is the bar with TV margins and type until its own panel lands (#94). Below 320 dp wide the layout is computed at 320 and scaled down.
 
-- **Insets:** hosts fill them from `SDL_GetWindowSafeArea`. On Android that area leaves out system bars, cutouts, and the gesture areas.
+- **Insets:** hosts fill them from `SDL_GetWindowSafeArea`. On Android 11 and newer that area also leaves out the system gesture areas, about 30 dp at each side with gesture navigation, which would squeeze the dock. So the Android host takes left and right from the system bars and display cutout (`WindowInsets`, over JNI) and keeps SDL's top and bottom (`layout_insets()`). It reads them again when the window, its safe area, orientation, or focus changes, and once a second. Below Android 11, or before the window has insets, SDL's values stand. Swipes are still checked against SDL's whole safe area.
 - **Stay:** the ring around the button fills with the time until the next visual; on, the button is white with a closed lock.
-- **Motion:** the controls come and go over 220 ms with an 18 dp slide and a fade. The layout is computed once: the panel's commands carry `reveal` (see [Draw list](#draw-list)) and `UiState::panel_reveal` moves them. A leaving panel reacts to nothing. With `Viewport::reduced_motion` there is no motion.
+- **Motion:** the controls come and go over 220 ms with an 18 dp slide and a fade, easing out both ways; turning back midway continues from where they are. The layout is computed once: the panel's commands carry `reveal` (see [Draw list](#draw-list)) and `UiState::panel_reveal` moves them. A leaving panel reacts to nothing. With `Viewport::reduced_motion` there is no motion.
 - **Pointer:** on desktop a resting pointer lightens a button and, after 500 ms, shows its name and key.
 - **Performance readout:** at the top left, only with `UserSettings::show_performance`, which has no switch on screen yet (#91).
 

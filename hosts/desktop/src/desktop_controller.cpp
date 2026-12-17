@@ -24,7 +24,7 @@ using ui::UiScreen;
 constexpr double kHeartSeconds = 0.7;
 constexpr double kPanelMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
-// Below this the panel is all but gone, so it is not worth drawing.
+// The faintest the controls are drawn.
 constexpr double kPanelFloor = 0.05;
 
 // Compares what the layout of the open screen draws. `ring_progress` and `panel_reveal` are left
@@ -333,7 +333,12 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
 
 void DesktopController::handle_pointer_motion(float x, float y) {
   auto_hide_.restart();
-  if (input_mode_ != ui::InputMode::Pointer || !state_.has_content()) {
+  if (input_mode_ != ui::InputMode::Pointer) {
+    return;
+  }
+  if (!state_.has_content()) {
+    hover({}); // What was under the pointer is gone, and may come back elsewhere.
+    sync();
     return;
   }
   const ui::LayoutResult current = layout();
@@ -409,12 +414,14 @@ void DesktopController::set_screen(UiScreen screen) {
   }
   const bool from_controls = state_.screen == UiScreen::Controls;
   state_.panel_leaving = from_controls && screen == UiScreen::None && !viewport_.reduced_motion;
-  // Only the plain way out is animated, and the way back picks up where it was.
+  // Only the plain way out is animated. Either way starts from where the panel is now.
   if (screen == UiScreen::Controls) {
-    panel_progress_ = viewport_.reduced_motion ? 1.0 : panel_progress_;
+    panel_reveal_ = viewport_.reduced_motion ? 1.0 : panel_reveal_;
   } else if (!state_.panel_leaving) {
-    panel_progress_ = 0.0;
+    panel_reveal_ = 0.0;
   }
+  panel_from_ = panel_reveal_;
+  panel_time_ = 0.0;
   hover({});
   state_.screen = screen;
   state_.drawer_scroll_offset = 0.0F;
@@ -617,17 +624,18 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   return request;
 }
 
-// Eases the controls in and out.
+// Eases the controls out to their place, or out of sight.
 void DesktopController::advance_panel(double dt_seconds) {
+  if (state_.screen != UiScreen::Controls && !state_.panel_leaving) {
+    return;
+  }
   const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kPanelMotionSeconds;
-  if (state_.screen == UiScreen::Controls) {
-    panel_progress_ = std::min(panel_progress_ + step, 1.0);
-  } else if (state_.panel_leaving) {
-    panel_progress_ -= step;
-    if (panel_progress_ <= kPanelFloor) {
-      panel_progress_ = 0.0;
-      state_.panel_leaving = false;
-    }
+  panel_time_ = std::min(panel_time_ + step, 1.0);
+  const double left = 1.0 - panel_time_;
+  const double target = state_.panel_leaving ? 0.0 : 1.0;
+  panel_reveal_ = target + (panel_from_ - target) * left * left * left;
+  if (state_.panel_leaving && panel_time_ >= 1.0) {
+    state_.panel_leaving = false;
   }
 }
 
@@ -766,9 +774,8 @@ void DesktopController::project_playback() {
 }
 
 void DesktopController::sync() {
-  // Ease out; never quite 0 while open, so the first frame already draws something.
-  const double left = 1.0 - panel_progress_;
-  state_.panel_reveal = static_cast<float>(std::max(1.0 - left * left * left, kPanelFloor));
+  // Never quite 0 while open, so the first frame already draws something.
+  state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;

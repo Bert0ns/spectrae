@@ -348,7 +348,6 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     }
     if (leaving) {
       rows.clear();
-      message_bottom = frame.safe.y + frame.safe.h - frame.px(20.0F);
     } else {
       result.initial_focus_id = "next";
     }

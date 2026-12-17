@@ -24,6 +24,7 @@ using hosts::android::classify_stroke;
 using hosts::android::EdgeInsets;
 using hosts::android::Gesture;
 using hosts::android::in_system_gesture_area;
+using hosts::android::layout_insets;
 using hosts::android::touch_down;
 using hosts::android::touch_target;
 using hosts::android::touch_tick;
@@ -115,6 +116,17 @@ struct Fingers {
 };
 
 constexpr TouchPoint kVisual{540.0F, 1200.0F};
+
+TEST_CASE("the layout keeps only bars and cutouts clear at the sides", "[android][insets]") {
+  // SDL's safe area on Android 11+ includes the 90 px Back gesture areas at both sides.
+  const spectrae::ui::Insets safe_area{90.0F, 120.0F, 90.0F, 96.0F};
+  CHECK(layout_insets(safe_area, EdgeInsets{}) == spectrae::ui::Insets{0.0F, 120.0F, 0.0F, 96.0F});
+  // A cutout or a navigation bar at a side still counts.
+  CHECK(layout_insets(safe_area, EdgeInsets{.left = 105.0F, .top = 1.0F, .bottom = 2.0F}) ==
+        spectrae::ui::Insets{105.0F, 120.0F, 0.0F, 96.0F});
+  // Below Android 11, or before the window has insets, SDL's values stand.
+  CHECK(layout_insets(safe_area, std::nullopt) == safe_area);
+}
 
 } // namespace
 

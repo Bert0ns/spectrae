@@ -172,8 +172,10 @@ private:
   ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
-  std::string undo_id_;         // The visual Undo brings back.
-  double panel_progress_ = 0.0; // Of the controls' slide and fade, 0 to 1.
+  std::string undo_id_;       // The visual Undo brings back.
+  double panel_reveal_ = 0.0; // Of the controls' slide and fade, 0 to 1.
+  double panel_from_ = 0.0;   // panel_reveal_ when the running motion began.
+  double panel_time_ = 0.0;   // How much of that motion has passed, 0 to 1.
   double hover_seconds_ = 0.0;
 
   ui::UiState state_;

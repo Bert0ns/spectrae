@@ -38,6 +38,12 @@ struct EdgeInsets {
   float bottom = 0.0F;
 };
 
+// The insets the overlay is laid out in. `safe_area` is SDL's, which on Android 11+ also covers the
+// Back gesture areas at the sides. Those are for swipes, not for keeping buttons out, so left and
+// right come from `bars_and_cutout`, the system bars and display cutout, when the host has them.
+[[nodiscard]] ui::Insets layout_insets(ui::Insets safe_area,
+                                       const std::optional<EdgeInsets>& bars_and_cutout);
+
 // Stroke thresholds in dp, scaled by the viewport density.
 struct GestureThresholds {
   float tap_slop_dp = 24.0F;
