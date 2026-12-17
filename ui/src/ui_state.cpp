@@ -27,8 +27,21 @@ bool covers_visual(UiScreen screen, const Viewport& viewport) {
     return screen == UiScreen::Library;
   }
   const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
+  const float width =
+      static_cast<float>(viewport.width) - viewport.insets.left - viewport.insets.right;
   return (screen == UiScreen::Library || screen == UiScreen::Settings) &&
-         static_cast<float>(viewport.width) / density < kWideDockMinWidthDp;
+         width / density < kWideDockMinWidthDp;
+}
+
+Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,
+                        float pixels_per_unit) noexcept {
+  if (window_w <= 0 || window_h <= 0 || w <= 0 || h <= 0 || !(pixels_per_unit > 0.0F)) {
+    return {};
+  }
+  const auto inset = [pixels_per_unit](int units) {
+    return static_cast<float>(std::max(units, 0)) * pixels_per_unit;
+  };
+  return {inset(x), inset(y), inset(window_w - x - w), inset(window_h - y - h)};
 }
 
 std::string_view message_text(UiMessage message, InputMode mode) {
@@ -109,15 +122,37 @@ Viewport tv_viewport() {
   };
 }
 
-std::array<Viewport, 3> default_viewports() {
-  return {desktop_viewport(), mobile_viewport(), tv_viewport()};
+Viewport narrow_phone_viewport() {
+  return Viewport{.name = "phone_narrow", .width = 960, .height = 2100, .density_scale = 3.0F};
+}
+
+Viewport large_text_phone_viewport() {
+  Viewport viewport = mobile_viewport();
+  viewport.name = "phone_large_text";
+  viewport.text_scale = 1.3F;
+  return viewport;
+}
+
+Viewport landscape_phone_viewport() {
+  return Viewport{.name = "phone_landscape", .width = 2340, .height = 1080, .density_scale = 2.75F};
+}
+
+Viewport foldable_viewport() {
+  return Viewport{.name = "foldable", .width = 1968, .height = 2184, .density_scale = 2.625F};
+}
+
+std::vector<Viewport> default_viewports() {
+  return {desktop_viewport(),      mobile_viewport(),           tv_viewport(),
+          narrow_phone_viewport(), large_text_phone_viewport(), landscape_phone_viewport(),
+          foldable_viewport()};
 }
 
 InputMode default_input_mode(const Viewport& viewport) {
   if (viewport.is_tv) {
     return InputMode::DPad;
   }
-  if (viewport.name == "mobile" || viewport.width < viewport.height) {
+  const std::string_view name = viewport.name;
+  if (name == "mobile" || name.starts_with("phone") || viewport.width < viewport.height) {
     return InputMode::Touch;
   }
   return InputMode::Pointer;

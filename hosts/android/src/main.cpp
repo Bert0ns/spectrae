@@ -91,6 +91,145 @@ spectrae::core::VisualStyle engine_style(EngineKind kind) {
 // destroys it only after this native thread has ended, so a loaded pointer stays valid.
 std::atomic<AndroidAudioSource*> g_audio{nullptr};
 
+// The system's font size and animation settings, which the UI follows.
+struct DisplaySettings {
+  float text_scale = 1.0F;
+  bool reduced_motion = false;
+};
+
+// Clears and reports a pending Java exception. No other JNI work may follow one, so every lookup
+// and call that can throw is checked.
+bool threw(JNIEnv* env) {
+  if (!env->ExceptionCheck()) {
+    return false;
+  }
+  env->ExceptionClear();
+  return true;
+}
+
+// `result`, or nothing when producing it threw.
+template <typename T> T unless_threw(JNIEnv* env, T result) {
+  return threw(env) ? T{} : result;
+}
+
+// Runs `use(env, activity)` in a local frame of its own, if the activity can be reached.
+template <typename Use> void with_activity(Use use) {
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (env == nullptr || activity == nullptr) {
+    return;
+  }
+  if (env->PushLocalFrame(16) == 0) {
+    use(env, activity);
+    env->PopLocalFrame(nullptr);
+  } else {
+    env->ExceptionClear(); // An OutOfMemoryError.
+  }
+  env->DeleteLocalRef(activity);
+}
+
+// The object `object.name()` returns; null for a null object or a failure.
+jobject call(JNIEnv* env, jobject object, const char* name, const char* signature) {
+  if (object == nullptr) {
+    return nullptr;
+  }
+  jmethodID method =
+      unless_threw(env, env->GetMethodID(env->GetObjectClass(object), name, signature));
+  return method != nullptr ? unless_threw(env, env->CallObjectMethod(object, method)) : nullptr;
+}
+
+// The system's font size and animation settings, which the UI follows. Both are changed outside the
+// app, so they are read at start, on return, and when the window gets the focus back.
+DisplaySettings read_display_settings() {
+  DisplaySettings settings;
+  with_activity([&settings](JNIEnv* env, jobject activity) {
+    // Larger system text would no longer fit the controls (docs/ui/spec.md).
+    constexpr float kMaxTextScale = 1.3F;
+    jobject resources = call(env, activity, "getResources", "()Landroid/content/res/Resources;");
+    jobject config =
+        call(env, resources, "getConfiguration", "()Landroid/content/res/Configuration;");
+    if (config != nullptr) {
+      jfieldID field =
+          unless_threw(env, env->GetFieldID(env->GetObjectClass(config), "fontScale", "F"));
+      if (field != nullptr) {
+        settings.text_scale = std::min(env->GetFloatField(config, field), kMaxTextScale);
+      }
+    }
+    jobject resolver =
+        call(env, activity, "getContentResolver", "()Landroid/content/ContentResolver;");
+    jclass global = unless_threw(env, env->FindClass("android/provider/Settings$Global"));
+    if (resolver == nullptr || global == nullptr) {
+      return;
+    }
+    jmethodID get_float = unless_threw(
+        env, env->GetStaticMethodID(global, "getFloat",
+                                    "(Landroid/content/ContentResolver;Ljava/lang/String;F)F"));
+    if (get_float == nullptr) {
+      return;
+    }
+    jstring name = unless_threw(env, env->NewStringUTF("animator_duration_scale"));
+    if (name == nullptr) {
+      return;
+    }
+    const float scale = env->CallStaticFloatMethod(global, get_float, resolver, name, 1.0F);
+    // "Remove animations" sets the scale to zero.
+    settings.reduced_motion = !threw(env) && scale == 0.0F;
+  });
+  return settings;
+}
+
+// The system bars and display cutout the window has to keep clear of, in pixels. Nothing below
+// Android 11, or while the window has no insets yet.
+std::optional<android::EdgeInsets> read_bars_and_cutout() {
+  std::optional<android::EdgeInsets> found;
+  if (SDL_GetAndroidSDKVersion() < 30) {
+    return found;
+  }
+  with_activity([&found](JNIEnv* env, jobject activity) {
+    jobject window = call(env, activity, "getWindow", "()Landroid/view/Window;");
+    jobject view = call(env, window, "getDecorView", "()Landroid/view/View;");
+    jobject insets = call(env, view, "getRootWindowInsets", "()Landroid/view/WindowInsets;");
+    if (insets == nullptr) {
+      return;
+    }
+    jclass type = unless_threw(env, env->FindClass("android/view/WindowInsets$Type"));
+    if (type == nullptr) {
+      return;
+    }
+    int mask = 0;
+    for (const char* name : {"systemBars", "displayCutout"}) {
+      jmethodID method = unless_threw(env, env->GetStaticMethodID(type, name, "()I"));
+      if (method == nullptr) {
+        return;
+      }
+      const jint bits = env->CallStaticIntMethod(type, method);
+      if (threw(env)) {
+        return;
+      }
+      mask |= bits;
+    }
+    jmethodID get = unless_threw(env, env->GetMethodID(env->GetObjectClass(insets), "getInsets",
+                                                       "(I)Landroid/graphics/Insets;"));
+    if (get == nullptr) {
+      return;
+    }
+    jobject sides = unless_threw(env, env->CallObjectMethod(insets, get, mask));
+    if (sides == nullptr) {
+      return;
+    }
+    jclass sides_class = env->GetObjectClass(sides);
+    jfieldID left = unless_threw(env, env->GetFieldID(sides_class, "left", "I"));
+    jfieldID right =
+        left != nullptr ? unless_threw(env, env->GetFieldID(sides_class, "right", "I")) : nullptr;
+    if (right == nullptr) {
+      return;
+    }
+    found = android::EdgeInsets{.left = static_cast<float>(env->GetIntField(sides, left)),
+                                .right = static_cast<float>(env->GetIntField(sides, right))};
+  });
+  return found;
+}
+
 // The render side of the capture source; silent until the activity publishes it.
 class SharedAudioSource final : public spectrae::ports::IAudioSource {
 public:
@@ -120,6 +259,10 @@ struct EnginePipeline {
 
 struct App {
   SDL_Window* window = nullptr;
+  DisplaySettings display;
+  // What read_bars_and_cutout() said, read again only when `insets_stale`.
+  std::optional<android::EdgeInsets> bars_and_cutout;
+  bool insets_stale = true;
   SDL_GLContext gl = nullptr;
 
   SharedAudioSource audio;
@@ -434,10 +577,36 @@ void refresh_viewport(App& app) {
       app.internal->resize(w, h);
     }
   }
-  app.controller.set_viewport(spectrae::ui::Viewport{"android", w, h, app.density, false});
+  spectrae::ui::Viewport viewport{.name = "android",
+                                  .width = w,
+                                  .height = h,
+                                  .density_scale = app.density,
+                                  .text_scale = app.display.text_scale,
+                                  .reduced_motion = app.display.reduced_motion};
+  int window_w = 0;
+  int window_h = 0;
+  SDL_Rect safe{};
+  if (SDL_GetWindowSize(app.window, &window_w, &window_h) && window_w > 0 &&
+      SDL_GetWindowSafeArea(app.window, &safe)) {
+    if (std::exchange(app.insets_stale, false)) {
+      app.bars_and_cutout = read_bars_and_cutout();
+    }
+    viewport.insets = android::layout_insets(
+        spectrae::ui::safe_area_insets(window_w, window_h, safe.x, safe.y, safe.w, safe.h,
+                                       static_cast<float>(w) / static_cast<float>(window_w)),
+        app.bars_and_cutout);
+  }
+  if (viewport.insets != app.controller.viewport().insets) {
+    SDL_Log("spectrae: insets left=%.0f top=%.0f right=%.0f bottom=%.0f text_scale=%.2f",
+            static_cast<double>(viewport.insets.left), static_cast<double>(viewport.insets.top),
+            static_cast<double>(viewport.insets.right), static_cast<double>(viewport.insets.bottom),
+            static_cast<double>(viewport.text_scale));
+  }
+  app.controller.set_viewport(viewport);
 }
 
-// SDL's safe area covers the insets Android reports for its Back and Home gestures.
+// SDL's safe area covers the insets Android reports for its Back and Home gestures, so strokes are
+// checked against all of it, unlike the layout.
 bool from_system_edge(const App& app, android::TouchPoint at) {
   android::EdgeInsets insets;
   SDL_Rect safe{};
@@ -651,6 +820,7 @@ SDL_AppResult render_frame(App& app) {
   app.overlay_stats_age += dt;
   if (app.overlay_stats_age >= kOverlayStatsSeconds) {
     app.overlay_stats_age = 0.0;
+    app.insets_stale = true; // In case they moved without an event that says so.
     refresh_audio_status(app);
     app.controller.set_frame_stats(static_cast<float>(app.smoothed_fps),
                                    app.session().director().latest_resolution().scale);
@@ -747,6 +917,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
   try {
     // Parsed first, so a startup failure still reaches the report.
     app->selftest = android::SelftestDriver::from_args(argc, argv);
+    app->display = read_display_settings();
     refresh_viewport(*app);
     prepare_preset_pack(*app);
     create_gl_objects(*app);
@@ -810,8 +981,20 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     break;
   case SDL_EVENT_DID_ENTER_FOREGROUND:
     app.paused = false;
+    app.display = read_display_settings();
+    app.insets_stale = true;
     app.last_frame_ns = SDL_GetTicksNS();
     app.discard_frame_cost();
+    break;
+  case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    // The font size can change under the app, from the quick settings or in split screen.
+    app.display = read_display_settings();
+    app.insets_stale = true;
+    break;
+  case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+  case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+  case SDL_EVENT_DISPLAY_ORIENTATION: // A half turn may move a cutout and nothing else.
+    app.insets_stale = true;
     break;
   case SDL_EVENT_RENDER_DEVICE_RESET:
     app.context_lost = true;

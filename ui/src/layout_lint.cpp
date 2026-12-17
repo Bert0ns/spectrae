@@ -11,6 +11,7 @@ namespace spectrae::ui {
 namespace {
 
 constexpr float kMinTouchDp = 48.0F;
+constexpr float kTouchRoundingDp = 0.01F;
 constexpr float kMinContrastRatio = 4.5F;
 constexpr float kTvOverscanFraction = 0.05F;
 
@@ -157,7 +158,7 @@ LintReport lint_layout(const LayoutResult& layout) {
       const float min_px = std::min(w.rect.w, w.rect.h);
       const float min_dp =
           layout.viewport.density_scale > 0.0F ? min_px / layout.viewport.density_scale : 0.0F;
-      if (min_dp < kMinTouchDp) {
+      if (min_dp < kMinTouchDp - kTouchRoundingDp) {
         report.touch_target_size_ok = false;
         report.violations.push_back(LintViolation{
             .rule = LintRule::TouchTargetSize,

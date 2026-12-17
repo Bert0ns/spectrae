@@ -22,24 +22,36 @@ using ui::UiMessage;
 using ui::UiScreen;
 
 constexpr double kHeartSeconds = 0.7;
+constexpr double kPanelMotionSeconds = 0.22;
+constexpr double kTooltipSeconds = 0.5;
+// The faintest the controls are drawn.
+constexpr double kPanelFloor = 0.05;
 
-// Compares what the layout of the open screen draws. `ring_progress` is left out: renderers read it
-// when they draw.
+// Compares what the layout of the open screen draws. `ring_progress` and `panel_reveal` are left
+// out: renderers read them when they draw.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
   if (a.screen != b.screen || a.message != b.message || a.heart != b.heart ||
-      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible) {
+      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible ||
+      a.hovered_id != b.hovered_id || a.tooltip != b.tooltip ||
+      a.panel_leaving != b.panel_leaving || a.show_performance != b.show_performance) {
     return false;
+  }
+  if (b.show_performance && !ui::is_sheet(b.screen) &&
+      (a.fps != b.fps || a.internal_scale != b.internal_scale ||
+       a.audio_source_label != b.audio_source_label)) {
+    return false;
+  }
+  const bool controls = a.screen == UiScreen::Controls || b.panel_leaving;
+  if (controls) {
+    return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
+           a.liked == b.liked && a.locked == b.locked && a.style == b.style &&
+           a.can_switch_style == b.can_switch_style && a.pool == b.pool &&
+           a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen;
   }
   switch (a.screen) {
   case UiScreen::None:
-    return true;
   case UiScreen::Controls:
-    return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
-           a.tier == b.tier && a.liked == b.liked && a.locked == b.locked && a.style == b.style &&
-           a.can_switch_style == b.can_switch_style && a.pool == b.pool &&
-           a.seconds_left == b.seconds_left && a.fps == b.fps &&
-           a.internal_scale == b.internal_scale && a.audio_source_label == b.audio_source_label &&
-           a.audio_status_banner == b.audio_status_banner;
+    return true;
   case UiScreen::Library:
     return a.visual_id == b.visual_id && a.visuals == b.visuals &&
            a.drawer_scroll_offset == b.drawer_scroll_offset;
@@ -73,7 +85,7 @@ const std::string& title_of(const core::PresetMetadata& preset) {
 }
 
 bool hit_widget(const ui::WidgetBox& widget, float x, float y) {
-  if (!widget.visible || !contains(widget.rect, x, y)) {
+  if (!widget.visible || widget.passive || !contains(widget.rect, x, y)) {
     return false;
   }
   if (widget.clip_rect.has_value() && !contains(*widget.clip_rect, x, y)) {
@@ -125,14 +137,17 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "favorite") {
     return ui_action(UiAction::ToggleFavorite);
   }
-  if (id == "ban") {
-    return ui_action(UiAction::HideVisual);
-  }
   if (id == "presets_drawer") {
     return open_action(UiScreen::Library);
   }
-  if (id == "engine_toggle") {
-    return ui_action(UiAction::ToggleEngine);
+  if (id == "more") {
+    return open_action(UiScreen::More);
+  }
+  if (id == "mood") {
+    return open_action(UiScreen::Mood);
+  }
+  if (id == "fullscreen") {
+    return ui_action(UiAction::ToggleFullscreen);
   }
   if (id == "close") {
     return ui_action(UiAction::CloseScreen);
@@ -316,8 +331,35 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   return dispatch(UiAction::ShowOverlay);
 }
 
-void DesktopController::handle_pointer_motion() {
+void DesktopController::handle_pointer_motion(float x, float y) {
   auto_hide_.restart();
+  if (input_mode_ != ui::InputMode::Pointer) {
+    return;
+  }
+  if (!state_.has_content()) {
+    hover({}); // What was under the pointer is gone, and may come back elsewhere.
+    sync();
+    return;
+  }
+  const ui::LayoutResult current = layout();
+  std::string id;
+  for (auto it = current.widgets.rbegin(); it != current.widgets.rend(); ++it) {
+    if (hit_widget(*it, x, y)) {
+      id = it->focusable ? it->id : std::string();
+      break;
+    }
+  }
+  hover(std::move(id));
+  sync();
+}
+
+void DesktopController::hover(std::string id) {
+  if (id == state_.hovered_id) {
+    return;
+  }
+  state_.hovered_id = std::move(id);
+  state_.tooltip = false;
+  hover_seconds_ = 0.0;
 }
 
 ui::LayoutResult DesktopController::layout() const {
@@ -370,6 +412,17 @@ void DesktopController::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
+  const bool from_controls = state_.screen == UiScreen::Controls;
+  state_.panel_leaving = from_controls && screen == UiScreen::None && !viewport_.reduced_motion;
+  // Only the plain way out is animated. Either way starts from where the panel is now.
+  if (screen == UiScreen::Controls) {
+    panel_reveal_ = viewport_.reduced_motion ? 1.0 : panel_reveal_;
+  } else if (!state_.panel_leaving) {
+    panel_reveal_ = 0.0;
+  }
+  panel_from_ = panel_reveal_;
+  panel_time_ = 0.0;
+  hover({});
   state_.screen = screen;
   state_.drawer_scroll_offset = 0.0F;
   state_.focused_id.clear();
@@ -571,11 +624,31 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   return request;
 }
 
+// Eases the controls out to their place, or out of sight.
+void DesktopController::advance_panel(double dt_seconds) {
+  if (state_.screen != UiScreen::Controls && !state_.panel_leaving) {
+    return;
+  }
+  const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kPanelMotionSeconds;
+  panel_time_ = std::min(panel_time_ + step, 1.0);
+  const double left = 1.0 - panel_time_;
+  const double target = state_.panel_leaving ? 0.0 : 1.0;
+  panel_reveal_ = target + (panel_from_ - target) * left * left * left;
+  if (state_.panel_leaving && panel_time_ >= 1.0) {
+    state_.panel_leaving = false;
+  }
+}
+
 void DesktopController::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
       auto_hide_.tick(dt, ui::is_sheet(state_.screen) || message_ == UiMessage::Hidden)) {
     set_screen(UiScreen::None);
+  }
+  advance_panel(dt);
+  if (!state_.hovered_id.empty()) {
+    hover_seconds_ += dt;
+    state_.tooltip = hover_seconds_ >= kTooltipSeconds;
   }
   heart_left_ = std::max(heart_left_ - dt, 0.0);
   message_left_ -= dt;
@@ -591,8 +664,11 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
   const bool changed = viewport.width != viewport_.width || viewport.height != viewport_.height ||
                        viewport.density_scale != viewport_.density_scale ||
                        viewport.text_scale != viewport_.text_scale ||
-                       viewport.is_tv != viewport_.is_tv;
+                       viewport.insets != viewport_.insets || viewport.is_tv != viewport_.is_tv;
   viewport_ = viewport;
+  if (changed) {
+    ++revision_;
+  }
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
   if (changed && state_.drawer_scroll_offset > 0.0F) {
@@ -698,6 +774,9 @@ void DesktopController::project_playback() {
 }
 
 void DesktopController::sync() {
+  // Never quite 0 while open, so the first frame already draws something.
+  state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
+  state_.show_performance = settings_.show_performance;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
   state_.heart = !keep_clean && heart_left_ > 0.0;

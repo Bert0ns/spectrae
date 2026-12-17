@@ -50,6 +50,14 @@ Gesture classify_stroke(TouchPoint down, TouchPoint up, double duration_seconds,
   return Gesture::None;
 }
 
+ui::Insets layout_insets(ui::Insets safe_area, const std::optional<EdgeInsets>& bars_and_cutout) {
+  if (bars_and_cutout) {
+    safe_area.left = bars_and_cutout->left;
+    safe_area.right = bars_and_cutout->right;
+  }
+  return safe_area;
+}
+
 bool in_system_gesture_area(TouchPoint at, std::uint32_t width, std::uint32_t height,
                             const EdgeInsets& insets, float density,
                             const GestureThresholds& thresholds) {
@@ -208,7 +216,7 @@ TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoin
 
 void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t finger,
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge) {
-  controller.handle_pointer_motion(); // Controls do not hide under a finger.
+  controller.handle_pointer_motion(at.x, at.y); // Controls do not hide under a finger.
   tracker.down(finger, at, timestamp_ns, touch_target(controller, at), density, from_system_edge);
   touch_tick(controller, tracker, timestamp_ns);
 }

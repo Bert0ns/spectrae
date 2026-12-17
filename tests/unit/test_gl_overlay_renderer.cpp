@@ -1,11 +1,17 @@
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
+#include "app/session.hpp"
+#include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/gl_overlay_renderer.hpp"
+#include "hosts/desktop/host_support.hpp"
+#include "ports/i_clock.hpp"
 #include "spectrae_gl/gl.hpp"
 #include "ui/layout.hpp"
 #include "ui/scene_registry.hpp"
 #include "ui/software_raster.hpp"
+
+#include "contract/null_visualizer_engine.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -331,6 +337,87 @@ TEST_CASE("A moving ring needs no new geometry", "[render][overlay]") {
   }
   CHECK(renderer.stats().layouts == 1U);
   CHECK(renderer.stats().texture_uploads == 0U);
+}
+
+TEST_CASE("The controls slide and fade like in the software renderer", "[render][overlay]") {
+  ui::UiState state;
+  state.screen = ui::UiScreen::Controls;
+  state.title = "Sphere";
+  state.author = "Geiss";
+  state.seconds_left = 13;
+  state.ring_progress = 0.35F;
+  state.show_performance = true; // Stays in place.
+  for (const ui::Viewport& viewport : ui::default_viewports()) {
+    const RgbaImage background = ui::make_test_pattern(viewport.width, viewport.height);
+    const ui::InputMode mode = ui::default_input_mode(viewport);
+    context(HeadlessGlApi::Gles30);
+    Canvas canvas(background);
+    GlOverlayRenderer renderer;
+    renderer.set_frame(canvas.target(), 1);
+    for (const float reveal : {0.05F, 0.5F, 0.9F, 1.0F}) {
+      INFO(viewport.name << " reveal " << reveal);
+      state.panel_reveal = reveal;
+      RgbaImage expected = background;
+      ui::SoftwareOverlayRenderer(expected).render_overlay(state, viewport, mode);
+      canvas.reset();
+      renderer.render_overlay(state, viewport, mode);
+      const Difference diff = compare(canvas.pixels().rgba, expected.rgba);
+      INFO("worst at x=" << diff.worst_at % viewport.width
+                         << " y=" << diff.worst_at / viewport.width);
+      CHECK(diff.worst <= 5);
+    }
+    CHECK(renderer.stats().layouts == 1U);
+  }
+}
+
+TEST_CASE("Showing and hiding the controls lays out once each way and uploads glyphs once",
+          "[render][overlay]") {
+  context(HeadlessGlApi::Gles30);
+  constexpr double kFrame = 1.0 / 120.0;
+  ports::FixedClock clock(kFrame);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository(
+      {{.id = "a", .name = "Sphere", .path = "a", .tier = core::PresetTier::TvSafe}});
+  app::Session session(clock, nullptr, &engine, &repository);
+  session.start();
+  session.tick({0, 64, 64});
+  hosts::desktop::DesktopController controller;
+  const ui::Viewport viewport = ui::mobile_viewport();
+  controller.set_viewport(viewport);
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.bind_director(&session.director());
+  const ui::UiState& state = controller.state();
+
+  const Canvas canvas(ui::make_solid_image(viewport.width, viewport.height, {0, 0, 0, 255}));
+  GlOverlayRenderer renderer;
+  // Returns how many frames drew the panel on its way.
+  const auto run = [&](int frames) {
+    int moving = 0;
+    for (int i = 0; i < frames; ++i) {
+      session.tick({0, 64, 64});
+      controller.tick(kFrame);
+      const std::uint64_t draw_calls = renderer.stats().draw_calls;
+      renderer.set_frame(canvas.target(), controller.revision());
+      renderer.render_overlay(state, viewport, ui::InputMode::Touch);
+      CHECK(renderer.stats().draw_calls == draw_calls + (state.has_content() ? 1U : 0U));
+      moving += state.has_content() && state.panel_reveal < 1.0F ? 1 : 0;
+    }
+    return moving;
+  };
+
+  controller.dispatch(ui::UiAction::ShowOverlay);
+  const float ring = state.ring_progress;
+  CHECK(run(40) >= 24); // 220 ms are 26 frames.
+  CHECK(state.panel_reveal == 1.0F);
+  CHECK(state.ring_progress > ring);
+  CHECK(renderer.stats().layouts == 1U); // Also the only time glyphs are looked up or rasterized.
+  CHECK(renderer.stats().texture_uploads == 1U);
+
+  controller.dispatch(ui::UiAction::HideOverlay);
+  CHECK(run(40) >= 20);
+  CHECK_FALSE(state.has_content());
+  CHECK(renderer.stats().layouts == 2U);
+  CHECK(renderer.stats().texture_uploads == 1U);
 }
 
 // `count` images of `side` pixels in one row, starting with number `first`.

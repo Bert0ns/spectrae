@@ -288,12 +288,12 @@ TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
     controller.handle_key(Key::Space);
     controller.tick(timeout - 0.1);
     CHECK(controller.state().overlay_visible());
-    controller.handle_pointer_motion(); // Restarts the timeout.
+    controller.handle_pointer_motion(1.0F, 1.0F); // Restarts the timeout.
     controller.tick(timeout - 0.1);
     CHECK(controller.state().overlay_visible());
     controller.tick(0.2);
     CHECK_FALSE(controller.state().overlay_visible());
-    controller.handle_pointer_motion();
+    controller.handle_pointer_motion(1.0F, 1.0F);
     CHECK_FALSE(controller.state().overlay_visible());
   }
 
@@ -505,6 +505,7 @@ TEST_CASE("a clean screen shows no message or heart without the controls, except
   controller.handle_key(Key::Space); // The controls bring it up while it lasts.
   CHECK(state.message == UiMessage::Liked);
   controller.handle_key(Key::Escape);
+  controller.tick(0.3); // The controls fade out.
   CHECK_FALSE(state.has_content());
 
   controller.tick(3.0);
@@ -782,10 +783,13 @@ TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desk
     controller.handle_key(Key::Tab);
     REQUIRE(state.focus_visible);
     order.push_back(state.focused_id);
-  } while (order.size() < 7U && (order.size() == 1U || order.back() != order.front()));
-  CHECK(order == std::vector<std::string>{"prev", "play_pause_lock", "next", "favorite", "ban",
-                                          "presets_drawer", "prev"});
-  controller.handle_key(Key::Tab);
+  } while (order.size() < 9U && (order.size() == 1U || order.back() != order.front()));
+  CHECK(order == std::vector<std::string>{"next", "mood", "presets_drawer", "more", "fullscreen",
+                                          "favorite", "prev", "play_pause_lock", "next"});
+  for (int i = 0; i < 7; ++i) {
+    controller.handle_key(Key::Tab);
+  }
+  CHECK(state.focused_id == "play_pause_lock");
   controller.handle_key(Key::Enter);
   CHECK(state.locked);
 
@@ -853,7 +857,7 @@ TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo"
   controller.handle_key(Key::Enter);
   CHECK(state.screen == UiScreen::Controls);
   const std::string second = rig.current_id();
-  controller.handle_key(Key::Right);
+  controller.handle_key(Key::Left);
   CHECK(rig.current_id() == second);
   CHECK(state.focused_id == "play_pause_lock");
 
@@ -1113,9 +1117,10 @@ TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit 
   CHECK(rig.current_id() != before);
 }
 
-TEST_CASE("frame stats only bump the revision when the printed HUD text changes", "[desktop]") {
+TEST_CASE("frame stats only bump the revision when the printed readout changes", "[desktop]") {
   Rig rig;
   DesktopController& controller = rig.controller;
+  controller.set_settings({.show_performance = true});
   controller.handle_key(Key::H);
   controller.set_frame_stats(59.6F, 0.75F);
   const std::uint64_t revision = controller.revision();
@@ -1129,6 +1134,191 @@ TEST_CASE("frame stats only bump the revision when the printed HUD text changes"
   controller.set_frame_stats(58.4F, 0.75F);
   CHECK(controller.revision() == revision + 1U);
   CHECK(controller.state().fps == 58.0F);
+}
+
+TEST_CASE("the controls slide in and out over 220 ms, at once with reduced motion",
+          "[desktop][motion]") {
+  for (const bool reduced : {false, true}) {
+    INFO("reduced=" << reduced);
+    Rig rig;
+    DesktopController& controller = rig.controller;
+    const ui::UiState& state = controller.state();
+    ui::Viewport viewport = ui::desktop_viewport();
+    viewport.reduced_motion = reduced;
+    controller.set_viewport(viewport);
+
+    controller.handle_key(Key::H);
+    controller.tick(0.05);
+    CHECK((state.panel_reveal < 1.0F) == !reduced);
+    CHECK(state.panel_reveal > 0.0F);
+    const std::uint64_t revision = controller.revision();
+    const float early = state.panel_reveal;
+    controller.tick(0.05);
+    CHECK((state.panel_reveal > early) == !reduced);
+    CHECK(controller.revision() == revision); // Renderers move the panel without a new layout.
+    controller.tick(0.2);
+    CHECK(state.panel_reveal == 1.0F);
+
+    controller.handle_key(Key::Escape);
+    CHECK(state.screen == UiScreen::None);
+    CHECK(state.panel_leaving == !reduced);
+    CHECK(state.has_content() == !reduced);
+    if (reduced) {
+      continue;
+    }
+    // The leaving panel is still drawn, but nothing on it reacts.
+    controller.tick(0.1);
+    const ui::LayoutResult leaving =
+        ui::compute_layout(state, controller.viewport(), controller.input_mode());
+    CHECK_FALSE(leaving.draw_list.commands.empty());
+    CHECK(std::all_of(leaving.widgets.begin(), leaving.widgets.end(),
+                      [](const ui::WidgetBox& w) { return w.passive && !w.focusable; }));
+    CHECK(leaving.focus_links.empty());
+    controller.tick(0.2);
+    CHECK_FALSE(state.panel_leaving);
+    CHECK_FALSE(state.has_content());
+    CHECK(controller.revision() > revision);
+  }
+}
+
+TEST_CASE("the controls ease out on the way out too, and turning back never jumps",
+          "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.panel_reveal == 1.0F);
+  controller.tick(0.055);
+  const float first = state.panel_reveal;
+  controller.tick(0.055);
+  const float second = state.panel_reveal;
+  CHECK(1.0F - first > first - second); // Fast at first, then slower.
+
+  controller.handle_key(Key::H);
+  CHECK(state.panel_reveal == second);
+  controller.tick(0.055);
+  const float back = state.panel_reveal;
+  CHECK(back > second);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.panel_reveal == back);
+  controller.tick(0.3);
+  CHECK_FALSE(state.panel_leaving);
+}
+
+TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing it",
+          "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+  const ui::Rect next = widget_rect(controller, "next");
+  controller.handle_key(Key::Escape);
+  controller.tick(0.05);
+  const std::string playing = rig.current_id();
+  controller.handle_pointer_click(next.x + next.w / 2.0F, next.y + next.h / 2.0F);
+  CHECK(controller.state().screen == UiScreen::Controls);
+  CHECK(rig.current_id() == playing);
+}
+
+TEST_CASE("a click on a gap in the bar is not a click on the visual", "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::H);
+  const ui::Rect bar = widget_rect(controller, "transport_dock");
+  const ui::Rect like = widget_rect(controller, "favorite");
+  const ui::Rect prev = widget_rect(controller, "prev");
+  const ui::Rect title = widget_rect(controller, "preset_title");
+  const float middle = bar.y + bar.h / 2.0F;
+  for (const auto& [x, y] : {std::pair{(like.x + like.w + prev.x) / 2.0F, middle},
+                             std::pair{title.x + title.w / 2.0F, title.y + title.h / 2.0F},
+                             std::pair{prev.x + prev.w / 2.0F, bar.y + 2.0F}}) {
+    INFO(x << ", " << y);
+    CHECK_FALSE(controller.is_point_on_visual(x, y));
+    controller.handle_pointer_click(x, y);
+    CHECK(controller.state().screen == UiScreen::Controls);
+  }
+  CHECK(controller.is_point_on_visual(prev.x, bar.y - 2.0F));
+  controller.handle_pointer_click(prev.x, bar.y - 2.0F);
+  CHECK(controller.state().screen == UiScreen::None);
+}
+
+TEST_CASE("a resting pointer hovers a button and gets its tooltip after half a second",
+          "[desktop][tooltip]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+  const ui::Rect next = widget_rect(controller, "next");
+  const float x = next.x + next.w / 2.0F;
+  const float y = next.y + next.h / 2.0F;
+
+  controller.handle_pointer_motion(x, y);
+  CHECK(state.hovered_id == "next");
+  CHECK_FALSE(state.tooltip);
+  controller.tick(0.4);
+  CHECK_FALSE(state.tooltip);
+  const std::uint64_t revision = controller.revision();
+  controller.tick(0.2);
+  CHECK(state.tooltip);
+  CHECK(controller.revision() > revision);
+  const ui::LayoutResult shown =
+      ui::compute_layout(state, controller.viewport(), controller.input_mode());
+  CHECK(std::any_of(shown.widgets.begin(), shown.widgets.end(),
+                    [](const ui::WidgetBox& w) { return w.label == "Next visual (Right)"; }));
+
+  // Another button starts its own half second, and the visual has no tooltip.
+  const ui::Rect more = widget_rect(controller, "more");
+  controller.handle_pointer_motion(more.x + more.w / 2.0F, more.y + more.h / 2.0F);
+  CHECK(state.hovered_id == "more");
+  CHECK_FALSE(state.tooltip);
+  controller.handle_pointer_motion(640.0F, 100.0F);
+  CHECK(state.hovered_id.empty());
+  controller.handle_pointer_motion(x, y);
+  controller.handle_key(Key::Escape);
+  CHECK(state.hovered_id.empty());
+}
+
+TEST_CASE("leaving a button that went away with its message clears the hover",
+          "[desktop][tooltip]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::B);
+  const ui::Rect undo = widget_rect(controller, "undo");
+  controller.handle_pointer_motion(undo.x + undo.w / 2.0F, undo.y + undo.h / 2.0F);
+  REQUIRE(controller.state().hovered_id == "undo");
+  controller.tick(10.0);
+  REQUIRE_FALSE(controller.state().has_content());
+
+  controller.handle_pointer_motion(5.0F, 5.0F);
+  controller.handle_key(Key::B);
+  CHECK(controller.state().hovered_id.empty());
+  CHECK_FALSE(controller.state().tooltip);
+}
+
+TEST_CASE("the buttons of the controls open their sheets", "[desktop]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  for (const auto& [id, screen] :
+       {std::pair{"mood", UiScreen::Mood}, std::pair{"more", UiScreen::More},
+        std::pair{"presets_drawer", UiScreen::Library}}) {
+    INFO(id);
+    controller.handle_key(Key::H);
+    click(controller, id);
+    CHECK(state.screen == screen);
+    click(controller, "close");
+    CHECK(state.screen == UiScreen::Controls);
+    controller.handle_key(Key::Escape);
+    controller.tick(0.5);
+  }
+  controller.handle_key(Key::H);
+  CHECK(click(controller, "fullscreen") == HostRequest::ApplyFullscreen);
+  CHECK_FALSE(state.fullscreen);
 }
 
 TEST_CASE("frame cost is the larger of tick CPU time and the newest GPU time", "[desktop]") {

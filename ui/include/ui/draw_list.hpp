@@ -138,8 +138,11 @@ struct DrawList {
 
 [[nodiscard]] bool has_reveal(const DrawCmd& command) noexcept;
 
-// `command` as it looks while `reveal` (from animation_value()) is below 1: more transparent and
-// up to `slide_distance` lower, by whole pixels so text stays sharp while it moves.
+// How much lower commands with `reveal` are drawn at `reveal` (from animation_value()): whole
+// pixels, so text stays sharp while it moves.
+[[nodiscard]] float reveal_offset(float reveal, float slide_distance) noexcept;
+
+// `command` as it looks while `reveal` is below 1: more transparent and reveal_offset() lower.
 [[nodiscard]] DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance);
 
 } // namespace spectrae::ui

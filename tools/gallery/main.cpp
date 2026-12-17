@@ -6,7 +6,6 @@
 #include "ui/ui_state.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -114,7 +113,7 @@ ImageBuffer to_image_buffer(ui::RgbaImage img) {
 }
 
 ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
-                                  const std::array<ui::Viewport, 3>& viewports,
+                                  const std::vector<ui::Viewport>& viewports,
                                   const std::vector<GalleryEntry>& entries) {
   constexpr std::uint32_t kOuterPad = 24;
   constexpr std::uint32_t kRowLabelW = 260;
@@ -124,7 +123,7 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
   constexpr std::uint32_t kCardW = 400;
   constexpr std::uint32_t kCardHeaderH = 26;
   constexpr std::uint32_t kSlotW = 384;
-  constexpr std::uint32_t kSlotH = 240;
+  constexpr std::uint32_t kSlotH = 420;
   constexpr std::uint32_t kCardPad = 8;
   constexpr std::uint32_t kCardH = kCardHeaderH + kSlotH + kCardPad * 2;
 
@@ -149,7 +148,8 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
   for (std::uint32_t c = 0; c < cols; ++c) {
     const std::uint32_t cx = kOuterPad + kRowLabelW + c * (kCardW + kColGap);
     const std::string title =
-        std::format("{} ({}x{})", viewports[c].name, viewports[c].width, viewports[c].height);
+        std::format("{} ({}x{}{})", viewports[c].name, viewports[c].width, viewports[c].height,
+                    viewports[c].text_scale > 1.0F ? ", text 1.3" : "");
     ui::draw_rect_cmd(sheet, ui::DrawRectCmd{
                                  .rect = {static_cast<float>(cx), static_cast<float>(kOuterPad),
                                           static_cast<float>(kCardW), 32.0F},
@@ -255,7 +255,7 @@ ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
 }
 
 std::string format_manifest_json(const std::vector<ui::SceneSpec>& scenes,
-                                 const std::array<ui::Viewport, 3>& viewports,
+                                 const std::vector<ui::Viewport>& viewports,
                                  const std::vector<GalleryEntry>& entries,
                                  const std::string& contact_sheet_path,
                                  std::size_t total_violations) {
@@ -368,20 +368,21 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(opts.out_dir);
 
     const std::vector<ui::SceneSpec> scenes = ui::default_scenes();
-    const std::array<ui::Viewport, 3> viewports = ui::default_viewports();
+    const std::vector<ui::Viewport> viewports = ui::default_viewports();
     std::vector<GalleryEntry> entries;
     entries.reserve(scenes.size() * viewports.size());
 
     std::size_t total_violations = 0;
     constexpr std::uint32_t kSlotW = 384;
-    constexpr std::uint32_t kSlotH = 240;
+    constexpr std::uint32_t kSlotH = 420;
 
     for (const ui::SceneSpec& scene : scenes) {
       for (const ui::Viewport& vp : viewports) {
         ui::SceneEvaluation eval = ui::evaluate_scene(scene, vp);
         total_violations += eval.lint.violations.size();
 
-        const ui::RgbaImage frame = ui::render_gallery_frame(eval.layout);
+        const ui::RgbaImage frame =
+            ui::render_gallery_frame(eval.layout, ui::animation_values(scene.state));
         const std::filesystem::path img_path = opts.out_dir / (scene.id + "__" + vp.name + ".png");
         if (!write_png_file(img_path, to_image_buffer(frame))) {
           throw std::runtime_error("failed to write gallery PNG: " + img_path.string());

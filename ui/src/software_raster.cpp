@@ -523,9 +523,9 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
   }
 }
 
-RgbaImage render_gallery_frame(const LayoutResult& layout) {
+RgbaImage render_gallery_frame(const LayoutResult& layout, const AnimationValues& animation) {
   RgbaImage frame = make_test_pattern(layout.draw_list.width, layout.draw_list.height);
-  rasterize_draw_list(frame, layout.draw_list);
+  rasterize_draw_list(frame, layout.draw_list, 1.0F, 1.0F, {.animation = animation});
   return frame;
 }
 

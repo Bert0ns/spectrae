@@ -16,6 +16,7 @@ struct UiTheme {
   ColorRgba pane{12, 10, 15, 219};             // Panels and labels over the visual.
   ColorRgba solid{17, 15, 21, 255};            // Library, settings, sheets.
   ColorRgba raised{255, 255, 255, 31};         // Buttons and chips on a panel.
+  ColorRgba hover{255, 255, 255, 51};          // A button under the pointer.
   ColorRgba line{255, 255, 255, 41};           // Dividers.
   ColorRgba ink{255, 255, 255, 255};           // Text, icons, selected fill.
   ColorRgba ink_secondary{255, 255, 255, 194}; // Second line of text.

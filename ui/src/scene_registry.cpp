@@ -19,109 +19,106 @@ std::vector<SceneSpec> default_scenes() {
   }
   const std::vector<VisualItem> few_visuals(many_visuals.begin(), many_visuals.begin() + 5);
 
-  return {
+  // The controls with a visual playing; each scene changes what it shows.
+  const UiState playing{
+      .screen = UiScreen::Controls,
+      .visual_id = "0",
+      .title = "molten glass wrap",
+      .author = "shifter, Geiss",
+      .seconds_left = 13,
+      .ring_progress = 0.35F,
+      .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+  };
+  const auto scene = [&playing](std::string id, std::string description, auto change) {
+    UiState state = playing;
+    change(state);
+    return SceneSpec{.id = std::move(id),
+                     .description = std::move(description),
+                     .state = std::move(state),
+                     .dpad_sequence = {}};
+  };
+
+  std::vector<SceneSpec> scenes{
+      scene("controls", "The controls over a playing visual", [](UiState&) {}),
+      scene("staying", "Stay on: white button, closed lock",
+            [](UiState& s) {
+              s.title = "Planet escher";
+              s.author = "amandio c, flexi, martin";
+              s.locked = true;
+              s.seconds_left.reset();
+              s.ring_progress = 0.0F;
+            }),
+      scene("liked", "Just liked: filled heart, message, and the large heart",
+            [](UiState& s) {
+              s.liked = true;
+              s.message = UiMessage::Liked;
+              s.heart = true;
+            }),
+      scene("long_names", "Names of more than 80 characters are cut",
+            [](UiState& s) {
+              s.title = "Flexi, Rovastar & Geiss - hyperkaleidoscope glow mix, extended remix for "
+                        "very wide screens, second edition";
+              s.author = "Unchained, Aderrasi, amandio c, shifter, martin, Zylot, Eo.S. and Phat "
+                         "with a very long list of friends";
+              s.pool = core::PlaybackPool::Everything;
+              s.seconds_left = countdown_seconds(300.0);
+            }),
+      scene("message_undo", "Visual just hidden, with Undo above the controls",
+            [](UiState& s) {
+              s.message = UiMessage::Hidden;
+              s.focused_id = "undo";
+            }),
       SceneSpec{
-          .id = "overlay_default",
-          .description = "Overlay visible with playing preset and normal audio capture",
-          .state =
-              UiState{
-                  .screen = UiScreen::Controls,
-                  .visual_id = "0",
-                  .title = "Geiss - Cosmic Plasma",
-                  .seconds_left = 13,
-                  .audio_source_label = "AUDIO: PULSE MONITOR",
-                  .focused_id = "play_pause_lock",
-              },
+          .id = "message_undo_alone",
+          .description = "Undo outlives the controls",
+          .state = UiState{.message = UiMessage::Hidden, .focused_id = "undo"},
           .dpad_sequence = {},
       },
-      SceneSpec{
-          .id = "overlay_favorite_locked",
-          .description = "Hearted and locked preset with active audio capture badge",
-          .state =
-              UiState{
-                  .screen = UiScreen::Controls,
-                  .visual_id = "0",
-                  .title = "Flexi - Bass Mandala",
-                  .liked = true,
-                  .locked = true,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
-                  .focused_id = "favorite",
-              },
-          .dpad_sequence = {},
-      },
-      SceneSpec{
-          .id = "overlay_fallback_banner",
-          .description = "AudioPlaybackCapture fallback banner active (Visualizer API)",
-          .state =
-              UiState{
-                  .screen = UiScreen::Controls,
-                  .visual_id = "0",
-                  .title = "Rovastar - Solar Flare",
-                  .can_switch_style = true,
-                  .seconds_left = 13,
-                  .fps = 58.0F,
-                  .internal_scale = 0.75F,
-                  .audio_source_label = "AUDIO: VISUALIZER(0)",
-                  .audio_status_banner = "FALLBACK: Visualizer API active",
-                  .focused_id = "play_pause_lock",
-              },
-          .dpad_sequence = {},
-      },
+      scene("spectrum_bars", "Spectrum bars: no visual to like or hold",
+            [](UiState& s) {
+              s.title = "Spectrum bars";
+              s.author.clear();
+              s.style = core::VisualStyle::Spectrum;
+              s.can_switch_style = true;
+              s.seconds_left.reset();
+              s.ring_progress = 0.0F;
+            }),
+      scene("performance", "The performance readout at the top left",
+            [](UiState& s) {
+              s.show_performance = true;
+              s.fps = 120.0F;
+              s.internal_scale = 1.0F;
+            }),
+      scene("tooltip", "The pointer resting on Next",
+            [](UiState& s) {
+              s.hovered_id = "next";
+              s.tooltip = true;
+            }),
       SceneSpec{
           .id = "preset_drawer_open",
-          .description = "Preset list drawer open with selectable items",
+          .description = "Preset list open with selectable items",
           .state =
               UiState{
                   .screen = UiScreen::Library,
                   .visual_id = "4",
                   .title = "Unchained - Neon Pulse",
-                  .tier = core::PresetTier::DesktopOnly,
                   .liked = true,
                   .visuals = few_visuals,
-                  .audio_source_label = "AUDIO: PULSE MONITOR",
                   .focused_id = "drawer_item_0",
               },
           .dpad_sequence = {},
       },
       SceneSpec{
-          .id = "message_undo",
-          .description = "Visual just hidden, with Undo above the controls",
+          .id = "preset_drawer_scrolled",
+          .description = "32 presets scrolled mid-list with the scrollbar",
           .state =
               UiState{
-                  .screen = UiScreen::Controls,
-                  .visual_id = "0",
-                  .title = "Geiss - Cosmic Plasma",
-                  .can_switch_style = true,
-                  .seconds_left = 20,
-                  .message = UiMessage::Hidden,
-                  .audio_source_label = "AUDIO: VISUALIZER(0)",
-                  .focused_id = "undo",
-              },
-          .dpad_sequence = {},
-      },
-      SceneSpec{
-          .id = "message_undo_alone",
-          .description = "Undo outlives the controls",
-          .state =
-              UiState{
-                  .visual_id = "0",
-                  .title = "Geiss - Cosmic Plasma",
-                  .message = UiMessage::Hidden,
-                  .focused_id = "undo",
-              },
-          .dpad_sequence = {},
-      },
-      SceneSpec{
-          .id = "spectrum_bars",
-          .description = "Spectrum bars: no visual to like, hold, or hide",
-          .state =
-              UiState{
-                  .screen = UiScreen::Controls,
-                  .title = "Spectrum bars",
-                  .style = core::VisualStyle::Spectrum,
-                  .can_switch_style = true,
-                  .audio_source_label = "AUDIO: VISUALIZER(0)",
-                  .focused_id = "next",
+                  .screen = UiScreen::Library,
+                  .visual_id = "4",
+                  .title = many_visuals[4].title,
+                  .visuals = many_visuals,
+                  .drawer_scroll_offset = 180.0F,
+                  .focused_id = "drawer_item_4",
               },
           .dpad_sequence = {},
       },
@@ -131,50 +128,21 @@ std::vector<SceneSpec> default_scenes() {
           .state = UiState{.screen = UiScreen::Mood, .focused_id = "close"},
           .dpad_sequence = {},
       },
-      SceneSpec{
-          .id = "preset_drawer_scrolled",
-          .description = "Scrollable 32-preset drawer scrolled mid-list with visible scrollbar",
-          .state =
-              UiState{
-                  .screen = UiScreen::Library,
-                  .visual_id = "4",
-                  .title = many_visuals[4].title,
-                  .liked = true,
-                  .can_switch_style = true,
-                  .visuals = many_visuals,
-                  .audio_source_label = "AUDIO: VISUALIZER(0)",
-                  .drawer_scroll_offset = 180.0F,
-                  .focused_id = "drawer_item_4",
-              },
-          .dpad_sequence = {},
-      },
-      SceneSpec{
-          .id = "tv_dpad_focused",
-          .description = "Scripted D-pad key sequence Right, Right, Ok moving focus",
-          .state =
-              UiState{
-                  .screen = UiScreen::Controls,
-                  .visual_id = "0",
-                  .title = "Aderrasi - Starfield",
-                  .seconds_left = 13,
-                  .internal_scale = 0.85F,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
-                  .focused_id = "prev",
-              },
-          .dpad_sequence = {DPadKey::Right, DPadKey::Right, DPadKey::Ok},
-      },
+      scene("tv_dpad_focused", "Scripted D-pad key sequence Left, Right, Ok moving focus",
+            [](UiState&) {}),
       SceneSpec{
           .id = "fullscreen_pure",
-          .description = "Pure full-screen visualization: no HUD, buttons, or draw commands",
-          .state =
-              UiState{
-                  .visual_id = "0",
-                  .title = "Geiss - Cosmic Plasma",
-                  .audio_source_label = "AUDIO: PULSE MONITOR",
-              },
+          .description = "Pure full-screen visualization: no controls or draw commands",
+          .state = UiState{.visual_id = "0", .title = "molten glass wrap"},
           .dpad_sequence = {},
       },
   };
+  for (SceneSpec& spec : scenes) {
+    if (spec.id == "tv_dpad_focused") {
+      spec.dpad_sequence = {DPadKey::Left, DPadKey::Right, DPadKey::Ok};
+    }
+  }
+  return scenes;
 }
 
 SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport) {

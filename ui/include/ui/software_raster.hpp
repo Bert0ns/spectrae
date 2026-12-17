@@ -31,7 +31,8 @@ struct DrawInputs {
 void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float scale_x = 1.0F,
                          float scale_y = 1.0F, const DrawInputs& inputs = {});
 
-[[nodiscard]] RgbaImage render_gallery_frame(const LayoutResult& layout);
+[[nodiscard]] RgbaImage render_gallery_frame(const LayoutResult& layout,
+                                             const AnimationValues& animation = {});
 
 [[nodiscard]] RgbaImage downsample_image(const RgbaImage& src, std::uint32_t dst_width,
                                          std::uint32_t dst_height);

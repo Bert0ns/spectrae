@@ -1,0 +1,72 @@
+#pragma once
+
+#include "ui/layout.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What the layouts of the screens share. compute_layout() (layout.cpp) picks them.
+namespace spectrae::ui::detail {
+
+// Ids of the focusable widgets of each row, rows from top to bottom.
+using FocusRows = std::vector<std::vector<std::string>>;
+
+struct Frame {
+  const UiState& state;
+  const UiTheme& theme;
+  LayoutResult& result;
+  FormFactor form = FormFactor::Dock;
+  float dp = 1.0F;       // Pixels per layout dp.
+  float text = 1.0F;     // Pixels per dp of text.
+  Rect safe{};           // Inside the insets, and on TV inside the safe area.
+  float width_dp = 0.0F; // Of `safe`, before the 5% TV margins.
+
+  [[nodiscard]] float px(float value) const {
+    return value * dp;
+  }
+  [[nodiscard]] bool pointer() const {
+    return result.input_mode == InputMode::Pointer;
+  }
+  [[nodiscard]] float line(TextStyle style) const {
+    return line_height(style, text);
+  }
+  WidgetBox& add(WidgetBox box) {
+    result.widgets.push_back(std::move(box));
+    return result.widgets.back();
+  }
+};
+
+// A fill behind other widgets.
+[[nodiscard]] WidgetBox fill_box(std::string id, Rect rect, ColorRgba color, float radius);
+
+// A focusable touch target, `label` said but not drawn.
+[[nodiscard]] WidgetBox button_box(std::string id, std::string label, Rect rect, ColorRgba fg,
+                                   float radius);
+
+// One line of text, cut with an ellipsis to the width of `rect`. Passive.
+[[nodiscard]] WidgetBox text_box(std::string id, std::string_view text, Rect rect, ColorRgba fg,
+                                 TextStyle style, float density, bool centered = false);
+
+// An icon `size` pixels wide, centered in `rect`. Passive.
+[[nodiscard]] WidgetBox icon_box(std::string id, IconId icon, Rect rect, ColorRgba fg, float size);
+
+// The density, at most `preferred` and at least `floor`, at which `text` fits in `width` pixels.
+[[nodiscard]] float fit_density(TextStyle style, std::string_view text, float width,
+                                float preferred, float floor);
+
+// The controls in the frame's form factor. Returns the top of the panel.
+float layout_controls(Frame& frame, FocusRows& rows);
+
+// The open sheet, with its focus links.
+void layout_sheet(Frame& frame);
+
+// What floats over the screens.
+void layout_performance(Frame& frame);
+void layout_heart(Frame& frame, float message_bottom);
+// One message centered above `bottom`, with its Undo button.
+void layout_message(Frame& frame, float bottom, FocusRows& rows);
+// The tooltip of the hovered button.
+void layout_tooltip(Frame& frame);
+
+} // namespace spectrae::ui::detail

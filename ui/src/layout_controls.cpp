@@ -1,0 +1,341 @@
+#include "layout_parts.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <string_view>
+
+// The controls: a dock on phones and foldables, a bar in landscape, on desktop, and for now on TV.
+namespace spectrae::ui::detail {
+namespace {
+
+// Below this width the dock's row of buttons does not fit at full size.
+constexpr float kCompactDockWidthDp = 380.0F;
+constexpr float kWideDockWidthDp = 452.0F;
+constexpr float kStackedMoodWidthDp = 1000.0F;
+constexpr float kShortStayingWidthDp = 840.0F;
+constexpr std::string_view kStaying = "staying on this one";
+
+struct Styles {
+  TextStyle name = TextStyle::Name;
+  TextStyle author = TextStyle::Secondary;
+  TextStyle mood = TextStyle::Label;
+  TextStyle detail = TextStyle::Secondary;
+};
+
+Styles styles_for(const Frame& f) {
+  if (f.form != FormFactor::Tv) {
+    return {};
+  }
+  return {TextStyle::TvRowTitle, TextStyle::TvCardName, TextStyle::TvButton, TextStyle::TvCardName};
+}
+
+std::string_view pool_name(core::PlaybackPool pool) {
+  switch (pool) {
+  case core::PlaybackPool::Everything:
+    return "Everything";
+  case core::PlaybackPool::Liked:
+    return "Liked";
+  case core::PlaybackPool::Calm:
+    return "Calm";
+  case core::PlaybackPool::Flow:
+    return "Flow";
+  case core::PlaybackPool::Wild:
+    return "Wild";
+  }
+  return "Everything";
+}
+
+// What the mood button says: the pool, and when it moves on.
+struct MoodText {
+  std::string mood;
+  std::string detail;
+};
+
+MoodText mood_text(const Frame& f) {
+  const UiState& state = f.state;
+  if (!state.visual_actions_enabled()) {
+    return {"Spectrum bars", ""};
+  }
+  MoodText text{std::string(pool_name(state.pool)), ""};
+  if (state.locked) {
+    const bool brief = f.form == FormFactor::Bar && f.width_dp < kShortStayingWidthDp;
+    text.detail = brief ? "staying" : std::string(kStaying);
+  } else if (state.seconds_left) {
+    text.detail = "next in " + countdown_text(*state.seconds_left);
+  }
+  return text;
+}
+
+ColorRgba action_color(const Frame& f) {
+  return f.state.visual_actions_enabled() ? f.theme.ink : f.theme.ink_secondary;
+}
+
+void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect rect, ColorRgba fg,
+                 float icon_dp) {
+  WidgetBox box = button_box(std::move(id), std::move(label), rect, fg, rect.w * 0.5F);
+  box.icon = icon;
+  box.icon_px = f.px(icon_dp);
+  f.add(std::move(box));
+}
+
+void like_button(Frame& f, Rect rect) {
+  icon_button(f, "favorite", f.state.liked ? "Remove like" : "Like",
+              f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, action_color(f), 28.0F);
+}
+
+void previous_button(Frame& f, Rect rect) {
+  icon_button(f, "prev", "Previous visual", IconId::ChevronLeft, rect, f.theme.ink, 32.0F);
+}
+
+void next_button(Frame& f, Rect rect) {
+  icon_button(f, "next", "Next visual", IconId::ChevronRight, rect, f.theme.ink, 32.0F);
+}
+
+// The ring fills with the time the visual has played. A held visual is a white button.
+void stay_button(Frame& f, Rect rect) {
+  const bool held = f.state.locked && f.state.visual_actions_enabled();
+  WidgetBox box = button_box("play_pause_lock", held ? "Stop staying" : "Stay on this visual", rect,
+                             held ? f.theme.ink_on_light : action_color(f), rect.w * 0.5F);
+  box.icon = held ? IconId::Lock : IconId::LockOpen;
+  box.icon_px = f.px(28.0F);
+  box.active = held;
+  if (held) {
+    box.bg_rgba = f.theme.ink;
+  } else {
+    box.bg_rgba = f.theme.raised;
+    box.track_rgba = f.theme.line;
+    box.ring_px = f.px(4.0F);
+    if (f.state.visual_actions_enabled() && f.state.seconds_left) {
+      box.arc_rgba = f.theme.accent;
+    }
+  }
+  f.add(std::move(box));
+}
+
+// Name over author, centered in `area`.
+void name_block(Frame& f, Rect area) {
+  const Styles styles = styles_for(f);
+  const float name_h = f.line(styles.name);
+  const float author_h = f.state.author.empty() ? 0.0F : f.line(styles.author);
+  const float top = area.y + (area.h - name_h - author_h) * 0.5F;
+  f.add(text_box("preset_title", f.state.title, {area.x, top, area.w, name_h}, f.theme.ink,
+                 styles.name, f.text));
+  if (!f.state.author.empty()) {
+    f.add(text_box("preset_author", f.state.author, {area.x, top + name_h, area.w, author_h},
+                   f.theme.ink_secondary, styles.author, f.text));
+  }
+}
+
+float name_block_height(const Frame& f) {
+  const Styles styles = styles_for(f);
+  return f.line(styles.name) + (f.state.author.empty() ? 0.0F : f.line(styles.author));
+}
+
+void mood_target(Frame& f, const MoodText& text, Rect rect) {
+  std::string label = "What plays next: " + text.mood;
+  if (!text.detail.empty()) {
+    label += ", " + text.detail;
+  }
+  f.add(button_box("mood", std::move(label), rect, f.theme.ink,
+                   std::min(rect.h * 0.5F, f.px(24.0F))));
+}
+
+constexpr float kMoodGapDp = 8.0F;
+constexpr float kChevronDp = 20.0F;
+
+// Pool, detail, and chevron in one line, centered in `rect`.
+void mood_inline(Frame& f, const MoodText& text, Rect rect) {
+  const Styles styles = styles_for(f);
+  mood_target(f, text, rect);
+  const float gap = f.px(kMoodGapDp);
+  const float chevron = f.px(kChevronDp);
+  const float gaps = text.detail.empty() ? 0.0F : gap;
+  const float room = std::max(0.0F, rect.w - f.px(16.0F) - gaps - gap - chevron);
+  const float wanted = measure_text(styles.mood, text.mood, f.text) +
+                       measure_text(styles.detail, text.detail, f.text);
+  // Text larger than the line has room for grows only as far as it fits.
+  const float density =
+      wanted > room ? std::max(std::min(f.dp, f.text), f.text * 0.999F * room / wanted) : f.text;
+  const float mood_w = std::min(room, std::ceil(measure_text(styles.mood, text.mood, density)));
+  const float detail_w =
+      std::min(room - mood_w, std::ceil(measure_text(styles.detail, text.detail, density)));
+  float x = rect.x + (rect.w - mood_w - gaps - detail_w - gap - chevron) * 0.5F;
+  f.add(text_box("mood_name", text.mood, {x, rect.y, mood_w, rect.h}, f.theme.ink, styles.mood,
+                 density));
+  x += mood_w + gaps;
+  if (!text.detail.empty()) {
+    f.add(text_box("mood_detail", text.detail, {x, rect.y, detail_w, rect.h}, f.theme.ink_secondary,
+                   styles.detail, density));
+  }
+  x += detail_w + gap;
+  f.add(icon_box("mood_chevron", IconId::ChevronUp, {x, rect.y, chevron, rect.h}, f.theme.ink,
+                 chevron));
+}
+
+// Pool over detail with the chevron beside them.
+void mood_stacked(Frame& f, const MoodText& text, Rect rect) {
+  const Styles styles = styles_for(f);
+  mood_target(f, text, rect);
+  const float chevron = f.px(kChevronDp);
+  const float x = rect.x + f.px(12.0F);
+  const float w = std::max(0.0F, rect.w - f.px(24.0F) - f.px(kMoodGapDp) - chevron);
+  const float mood_h = f.line(styles.mood);
+  const float detail_h = text.detail.empty() ? 0.0F : f.line(styles.detail);
+  const float top = rect.y + (rect.h - mood_h - detail_h) * 0.5F;
+  f.add(text_box("mood_name", text.mood, {x, top, w, mood_h}, f.theme.ink, styles.mood, f.text));
+  if (!text.detail.empty()) {
+    f.add(text_box("mood_detail", text.detail, {x, top + mood_h, w, detail_h},
+                   f.theme.ink_secondary, styles.detail, f.text));
+  }
+  // The chevron follows the longer text; the button itself keeps its width.
+  const float text_w =
+      std::min(w, std::ceil(std::max(measure_text(styles.mood, text.mood, f.text),
+                                     measure_text(styles.detail, text.detail, f.text))));
+  f.add(icon_box("mood_chevron", IconId::ChevronUp,
+                 {x + text_w + f.px(kMoodGapDp), rect.y, chevron, rect.h}, f.theme.ink, chevron));
+}
+
+// Name and Like, the row of buttons, and the mood button.
+float layout_dock(Frame& f, FocusRows& rows) {
+  const bool wide = f.form == FormFactor::WideDock;
+  const bool compact = !wide && f.width_dp < kCompactDockWidthDp;
+  const float panel_w = wide      ? f.px(kWideDockWidthDp)
+                        : compact ? f.safe.w - f.px(16.0F)
+                                  : f.safe.w - f.px(32.0F);
+  const float x = f.safe.x + (f.safe.w - panel_w) * 0.5F;
+  const float pad_x = f.px(compact ? 8.0F : 16.0F);
+  const float pad_top = f.px(18.0F);
+  const float like = f.px(52.0F);
+  const float name_row = std::max(like, name_block_height(f));
+  const float button_gap = f.px(12.0F);
+  const float button_row = f.px(compact ? 64.0F : 76.0F);
+  const float mood_h = std::max(f.px(48.0F), f.line(styles_for(f).mood));
+  const float height = pad_top + name_row + button_gap + button_row + mood_h + f.px(6.0F);
+  const float y = f.safe.y + f.safe.h - f.px(wide ? 28.0F : 20.0F) - height;
+
+  f.add(
+      fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_dock)));
+
+  const float name_y = y + pad_top;
+  const float like_x = x + panel_w - pad_x - like;
+  const float name_x = x + pad_x + f.px(8.0F);
+  name_block(f, {name_x, name_y, like_x - f.px(12.0F) - name_x, name_row});
+  like_button(f, {like_x, name_y + (name_row - like) * 0.5F, like, like});
+
+  // Library, Previous, Stay, Next, More, spread evenly.
+  const float sizes[5] = {compact ? 48.0F : 52.0F, compact ? 48.0F : 56.0F, compact ? 64.0F : 76.0F,
+                          compact ? 48.0F : 56.0F, compact ? 48.0F : 52.0F};
+  const float inner = panel_w - 2.0F * pad_x;
+  float used = 0.0F;
+  for (const float size : sizes) {
+    used += f.px(size);
+  }
+  const float gap = (inner - used) / 4.0F;
+  const float row_y = name_y + name_row + button_gap;
+  float bx = x + pad_x;
+  const auto slot = [&](int i) {
+    const float side = f.px(sizes[i]);
+    const Rect rect{bx, row_y + (button_row - side) * 0.5F, side, side};
+    bx += side + gap;
+    return rect;
+  };
+  icon_button(f, "presets_drawer", "Library", IconId::Grid, slot(0), f.theme.ink, 26.0F);
+  previous_button(f, slot(1));
+  stay_button(f, slot(2));
+  next_button(f, slot(3));
+  icon_button(f, "more", "More", IconId::More, slot(4), f.theme.ink, 26.0F);
+
+  mood_inline(f, mood_text(f), {x + pad_x, row_y + button_row, inner, mood_h});
+
+  rows = {{"favorite"}, {"presets_drawer", "prev", "play_pause_lock", "next", "more"}, {"mood"}};
+  return y;
+}
+
+// One row: name and Like, the transport, then mood, Library, More, and on desktop Full screen.
+float layout_bar(Frame& f, FocusRows& rows) {
+  const bool tv = f.form == FormFactor::Tv;
+  const float margin = tv ? 0.0F : f.px(f.pointer() ? 28.0F : 14.0F);
+  const float x = f.safe.x + margin;
+  const float panel_w = f.safe.w - 2.0F * margin;
+  const float pad_left = f.px(24.0F);
+  const float pad_right = f.px(14.0F);
+  const float pad_y = f.px(12.0F);
+  const bool stacked = !tv && f.width_dp < kStackedMoodWidthDp;
+  const bool fullscreen_button = f.pointer();
+
+  const Styles styles = styles_for(f);
+  const MoodText mood = mood_text(f);
+  const float mood_line = f.line(styles.mood);
+  const float detail_line = f.line(styles.detail);
+  const float row =
+      std::max({f.px(68.0F), name_block_height(f), stacked ? mood_line + detail_line : mood_line});
+  const float height = 2.0F * pad_y + row;
+  const float y = f.safe.y + f.safe.h - margin - height;
+
+  f.add(fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane,
+                 f.px(tv ? f.theme.radius_tv : f.theme.radius_bar)));
+
+  // The mood button keeps its width while the countdown runs and when Stay changes its text.
+  const float detail_w = std::max(
+      {measure_text(styles.detail, mood.detail, f.text),
+       measure_text(styles.detail, "next in 88 s", f.text),
+       measure_text(styles.detail,
+                    f.width_dp < kShortStayingWidthDp ? std::string_view("staying") : kStaying,
+                    f.text)});
+  const float mood_w_text = measure_text(styles.mood, mood.mood, f.text);
+  const float chevron = f.px(kMoodGapDp + kChevronDp);
+  const float mood_w = std::ceil(
+      (stacked ? std::max(mood_w_text, detail_w) : mood_w_text + f.px(kMoodGapDp) + detail_w) +
+      chevron + f.px(24.0F));
+
+  const float small = f.px(48.0F);
+  const float skip = f.px(52.0F);
+  const float stay = f.px(68.0F);
+  const float skip_gap = f.px(f.width_dp < kStackedMoodWidthDp ? 4.0F : 12.0F);
+  const float transport_w = 2.0F * skip + stay + 2.0F * skip_gap;
+  const float right_w = mood_w + f.px(4.0F) + small * static_cast<float>(fullscreen_button ? 3 : 2);
+  // Centered, unless the right group needs the room: then the name gets what is left.
+  const float right_x = x + panel_w - pad_right - right_w;
+  float bx = std::min(x + (panel_w - transport_w) * 0.5F, right_x - f.px(8.0F) - transport_w);
+
+  const float row_y = y + pad_y;
+  const auto centered = [&](float left, float side) {
+    return Rect{left, row_y + (row - side) * 0.5F, side, side};
+  };
+  const float like_x = bx - f.px(12.0F) - small;
+  const float name_x = x + pad_left;
+  name_block(f, {name_x, row_y, std::max(0.0F, like_x - f.px(12.0F) - name_x), row});
+  like_button(f, centered(like_x, small));
+  previous_button(f, centered(bx, skip));
+  bx += skip + skip_gap;
+  stay_button(f, centered(bx, stay));
+  bx += stay + skip_gap;
+  next_button(f, centered(bx, skip));
+
+  const float mood_h = std::max(small, stacked ? mood_line + detail_line : mood_line);
+  const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
+  stacked ? mood_stacked(f, mood, mood_rect) : mood_inline(f, mood, mood_rect);
+  bx = right_x + mood_w + f.px(4.0F);
+  icon_button(f, "presets_drawer", "Library", IconId::Grid, centered(bx, small), f.theme.ink,
+              26.0F);
+  bx += small;
+  icon_button(f, "more", "More", IconId::More, centered(bx, small), f.theme.ink, 26.0F);
+  rows = {{"favorite", "prev", "play_pause_lock", "next", "mood", "presets_drawer", "more"}};
+  if (fullscreen_button) {
+    bx += small;
+    icon_button(f, "fullscreen", f.state.fullscreen ? "Leave full screen" : "Full screen",
+                IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F);
+    rows.front().push_back("fullscreen");
+  }
+  return y;
+}
+
+} // namespace
+
+float layout_controls(Frame& frame, FocusRows& rows) {
+  return frame.form == FormFactor::Bar || frame.form == FormFactor::Tv ? layout_bar(frame, rows)
+                                                                       : layout_dock(frame, rows);
+}
+
+} // namespace spectrae::ui::detail
