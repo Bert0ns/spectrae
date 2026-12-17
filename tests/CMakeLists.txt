@@ -14,6 +14,9 @@ add_executable(spectrae_unit_tests
 )
 
 target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(spectrae_unit_tests PRIVATE
+  SPECTRAE_PACK_MANIFEST="${PROJECT_SOURCE_DIR}/hosts/android/app/src/main/assets/presets/manifest.json"
+)
 
 target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_warnings

@@ -28,8 +28,8 @@ Use these words in the UI. Do not use the internal names on screen.
 | Like, Liked | favorite | Saved; also picked more often (`SchedulerConfig::favorite_weight`) |
 | Never show this again, Hidden | ban | Excluded until restored |
 | Library | preset drawer | All visuals |
-| Mood: Calm, Flow, Wild | none | Group by measured motion |
-| What plays next | none | The pool automatic changes pick from |
+| Mood: Calm, Flow, Wild | `Mood` | Group by measured motion |
+| What plays next | `PlaybackPool` | The pool automatic changes pick from |
 
 ## Units
 

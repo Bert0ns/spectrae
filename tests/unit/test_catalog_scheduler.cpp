@@ -4,9 +4,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <initializer_list>
+#include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,6 +34,26 @@ std::vector<std::string> ids(const std::vector<const core::PresetMetadata*>& pre
     out.push_back(preset->id);
   }
   return out;
+}
+
+core::PresetMetadata with_motion(const std::string& id, std::optional<float> motion) {
+  core::PresetMetadata preset{id, id, id + ".milk", PresetTier::TvSafe};
+  preset.avg_motion = motion;
+  return preset;
+}
+
+// Two presets per mood; calm-1 and wild-1 are liked.
+core::PresetCatalog make_mood_catalog() {
+  core::PresetCatalog catalog;
+  catalog.add(with_motion("calm-1", 0.005F));
+  catalog.add(with_motion("calm-2", 0.010F));
+  catalog.add(with_motion("flow-1", 0.030F));
+  catalog.add(with_motion("flow-2", std::nullopt));
+  catalog.add(with_motion("wild-1", 0.060F));
+  catalog.add(with_motion("wild-2", 0.200F));
+  catalog.set_favorite("calm-1", true);
+  catalog.set_favorite("wild-1", true);
+  return catalog;
 }
 
 core::FrameTime at(double seconds) {
@@ -261,6 +285,247 @@ TEST_CASE("Scheduler select_preset jumps to an eligible preset, updates history,
   scheduler.set_locked(false);
   REQUIRE_FALSE(scheduler.update(at(17.0)).has_value());
   REQUIRE(scheduler.update(at(18.0)).has_value());
+}
+
+TEST_CASE("split_preset_name separates author and title", "[core][catalog]") {
+  const auto check = [](std::string_view raw, std::string_view author, std::string_view title) {
+    const core::PresetName name = core::split_preset_name(raw);
+    CHECK(name.author == author);
+    CHECK(name.title == title);
+  };
+  check("Dbleja - Hovering Over Mars", "Dbleja", "Hovering Over Mars");
+  check("$$$ Royal - Mashup (13)", "Royal", "Mashup (13)");
+  check("suksma - Geiss - Cosmic Dust 2", "suksma", "Geiss - Cosmic Dust 2");
+  check("phat + EoS - Bass_responce_Red", "phat + EoS", "Bass responce Red");
+  check("LuX_-_Geiss - spacefurnace", "LuX - Geiss", "spacefurnace");
+  check("Mig_Oscilloscope008", "", "Mig Oscilloscope008");
+  check("Semi-detached", "", "Semi-detached");
+  check("", "", "");
+}
+
+TEST_CASE("mood_of applies the motion limits", "[core][catalog]") {
+  using core::Mood;
+  const auto mood = [](std::optional<float> motion) {
+    return core::mood_of(with_motion("x", motion));
+  };
+  CHECK(mood(0.0F) == Mood::Calm);
+  CHECK(mood(0.0199F) == Mood::Calm);
+  CHECK(mood(0.020F) == Mood::Flow);
+  CHECK(mood(0.0449F) == Mood::Flow);
+  CHECK(mood(0.045F) == Mood::Wild);
+  CHECK(mood(1.0F) == Mood::Wild);
+  CHECK(mood(std::nullopt) == Mood::Flow);
+  CHECK(mood(std::numeric_limits<float>::quiet_NaN()) == Mood::Flow);
+  CHECK(mood(std::numeric_limits<float>::infinity()) == Mood::Flow);
+  CHECK(mood(-std::numeric_limits<float>::infinity()) == Mood::Flow);
+}
+
+TEST_CASE("PresetCatalog keeps broken presets apart from banned ones", "[core][catalog]") {
+  core::PresetCatalog catalog = make_catalog();
+  REQUIRE_FALSE(catalog.set_broken("missing", true));
+  REQUIRE(catalog.set_broken("tv-b", true));
+  REQUIRE_FALSE(catalog.find("tv-b")->banned);
+  REQUIRE(catalog.set_banned("tv-b", false));
+  REQUIRE(ids(catalog.eligible_for_tier(PresetTier::DesktopOnly)) ==
+          std::vector<std::string>{"tv-a", "desk-c"});
+}
+
+// Recorded from the scheduler before pools existed.
+TEST_CASE("Scheduler keeps its pick sequence with the default pool", "[core][scheduler]") {
+  core::PresetCatalog catalog;
+  for (const char* id : {"a", "b", "c", "d", "e", "f"}) {
+    catalog.add({id, id, std::string(id) + ".milk", PresetTier::TvSafe});
+  }
+  catalog.set_favorite("b", true);
+  catalog.set_banned("e", true);
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 2026);
+  REQUIRE(scheduler.pool() == core::PlaybackPool::Everything);
+
+  std::string picks;
+  const auto record = [&picks](const std::optional<core::PresetChange>& change) {
+    if (change) {
+      picks += change->preset_id;
+    }
+  };
+  for (int t = 0; t < 400; t += 5) {
+    record(scheduler.update(at(t)));
+    if (t % 35 == 0) {
+      record(scheduler.next());
+    }
+    if (t % 85 == 80) {
+      record(scheduler.previous());
+    }
+  }
+  REQUIRE(picks == "fbdbfcfcbabafbcbabcbdbdbdabcbfdcdbcbdcadbfcfbcbcbdf");
+}
+
+TEST_CASE("Scheduler picks only inside each pool", "[core][scheduler][pool]") {
+  using core::PlaybackPool;
+  const core::PresetCatalog catalog = make_mood_catalog();
+  const auto played = [&catalog](PlaybackPool pool) {
+    core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 5);
+    scheduler.set_pool(pool);
+    REQUIRE(scheduler.pool() == pool);
+    REQUIRE(scheduler.has_eligible_in(pool));
+    std::set<std::string> seen;
+    for (int i = 0; i < 100; ++i) {
+      seen.insert(scheduler.update(at(i * 10.0))->preset_id);
+      seen.insert(scheduler.next()->preset_id);
+    }
+    return seen;
+  };
+  CHECK(played(PlaybackPool::Everything).size() == 6);
+  CHECK(played(PlaybackPool::Liked) == std::set<std::string>{"calm-1", "wild-1"});
+  CHECK(played(PlaybackPool::Calm) == std::set<std::string>{"calm-1", "calm-2"});
+  CHECK(played(PlaybackPool::Flow) == std::set<std::string>{"flow-1", "flow-2"});
+  CHECK(played(PlaybackPool::Wild) == std::set<std::string>{"wild-1", "wild-2"});
+}
+
+TEST_CASE("Scheduler falls back to every preset while its pool is empty",
+          "[core][scheduler][pool]") {
+  core::PresetCatalog catalog = make_mood_catalog();
+  core::Scheduler scheduler(catalog, {}, 5);
+  scheduler.set_pool(core::PlaybackPool::Calm);
+  catalog.set_banned("calm-1", true);
+  catalog.set_broken("calm-2", true);
+  REQUIRE_FALSE(scheduler.has_eligible_in(core::PlaybackPool::Calm));
+
+  std::set<std::string> seen;
+  for (int i = 0; i < 100; ++i) {
+    seen.insert(scheduler.next()->preset_id);
+  }
+  REQUIRE(seen == std::set<std::string>{"flow-1", "flow-2", "wild-1", "wild-2"});
+
+  // The pool is still selected, so it applies again as soon as it has a preset.
+  catalog.set_banned("calm-1", false);
+  REQUIRE(scheduler.next()->preset_id == "calm-1");
+}
+
+TEST_CASE("Scheduler pool ignores presets above the device tier", "[core][scheduler][pool]") {
+  core::PresetCatalog catalog = make_mood_catalog();
+  core::PresetMetadata heavy = with_motion("heavy", 0.001F);
+  heavy.tier = PresetTier::DesktopOnly;
+  catalog.add(heavy);
+  catalog.set_banned("calm-1", true);
+  catalog.set_banned("calm-2", true);
+  const core::Scheduler tv(catalog, {.max_tier = PresetTier::TvSafe}, 5);
+  const core::Scheduler desktop(catalog, {.max_tier = PresetTier::DesktopOnly}, 5);
+  REQUIRE_FALSE(tv.has_eligible_in(core::PlaybackPool::Calm));
+  REQUIRE(desktop.has_eligible_in(core::PlaybackPool::Calm));
+}
+
+TEST_CASE("Scheduler select_preset and previous may leave the pool", "[core][scheduler][pool]") {
+  const core::PresetCatalog catalog = make_mood_catalog();
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 5);
+  scheduler.set_pool(core::PlaybackPool::Calm);
+  scheduler.update(at(0.0));
+  REQUIRE(scheduler.select_preset("wild-1")->preset_id == "wild-1");
+  REQUIRE_FALSE(scheduler.update(at(9.0)).has_value());
+  REQUIRE(scheduler.update(at(10.0))->preset_id.starts_with("calm-"));
+  REQUIRE(scheduler.previous()->preset_id == "wild-1");
+  REQUIRE(scheduler.next()->preset_id.starts_with("calm-"));
+}
+
+TEST_CASE("Scheduler reports the time left", "[core][scheduler][pace]") {
+  const core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 4);
+  REQUIRE_FALSE(scheduler.seconds_until_next().has_value());
+  scheduler.update(at(0.0));
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
+  scheduler.update(at(4.0));
+  REQUIRE(scheduler.seconds_until_next() == 6.0);
+
+  scheduler.set_locked(true);
+  REQUIRE_FALSE(scheduler.seconds_until_next().has_value());
+  scheduler.update(at(25.0));
+  scheduler.set_locked(false);
+  REQUIRE(scheduler.seconds_until_next() == 0.0); // Overdue, never negative.
+
+  scheduler.next();
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
+}
+
+TEST_CASE("Scheduler interval is clamped and ignores non-finite values",
+          "[core][scheduler][pace]") {
+  const core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(catalog, {}, 4);
+  REQUIRE(scheduler.auto_advance_seconds() == 20.0);
+  scheduler.set_auto_advance_seconds(60.0);
+  REQUIRE(scheduler.auto_advance_seconds() == 60.0);
+  for (const double bad :
+       {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()}) {
+    scheduler.set_auto_advance_seconds(bad);
+    REQUIRE(scheduler.auto_advance_seconds() == 60.0);
+  }
+  scheduler.set_auto_advance_seconds(-1.0);
+  REQUIRE(scheduler.auto_advance_seconds() == 5.0);
+  scheduler.set_auto_advance_seconds(1e9);
+  REQUIRE(scheduler.auto_advance_seconds() == 3600.0);
+}
+
+TEST_CASE("Scheduler interval change in mid-countdown keeps the time already played",
+          "[core][scheduler][pace]") {
+  const core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 20.0}, 4);
+  scheduler.update(at(0.0));
+  scheduler.update(at(8.0));
+
+  scheduler.set_auto_advance_seconds(60.0);
+  REQUIRE(scheduler.seconds_until_next() == 52.0);
+  REQUIRE_FALSE(scheduler.update(at(20.0)).has_value());
+
+  scheduler.set_auto_advance_seconds(30.0);
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
+  REQUIRE_FALSE(scheduler.update(at(29.0)).has_value());
+
+  // Shorter than the time already played: the change is due on the next frame.
+  scheduler.set_auto_advance_seconds(10.0);
+  REQUIRE(scheduler.seconds_until_next() == 0.0);
+  REQUIRE(scheduler.update(at(29.5)).has_value());
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
+}
+
+TEST_CASE("Scheduler pause freezes the time left without locking", "[core][scheduler][pace]") {
+  const core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 4);
+  scheduler.update(at(0.0));
+  scheduler.update(at(4.0));
+
+  scheduler.set_paused(true);
+  scheduler.set_paused(true); // Repeating it changes nothing.
+  REQUIRE(scheduler.paused());
+  REQUIRE_FALSE(scheduler.locked());
+  for (double t = 5.0; t <= 100.0; t += 1.0) {
+    REQUIRE_FALSE(scheduler.update(at(t)).has_value());
+    REQUIRE(scheduler.seconds_until_next() == 6.0);
+  }
+
+  scheduler.set_paused(false);
+  REQUIRE_FALSE(scheduler.paused());
+  REQUIRE(scheduler.seconds_until_next() == 6.0);
+  REQUIRE_FALSE(scheduler.update(at(105.0)).has_value());
+  REQUIRE(scheduler.update(at(106.0)).has_value());
+
+  // A manual change while paused restarts the countdown and stays paused.
+  scheduler.update(at(109.0));
+  scheduler.set_paused(true);
+  REQUIRE(scheduler.next().has_value());
+  REQUIRE_FALSE(scheduler.update(at(150.0)).has_value());
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
+  scheduler.set_paused(false);
+  REQUIRE_FALSE(scheduler.update(at(159.0)).has_value());
+  REQUIRE(scheduler.update(at(160.0)).has_value());
+}
+
+TEST_CASE("Scheduler still makes its first pick while paused", "[core][scheduler][pace]") {
+  const core::PresetCatalog catalog = make_catalog();
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 4);
+  scheduler.set_paused(true);
+  REQUIRE_FALSE(scheduler.seconds_until_next().has_value());
+  REQUIRE(scheduler.update(at(3.0)).has_value());
+  REQUIRE_FALSE(scheduler.update(at(50.0)).has_value());
+  REQUIRE(scheduler.seconds_until_next() == 10.0);
 }
 
 } // namespace

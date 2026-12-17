@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -61,11 +62,33 @@ public:
   bool previous_preset();
   bool select_preset(std::string_view preset_id);
   bool toggle_favorite();
+  // Returns false if the id is unknown or the change could not be persisted.
+  bool set_favorite(std::string_view id, bool favorite);
   bool ban_current();
-  // Excludes the current preset in memory for this session only (does not persist via
+  // Lifts a user ban and persists it; does not change the current preset. Returns false if the
+  // preset is not hidden or the change could not be persisted.
+  bool unhide(std::string_view id);
+  // Lifts every user ban. Returns false if any change could not be persisted.
+  bool unhide_all();
+  // Presets hidden by the user. Presets that failed to load do not count.
+  [[nodiscard]] std::size_t hidden_count() const;
+  // Marks the current preset broken in memory for this session only (does not persist via
   // IPresetRepository::save_preference) and advances to the next playable preset.
   bool skip_broken_current();
   bool toggle_lock();
+
+  // Chooses what automatic changes and next_preset() pick from, and switches at once when the
+  // current preset is outside the pool, even while locked. Returns false and changes nothing if
+  // the pool has no eligible preset.
+  bool set_pool(core::PlaybackPool pool);
+  [[nodiscard]] core::PlaybackPool pool() const;
+
+  // See the core::Scheduler methods of the same names.
+  void set_auto_advance_seconds(double seconds);
+  [[nodiscard]] double auto_advance_seconds() const;
+  [[nodiscard]] std::optional<double> seconds_until_next() const;
+  void set_paused(bool paused);
+  [[nodiscard]] bool is_paused() const;
 
   [[nodiscard]] bool is_locked() const;
   [[nodiscard]] const core::PresetMetadata* current_preset() const;
@@ -79,6 +102,7 @@ public:
   [[nodiscard]] std::uint64_t presets_loaded() const;
 
 private:
+  bool save_preference(std::string_view id);
   bool try_load_single(const core::PresetChange& change);
   bool apply_preset_change(const core::PresetChange& initial_change,
                            bool fallback_to_previous = false);
