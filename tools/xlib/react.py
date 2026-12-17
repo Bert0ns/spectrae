@@ -36,6 +36,7 @@ def run_react(
     preset: str,
     ensure_build: bool = True,
     system_name: str | None = None,
+    bass_reaction: int = 100,
 ) -> tuple[int, dict[str, Any], list[str]]:
     sys_name = system_name if system_name is not None else platform.system()
     if sys_name == "Windows":
@@ -99,6 +100,8 @@ def run_react(
     react_out_dir = common.OUT_DIR / "react"
     prefix = procutil.throttle_prefix(include_ionice=False, system_name=sys_name)
     cmd = [*prefix, str(react_bin), "--out-dir", common.rel_path(react_out_dir)]
+    if bass_reaction != 100:
+        cmd += ["--bass-reaction", str(bass_reaction)]
     env = procutil.headless_gl_env()
 
     proc = subprocess.run(
@@ -161,6 +164,6 @@ def run_react(
 
 def cmd_react(args: argparse.Namespace) -> int:
     preset = args.preset or build.default_preset()
-    rc, _payload, lines = run_react(preset)
+    rc, _payload, lines = run_react(preset, bass_reaction=args.bass_reaction)
     common.emit_summary(lines)
     return rc

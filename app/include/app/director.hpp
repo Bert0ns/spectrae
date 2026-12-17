@@ -2,6 +2,7 @@
 
 #include "app/adaptive_resolution_governor.hpp"
 #include "core/audio_features.hpp"
+#include "core/bass_shelf.hpp"
 #include "core/clock.hpp"
 #include "core/preset_catalog.hpp"
 #include "core/scheduler.hpp"
@@ -99,6 +100,10 @@ public:
   void set_paused(bool paused);
   [[nodiscard]] bool is_paused() const;
 
+  // How strongly bass drives the visuals, see core::BassShelf.
+  void set_bass_reaction_percent(int percent);
+  [[nodiscard]] int bass_reaction_percent() const;
+
   [[nodiscard]] bool is_locked() const;
   [[nodiscard]] const core::PresetMetadata* current_preset() const;
   [[nodiscard]] const core::SpectrumSnapshot& latest_spectrum() const;
@@ -126,6 +131,7 @@ private:
 
   core::PresetCatalog catalog_;
   core::Scheduler scheduler_;
+  core::BassShelf bass_shelf_;
   core::AudioAnalyzer analyzer_;
   AdaptiveResolutionGovernor governor_;
 

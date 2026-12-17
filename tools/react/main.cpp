@@ -6,7 +6,9 @@
 #include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/audio_features.hpp"
+#include "core/bass_shelf.hpp"
 #include "core/clock.hpp"
+#include "core/user_settings.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_visualizer_engine.hpp"
 #include "tools/react/react_analysis.hpp"
@@ -59,6 +61,7 @@ struct CliOptions {
       ;
   double min_motion_ratio = 5.0;
   std::size_t max_beat_lag = 2;
+  int bass_reaction_percent = 100;
 };
 
 struct FixtureMetrics {
@@ -144,10 +147,13 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
     } else if (arg == "--max-beat-lag") {
       opts.max_beat_lag =
           static_cast<std::size_t>(std::stoul(std::string(next_val("--max-beat-lag"))));
+    } else if (arg == "--bass-reaction") {
+      opts.bass_reaction_percent = std::stoi(std::string(next_val("--bass-reaction")));
     } else if (arg == "--help" || arg == "-h") {
       std::cout << "Usage: spectrae_react [--out-dir DIR] [--frames N] [--width W] [--height H]\n"
                    "                      [--presets CSV] [--write-fixtures DIR]\n"
                    "                      [--min-motion-ratio R] [--max-beat-lag N]\n"
+                   "                      [--bass-reaction PERCENT]\n"
                    "Presets: native:<name>, or milk:<path> / <path>.milk (needs libprojectM)\n";
       return false;
     } else {
@@ -156,6 +162,10 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
   }
   if (opts.frames < 10 || opts.width < 16 || opts.height < 16) {
     throw std::invalid_argument("frames must be >= 10 and width/height >= 16");
+  }
+  if (opts.bass_reaction_percent < spectrae::core::kMinBassReactionPercent ||
+      opts.bass_reaction_percent > spectrae::core::kMaxBassReactionPercent) {
+    throw std::invalid_argument("bass reaction must be 0 to 200");
   }
   return true;
 }
@@ -200,7 +210,7 @@ std::unique_ptr<spectrae::ports::IVisualizerEngine> make_engine(std::string_view
 FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
                            std::string_view preset_id, const react::FixtureSpec& spec,
                            const std::filesystem::path& wav_path, std::uint32_t frames,
-                           std::vector<ImageBuffer>* filmstrip_frames) {
+                           int bass_reaction_percent, std::vector<ImageBuffer>* filmstrip_frames) {
   ctx.make_current();
   const std::unique_ptr<spectrae::ports::IVisualizerEngine> engine = make_engine(preset_id);
   if (!engine->load_preset(preset_ref(preset_id), {})) {
@@ -226,6 +236,9 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
 
   spectrae::core::FixedStepClock clock(1.0 / 60.0);
   spectrae::core::AudioAnalyzer analyzer;
+  spectrae::core::BassShelf bass_shelf;
+  bass_shelf.set_format(kSampleRate, kChannels);
+  bass_shelf.set_percent(bass_reaction_percent);
   std::array<float, kSamplesPerFrame> pcm{};
 
   FixtureMetrics metrics;
@@ -240,6 +253,7 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
   for (std::uint32_t i = 0; i < frames; ++i) {
     pcm.fill(0.0F);
     (void)source->read(pcm);
+    bass_shelf.process(pcm);
 
     const spectrae::core::AudioFrame audio_frame{pcm, kSampleRate, kChannels};
     const spectrae::core::SpectrumSnapshot& snap = analyzer.process(audio_frame);
@@ -301,7 +315,8 @@ std::string format_metrics_json(const CliOptions& opts, const std::string& rende
   os << "    \"width\": " << opts.width << ",\n";
   os << "    \"height\": " << opts.height << ",\n";
   os << "    \"min_motion_ratio\": " << std::format("{:.6f}", opts.min_motion_ratio) << ",\n";
-  os << "    \"max_beat_lag\": " << opts.max_beat_lag << "\n";
+  os << "    \"max_beat_lag\": " << opts.max_beat_lag << ",\n";
+  os << "    \"bass_reaction\": " << opts.bass_reaction_percent << "\n";
   os << "  },\n";
   os << "  \"presets\": [\n";
   for (std::size_t p = 0; p < reports.size(); ++p) {
@@ -402,8 +417,8 @@ int main(int argc, char** argv) {
       for (std::size_t i = 0; i < specs.size(); ++i) {
         std::vector<ImageBuffer>* capture =
             specs[i].name == "click_120bpm" ? &filmstrip_frames : nullptr;
-        report.fixtures.push_back(
-            run_fixture(ctx, fbo, preset_id, specs[i], fixture_paths[i], opts.frames, capture));
+        report.fixtures.push_back(run_fixture(ctx, fbo, preset_id, specs[i], fixture_paths[i],
+                                              opts.frames, opts.bass_reaction_percent, capture));
       }
 
       const std::filesystem::path strip_path =

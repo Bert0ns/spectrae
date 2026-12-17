@@ -1,5 +1,6 @@
 add_library(spectrae_core STATIC
   src/audio_features.cpp
+  src/bass_shelf.cpp
   src/json.cpp
   src/preset_catalog.cpp
   src/scheduler.cpp

@@ -352,7 +352,12 @@ class XCliTest(unittest.TestCase):
                 mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
                 rc, payload, lines = react.run_react("linux-debug", system_name="Linux")
+                default_cmd = list(recorded_cmd)
+                recorded_cmd.clear()
+                react.run_react("linux-debug", system_name="Linux", bass_reaction=0)
 
+            self.assertNotIn("--bass-reaction", default_cmd)
+            self.assertEqual(recorded_cmd, [*default_cmd, "--bass-reaction", "0"])
             self.assertEqual(rc, 0)
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(payload["presets"], metrics["presets"])
