@@ -157,7 +157,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` presses. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits.
 
-Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. Swipes that start in Android's system gesture area are ignored.
+Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one. Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
 
 ### Changing by itself
 
