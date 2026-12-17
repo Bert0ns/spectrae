@@ -60,3 +60,8 @@ Third-Party Software Notices
    - License: public domain or MIT, used as public domain
    - https://github.com/nothings/stb
    - By Sean Barrett / RAD Game Tools.
+
+6. nanosvg (commit 239e102), compiled into spectrae_desktop.exe
+   - License: zlib License (nanosvg.txt)
+   - https://github.com/memononen/nanosvg
+   - Copyright (c) 2013-14 Mikko Mononen

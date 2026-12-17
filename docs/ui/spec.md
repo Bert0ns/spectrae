@@ -76,7 +76,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 ### Icons
 
-[`assets/icons/ui/`](../../assets/icons/ui/): 18 icons, 24x24 view box, 2 dp white stroke, round caps. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`.
+[`assets/icons/ui/`](../../assets/icons/ui/): 18 icons, 24x24 view box, 2 dp white stroke, round caps. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
 
 ## Form factors
 
@@ -120,6 +120,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 ![TV controls](mockups/tv-controls.jpg)
 
+- The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
 - Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Previous, Next, Stay, Like, Library, Mood, More. First focus is Next. Never label a button `Back`: that is a key on the remote.
 - More holds Never show this again and Settings, as on the phone.

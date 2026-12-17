@@ -28,7 +28,7 @@ bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewpor
   const bool resized = image_.width != size.width || image_.height != size.height;
   if (!resized && revision_ == revision && viewport_width_ == viewport.width &&
       viewport_height_ == viewport.height && density_scale_ == viewport.density_scale &&
-      input_mode_ == input_mode) {
+      text_scale_ == viewport.text_scale && input_mode_ == input_mode) {
     return false;
   }
   if (resized) {
@@ -42,6 +42,7 @@ bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewpor
   viewport_width_ = viewport.width;
   viewport_height_ = viewport.height;
   density_scale_ = viewport.density_scale;
+  text_scale_ = viewport.text_scale;
   input_mode_ = input_mode;
 
   has_content_ = false;

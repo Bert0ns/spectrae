@@ -25,8 +25,8 @@ struct OverlayRasterSize {
 // A transparent RGBA layer the overlay is rasterized into through ui::IUiOverlayRenderer, then
 // uploaded and blended by the host. The layout is always computed for the full viewport, so hit
 // tests keep matching it; only the raster may be smaller (see overlay_raster_size). Re-rasterizes
-// only when the controller revision, the size, the density, or the input mode changes, and the host
-// skips it entirely while the overlay is hidden.
+// only when the controller revision, the size, the density, the text scale, or the input mode
+// changes, and the host skips it entirely while the overlay is hidden.
 class OverlayLayer {
 public:
   // Returns true when the pixels changed and must be re-uploaded.
@@ -47,6 +47,7 @@ private:
   std::uint32_t viewport_width_ = 0;
   std::uint32_t viewport_height_ = 0;
   float density_scale_ = 0.0F;
+  float text_scale_ = 0.0F;
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   bool has_content_ = false;
 };

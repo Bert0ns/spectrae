@@ -13,7 +13,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 namespace spectrae {
@@ -31,6 +34,17 @@ using ui::SceneSpec;
 using ui::UiState;
 using ui::Viewport;
 using ui::WidgetBox;
+
+// The commands of one kind, in draw order.
+template <typename Cmd> std::vector<Cmd> commands_of(const ui::DrawList& list) {
+  std::vector<Cmd> found;
+  for (const ui::DrawCmd& command : list.commands) {
+    if (const Cmd* cmd = std::get_if<Cmd>(&command)) {
+      found.push_back(*cmd);
+    }
+  }
+  return found;
+}
 
 LayoutResult make_valid_layout(Viewport vp, InputMode mode) {
   UiState state{
@@ -75,8 +89,8 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
         continue;
       }
       CHECK_FALSE(eval.layout.widgets.empty());
-      CHECK_FALSE(eval.layout.draw_list.rects.empty());
-      CHECK_FALSE(eval.layout.draw_list.texts.empty());
+      CHECK_FALSE(commands_of<ui::DrawRectCmd>(eval.layout.draw_list).empty());
+      CHECK_FALSE(commands_of<ui::DrawTextCmd>(eval.layout.draw_list).empty());
     }
   }
 }
@@ -87,8 +101,7 @@ TEST_CASE("Hidden overlay produces empty widget and draw lists", "[ui][layout]")
   const LayoutResult layout = ui::compute_layout(state, ui::desktop_viewport(), InputMode::Pointer);
   CHECK(layout.widgets.empty());
   CHECK(layout.focus_links.empty());
-  CHECK(layout.draw_list.rects.empty());
-  CHECK(layout.draw_list.texts.empty());
+  CHECK(layout.draw_list.commands.empty());
   CHECK(ui::lint_layout(layout).passed());
 }
 
@@ -343,8 +356,7 @@ TEST_CASE("fullscreen_pure draws no HUD on desktop, mobile, and TV", "[ui][galle
     const SceneEvaluation eval = ui::evaluate_scene(*it, vp);
     CHECK(eval.layout.widgets.empty());
     CHECK(eval.layout.focus_links.empty());
-    CHECK(eval.layout.draw_list.rects.empty());
-    CHECK(eval.layout.draw_list.texts.empty());
+    CHECK(eval.layout.draw_list.commands.empty());
     CHECK(eval.focus_chain.empty());
     CHECK(eval.lint.violations.empty());
   }
@@ -413,10 +425,10 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   const UiState state = ui::default_scenes().front().state;
 
   ui::UiTheme theme = ui::default_dark_theme();
-  theme.accent_primary = {255, 0, 255, 255};
-  theme.focus_ring = {0, 255, 0, 255};
-  theme.corner_radius_desktop = 0.0F;
-  theme.border_width = 4.0F;
+  theme.pane = {255, 0, 255, 255};
+  theme.ink = {0, 255, 0, 255};
+  theme.radius_bar = 0.0F;
+  theme.focus_ring_width = 4.0F;
 
   const LayoutResult dark = ui::compute_layout(state, vp, InputMode::DPad);
   const LayoutResult custom = ui::compute_layout(state, vp, InputMode::DPad, theme);
@@ -433,11 +445,11 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   }
   REQUIRE(custom.widgets.front().id == "brand_title");
   CHECK(custom.widgets.front().bg_rgba.g == 0);
-  CHECK(custom.draw_list.rects.front().border_width == 4.0F);
-  CHECK(std::any_of(custom.draw_list.rects.begin(), custom.draw_list.rects.end(),
-                    [](const ui::DrawRectCmd& r) {
-                      return r.is_focus_ring && r.border_rgba.g == 255 && r.border_rgba.r == 0;
-                    }));
+  const std::vector<ui::DrawRectCmd> rects = commands_of<ui::DrawRectCmd>(custom.draw_list);
+  CHECK(std::any_of(rects.begin(), rects.end(), [](const ui::DrawRectCmd& r) {
+    return r.is_focus_ring && r.border_width == 4.0F && r.border_rgba.g == 255 &&
+           r.border_rgba.r == 0;
+  }));
 
   ui::RgbaImage dark_frame = ui::make_test_pattern(vp.width, vp.height);
   ui::RgbaImage custom_frame = dark_frame;
@@ -791,16 +803,16 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
   state.focused_id = "drawer_item_0";
 
   const LayoutResult top_layout = ui::compute_layout(state, vp, InputMode::DPad);
-  const auto find_focus_ring = [](const LayoutResult& l) -> const ui::DrawRectCmd* {
-    for (const ui::DrawRectCmd& cmd : l.draw_list.rects) {
+  const auto find_focus_ring = [](const LayoutResult& l) -> std::optional<ui::DrawRectCmd> {
+    for (const ui::DrawRectCmd& cmd : commands_of<ui::DrawRectCmd>(l.draw_list)) {
       if (cmd.is_focus_ring) {
-        return &cmd;
+        return cmd;
       }
     }
-    return nullptr;
+    return std::nullopt;
   };
-  const ui::DrawRectCmd* first_ring = find_focus_ring(top_layout);
-  REQUIRE(first_ring != nullptr);
+  const std::optional<ui::DrawRectCmd> first_ring = find_focus_ring(top_layout);
+  REQUIRE(first_ring.has_value());
   REQUIRE(first_ring->clip_rect.has_value());
   // Top of focus ring on first visible row is inside ring_clip and clamped to drawer_rect.
   CHECK(first_ring->clip_rect->y <= first_ring->rect.y + 0.01F);
@@ -812,8 +824,8 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
   state.drawer_scroll_offset = top_layout.drawer_scroll.max_scroll;
   state.focused_id = "drawer_item_19";
   const LayoutResult bot_layout = ui::compute_layout(state, vp, InputMode::DPad);
-  const ui::DrawRectCmd* last_ring = find_focus_ring(bot_layout);
-  REQUIRE(last_ring != nullptr);
+  const std::optional<ui::DrawRectCmd> last_ring = find_focus_ring(bot_layout);
+  REQUIRE(last_ring.has_value());
   REQUIRE(last_ring->clip_rect.has_value());
   CHECK(last_ring->clip_rect->y + last_ring->clip_rect->h >=
         last_ring->rect.y + last_ring->rect.h - 0.01F);
@@ -915,8 +927,9 @@ TEST_CASE("Scaled rasterizer drops glyphs wholly off the top-left edge and bad s
   ui::DrawList list;
   list.width = 32;
   list.height = 32;
-  list.texts.push_back(
-      {.text = "W", .x = -40.0F, .y = -40.0F, .color_rgba = ColorRgba{255, 255, 255, 255}});
+  ui::DrawTextCmd letter{
+      .text = "W", .x = -40.0F, .y = -40.0F, .color_rgba = ColorRgba{255, 255, 255, 255}};
+  list.commands = {letter};
 
   // At half scale the glyph sits near (-20, -20): nothing may land on row or column 0.
   ui::RgbaImage target = ui::make_solid_image(16, 16, {0, 0, 0, 0});
@@ -924,13 +937,14 @@ TEST_CASE("Scaled rasterizer drops glyphs wholly off the top-left edge and bad s
   CHECK(alpha_sum(target) == 0U);
 
   // The same glyph on screen does draw, so the check above is not vacuous.
-  list.texts.front().x = 4.0F;
-  list.texts.front().y = 4.0F;
+  letter.x = 4.0F;
+  letter.y = 4.0F;
+  list.commands = {letter};
   ui::rasterize_draw_list(target, list, 0.5F, 0.5F);
   CHECK(alpha_sum(target) > 0U);
 
-  list.rects.push_back(
-      {.rect = {0.0F, 0.0F, 32.0F, 32.0F}, .fill_rgba = ColorRgba{255, 255, 255, 255}});
+  list.commands.push_back(ui::DrawRectCmd{.rect = {0.0F, 0.0F, 32.0F, 32.0F},
+                                          .fill_rgba = ColorRgba{255, 255, 255, 255}});
   for (const float bad : {std::numeric_limits<float>::infinity(),
                           std::numeric_limits<float>::quiet_NaN(), 0.0F, -0.5F}) {
     ui::RgbaImage untouched = ui::make_solid_image(16, 16, {0, 0, 0, 0});
@@ -958,11 +972,11 @@ TEST_CASE("Scaled rasterizer scales clip rects with the draw list", "[ui][raster
   ui::DrawList list;
   list.width = 64;
   list.height = 64;
-  list.texts.push_back({.text = "WWWWWWWW",
-                        .x = 0.0F,
-                        .y = 0.0F,
-                        .clip_rect = left_half,
-                        .color_rgba = ColorRgba{255, 255, 255, 255}});
+  list.commands.push_back(ui::DrawTextCmd{.text = "WWWWWWWW",
+                                          .x = 0.0F,
+                                          .y = 0.0F,
+                                          .clip_rect = left_half,
+                                          .color_rgba = ColorRgba{255, 255, 255, 255}});
 
   // Unclipped, this text runs past the middle; clipped, it stops at target column 16.
   ui::RgbaImage text = ui::make_solid_image(32, 32, {0, 0, 0, 0});
@@ -970,14 +984,149 @@ TEST_CASE("Scaled rasterizer scales clip rects with the draw list", "[ui][raster
   CHECK(any_alpha_from_column(text, 0));
   CHECK_FALSE(any_alpha_from_column(text, 16));
 
-  list.texts.clear();
-  list.rects.push_back({.rect = {0.0F, 0.0F, 64.0F, 64.0F},
-                        .clip_rect = left_half,
-                        .fill_rgba = ColorRgba{255, 255, 255, 255}});
+  list.commands.clear();
+  list.commands.push_back(ui::DrawRectCmd{.rect = {0.0F, 0.0F, 64.0F, 64.0F},
+                                          .clip_rect = left_half,
+                                          .fill_rgba = ColorRgba{255, 255, 255, 255}});
   ui::RgbaImage rect = ui::make_solid_image(32, 32, {0, 0, 0, 0});
   ui::rasterize_draw_list(rect, list, 0.5F, 0.5F);
   CHECK(alpha_at(rect, 15, 31) == 255U);
   CHECK_FALSE(any_alpha_from_column(rect, 16));
+}
+
+TEST_CASE("Contrast is measured over a white visual through every panel below", "[ui][lint]") {
+  const ui::UiTheme theme;
+  const ui::Rect panel{100.0F, 100.0F, 400.0F, 200.0F};
+  const ui::Rect inside{120.0F, 120.0F, 200.0F, 60.0F};
+  const auto passes = [](std::vector<WidgetBox> widgets) {
+    LayoutResult layout;
+    layout.viewport = ui::desktop_viewport();
+    layout.widgets = std::move(widgets);
+    return ui::lint_layout(layout).contrast_ratio_ok;
+  };
+  const auto box = [](ui::Rect rect, ColorRgba bg, std::string label = "",
+                      ColorRgba fg = {255, 255, 255, 255}) {
+    WidgetBox w;
+    w.id = "box";
+    w.label = std::move(label);
+    w.rect = rect;
+    w.fg_rgba = fg;
+    w.bg_rgba = bg;
+    w.available_text_width_px = 100.0F;
+    return w;
+  };
+
+  // A translucent fill that would pass over black is too light over white.
+  CHECK_FALSE(passes({box(inside, {12, 10, 15, 100}, "Text")}));
+  CHECK_FALSE(passes({box(inside, theme.raised, "Text")}));
+  CHECK_FALSE(passes({box(inside, {0, 0, 0, 0}, "Text")}));
+  CHECK(passes({box(inside, theme.pane, "Text")}));
+
+  // A button counts the panel it is on, but not one beside, above, or hidden.
+  CHECK(passes({box(panel, theme.pane), box(inside, theme.raised, "Text")}));
+  CHECK_FALSE(passes({box(inside, theme.raised, "Text"), box(panel, theme.pane)}));
+  CHECK_FALSE(passes(
+      {box({600.0F, 100.0F, 400.0F, 200.0F}, theme.pane), box(inside, theme.raised, "Text")}));
+  WidgetBox hidden = box(panel, theme.pane);
+  hidden.visible = false;
+  CHECK_FALSE(passes({hidden, box(inside, theme.raised, "Text")}));
+
+  // Only the part of a row that shows has to be on the panel.
+  WidgetBox row = box({120.0F, 60.0F, 200.0F, 80.0F}, theme.raised, "Text");
+  CHECK_FALSE(passes({box(panel, theme.pane), row}));
+  row.clip_rect = panel;
+  CHECK(passes({box(panel, theme.pane), row}));
+}
+
+TEST_CASE("Every text color of the theme is readable on the fills it belongs to", "[ui][theme]") {
+  const ui::UiTheme theme;
+  struct Pair {
+    const char* name;
+    ColorRgba text;
+    std::vector<ColorRgba> fills; // From the visual up.
+  };
+  const Pair pairs[] = {
+      {"ink on pane", theme.ink, {theme.pane}},
+      {"ink on raised", theme.ink, {theme.pane, theme.raised}},
+      {"ink on solid", theme.ink, {theme.solid}},
+      {"ink_secondary on pane", theme.ink_secondary, {theme.pane}},
+      {"ink_secondary on raised", theme.ink_secondary, {theme.pane, theme.raised}},
+      {"ink_on_light on ink", theme.ink_on_light, {theme.ink}},
+      {"ink_on_accent on accent", theme.ink_on_accent, {theme.accent}},
+      {"accent_text on pane", theme.accent_text, {theme.pane}},
+  };
+  for (const Pair& pair : pairs) {
+    INFO(pair.name);
+    LayoutResult layout;
+    for (const ColorRgba fill : pair.fills) {
+      WidgetBox w;
+      w.rect = {0.0F, 0.0F, 100.0F, 40.0F};
+      w.bg_rgba = fill;
+      layout.widgets.push_back(w);
+    }
+    layout.widgets.back().label = "Text";
+    layout.widgets.back().fg_rgba = pair.text;
+    CHECK(ui::lint_layout(layout).contrast_ratio_ok);
+  }
+}
+
+TEST_CASE("text_density follows the system font size within limits and not on TV", "[ui][text]") {
+  Viewport vp = ui::mobile_viewport();
+  CHECK(ui::text_density(vp) == 3.0F);
+  vp.text_scale = 1.2F;
+  CHECK(ui::text_density(vp) == Catch::Approx(3.6F));
+  vp.text_scale = 2.0F;
+  CHECK(ui::text_density(vp) == Catch::Approx(3.9F));
+  for (const float small : {0.85F, 0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN()}) {
+    vp.text_scale = small;
+    CHECK(ui::text_density(vp) == 3.0F);
+  }
+  Viewport tv = ui::tv_viewport();
+  tv.text_scale = 1.3F;
+  CHECK(ui::text_density(tv) == 1.5F);
+}
+
+TEST_CASE("Larger system text grows the labels and still fits every scene", "[ui][layout][lint]") {
+  const auto find = [](const LayoutResult& layout, std::string_view id) {
+    return *std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                         [id](const WidgetBox& w) { return w.id == id; });
+  };
+  for (const SceneSpec& scene : ui::default_scenes()) {
+    for (Viewport vp : ui::default_viewports()) {
+      for (const float scale : {1.15F, 1.3F}) {
+        INFO("scene=" << scene.id << " viewport=" << vp.name << " scale=" << scale);
+        vp.text_scale = 1.0F;
+        const LayoutResult normal = ui::evaluate_scene(scene, vp).layout;
+        vp.text_scale = scale;
+        const SceneEvaluation large = ui::evaluate_scene(scene, vp);
+        CHECK(large.lint.passed());
+        if (!scene.state.overlay_visible) {
+          continue;
+        }
+        // The top row holds its four labels side by side.
+        CHECK(find(large.layout, "brand_title").rect.x + find(large.layout, "brand_title").rect.w <=
+              find(large.layout, "tier_badge").rect.x);
+        // Text grows, buttons do not, and TV ignores the setting.
+        const WidgetBox before = find(normal, "preset_title");
+        const WidgetBox after = find(large.layout, "preset_title");
+        CHECK(after.text_density == Catch::Approx(before.text_density * (vp.is_tv ? 1.0F : scale)));
+        CHECK(find(large.layout, "next").rect.h == find(normal, "next").rect.h);
+        CHECK(find(large.layout, "next").text_density >= find(normal, "next").text_density);
+      }
+    }
+  }
+
+  // The drawn text has the size the layout measured.
+  Viewport vp = ui::mobile_viewport();
+  vp.text_scale = 1.3F;
+  const LayoutResult layout = make_valid_layout(vp, InputMode::Touch);
+  const std::vector<ui::DrawTextCmd> texts = commands_of<ui::DrawTextCmd>(layout.draw_list);
+  for (const ui::DrawTextCmd& cmd : texts) {
+    INFO(cmd.text);
+    CHECK(ui::measure_text(cmd.style, cmd.text, cmd.density) <= cmd.max_width);
+  }
+  CHECK(std::any_of(texts.begin(), texts.end(),
+                    [](const ui::DrawTextCmd& cmd) { return cmd.density == Catch::Approx(3.9F); }));
 }
 
 } // namespace

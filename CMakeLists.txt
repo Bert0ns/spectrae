@@ -162,6 +162,26 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(stb_truetype)
 
+# SVG parsing and rasterization for the icons in ui/: two headers, pinned by commit (upstream has no
+# tags). SOURCE_SUBDIR names a directory without a CMakeLists.txt, so this only downloads it.
+set(SPECTRAE_NANOSVG_COMMIT 239e102ec2c691f2902e20ace2ed36ee4a35cfe6)
+set(SPECTRAE_NANOSVG_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/nanosvg-239e102-src")
+if(NOT FETCHCONTENT_SOURCE_DIR_NANOSVG AND EXISTS "${SPECTRAE_NANOSVG_SOURCE_DIR}/src/nanosvg.h")
+  set(FETCHCONTENT_SOURCE_DIR_NANOSVG "${SPECTRAE_NANOSVG_SOURCE_DIR}")
+elseif(FETCHCONTENT_SOURCE_DIR_NANOSVG
+       AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_NANOSVG}/src/nanosvg.h")
+  unset(FETCHCONTENT_SOURCE_DIR_NANOSVG CACHE)
+  unset(FETCHCONTENT_SOURCE_DIR_NANOSVG)
+endif()
+FetchContent_Declare(
+  nanosvg
+  URL https://github.com/memononen/nanosvg/archive/${SPECTRAE_NANOSVG_COMMIT}.tar.gz
+  URL_HASH SHA256=2bc68bdb518d7800252042e5cad50a0ab321596f0cbf49ef2a752926329063d2
+  SOURCE_DIR "${SPECTRAE_NANOSVG_SOURCE_DIR}"
+  SOURCE_SUBDIR src
+)
+FetchContent_MakeAvailable(nanosvg)
+
 if(WIN32)
   set(SPECTRAE_MINIAUDIO_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/miniaudio-0.11.21-src")
   if(NOT FETCHCONTENT_SOURCE_DIR_MINIAUDIO AND EXISTS "${SPECTRAE_MINIAUDIO_SOURCE_DIR}/miniaudio.h")

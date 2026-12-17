@@ -39,6 +39,7 @@ struct LintReport {
 [[nodiscard]] float contrast_ratio(ColorRgba fg, ColorRgba bg) noexcept;
 [[nodiscard]] std::string_view lint_rule_name(LintRule rule) noexcept;
 
+// Contrast is measured with the panels behind each label composited over a pure white visual.
 [[nodiscard]] LintReport lint_layout(const LayoutResult& layout);
 
 } // namespace spectrae::ui
