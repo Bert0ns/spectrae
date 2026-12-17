@@ -1,11 +1,15 @@
 #include "ui/software_raster.hpp"
 
 #include "glyphs.hpp"
+#include "icons.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
+#include <optional>
+#include <variant>
 
 namespace spectrae::ui {
 namespace {
@@ -46,10 +50,139 @@ float rounded_box_sdf(float px, float py, float cx, float cy, float half_w, floa
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dx, dy), 0.0F) - radius;
 }
 
-// Draws a text command whose coordinates are in viewport pixels into a target scaled by `scale_x` x
-// `scale_y`. Glyphs land on quarter pixels horizontally and whole pixels vertically, so the
-// baseline stays crisp.
-void draw_text_scaled(RgbaImage& target, const DrawTextCmd& cmd, float scale_x, float scale_y) {
+struct Scale {
+  float x = 1.0F;
+  float y = 1.0F;
+
+  [[nodiscard]] float uniform() const noexcept {
+    return std::min(x, y);
+  }
+  [[nodiscard]] Rect apply(const Rect& r) const noexcept {
+    return {r.x * x, r.y * y, r.w * x, r.h * y};
+  }
+  // A hairline scaled below one pixel would almost vanish.
+  [[nodiscard]] float stroke(float width) const noexcept {
+    return width > 0.0F ? std::max(width * uniform(), std::min(width, 1.0F)) : 0.0F;
+  }
+};
+
+bool is_finite(const Rect& r) noexcept {
+  return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.w) && std::isfinite(r.h);
+}
+
+// Half-open range of target pixels.
+struct PixelRect {
+  std::uint32_t x0 = 0;
+  std::uint32_t y0 = 0;
+  std::uint32_t x1 = 0;
+  std::uint32_t y1 = 0;
+};
+
+// The target pixels `rect` (in target pixels) touches inside `clip` (in viewport pixels). Empty for
+// a rectangle without area or with a non-finite side.
+PixelRect touched_pixels(const RgbaImage& target, const Rect& rect, const std::optional<Rect>& clip,
+                         Scale scale) noexcept {
+  if (!is_finite(rect) || !(rect.w > 0.0F && rect.h > 0.0F)) {
+    return {};
+  }
+  float x0 = std::max(0.0F, std::floor(rect.x));
+  float y0 = std::max(0.0F, std::floor(rect.y));
+  float x1 = std::min(static_cast<float>(target.width), std::ceil(rect.x + rect.w));
+  float y1 = std::min(static_cast<float>(target.height), std::ceil(rect.y + rect.h));
+  if (clip.has_value()) {
+    const Rect c = scale.apply(*clip);
+    if (!is_finite(c)) {
+      return {};
+    }
+    x0 = std::max(x0, std::floor(c.x));
+    y0 = std::max(y0, std::floor(c.y));
+    x1 = std::min(x1, std::ceil(c.x + c.w));
+    y1 = std::min(y1, std::ceil(c.y + c.h));
+  }
+  if (!(x0 < x1 && y0 < y1)) {
+    return {};
+  }
+  return {static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0),
+          static_cast<std::uint32_t>(x1), static_cast<std::uint32_t>(y1)};
+}
+
+// Calls `shade(x, y, center_x, center_y)` for every pixel in `area`.
+template <typename Shade> void for_each_pixel(const PixelRect& area, Shade shade) {
+  for (std::uint32_t y = area.y0; y < area.y1; ++y) {
+    for (std::uint32_t x = area.x0; x < area.x1; ++x) {
+      shade(x, y, static_cast<float>(x) + 0.5F, static_cast<float>(y) + 0.5F);
+    }
+  }
+}
+
+// Share of a pixel covered by a shape whose edge is `distance` away from its center, negative
+// inside.
+float edge_coverage(float distance) noexcept {
+  return std::clamp(0.5F - distance, 0.0F, 1.0F);
+}
+
+ColorRgba with_coverage(ColorRgba color, float coverage) noexcept {
+  color.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(color.a) * coverage));
+  return color;
+}
+
+// The color of a pixel partly covered by a fill and, next to it, by a border.
+ColorRgba mix_coverage(ColorRgba fill, float fill_coverage, ColorRgba border,
+                       float border_coverage) noexcept {
+  const float fill_a = static_cast<float>(fill.a) * fill_coverage;
+  const float border_a = static_cast<float>(border.a) * border_coverage;
+  const float a = fill_a + border_a;
+  if (a <= 0.0F) {
+    return {0, 0, 0, 0};
+  }
+  const auto channel = [&](std::uint8_t f, std::uint8_t b) {
+    return static_cast<std::uint8_t>(
+        std::lround((static_cast<float>(f) * fill_a + static_cast<float>(b) * border_a) / a));
+  };
+  return {channel(fill.r, border.r), channel(fill.g, border.g), channel(fill.b, border.b),
+          static_cast<std::uint8_t>(std::lround(std::min(a, 255.0F)))};
+}
+
+// Distance to the edge of a rounded rectangle.
+struct RoundedRect {
+  RoundedRect(const Rect& rect, float corner_radius) noexcept
+      : half_w(rect.w * 0.5F), half_h(rect.h * 0.5F), cx(rect.x + half_w), cy(rect.y + half_h),
+        radius(corner_radius > 0.0F ? std::min({corner_radius, half_w, half_h}) : 0.0F) {}
+
+  [[nodiscard]] float distance(float px, float py) const noexcept {
+    return rounded_box_sdf(px, py, cx, cy, half_w, half_h, radius);
+  }
+
+  float half_w;
+  float half_h;
+  float cx;
+  float cy;
+  float radius;
+};
+
+void draw(RgbaImage& target, const DrawRectCmd& cmd, Scale scale, const DrawInputs& /*inputs*/) {
+  const Rect rect = scale.apply(cmd.rect);
+  const RoundedRect shape(rect, cmd.corner_radius * scale.uniform());
+  const float border = cmd.border_rgba.a > 0U ? scale.stroke(cmd.border_width) : 0.0F;
+  for_each_pixel(touched_pixels(target, rect, cmd.clip_rect, scale),
+                 [&](std::uint32_t x, std::uint32_t y, float px, float py) {
+                   const float d = shape.distance(px, py);
+                   if (d + border <= -0.5F) { // Most pixels: nothing but fill.
+                     blend_pixel(target, x, y, cmd.fill_rgba);
+                     return;
+                   }
+                   const float outer = edge_coverage(d);
+                   const float inner = border > 0.0F ? edge_coverage(d + border) : outer;
+                   blend_pixel(target, x, y,
+                               mix_coverage(cmd.fill_rgba, inner, cmd.border_rgba, outer - inner));
+                 });
+}
+
+// Draws text in a scaled target. Glyphs land on quarter pixels horizontally and whole pixels
+// vertically, so the baseline stays crisp.
+void draw(RgbaImage& target, const DrawTextCmd& cmd, Scale scale, const DrawInputs& /*inputs*/) {
+  const float scale_x = scale.x;
+  const float scale_y = scale.y;
   if (!std::isfinite(cmd.x) || !std::isfinite(cmd.y)) {
     return;
   }
@@ -102,6 +235,170 @@ void draw_text_scaled(RgbaImage& target, const DrawTextCmd& cmd, float scale_x, 
       }
     }
   }
+}
+
+void draw(RgbaImage& target, const DrawIconCmd& cmd, Scale scale, const DrawInputs& /*inputs*/) {
+  const Rect rect = scale.apply(cmd.rect);
+  const float size = std::min(rect.w, rect.h);
+  if (!is_finite(rect) || !(size > 0.0F)) {
+    return;
+  }
+  const float left = std::round(rect.x + (rect.w - size) * 0.5F);
+  const float top = std::round(rect.y + (rect.h - size) * 0.5F);
+  const PixelRect area = touched_pixels(target, {left, top, size, size}, cmd.clip_rect, scale);
+  if (area.x0 == area.x1) {
+    return;
+  }
+  const RgbaImage bitmap = icon_bitmap(cmd.icon, size);
+  if (bitmap.rgba.empty()) {
+    return;
+  }
+  for_each_pixel(area, [&](std::uint32_t x, std::uint32_t y, float /*px*/, float /*py*/) {
+    const auto bx = static_cast<std::size_t>(static_cast<float>(x) - left);
+    const auto by = static_cast<std::size_t>(static_cast<float>(y) - top);
+    if (bx >= bitmap.width || by >= bitmap.height) {
+      return;
+    }
+    const std::uint8_t* pixel = &bitmap.rgba[(by * bitmap.width + bx) * 4U];
+    ColorRgba color = cmd.tint_rgba;
+    if (cmd.icon == IconId::Logo) {
+      color = {pixel[0], pixel[1], pixel[2], color.a};
+    }
+    color.a = static_cast<std::uint8_t>((std::uint32_t{pixel[3]} * color.a + 127U) / 255U);
+    blend_pixel(target, x, y, color);
+  });
+}
+
+// The pixels along one side of an image that one target pixel averages.
+struct Span {
+  float begin = 0.0F;
+  float end = 0.0F;
+
+  // Share of the span on pixel `i`.
+  [[nodiscard]] float weight(std::uint32_t i) const noexcept {
+    const auto pixel = static_cast<float>(i);
+    return std::max(0.0F, std::min(end, pixel + 1.0F) - std::max(begin, pixel));
+  }
+};
+
+// Maps one side of a target rectangle to the cropped side of an image. A span at least one image
+// pixel wide averages when shrinking and interpolates linearly when enlarging.
+struct Axis {
+  float target_begin = 0.0F;
+  float crop_begin = 0.0F;
+  float image_size = 0.0F;
+  float step = 1.0F; // Image pixels per target pixel.
+
+  [[nodiscard]] Span span(float target_center) const noexcept {
+    const float half = std::min(std::max(step, 1.0F), image_size) * 0.5F;
+    const float center =
+        std::clamp(crop_begin + (target_center - target_begin) * step, half, image_size - half);
+    return {center - half, center + half};
+  }
+};
+
+ColorRgba average(const RgbaImage& image, Span columns, Span rows) noexcept {
+  float r = 0.0F;
+  float g = 0.0F;
+  float b = 0.0F;
+  float a = 0.0F;
+  float total = 0.0F;
+  const auto x_end = std::min(image.width, static_cast<std::uint32_t>(std::ceil(columns.end)));
+  const auto y_end = std::min(image.height, static_cast<std::uint32_t>(std::ceil(rows.end)));
+  for (auto y = static_cast<std::uint32_t>(std::max(0.0F, rows.begin)); y < y_end; ++y) {
+    for (auto x = static_cast<std::uint32_t>(std::max(0.0F, columns.begin)); x < x_end; ++x) {
+      const std::uint8_t* pixel = &image.rgba[(std::size_t{y} * image.width + x) * 4U];
+      const float weight = columns.weight(x) * rows.weight(y);
+      const float alpha = weight * static_cast<float>(pixel[3]);
+      r += alpha * static_cast<float>(pixel[0]);
+      g += alpha * static_cast<float>(pixel[1]);
+      b += alpha * static_cast<float>(pixel[2]);
+      a += alpha;
+      total += weight;
+    }
+  }
+  if (!(a > 0.0F)) {
+    return {0, 0, 0, 0};
+  }
+  const auto channel = [](float v) {
+    return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0F, 255.0F)));
+  };
+  return {channel(r / a), channel(g / a), channel(b / a), channel(a / total)};
+}
+
+void draw(RgbaImage& target, const DrawImageCmd& cmd, Scale scale, const DrawInputs& inputs) {
+  const RgbaImage* image = inputs.images != nullptr ? inputs.images->find_image(cmd.key) : nullptr;
+  if (image == nullptr || image->width == 0 || image->height == 0 ||
+      image->rgba.size() != std::size_t{image->width} * image->height * 4U) {
+    draw(target,
+         DrawRectCmd{.rect = cmd.rect,
+                     .clip_rect = cmd.clip_rect,
+                     .fill_rgba = cmd.placeholder_rgba,
+                     .border_rgba = {0, 0, 0, 0},
+                     .corner_radius = cmd.corner_radius},
+         scale, inputs);
+    return;
+  }
+  const Rect rect = scale.apply(cmd.rect);
+  const PixelRect area = touched_pixels(target, rect, cmd.clip_rect, scale);
+  if (area.x0 == area.x1) {
+    return;
+  }
+  const RoundedRect shape(rect, cmd.corner_radius * scale.uniform());
+  const auto image_w = static_cast<float>(image->width);
+  const auto image_h = static_cast<float>(image->height);
+  // The crop has the proportions of the rectangle as laid out, so a stretched target stretches the
+  // picture like everything else.
+  const float fit = std::min(image_w / cmd.rect.w, image_h / cmd.rect.h);
+  const float crop_w = cmd.rect.w * fit;
+  const float crop_h = cmd.rect.h * fit;
+  const Axis columns{rect.x, (image_w - crop_w) * 0.5F, image_w, crop_w / rect.w};
+  const Axis rows{rect.y, (image_h - crop_h) * 0.5F, image_h, crop_h / rect.h};
+  for_each_pixel(area, [&](std::uint32_t x, std::uint32_t y, float px, float py) {
+    const float coverage = edge_coverage(shape.distance(px, py));
+    if (coverage > 0.0F) {
+      blend_pixel(target, x, y,
+                  with_coverage(average(*image, columns.span(px), rows.span(py)), coverage));
+    }
+  });
+}
+
+void draw(RgbaImage& target, const DrawArcCmd& cmd, Scale scale, const DrawInputs& inputs) {
+  const float sweep = animation_value(cmd.sweep, inputs.animation);
+  const float radius = cmd.radius * scale.uniform();
+  const float half_stroke = scale.stroke(cmd.stroke_width) * 0.5F;
+  if (!(sweep > 0.0F) || !(radius > 0.0F) || !(half_stroke > 0.0F) ||
+      !std::isfinite(cmd.start_angle)) {
+    return;
+  }
+  const float cx = cmd.center_x * scale.x;
+  const float cy = cmd.center_y * scale.y;
+  const float extent = radius + half_stroke;
+  const Rect bounds{cx - extent, cy - extent, 2.0F * extent, 2.0F * extent};
+
+  const float half_sweep = sweep * std::numbers::pi_v<float>;
+  const float middle_cos = std::cos(cmd.start_angle + half_sweep);
+  const float middle_sin = std::sin(cmd.start_angle + half_sweep);
+  const float cap_x = radius * std::cos(half_sweep);
+  const float cap_y = radius * std::sin(half_sweep);
+  for_each_pixel(touched_pixels(target, bounds, cmd.clip_rect, scale),
+                 [&](std::uint32_t x, std::uint32_t y, float px, float py) {
+                   const float dx = px - cx;
+                   const float dy = py - cy;
+                   float d = std::abs(std::sqrt(dx * dx + dy * dy) - radius) - half_stroke;
+                   if (d >= 0.5F) {
+                     return;
+                   }
+                   // Turned so the middle of the arc points right, and folded along that axis.
+                   const float along = dx * middle_cos + dy * middle_sin;
+                   const float across = std::abs(dy * middle_cos - dx * middle_sin);
+                   if (sweep < 1.0F && std::atan2(across, along) > half_sweep) {
+                     d = std::sqrt((along - cap_x) * (along - cap_x) +
+                                   (across - cap_y) * (across - cap_y)) -
+                         half_stroke;
+                   }
+                   blend_pixel(target, x, y, with_coverage(cmd.color_rgba, edge_coverage(d)));
+                 });
 }
 
 std::uint8_t clamp_u8(float v) noexcept {
@@ -199,99 +496,21 @@ RgbaImage make_test_pattern(std::uint32_t width, std::uint32_t height) {
 }
 
 void draw_rect_cmd(RgbaImage& target, const DrawRectCmd& cmd) {
-  if (target.width == 0 || target.height == 0 || cmd.rect.w <= 0.0F || cmd.rect.h <= 0.0F) {
-    return;
-  }
-
-  int x0 = std::max(0, static_cast<int>(std::floor(cmd.rect.x)));
-  int y0 = std::max(0, static_cast<int>(std::floor(cmd.rect.y)));
-  int x1 = std::min(static_cast<int>(target.width),
-                    static_cast<int>(std::ceil(cmd.rect.x + cmd.rect.w)));
-  int y1 = std::min(static_cast<int>(target.height),
-                    static_cast<int>(std::ceil(cmd.rect.y + cmd.rect.h)));
-  if (cmd.clip_rect.has_value()) {
-    const Rect& clip = *cmd.clip_rect;
-    x0 = std::max(x0, static_cast<int>(std::floor(clip.x)));
-    y0 = std::max(y0, static_cast<int>(std::floor(clip.y)));
-    x1 = std::min(x1, static_cast<int>(std::ceil(clip.x + clip.w)));
-    y1 = std::min(y1, static_cast<int>(std::ceil(clip.y + clip.h)));
-  }
-  if (x0 >= x1 || y0 >= y1) {
-    return;
-  }
-
-  const float half_w = cmd.rect.w * 0.5F;
-  const float half_h = cmd.rect.h * 0.5F;
-  const float cx = cmd.rect.x + half_w;
-  const float cy = cmd.rect.y + half_h;
-  const float radius = std::clamp(cmd.corner_radius, 0.0F, std::min(half_w, half_h));
-  const float bw = std::max(0.0F, cmd.border_width);
-
-  for (int y = y0; y < y1; ++y) {
-    const float py = static_cast<float>(y) + 0.5F;
-    for (int x = x0; x < x1; ++x) {
-      const float px = static_cast<float>(x) + 0.5F;
-      const float d = rounded_box_sdf(px, py, cx, cy, half_w, half_h, radius);
-      if (d > 0.0F) {
-        continue;
-      }
-      if (cmd.is_focus_ring) {
-        if (d >= -bw) {
-          blend_pixel(target, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
-                      cmd.border_rgba);
-        }
-      } else if (bw > 0.0F && cmd.border_rgba.a > 0U && d >= -bw) {
-        blend_pixel(target, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
-                    cmd.border_rgba);
-      } else if (cmd.fill_rgba.a > 0U) {
-        blend_pixel(target, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
-                    cmd.fill_rgba);
-      }
-    }
-  }
+  draw(target, cmd, Scale{}, DrawInputs{});
 }
 
 void draw_text_cmd(RgbaImage& target, const DrawTextCmd& cmd) {
-  draw_text_scaled(target, cmd, 1.0F, 1.0F);
+  draw(target, cmd, Scale{}, DrawInputs{});
 }
 
-void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list) {
-  for (const DrawRectCmd& rect_cmd : draw_list.rects) {
-    draw_rect_cmd(target, rect_cmd);
-  }
-  for (const DrawTextCmd& text_cmd : draw_list.texts) {
-    draw_text_cmd(target, text_cmd);
-  }
-}
-
-void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float scale_x,
-                         float scale_y) {
-  if (scale_x == 1.0F && scale_y == 1.0F) {
-    rasterize_draw_list(target, draw_list);
-    return;
-  }
+void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float scale_x, float scale_y,
+                         const DrawInputs& inputs) {
   if (!std::isfinite(scale_x) || !std::isfinite(scale_y) || scale_x <= 0.0F || scale_y <= 0.0F) {
     return;
   }
-  const float scale = std::min(scale_x, scale_y);
-  for (const DrawRectCmd& cmd : draw_list.rects) {
-    DrawRectCmd scaled = cmd;
-    scaled.rect = {cmd.rect.x * scale_x, cmd.rect.y * scale_y, cmd.rect.w * scale_x,
-                   cmd.rect.h * scale_y};
-    if (cmd.clip_rect.has_value()) {
-      const Rect& clip = *cmd.clip_rect;
-      scaled.clip_rect =
-          Rect{clip.x * scale_x, clip.y * scale_y, clip.w * scale_x, clip.h * scale_y};
-    }
-    scaled.corner_radius = cmd.corner_radius * scale;
-    if (cmd.border_width > 0.0F) {
-      // A hairline scaled below one pixel would fall between pixel centers and vanish.
-      scaled.border_width = std::max(cmd.border_width * scale, std::min(cmd.border_width, 1.0F));
-    }
-    draw_rect_cmd(target, scaled);
-  }
-  for (const DrawTextCmd& cmd : draw_list.texts) {
-    draw_text_scaled(target, cmd, scale_x, scale_y);
+  for (const DrawCmd& command : draw_list.commands) {
+    std::visit([&](const auto& cmd) { draw(target, cmd, Scale{scale_x, scale_y}, inputs); },
+               command);
   }
 }
 
@@ -374,14 +593,12 @@ void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::
 void SoftwareOverlayRenderer::render_overlay(const UiState& state, const Viewport& viewport,
                                              InputMode mode) {
   const DrawList draw_list = compute_layout(state, viewport, mode, theme_).draw_list;
-  if (viewport.width == 0 || viewport.height == 0 ||
-      (target_.width == viewport.width && target_.height == viewport.height)) {
-    rasterize_draw_list(target_, draw_list);
+  if (viewport.width == 0 || viewport.height == 0) {
     return;
   }
-  rasterize_draw_list(target_, draw_list,
-                      static_cast<float>(target_.width) / static_cast<float>(viewport.width),
-                      static_cast<float>(target_.height) / static_cast<float>(viewport.height));
+  rasterize_draw_list(
+      target_, draw_list, static_cast<float>(target_.width) / static_cast<float>(viewport.width),
+      static_cast<float>(target_.height) / static_cast<float>(viewport.height), inputs_);
 }
 
 } // namespace spectrae::ui

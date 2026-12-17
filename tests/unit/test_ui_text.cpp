@@ -30,11 +30,11 @@ constexpr TextStyle kAllStyles[] = {
 ui::RgbaImage draw(std::string_view text, TextStyle style = TextStyle::Label, float scale = 1.0F) {
   ui::RgbaImage img = ui::make_solid_image(200, 60, {0, 0, 0, 0});
   ui::DrawList list;
-  list.texts.push_back({.text = std::string(text),
-                        .x = 10.0F,
-                        .y = 10.0F,
-                        .color_rgba = {255, 255, 255, 255},
-                        .style = style});
+  list.commands.push_back(ui::DrawTextCmd{.text = std::string(text),
+                                          .x = 10.0F,
+                                          .y = 10.0F,
+                                          .color_rgba = {255, 255, 255, 255},
+                                          .style = style});
   ui::rasterize_draw_list(img, list, scale, scale);
   return img;
 }

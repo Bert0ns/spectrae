@@ -9,6 +9,7 @@ add_executable(spectrae_unit_tests
   unit/test_session_director.cpp
   unit/test_json.cpp
   unit/test_preset_manifest.cpp
+  unit/test_ui_draw_list.cpp
   unit/test_ui_layout.cpp
   unit/test_ui_text.cpp
   unit/test_triage_classifier.cpp
@@ -19,6 +20,7 @@ add_executable(spectrae_unit_tests
 target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(spectrae_unit_tests PRIVATE
   SPECTRAE_PACK_MANIFEST="${PROJECT_SOURCE_DIR}/hosts/android/app/src/main/assets/presets/manifest.json"
+  SPECTRAE_UI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/ui"
 )
 
 target_link_libraries(spectrae_unit_tests PRIVATE

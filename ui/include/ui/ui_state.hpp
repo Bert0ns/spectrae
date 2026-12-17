@@ -13,7 +13,12 @@ struct Viewport {
   std::uint32_t height = 720;
   float density_scale = 1.0F;
   bool is_tv = false;
+  float text_scale = 1.0F; // The system's font size setting; see text_density().
 };
+
+// Pixels per dp for text: the density times `text_scale`, held between 1.0 and 1.3. TV ignores the
+// setting.
+[[nodiscard]] float text_density(const Viewport& viewport) noexcept;
 
 enum class InputMode {
   Pointer,

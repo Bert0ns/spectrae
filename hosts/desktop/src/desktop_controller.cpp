@@ -337,6 +337,7 @@ void DesktopController::tick(double dt_seconds) {
 void DesktopController::set_viewport(const ui::Viewport& viewport) {
   const bool changed = viewport.width != viewport_.width || viewport.height != viewport_.height ||
                        viewport.density_scale != viewport_.density_scale ||
+                       viewport.text_scale != viewport_.text_scale ||
                        viewport.is_tv != viewport_.is_tv;
   viewport_ = viewport;
   if (changed && state_.overlay_visible && state_.preset_drawer_open &&

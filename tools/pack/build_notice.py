@@ -22,6 +22,7 @@ PROJECTM_VERSION = "4.1.8"
 SDL3_VERSION = "3.2.30"
 GLEW_VERSION = "2.2.0"
 STB_TRUETYPE_VERSION = "1.28"
+NANOSVG_COMMIT = "239e102"
 PLATFORMS = ("linux", "windows", "android")
 
 
@@ -110,7 +111,7 @@ def _sdl_sections(platform_name: str) -> list[str]:
     ]
 
 
-def _text_sections() -> list[str]:
+def _ui_sections() -> list[str]:
     return [
         _section(
             "Archivo fonts (OFL-1.1)",
@@ -122,6 +123,12 @@ Upstream source: https://github.com/Omnibus-Type/Archivo""",
         _section(
             f"stb_truetype {STB_TRUETYPE_VERSION} (public domain or MIT)",
             "By Sean Barrett / RAD Game Tools, used as public domain. https://github.com/nothings/stb",
+        ),
+        _section(
+            "nanosvg (zlib)",
+            f"""Compiled into the Spectrae program.
+Upstream source: https://github.com/memononen/nanosvg (commit {NANOSVG_COMMIT})""",
+            _text("zlib-nanosvg.txt"),
         ),
     ]
 
@@ -159,7 +166,7 @@ Third-party software notices
     if with_projectm:
         sections += _projectm_sections(platform_name)
     sections += _sdl_sections(platform_name)
-    sections += _text_sections()
+    sections += _ui_sections()
     if platform_name == "windows":
         sections.append(
             _section(

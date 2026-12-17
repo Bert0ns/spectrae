@@ -350,7 +350,7 @@ class NoticeTest(unittest.TestCase):
             self.assertEqual(notice.count("Permission is hereby granted, free of charge"), 4)
             self.assertEqual(notice.count(mit_end), 3)
             for needle in ("Nullsoft", "Adrien Descamps", "Alan Ott", "Sam Lantinga",
-                           "The Archivo Project Authors", "SIL OPEN FONT LICENSE Version 1.1",
+                           "Mikko Mononen", "The Archivo Project Authors", "SIL OPEN FONT LICENSE Version 1.1",
                            "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"):  # fmt: skip
                 self.assertIn(needle, notice)
 
@@ -364,6 +364,11 @@ class NoticeTest(unittest.TestCase):
     def test_stb_truetype_version_matches_the_build(self) -> None:
         cmake = (xlib_path.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(f"/stb_truetype-{build_notice.STB_TRUETYPE_VERSION}-src", cmake)
+
+    def test_nanosvg_commit_matches_the_build(self) -> None:
+        cmake = (xlib_path.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn(f"set(SPECTRAE_NANOSVG_COMMIT {build_notice.NANOSVG_COMMIT}", cmake)
+        self.assertIn(f"/nanosvg-{build_notice.NANOSVG_COMMIT}-src", cmake)
 
 
 class WorkflowTest(unittest.TestCase):

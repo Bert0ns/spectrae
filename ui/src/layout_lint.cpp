@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -32,6 +33,41 @@ ColorRgba composite_over(ColorRgba fg, ColorRgba bg) noexcept {
         std::lround(static_cast<float>(f) * alpha + static_cast<float>(b) * inv));
   };
   return ColorRgba{blend(fg.r, bg.r), blend(fg.g, bg.g), blend(fg.b, bg.b), 255U};
+}
+
+// The part of a widget that is on screen.
+Rect visible_rect(const WidgetBox& w) noexcept {
+  if (!w.clip_rect.has_value()) {
+    return w.rect;
+  }
+  const Rect& clip = *w.clip_rect;
+  const float x0 = std::max(w.rect.x, clip.x);
+  const float y0 = std::max(w.rect.y, clip.y);
+  const float x1 = std::min(w.rect.x + w.rect.w, clip.x + clip.w);
+  const float y1 = std::min(w.rect.y + w.rect.h, clip.y + clip.h);
+  return {x0, y0, std::max(0.0F, x1 - x0), std::max(0.0F, y1 - y0)};
+}
+
+bool contains(const Rect& outer, const Rect& inner) noexcept {
+  constexpr float kRounding = 0.01F;
+  return inner.x >= outer.x - kRounding && inner.y >= outer.y - kRounding &&
+         inner.x + inner.w <= outer.x + outer.w + kRounding &&
+         inner.y + inner.h <= outer.y + outer.h + kRounding;
+}
+
+// The fill behind the text of `layout.widgets[index]` over a pure white visual, the worst case for
+// light text. Panels drawn earlier count when they lie behind the whole widget.
+ColorRgba backdrop_over_white(const LayoutResult& layout, std::size_t index) noexcept {
+  const WidgetBox& widget = layout.widgets[index];
+  const Rect area = visible_rect(widget);
+  ColorRgba color{255, 255, 255, 255};
+  for (std::size_t i = 0; i < index; ++i) {
+    const WidgetBox& below = layout.widgets[i];
+    if (below.visible && contains(visible_rect(below), area)) {
+      color = composite_over(below.bg_rgba, color);
+    }
+  }
+  return composite_over(widget.bg_rgba, color);
 }
 
 } // namespace
@@ -80,7 +116,8 @@ LintReport lint_layout(const LayoutResult& layout) {
 
   std::unordered_set<std::string> focusable_ids;
 
-  for (const WidgetBox& w : layout.widgets) {
+  for (std::size_t index = 0; index < layout.widgets.size(); ++index) {
+    const WidgetBox& w = layout.widgets[index];
     if (!w.visible) {
       continue;
     }
@@ -99,17 +136,11 @@ LintReport lint_layout(const LayoutResult& layout) {
 
     // 2. TV overscan safe area (5%)
     if (layout.viewport.is_tv) {
-      float x1 = w.rect.x;
-      float y1 = w.rect.y;
-      float x2 = w.rect.x + w.rect.w;
-      float y2 = w.rect.y + w.rect.h;
-      if (w.clip_rect.has_value()) {
-        const Rect& clip = *w.clip_rect;
-        x1 = std::max(x1, clip.x);
-        y1 = std::max(y1, clip.y);
-        x2 = std::min(x2, clip.x + clip.w);
-        y2 = std::min(y2, clip.y + clip.h);
-      }
+      const Rect shown = visible_rect(w);
+      const float x1 = shown.x;
+      const float y1 = shown.y;
+      const float x2 = shown.x + shown.w;
+      const float y2 = shown.y + shown.h;
       if (x2 <= x1 || y2 <= y1 || x1 < safe_min_x || y1 < safe_min_y || x2 > safe_max_x ||
           y2 > safe_max_y) {
         report.tv_overscan_ok = false;
@@ -136,9 +167,9 @@ LintReport lint_layout(const LayoutResult& layout) {
       }
     }
 
-    // 5. WCAG 2.1 contrast >= 4.5:1
+    // 5. WCAG 2.1 contrast >= 4.5:1 over a white visual
     if (!w.label.empty() || w.focusable || w.touch_target) {
-      const float ratio = contrast_ratio(w.fg_rgba, w.bg_rgba);
+      const float ratio = contrast_ratio(w.fg_rgba, backdrop_over_white(layout, index));
       if (ratio < kMinContrastRatio) {
         report.contrast_ratio_ok = false;
         report.violations.push_back(LintViolation{

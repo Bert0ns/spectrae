@@ -1,6 +1,14 @@
 #include "ui/ui_state.hpp"
 
+#include <algorithm>
+
 namespace spectrae::ui {
+
+float text_density(const Viewport& viewport) noexcept {
+  constexpr float kMaxTextScale = 1.3F;
+  const bool larger = !viewport.is_tv && viewport.text_scale > 1.0F; // False for NaN.
+  return viewport.density_scale * (larger ? std::min(viewport.text_scale, kMaxTextScale) : 1.0F);
+}
 
 OverlayAutoHide::OverlayAutoHide(double timeout_seconds)
     : timeout_seconds_(timeout_seconds >= 0.0 ? timeout_seconds : kDefaultTimeoutSeconds) {}
