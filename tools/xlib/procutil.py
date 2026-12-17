@@ -52,7 +52,8 @@ def build_env(
 ) -> dict[str, str]:
     """Environment for CMake/NDK builds so ccache hits across git worktrees."""
     env = dict(os.environ if base_env is None else base_env)
-    env.setdefault("CCACHE_NOHASHDIR", "1")
+    if "CCACHE_HASHDIR" not in env:
+        env.setdefault("CCACHE_NOHASHDIR", "1")
     env.setdefault("CCACHE_BASEDIR", str(repo_root))
     return env
 

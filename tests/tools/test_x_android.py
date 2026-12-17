@@ -117,10 +117,11 @@ class XAndroidTest(unittest.TestCase):
         self.assertIn("-Pspectrae.depsCache=/cache", cmd)
         self.assertEqual(cmd[-1], "assembleDebug")
         self.assertTrue(android.gradle_command(2, Path("/cache"), "Windows")[0].endswith("gradlew.bat"))
-        self.assertEqual(android.default_android_jobs(32), 4)
-        self.assertEqual(android.default_android_jobs(8), 4)
-        self.assertEqual(android.default_android_jobs(4), 2)
-        self.assertEqual(android.default_android_jobs(1), 2)
+        with mock.patch.dict(os.environ, {"SPECTRAE_JOBS": ""}):
+            self.assertEqual(android.default_android_jobs(32), 4)
+            self.assertEqual(android.default_android_jobs(8), 4)
+            self.assertEqual(android.default_android_jobs(4), 2)
+            self.assertEqual(android.default_android_jobs(1), 2)
 
     def _run(
         self,

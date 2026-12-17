@@ -75,22 +75,27 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(procutil.default_jobs(8, {"SPECTRAE_JOBS": "nope"}), 6)
 
     def test_build_env_sets_ccache_defaults_without_overriding(self) -> None:
-        env = procutil.build_env(Path("/repo"), {})
+        repo = Path("/repo")
+        env = procutil.build_env(repo, {})
         self.assertEqual(env["CCACHE_NOHASHDIR"], "1")
-        self.assertEqual(env["CCACHE_BASEDIR"], "/repo")
+        self.assertEqual(env["CCACHE_BASEDIR"], str(repo))
 
-        custom = procutil.build_env(
-            Path("/repo"),
-            {"CCACHE_NOHASHDIR": "0", "CCACHE_BASEDIR": "/custom"},
+        opt_out = procutil.build_env(
+            repo,
+            {"CCACHE_HASHDIR": "true", "CCACHE_BASEDIR": "/custom"},
         )
-        self.assertEqual(custom["CCACHE_NOHASHDIR"], "0")
-        self.assertEqual(custom["CCACHE_BASEDIR"], "/custom")
+        self.assertNotIn("CCACHE_NOHASHDIR", opt_out)
+        self.assertEqual(opt_out["CCACHE_HASHDIR"], "true")
+        self.assertEqual(opt_out["CCACHE_BASEDIR"], "/custom")
 
-    def test_run_build_skips_reconfigure_when_build_ninja_exists(self) -> None:
+    def test_run_build_skips_reconfigure_when_build_ninja_is_fresh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             build_dir = Path(tmp) / "build" / "linux-debug"
             build_dir.mkdir(parents=True)
-            (build_dir / "build.ninja").write_text("# ninja\n", encoding="utf-8")
+            build_ninja = build_dir / "build.ninja"
+            build_ninja.write_text("# ninja\n", encoding="utf-8")
+            presets_mtime = (REPO_ROOT / "CMakePresets.json").stat().st_mtime
+            os.utime(build_ninja, (presets_mtime + 10, presets_mtime + 10))
             calls: list[tuple[list[str], dict[str, str] | None]] = []
 
             def fake_run(cmd, **kwargs):
@@ -114,6 +119,15 @@ class XCliTest(unittest.TestCase):
                 self.assertEqual(calls[0][1]["CCACHE_NOHASHDIR"], "1")
 
                 calls.clear()
+                os.utime(build_ninja, (presets_mtime - 10, presets_mtime - 10))
+                rc_stale, payload_stale, _lines_stale = build.run_build("linux-debug", 6)
+                self.assertEqual(rc_stale, 0)
+                self.assertTrue(payload_stale["configured"])
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][0][:2], ["cmake", "--preset"])
+
+                calls.clear()
+                os.utime(build_ninja, (presets_mtime + 10, presets_mtime + 10))
                 rc2, payload2, _lines2 = build.run_build("linux-debug", 6, reconfigure=True)
                 self.assertEqual(rc2, 0)
                 self.assertTrue(payload2["configured"])

@@ -51,7 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--preset", help="CMake configure/build preset name")
     p_build.add_argument("--jobs", type=int, help="Parallel compile jobs (default: throttled)")
     p_build.add_argument(
-        "--reconfigure", action="store_true", help="Force CMake configure even if build.ninja exists"
+        "--reconfigure",
+        action="store_true",
+        help="Force CMake configure (e.g. after env/toolchain changes)",
     )
 
     p_test = sub.add_parser("test", help="Run C++ unit and contract tests via CTest")

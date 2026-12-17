@@ -51,7 +51,7 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
         "--output-on-failure",
         "--no-tests=error",
         "--parallel",
-        str(procutil.default_jobs()),
+        str(min(4, procutil.default_jobs())),
     ]
     if config:
         ctest_cmd.extend(["-C", config])

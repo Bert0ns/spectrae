@@ -60,6 +60,22 @@ def find_tool_binary(
     return None
 
 
+def _needs_configure(build_dir: Path, reconfigure: bool) -> bool:
+    if reconfigure:
+        return True
+    build_ninja = build_dir / "build.ninja"
+    if not build_ninja.is_file():
+        return True
+    presets_path = common.REPO_ROOT / "CMakePresets.json"
+    if presets_path.is_file():
+        try:
+            if presets_path.stat().st_mtime > build_ninja.stat().st_mtime:
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def run_build(
     preset: str,
     jobs: int,
@@ -76,7 +92,7 @@ def run_build(
     build_cmd.extend(["--parallel", str(jobs)])
 
     env = procutil.build_env(common.REPO_ROOT)
-    needs_configure = reconfigure or not (build_dir / "build.ninja").is_file()
+    needs_configure = _needs_configure(build_dir, reconfigure)
 
     start = time.monotonic()
     log_sections: list[str] = []
