@@ -5,6 +5,7 @@
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
+#include "hosts/desktop/settings_keeper.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 #include "sdl_session.hpp"
@@ -118,8 +119,9 @@ WindowSize window_size(SDL_Window* window) {
 // Input and frame pacing shared by the GL and software presentation paths.
 class WindowLoop {
 public:
-  WindowLoop(SDL_Window* window, const DesktopCliOptions& options, DesktopController& controller)
-      : window_(window), options_(options), controller_(controller) {}
+  WindowLoop(SDL_Window* window, const DesktopCliOptions& options, DesktopController& controller,
+             SettingsKeeper& keeper)
+      : window_(window), options_(options), controller_(controller), keeper_(keeper) {}
 
   // Drains SDL events. Returns false when the host should quit.
   bool pump(bool& toggle_engine) {
@@ -194,6 +196,7 @@ public:
       smoothed_fps_ = smoothed_fps_ * 0.9 + instant_fps * 0.1;
     }
     controller_.tick(dt);
+    keeper_.tick(dt);
 
     const WindowSize size = window_size(window_);
     controller_.set_viewport(ui::Viewport{"desktop", size.width, size.height, size.density, false});
@@ -229,6 +232,7 @@ private:
   SDL_Window* window_;
   const DesktopCliOptions& options_;
   DesktopController& controller_;
+  SettingsKeeper& keeper_;
   std::chrono::steady_clock::time_point last_frame_ = std::chrono::steady_clock::now();
   double smoothed_fps_ = 60.0;
   std::chrono::steady_clock::time_point last_stats_ = last_frame_;
@@ -350,7 +354,8 @@ private:
 };
 
 // Throws GlUnavailable when the machine has no usable GL context.
-int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio) {
+int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
+                  SettingsKeeper& keeper) {
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
                     static_cast<int>(effective_window_height(options)), window_flags(options));
   SDL_Window* window = gl.window();
@@ -362,7 +367,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     DesktopController controller(options.fullscreen);
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
-    WindowLoop loop(window, options, controller);
+    WindowLoop loop(window, options, controller, keeper);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GlCompositor compositor;
@@ -379,7 +384,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     std::array<SteadyClock, 2> clocks;
     std::array<std::unique_ptr<Pipeline>, 2> pipelines;
     const auto slot = [](EngineKind k) -> std::size_t { return k == EngineKind::ProjectM ? 0 : 1; };
-    pipelines[slot(kind)] = make_pipeline(kind, options, clocks[slot(kind)], audio_source, seed);
+    pipelines[slot(kind)] =
+        make_pipeline(kind, options, clocks[slot(kind)], audio_source, seed, keeper.settings());
     Pipeline* pipeline = pipelines[slot(kind)].get();
     controller.bind_director(&pipeline->session->director());
 
@@ -396,9 +402,14 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         if (next != pipeline->kind) {
           std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
           if (!warm) {
-            warm = make_pipeline(next, options, clocks[slot(next)], audio_source, seed);
+            warm = make_pipeline(next, options, clocks[slot(next)], audio_source, seed,
+                                 keeper.settings());
           }
           pipeline = warm.get();
+          core::UserSettings settings = keeper.settings();
+          settings.style = next == EngineKind::Native ? core::VisualStyle::Spectrum
+                                                      : core::VisualStyle::Milkdrop;
+          keeper.update(std::move(settings));
           if (telemetry) {
             telemetry->engine_switched();
           }
@@ -475,7 +486,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 #endif
 
 // No GL engine: the overlay over a frozen test pattern through SDL_Renderer.
-int run_window_software(const DesktopCliOptions& options, AudioSetup& audio) {
+int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
+                        SettingsKeeper& keeper) {
   const int width = static_cast<int>(effective_window_width(options));
   const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
@@ -493,9 +505,9 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio) {
     DesktopController controller(options.fullscreen);
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
-    WindowLoop loop(window, options, controller);
-    std::unique_ptr<Pipeline> pipeline =
-        make_pipeline(EngineKind::None, options, clock, audio.source.get(), random_seed());
+    WindowLoop loop(window, options, controller, keeper);
+    std::unique_ptr<Pipeline> pipeline = make_pipeline(
+        EngineKind::None, options, clock, audio.source.get(), random_seed(), keeper.settings());
     controller.bind_director(&pipeline->session->director());
 
     WindowSize size{};
@@ -558,8 +570,11 @@ int run_window(const DesktopCliOptions& options) {
     std::cerr << "spectrae_desktop: " << audio.error << "\n";
     return 2;
   }
+  SettingsKeeper keeper(make_settings_store(options));
   std::string engine_error;
-  const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
+  const std::optional<EngineKind> kind = resolve_engine(
+      startup_engine(options, keeper.settings().style, engine_built(EngineKind::Native)),
+      engine_error);
   if (!kind) {
     std::cerr << "spectrae_desktop: " << engine_error << "\n";
     return 2;
@@ -568,10 +583,16 @@ int run_window(const DesktopCliOptions& options) {
   if (!sdl.ok) {
     return fail("SDL_Init(VIDEO)");
   }
+  const auto finish = [&keeper](int exit_code) {
+    if (!keeper.flush()) {
+      std::cerr << "spectrae_desktop: could not save the settings\n";
+    }
+    return exit_code;
+  };
 #if SPECTRAE_DESKTOP_HAS_GL
   if (*kind != EngineKind::None) {
     try {
-      return run_window_gl(options, *kind, audio);
+      return finish(run_window_gl(options, *kind, audio, keeper));
     } catch (const GlUnavailable& e) {
       std::cerr << "spectrae_desktop: " << e.what() << "\n";
       if (options.engine != EngineChoice::Auto) {
@@ -581,7 +602,7 @@ int run_window(const DesktopCliOptions& options) {
     }
   }
 #endif
-  return run_window_software(options, audio);
+  return finish(run_window_software(options, audio, keeper));
 }
 
 } // namespace spectrae::hosts::desktop

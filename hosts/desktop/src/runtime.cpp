@@ -1,7 +1,9 @@
 #include "runtime.hpp"
 
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
+#include "adapters/settings_json/settings_json_store.hpp"
 #include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/settings_keeper.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/engine_native/native_shader_engine.hpp"
@@ -74,9 +76,9 @@ make_repository(EngineKind kind, const DesktopCliOptions& options,
     return std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
   }
   const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
-  const std::filesystem::path prefs = options.prefs.value_or(manifest_dir / "preferences.json");
   return std::make_unique<PathResolvingRepository>(
-      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest, prefs),
+      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(
+          *manifest, preferences_path(options, *manifest)),
       options.presets_dir.value_or(manifest_dir));
 }
 
@@ -180,9 +182,19 @@ EngineKind other_engine(EngineKind current) {
   return current;
 }
 
+std::unique_ptr<ports::ISettingsStore> make_settings_store(const DesktopCliOptions& options) {
+  const std::optional<std::filesystem::path> manifest =
+      options.manifest ? options.manifest : packaged_manifest();
+  if (!manifest) {
+    return nullptr;
+  }
+  return std::make_unique<adapters::settings_json::SettingsJsonStore>(
+      settings_path(options, *manifest));
+}
+
 std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,
                                         ports::IClock& clock, ports::IAudioSource* audio,
-                                        std::uint64_t seed) {
+                                        std::uint64_t seed, const core::UserSettings& settings) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->kind = kind;
   std::optional<std::filesystem::path> manifest = options.manifest;
@@ -199,6 +211,7 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
   pipeline->session = std::make_unique<app::Session>(
       clock, audio, pipeline->engine.get(), pipeline->repository.get(), nullptr, nullptr, config);
   pipeline->session->start();
+  apply_settings(pipeline->session->director(), settings);
   return pipeline;
 }
 

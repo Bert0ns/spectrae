@@ -8,8 +8,6 @@ namespace spectrae::core {
 namespace {
 
 constexpr std::size_t kMaxHistory = 64;
-constexpr double kMinAutoAdvanceSeconds = 5.0;
-constexpr double kMaxAutoAdvanceSeconds = 3600.0;
 
 } // namespace
 
@@ -67,7 +65,7 @@ bool Scheduler::has_eligible_in(PlaybackPool pool) const {
 void Scheduler::set_auto_advance_seconds(double seconds) {
   if (std::isfinite(seconds)) {
     config_.auto_advance_seconds =
-        std::clamp(seconds, kMinAutoAdvanceSeconds, kMaxAutoAdvanceSeconds);
+        std::clamp(seconds, double{kMinAutoAdvanceSeconds}, double{kMaxAutoAdvanceSeconds});
   }
 }
 

@@ -6,11 +6,13 @@ add_library(spectrae_desktop_lib STATIC
   src/desktop_controller.cpp
   src/host_support.cpp
   src/overlay_layer.cpp
+  src/settings_keeper.cpp
 )
 target_include_directories(spectrae_desktop_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+find_package(Threads REQUIRED)
 target_link_libraries(spectrae_desktop_lib
   PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui
-  PRIVATE spectrae_warnings
+  PRIVATE spectrae_warnings Threads::Threads
 )
 
 # GL presenter (upscale blit + overlay blend), shared with the Android host.
@@ -37,6 +39,7 @@ target_link_libraries(spectrae_desktop PRIVATE
   spectrae_desktop_lib
   spectrae_adapter_preset_manifest
   spectrae_adapter_render_gl
+  spectrae_adapter_settings_json
   spectrae_warnings
   SDL3::SDL3-static
 )

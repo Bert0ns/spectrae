@@ -7,6 +7,7 @@ add_executable(spectrae_unit_tests
   unit/test_wav.cpp
   unit/test_governor.cpp
   unit/test_session_director.cpp
+  unit/test_json.cpp
   unit/test_preset_manifest.cpp
   unit/test_ui_layout.cpp
   unit/test_ui_text.cpp
@@ -40,7 +41,10 @@ if(TARGET spectrae_audio_wasapi)
 endif()
 
 if(TARGET spectrae_desktop_lib)
-  target_sources(spectrae_unit_tests PRIVATE unit/test_desktop_controller.cpp)
+  target_sources(spectrae_unit_tests PRIVATE
+    unit/test_desktop_controller.cpp
+    unit/test_settings_keeper.cpp
+  )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
 endif()
 if(TARGET spectrae_android_lib)
@@ -55,12 +59,14 @@ endif()
 add_executable(spectrae_contract_tests
   contract/test_fakes_contract.cpp
   contract/test_audio_android_contract.cpp
+  contract/test_settings_store_contract.cpp
 )
 
 target_link_libraries(spectrae_contract_tests PRIVATE
   spectrae_warnings
   spectrae_core
   spectrae_ports
+  spectrae_adapter_settings_json
   spectrae_audio_android
   Catch2::Catch2WithMain
 )
