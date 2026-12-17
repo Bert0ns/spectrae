@@ -290,6 +290,10 @@ std::string format_manifest_json(std::span<const ManifestEntry> entries) {
                                 counts[0], counts[1], counts[2]);
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const ManifestEntry& e = entries[i];
+    const std::string flashes =
+        e.metrics.flashes_per_second
+            ? std::format("      \"flashes_per_second\": {},\n", *e.metrics.flashes_per_second)
+            : "";
     out +=
         std::format("    {{\n"
                     "      \"id\": \"{}\",\n"
@@ -299,12 +303,13 @@ std::string format_manifest_json(std::span<const ManifestEntry> entries) {
                     "      \"complexity_score\": {},\n"
                     "      \"mean_luminance\": {:.6f},\n"
                     "      \"avg_motion\": {:.6f},\n"
+                    "{}"
                     "      \"reason\": \"{}\"\n"
                     "    }}{}\n",
                     json_escape(e.id), json_escape(e.name), json_escape(e.path),
                     tier_name(e.result.tier), e.metrics.complexity,
                     finite_or_zero(e.metrics.mean_luminance), finite_or_zero(e.metrics.avg_motion),
-                    json_escape(e.result.reason), i + 1 < entries.size() ? "," : "");
+                    flashes, json_escape(e.result.reason), i + 1 < entries.size() ? "," : "");
   }
   out += "  ]\n}\n";
   return out;

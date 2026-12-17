@@ -134,6 +134,7 @@ struct App {
   std::uint64_t engine_switches = 0;
   std::uint64_t prior_presets_loaded = 0;
   bool pending_engine_toggle = false;
+  desktop::SpectrumStandIn stand_in;
 
   // GL objects: built and destroyed with the context current. Each engine stack is built on first
   // use and then kept warm, so switching engines never rebuilds projectM or recompiles its shaders.
@@ -358,7 +359,9 @@ bool start_projectm_pipeline(App& app) {
         pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
         nullptr, director_config(app, seed));
     desktop::apply_settings(pipeline->session->director(), app.keeper->settings());
-    if (!pipeline->session->start() || !pipeline->session->director().next_preset()) {
+    spectrae::app::Director& director = pipeline->session->director();
+    // With every preset hidden or skipped the stack is fine: Spectrum bars stands in for it.
+    if (!pipeline->session->start() || (!director.next_preset() && !director.emptied_by_user())) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                   "spectrae: ProjectMEngine could not load any preset from pack");
       return false;
@@ -464,8 +467,10 @@ void log_stats(App& app) {
 void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
   try {
     app.session().tick({target.framebuffer, app.width, app.height}, app.frame_cost_ms);
+    // When the user's choices emptied it, the next frame shows Spectrum bars and keeps the stack.
     if (app.active_engine == EngineKind::ProjectM &&
-        app.session().director().current_preset() == nullptr) {
+        app.session().director().current_preset() == nullptr &&
+        !app.session().director().emptied_by_user()) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                   "spectrae: ProjectMEngine has no active preset; falling back to native engine");
       fall_back_to_native(app);
@@ -520,6 +525,19 @@ SDL_AppResult render_frame(App& app) {
         app.keeper->update(std::move(settings));
       }
     }
+  }
+
+  using Switch = desktop::SpectrumStandIn::Switch;
+  switch (app.stand_in.update(app.projectm ? &app.projectm->session->director() : nullptr,
+                              app.active_engine == EngineKind::ProjectM, app.keeper->settings())) {
+  case Switch::ToSpectrum:
+    activate_engine_with_fallback(app, EngineKind::Native);
+    break;
+  case Switch::ToMilkdrop:
+    activate_engine_with_fallback(app, EngineKind::ProjectM);
+    break;
+  case Switch::None:
+    break;
   }
 
   const std::uint64_t now = SDL_GetTicksNS();

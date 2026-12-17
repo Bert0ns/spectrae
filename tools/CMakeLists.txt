@@ -48,8 +48,9 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   endif()
 endif()
 
-# Triage tier rules, manifest writer, and thumbnail scoring: pure C++, unit-tested on every platform.
+# Triage tier rules, manifest writer, flash meter, and thumbnail scoring: pure C++, unit-tested on every platform.
 add_library(spectrae_triage_lib STATIC
+  triage/flash.cpp
   triage/thumbnail.cpp
   triage/triage.cpp
 )

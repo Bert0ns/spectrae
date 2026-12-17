@@ -60,15 +60,18 @@ std::optional<std::string> BuiltinPresetRepository::read_preset_text(std::string
 }
 
 std::vector<core::PresetMetadata> native_builtin_presets() {
+  // A render test measures flashes_per_second the way triage does.
   return {
       core::PresetMetadata{.id = "native:spectrum_bars",
                            .name = "Spectrum Bars",
                            .path = "native:spectrum_bars",
-                           .tier = core::PresetTier::TvSafe},
+                           .tier = core::PresetTier::TvSafe,
+                           .flashes_per_second = 0.0F},
       core::PresetMetadata{.id = "native:radial_wave",
                            .name = "Radial Wave",
                            .path = "native:radial_wave",
-                           .tier = core::PresetTier::TvSafe},
+                           .tier = core::PresetTier::TvSafe,
+                           .flashes_per_second = 1.0F},
   };
 }
 

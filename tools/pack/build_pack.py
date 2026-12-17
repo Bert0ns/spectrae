@@ -15,7 +15,7 @@ presets from `assets/presets.zip`, bundles any textures they sample from
 
 Rebuild the committed pack with:
 
-  ./x build && ./x triage --limit 300 --seed 38 && python3 tools/pack/build_pack.py
+  ./x build && ./x triage --limit 300 --seed 38 --flashes && python3 tools/pack/build_pack.py
 """
 
 from __future__ import annotations
@@ -323,19 +323,20 @@ def build_pack(
                 rel_preset_path = f"presets/{file_stem}.milk"
             pack_files[rel_preset_path] = raw_bytes
             display_name = clean_display_name(orig_name)
-            manifest_presets.append(
-                {
-                    "id": f"presets/{file_stem}",
-                    "name": display_name,
-                    "author": preset_author(display_name),
-                    "path": rel_preset_path,
-                    "tier": "tv-safe",
-                    "complexity_score": int(entry.get("complexity_score", 0)),
-                    "mean_luminance": round(float(entry.get("mean_luminance", 0.0)), 6),
-                    "avg_motion": round(float(entry.get("avg_motion", 0.0)), 6),
-                    "reason": "",
-                }
-            )
+            item = {
+                "id": f"presets/{file_stem}",
+                "name": display_name,
+                "author": preset_author(display_name),
+                "path": rel_preset_path,
+                "tier": "tv-safe",
+                "complexity_score": int(entry.get("complexity_score", 0)),
+                "mean_luminance": round(float(entry.get("mean_luminance", 0.0)), 6),
+                "avg_motion": round(float(entry.get("avg_motion", 0.0)), 6),
+                "reason": "",
+            }
+            if entry.get("flashes_per_second") is not None:
+                item["flashes_per_second"] = int(entry["flashes_per_second"])
+            manifest_presets.append(item)
         manifest_presets.sort(key=lambda item: item["id"])
 
     bundled_textures: list[str] = []
@@ -405,6 +406,7 @@ def build_pack(
         "preset_count": len(manifest_presets),
         "texture_count": len(bundled_textures),
         "thumbnail_count": len(thumbnails),
+        "unmeasured_flashes": sum("flashes_per_second" not in p for p in manifest_presets),
         "total_bytes": total_bytes,
         "out_dir": str(out_dir),
     }
@@ -461,6 +463,11 @@ def main(argv: list[str] | None = None) -> int:
         count=args.count,
         render_thumbnails=thumbnail_renderer(thumbnails_bin.resolve()),
     )
+    if summary["unmeasured_flashes"]:
+        print(
+            f"warning: {summary['unmeasured_flashes']} presets have no flashes_per_second, so the "
+            "app treats them as flashing; run ./x triage with --flashes"
+        )
     print(
         f"pack: ok ({summary['preset_count']} presets, {summary['texture_count']} textures, "
         f"{summary['thumbnail_count']} thumbnails, "

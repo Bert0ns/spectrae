@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -51,6 +52,7 @@ struct PresetMetrics {
   double mean_luminance = 0.0;
   double avg_motion = 0.0;
   std::uint32_t complexity = 0;
+  std::optional<int> flashes_per_second; // From FlashMeter, when that pass ran.
 };
 
 // Host-dependent CPU times in milliseconds. Advisory only: never part of manifest.json or tiering.
@@ -94,7 +96,7 @@ struct ManifestEntry {
 
 // The manifest.json shared with PresetManifestRepository (schema version 1). Holds deterministic
 // fields only, so the same presets and options give byte-identical output. Non-finite numbers are
-// written as 0.
+// written as 0. flashes_per_second is left out when it was not measured.
 [[nodiscard]] std::string format_manifest_json(std::span<const ManifestEntry> entries);
 
 // Advisory timings.json: per-preset load and median frame CPU time. Varies between runs.

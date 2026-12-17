@@ -4,6 +4,7 @@
 #include "core/user_settings.hpp"
 #include "ports/i_settings_store.hpp"
 
+#include <cstdint>
 #include <future>
 #include <memory>
 
@@ -46,8 +47,25 @@ private:
   std::future<bool> saving_;
 };
 
-// Sets the pace and the pool. A pool without playable presets leaves the director's pool as it is.
+// Sets the pace, the pool, and the flashing filter. A pool without playable presets leaves the
+// director's pool as it is; one that only the filter empties is kept, and falls back to Everything.
 // Call it before the first preset is picked.
 void apply_settings(app::Director& director, const core::UserSettings& settings);
+
+// Keeps `skip_flashing` applied to the MilkDrop presets, and lets Spectrum bars stand in while the
+// user hid or skips every one of them. The stand-in is not the user's choice of style, so hosts do
+// not store it.
+class SpectrumStandIn {
+public:
+  enum class Switch : std::uint8_t { None, ToSpectrum, ToMilkdrop };
+
+  // Call it once per frame before rendering, and show the engine it names. `milkdrop` is the
+  // director of the MilkDrop engine, null when that is not built.
+  [[nodiscard]] Switch update(app::Director* milkdrop, bool milkdrop_shown,
+                              const core::UserSettings& settings);
+
+private:
+  bool standing_in_ = false;
+};
 
 } // namespace spectrae::hosts::desktop

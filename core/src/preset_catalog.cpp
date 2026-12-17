@@ -9,6 +9,7 @@ namespace {
 
 constexpr float kFlowMinMotion = 0.020F;
 constexpr float kWildMinMotion = 0.045F;
+constexpr float kMaxFlashesPerSecond = 3.0F; // WCAG 2.2, success criterion 2.3.1.
 
 } // namespace
 
@@ -37,6 +38,12 @@ Mood mood_of(const PresetMetadata& preset) {
     return Mood::Calm;
   }
   return *preset.avg_motion < kWildMinMotion ? Mood::Flow : Mood::Wild;
+}
+
+bool is_flashing(const PresetMetadata& preset) {
+  // Written so that NaN counts as flashing.
+  return !preset.flashes_per_second || !(*preset.flashes_per_second >= 0.0F &&
+                                         *preset.flashes_per_second <= kMaxFlashesPerSecond);
 }
 
 bool in_pool(const PresetMetadata& preset, PlaybackPool pool) {

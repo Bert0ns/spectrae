@@ -17,6 +17,7 @@
       "mean_luminance": 0.57045,
       "avg_motion": 0.016485,
       "reason": "",
+      "flashes_per_second": 2,
       "thumbnail": "thumbnails/AdamFX_2_Geiss_-_Mash-Up_Sphere_Xibit_Graffiti_Warp_me_020b0883.jpg"
     },
     {
@@ -29,6 +30,7 @@
       "mean_luminance": 0.089054,
       "avg_motion": 0.031988,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/Dbleja_-_Hovering_Over_Mars_f3178ba1.jpg"
     },
     {
@@ -41,6 +43,7 @@
       "mean_luminance": 0.128127,
       "avg_motion": 0.011362,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/EoS_-_starburst_05_phasing_e1a39ab5.jpg"
     },
     {
@@ -53,6 +56,7 @@
       "mean_luminance": 0.598225,
       "avg_motion": 0.026331,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/Esotic_vs_Rozzor_-_Pixie_Party_Light_No_Wave_Invasion_M_17de6df4.jpg"
     },
     {
@@ -65,6 +69,7 @@
       "mean_luminance": 0.102188,
       "avg_motion": 0.008533,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/Krash_Rovastar_-_Cerebral_Demons_-_Phat_EoS_Killer_Deat_a05acc35.jpg"
     },
     {
@@ -77,6 +82,7 @@
       "mean_luminance": 0.538243,
       "avg_motion": 0.022153,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/MackTuesday_-_Tokamak_Derivative_1_nz2_e28254a1.jpg"
     },
     {
@@ -89,6 +95,7 @@
       "mean_luminance": 0.183327,
       "avg_motion": 0.023773,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/Martin_-_QBikal_-_Surface_Turbulence_IIe3_by_hakanh_mas_d2a14504.jpg"
     },
     {
@@ -101,6 +108,7 @@
       "mean_luminance": 0.199248,
       "avg_motion": 0.036422,
       "reason": "",
+      "flashes_per_second": 9,
       "thumbnail": "thumbnails/Mig_Oscilloscope008_586865bd.jpg"
     },
     {
@@ -113,6 +121,7 @@
       "mean_luminance": 0.239037,
       "avg_motion": 0.021037,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/ORB_-_Going_nowhere_ada1bf52.jpg"
     },
     {
@@ -125,6 +134,7 @@
       "mean_luminance": 0.051894,
       "avg_motion": 0.081338,
       "reason": "",
+      "flashes_per_second": 25,
       "thumbnail": "thumbnails/Roosta_-_Bursting_Flood_meds_ye_olde_rotgasm_nz_b547df0b.jpg"
     },
     {
@@ -137,6 +147,7 @@
       "mean_luminance": 0.100689,
       "avg_motion": 0.023389,
       "reason": "",
+      "flashes_per_second": 11,
       "thumbnail": "thumbnails/Roosta_-_Shine_Spiral_Shine_-_High_Gamma_57cd817b.jpg"
     },
     {
@@ -149,6 +160,7 @@
       "mean_luminance": 0.057987,
       "avg_motion": 0.01405,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/Rovastar_-_Halcyon_Dreams_3_Jelly_6176d81f.jpg"
     },
     {
@@ -161,6 +173,7 @@
       "mean_luminance": 0.106417,
       "avg_motion": 0.009082,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/Royal_-_Mashup_13_27b2cb71.jpg"
     },
     {
@@ -173,6 +186,7 @@
       "mean_luminance": 0.127392,
       "avg_motion": 0.025449,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/Royal_-_Mashup_41_d7cd636f.jpg"
     },
     {
@@ -185,6 +199,7 @@
       "mean_luminance": 0.184548,
       "avg_motion": 0.042977,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.jpg"
     },
     {
@@ -197,6 +212,7 @@
       "mean_luminance": 0.434017,
       "avg_motion": 0.014985,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab.jpg"
     },
     {
@@ -209,6 +225,7 @@
       "mean_luminance": 0.060947,
       "avg_motion": 0.011255,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360.jpg"
     },
     {
@@ -221,6 +238,7 @@
       "mean_luminance": 0.193717,
       "avg_motion": 0.090976,
       "reason": "",
+      "flashes_per_second": 12,
       "thumbnail": "thumbnails/Stahlregen_Aderrasi_Geiss_Loadus_Rovastar_-_Tripmaker_D_2ca1367a.jpg"
     },
     {
@@ -233,6 +251,7 @@
       "mean_luminance": 0.25055,
       "avg_motion": 0.028168,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/Zylot_-_Spiral_Hypnotic_Crisis_46be22fb.jpg"
     },
     {
@@ -245,6 +264,7 @@
       "mean_luminance": 0.509973,
       "avg_motion": 0.013894,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/amandio_c_flexi_martin_-_Planet_escher_-_cubesBWa_915f882a.jpg"
     },
     {
@@ -257,6 +277,7 @@
       "mean_luminance": 0.25071,
       "avg_motion": 0.072653,
       "reason": "",
+      "flashes_per_second": 16,
       "thumbnail": "thumbnails/bmelgren_-_Liqurido_04887c62.jpg"
     },
     {
@@ -269,6 +290,7 @@
       "mean_luminance": 0.460921,
       "avg_motion": 0.040491,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/fiShbRaiN_-_submarine_51b8018d.jpg"
     },
     {
@@ -281,6 +303,7 @@
       "mean_luminance": 0.29288,
       "avg_motion": 0.058924,
       "reason": "",
+      "flashes_per_second": 2,
       "thumbnail": "thumbnails/phat_EoS_-_Bass_responce_Red_Movements_Disorienting_neb_1db2e6cd.jpg"
     },
     {
@@ -293,6 +316,7 @@
       "mean_luminance": 0.600899,
       "avg_motion": 0.095782,
       "reason": "",
+      "flashes_per_second": 7,
       "thumbnail": "thumbnails/shifter_-_lattice_eclipse_7da57f42.jpg"
     },
     {
@@ -305,6 +329,7 @@
       "mean_luminance": 0.14472,
       "avg_motion": 0.024607,
       "reason": "",
+      "flashes_per_second": 3,
       "thumbnail": "thumbnails/shifter_Geiss_-_molten_glass_wrap_908bfb26.jpg"
     },
     {
@@ -317,6 +342,7 @@
       "mean_luminance": 0.276212,
       "avg_motion": 0.203624,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/suksma_-_Fvese_-_MV_Fun_3_-_completely_juiced_by_presse_fe6a47e3.jpg"
     },
     {
@@ -329,6 +355,7 @@
       "mean_luminance": 0.463306,
       "avg_motion": 0.041642,
       "reason": "",
+      "flashes_per_second": 7,
       "thumbnail": "thumbnails/suksma_-_Geiss_-_Cosmic_Dust_2_-_cloud_journey_-_mash00_fde72cf9.jpg"
     },
     {
@@ -341,6 +368,7 @@
       "mean_luminance": 0.823107,
       "avg_motion": 0.028923,
       "reason": "",
+      "flashes_per_second": 1,
       "thumbnail": "thumbnails/suksma_-_last_thing_i_remember_was_reading_tombstones_9e2fc33f.jpg"
     },
     {
@@ -353,6 +381,7 @@
       "mean_luminance": 0.707868,
       "avg_motion": 0.03699,
       "reason": "",
+      "flashes_per_second": 2,
       "thumbnail": "thumbnails/suksma_-_movement_within_the_trout_-_i_love_you_i_thank_f17a81a5.jpg"
     },
     {
@@ -365,6 +394,7 @@
       "mean_luminance": 0.359923,
       "avg_motion": 0.06891,
       "reason": "",
+      "flashes_per_second": 5,
       "thumbnail": "thumbnails/suksma_-_this_pain_was_saved_for_you_-_maggot_filigree_aad43a66.jpg"
     },
     {
@@ -377,6 +407,7 @@
       "mean_luminance": 0.711622,
       "avg_motion": 0.028533,
       "reason": "",
+      "flashes_per_second": 5,
       "thumbnail": "thumbnails/suksma_-_willing_you_sick_of_every_shader_37dcfcfc.jpg"
     },
     {
@@ -389,6 +420,7 @@
       "mean_luminance": 0.116954,
       "avg_motion": 0.006068,
       "reason": "",
+      "flashes_per_second": 0,
       "thumbnail": "thumbnails/va_ultramix_-_244_---_Isosceles_edit_d8d8b411.jpg"
     }
   ]

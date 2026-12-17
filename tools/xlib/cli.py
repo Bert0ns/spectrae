@@ -73,6 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_triage.add_argument(
         "--seed", type=_non_negative_int, default=1, help="Sampling seed used with --limit"
     )
+    p_triage.add_argument(
+        "--flashes", action="store_true", help="Also measure how often tv-safe presets flash (slow)"
+    )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
     p_android = sub.add_parser("android", help="Build the arm64-v8a APK (hosts/android)")
     p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")

@@ -209,6 +209,7 @@ TEST_CASE("Triage escapes JSON strings", "[triage]") {
 TEST_CASE("Triage writes the shared manifest schema", "[triage]") {
   ManifestEntry ok = make_entry("a/ok.milk");
   ok.metrics = healthy();
+  ok.metrics.flashes_per_second = 2;
   ok.result = classify(ok.metrics, {});
   ok.timings = {12.0, 4.0};
   ManifestEntry bad = make_entry("b/\"bad\".milk");
@@ -232,6 +233,7 @@ TEST_CASE("Triage writes the shared manifest schema", "[triage]") {
       "complexity_score": 40,
       "mean_luminance": 0.300000,
       "avg_motion": 0.050000,
+      "flashes_per_second": 2,
       "reason": ""
     },
     {
@@ -274,6 +276,9 @@ TEST_CASE("PresetManifestRepository reads what triage writes", "[triage][preset_
   for (std::size_t i = 0; i < 3; ++i) {
     ManifestEntry e = make_entry(paths[i]);
     e.metrics = healthy();
+    if (i == 1) {
+      e.metrics.flashes_per_second = 7;
+    }
     e.result = {tiers[i], tiers[i] == Tier::Blocked ? "frozen: \"no\" motion" : ""};
     entries.push_back(e);
   }
@@ -294,6 +299,7 @@ TEST_CASE("PresetManifestRepository reads what triage writes", "[triage][preset_
     CHECK(presets[i].name == entries[i].name);
     CHECK(presets[i].path == entries[i].path);
     CHECK(presets[i].tier == core_tiers[i]);
+    CHECK(presets[i].flashes_per_second.has_value() == (i == 1));
     CHECK_FALSE(presets[i].favorite);
     CHECK_FALSE(presets[i].banned);
   }

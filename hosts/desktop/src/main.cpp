@@ -388,8 +388,25 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         make_pipeline(kind, options, clocks[slot(kind)], audio_source, seed, keeper.settings());
     Pipeline* pipeline = pipelines[slot(kind)].get();
     controller.bind_director(&pipeline->session->director());
+    SpectrumStandIn stand_in;
 
     double frame_cost_ms = 0.0;
+    const auto show_engine = [&](EngineKind next) {
+      std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
+      if (!warm) {
+        warm =
+            make_pipeline(next, options, clocks[slot(next)], audio_source, seed, keeper.settings());
+      }
+      pipeline = warm.get();
+      if (telemetry) {
+        telemetry->engine_switched();
+      }
+      controller.bind_director(&pipeline->session->director());
+      // GPU results still in flight measured the other engine.
+      gpu_timer.discard_in_flight();
+      frame_cost.reset();
+      frame_cost_ms = 0.0;
+    };
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
       bool toggle_engine = false;
@@ -400,25 +417,24 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       if (toggle_engine) {
         const EngineKind next = other_engine(pipeline->kind);
         if (next != pipeline->kind) {
-          std::unique_ptr<Pipeline>& warm = pipelines[slot(next)];
-          if (!warm) {
-            warm = make_pipeline(next, options, clocks[slot(next)], audio_source, seed,
-                                 keeper.settings());
-          }
-          pipeline = warm.get();
+          show_engine(next);
           core::UserSettings settings = keeper.settings();
           settings.style = next == EngineKind::Native ? core::VisualStyle::Spectrum
                                                       : core::VisualStyle::Milkdrop;
           keeper.update(std::move(settings));
-          if (telemetry) {
-            telemetry->engine_switched();
-          }
-          controller.bind_director(&pipeline->session->director());
-          // GPU results still in flight measured the other engine.
-          gpu_timer.discard_in_flight();
-          frame_cost.reset();
-          frame_cost_ms = 0.0;
         }
+      }
+      const std::unique_ptr<Pipeline>& milkdrop = pipelines[slot(EngineKind::ProjectM)];
+      switch (stand_in.update(milkdrop ? &milkdrop->session->director() : nullptr,
+                              pipeline->kind == EngineKind::ProjectM, keeper.settings())) {
+      case SpectrumStandIn::Switch::ToSpectrum:
+        show_engine(EngineKind::Native);
+        break;
+      case SpectrumStandIn::Switch::ToMilkdrop:
+        show_engine(EngineKind::ProjectM);
+        break;
+      case SpectrumStandIn::Switch::None:
+        break;
       }
       const WindowSize next_size = loop.begin_frame();
       if (next_size.width != size.width || next_size.height != size.height) {

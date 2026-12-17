@@ -27,8 +27,9 @@ struct PresetMetadata {
   bool banned = false; // Hidden by the user. Persisted.
   bool broken = false; // Failed to load or render. Only for this session, never persisted.
   std::string author{};
-  std::optional<float> avg_motion = std::nullopt; // From triage.
-  std::string thumbnail{};                        // Image path, empty if there is none.
+  std::optional<float> avg_motion = std::nullopt;         // From triage.
+  std::string thumbnail{};                                // Image path, empty if there is none.
+  std::optional<float> flashes_per_second = std::nullopt; // Worst second in triage.
 };
 
 struct PresetName {
@@ -43,6 +44,11 @@ struct PresetName {
 // Below 0.020 is Calm, below 0.045 is Flow, anything else is Wild. Unknown or non-finite motion
 // counts as Flow.
 [[nodiscard]] Mood mood_of(const PresetMetadata& preset);
+
+// True if triage measured more than 3 flashes per second. An unknown or invalid measurement counts
+// as flashing. False is no safety claim: music and transitions can flash in ways triage does not
+// see.
+[[nodiscard]] bool is_flashing(const PresetMetadata& preset);
 
 [[nodiscard]] bool in_pool(const PresetMetadata& preset, PlaybackPool pool);
 

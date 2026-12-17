@@ -3,7 +3,8 @@
 //
 // Frame time comes from ports::FixedClock and audio from ports::MemoryAudioSource, so pixels and
 // manifest.json are reproducible. Tiers come from those pixels and the preset's static complexity
-// score. Render-thread CPU times go only to the advisory --timings-out file.
+// score. --flashes adds a longer pass for pack candidates (see tools/triage/flash.hpp).
+// Render-thread CPU times go only to the advisory --timings-out file.
 
 #include "adapters/engine_projectm/projectm_engine.hpp"
 #include "adapters/render_gl/headless_egl.hpp"
@@ -12,6 +13,8 @@
 #include "core/wav.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
+#include "tools/triage/flash.hpp"
+#include "tools/triage/thumbnail.hpp"
 #include "tools/triage/triage.hpp"
 
 #include <algorithm>
@@ -28,6 +31,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -47,6 +51,7 @@ using spectrae::adapters::render_gl::OffscreenFramebuffer;
 constexpr std::uint32_t kSampleRate = 48000;
 constexpr std::uint32_t kChannels = 2;
 constexpr std::size_t kSamplesPerFrame = (kSampleRate / 60) * kChannels;
+constexpr std::uint32_t kFlashFrames = 720; // 12 seconds at 60 FPS.
 
 struct CliOptions {
   fs::path presets_dir;
@@ -58,6 +63,7 @@ struct CliOptions {
   std::uint32_t frames = 30;
   std::uint32_t width = 160;
   std::uint32_t height = 90;
+  bool flashes = false;
   triage::Thresholds thresholds;
 };
 
@@ -65,7 +71,8 @@ constexpr std::string_view kUsage =
     "Usage: spectrae_triage --presets-dir DIR [--textures-dir DIR] [--out FILE]\n"
     "                       [--timings-out FILE] [--limit N] [--seed S] [--frames F]\n"
     "                       [--width W] [--height H] [--tv-max-complexity N]\n"
-    "                       [--max-luminance L]\n";
+    "                       [--max-luminance L] [--flashes]\n"
+    "--flashes also measures the flashes per second of tv-safe presets, the pack candidates\n";
 
 // Digits only: std::stoull would accept "-1" and wrap it to UINT64_MAX.
 std::uint64_t parse_unsigned(std::string_view name, const std::string& text, std::uint64_t max) {
@@ -121,6 +128,8 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
           static_cast<std::uint32_t>(parse_unsigned(arg, value(), UINT32_MAX));
     } else if (arg == "--max-luminance") {
       opts.thresholds.max_mean_luminance = parse_fraction(arg, value());
+    } else if (arg == "--flashes") {
+      opts.flashes = true;
     } else if (arg == "--help" || arg == "-h") {
       std::cout << kUsage;
       return false;
@@ -166,6 +175,14 @@ std::string read_text(const fs::path& file) {
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+ProjectMConfig engine_config(const CliOptions& opts) {
+  ProjectMConfig config;
+  if (!opts.textures_dir.empty()) {
+    config.texture_search_paths.push_back(opts.textures_dir.string());
+  }
+  return config;
+}
+
 // Renders one preset in a fresh engine and framebuffer, so no state leaks between presets.
 void measure(HeadlessEglContext& ctx, const CliOptions& opts, const spectrae::core::WavData& clicks,
              const fs::path& file, triage::ManifestEntry& entry) {
@@ -173,11 +190,7 @@ void measure(HeadlessEglContext& ctx, const CliOptions& opts, const spectrae::co
   m.complexity = triage::preset_complexity(read_text(file)).score;
   ctx.make_current();
   OffscreenFramebuffer fbo(opts.width, opts.height);
-  ProjectMConfig config;
-  if (!opts.textures_dir.empty()) {
-    config.texture_search_paths.push_back(opts.textures_dir.string());
-  }
-  ProjectMEngine engine(config);
+  ProjectMEngine engine(engine_config(opts));
 
   const double load_start = thread_cpu_ms();
   m.loaded = engine.load_preset({file.string(), file.string()}, {});
@@ -238,6 +251,32 @@ void measure(HeadlessEglContext& ctx, const CliOptions& opts, const spectrae::co
   }
 }
 
+// The pass above ends after half a second, too early to see a preset flash to the beat. Returns
+// nothing when rendering fails; the app then treats the preset as flashing.
+std::optional<int> measure_flashes(const CliOptions& opts, const spectrae::core::WavData& music,
+                                   const fs::path& file) try {
+  OffscreenFramebuffer fbo(opts.width, opts.height);
+  ProjectMEngine engine(engine_config(opts));
+  if (!engine.load_preset({file.string(), file.string()}, {})) {
+    return std::nullopt;
+  }
+  spectrae::ports::MemoryAudioSource audio(music, "thumbnail_music");
+  spectrae::ports::FixedClock clock;
+  std::array<float, kSamplesPerFrame> pcm{};
+  triage::FlashMeter meter(opts.width, opts.height);
+  for (std::uint32_t i = 0; i < kFlashFrames; ++i) {
+    pcm.fill(0.0F);
+    (void)audio.read(pcm);
+    engine.submit_audio({pcm, kSampleRate, kChannels});
+    engine.render_frame(clock.tick(), fbo.target());
+    meter.add_frame(fbo.read_pixels().rgba);
+  }
+  return meter.flashes_per_second();
+} catch (const std::exception& ex) {
+  std::cout << "  flash measurement failed: " << ex.what() << '\n';
+  return std::nullopt;
+}
+
 void write_file(const fs::path& path, const std::string& text) {
   if (path.has_parent_path()) {
     fs::create_directories(path.parent_path());
@@ -262,6 +301,11 @@ int main(int argc, char** argv) {
     const spectrae::core::WavData clicks = spectrae::core::generate_click_track(
         {kSampleRate, kChannels, static_cast<double>(opts.frames) / 60.0}, 120.0);
 
+    const spectrae::core::WavData music =
+        opts.flashes
+            ? triage::generate_thumbnail_music({kSampleRate, kChannels, kFlashFrames / 60.0})
+            : spectrae::core::WavData{};
+
     // Must precede context creation. Tiny targets render faster without llvmpipe's rasterizer
     // threads, and its output does not depend on their count. A caller's setting wins.
     setenv("LP_NUM_THREADS", "0", 0);
@@ -275,7 +319,13 @@ int main(int argc, char** argv) {
           opts.presets_dir / fs::path(std::u8string(relative.begin(), relative.end()));
       measure(ctx, opts, clicks, file, entry);
       entry.result = triage::classify(entry.metrics, opts.thresholds);
+      if (opts.flashes && entry.result.tier == triage::Tier::TvSafe) {
+        entry.metrics.flashes_per_second = measure_flashes(opts, music, file);
+      }
       std::cout << "  " << triage::tier_name(entry.result.tier) << ' ' << relative;
+      if (entry.metrics.flashes_per_second) {
+        std::cout << " (" << *entry.metrics.flashes_per_second << " flashes/s)";
+      }
       if (!entry.result.reason.empty()) {
         std::cout << " (" << entry.result.reason << ')';
       }

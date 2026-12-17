@@ -577,10 +577,15 @@ class XCliTest(unittest.TestCase):
                 mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
                 rc, payload, lines = triage.run_triage("linux-debug", limit=30, seed=42, system_name="Linux")
+                plain_cmd = recorded["cmd"]
+                triage.run_triage("linux-debug", flashes=True, system_name="Linux")
+                flashes_cmd = recorded["cmd"]
 
-            cmd = recorded["cmd"]
+            cmd = plain_cmd
             env = recorded["env"]
             assert isinstance(cmd, list) and isinstance(env, dict)
+            self.assertNotIn("--flashes", cmd)
+            self.assertIn("--flashes", flashes_cmd)
             self.assertEqual(rc, 0)
             self.assertEqual(cmd[0], str(triage_bin))
             presets_dir = Path(cmd[cmd.index("--presets-dir") + 1])

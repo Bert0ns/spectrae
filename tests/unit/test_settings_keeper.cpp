@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace spectrae {
@@ -180,6 +181,71 @@ TEST_CASE("settings.json sits next to preferences.json", "[desktop][cli][setting
   CHECK(settings_path(options, "manifest.json") == std::filesystem::path("settings.json"));
   options.prefs = std::filesystem::path("home") / "likes.json";
   CHECK(settings_path(options, manifest) == std::filesystem::path("home") / "settings.json");
+}
+
+core::PresetMetadata measured(const std::string& id, float motion, float flashes) {
+  return {.id = id, .name = "", .path = id, .avg_motion = motion, .flashes_per_second = flashes};
+}
+
+TEST_CASE("stored flashing filter applies before the first preset", "[desktop][settings]") {
+  hosts::desktop::BuiltinPresetRepository repository(
+      {measured("calm-strobe", 0.01F, 9.0F), measured("wild", 0.09F, 1.0F)});
+  contract::NullVisualizerEngine engine;
+  app::Director director(nullptr, &engine, &repository);
+
+  UserSettings settings;
+  settings.pool = core::PlaybackPool::Calm;
+  settings.skip_flashing = true;
+  hosts::desktop::apply_settings(director, settings);
+  CHECK(director.pool() == core::PlaybackPool::Calm); // Kept for when the filter is turned off.
+  director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
+  CHECK(engine.loaded_presets() == std::vector<std::string>{"wild"});
+}
+
+TEST_CASE("Spectrum bars stands in while MilkDrop has nothing to play", "[desktop][settings]") {
+  using hosts::desktop::SpectrumStandIn;
+  using Switch = SpectrumStandIn::Switch;
+  hosts::desktop::BuiltinPresetRepository repository({measured("strobe", 0.03F, 9.0F)});
+  contract::NullVisualizerEngine engine;
+  app::Director milkdrop(nullptr, &engine, &repository);
+  const ports::RenderTarget target{0U, 640U, 360U};
+  SpectrumStandIn stand_in;
+  UserSettings settings;
+
+  // Nothing to do while something plays, also before the first pick.
+  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
+  milkdrop.step({0.0, 1.0 / 60.0, 0U}, target);
+  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
+
+  // The setting takes effect on the next frame, in both directions.
+  settings.skip_flashing = true;
+  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::ToSpectrum);
+  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
+  settings.skip_flashing = false;
+  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::ToMilkdrop);
+  milkdrop.step({0.1, 1.0 / 60.0, 6U}, target);
+  CHECK(milkdrop.current_preset() != nullptr);
+  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
+
+  // Spectrum bars as the user's own choice stays, whatever the filter does.
+  settings.skip_flashing = true;
+  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
+  settings.skip_flashing = false;
+  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
+
+  // So does a machine without MilkDrop.
+  CHECK(stand_in.update(nullptr, false, settings) == Switch::None);
+}
+
+TEST_CASE("the flashing filter never empties Spectrum bars", "[desktop][settings]") {
+  hosts::desktop::BuiltinPresetRepository repository(hosts::desktop::native_builtin_presets());
+  contract::NullVisualizerEngine engine;
+  app::Director director(nullptr, &engine, &repository);
+  UserSettings settings;
+  settings.skip_flashing = true;
+  hosts::desktop::apply_settings(director, settings);
+  director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
+  CHECK(director.current_preset() != nullptr);
 }
 
 } // namespace
