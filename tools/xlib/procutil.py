@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import subprocess
+from pathlib import Path
 
 
 def probe_cmd(cmd: list[str]) -> tuple[bool, str]:
@@ -27,10 +28,34 @@ def probe_cmd(cmd: list[str]) -> tuple[bool, str]:
         return False, ""
 
 
-def default_jobs(cpu_count: int | None = None) -> int:
+def default_jobs(
+    cpu_count: int | None = None,
+    env: dict[str, str] | None = None,
+) -> int:
+    environ = os.environ if env is None else env
+    override = environ.get("SPECTRAE_JOBS", "").strip()
+    if override:
+        try:
+            parsed = int(override)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
     count = os.cpu_count() if cpu_count is None else cpu_count
     effective = count if (count is not None and count > 0) else 2
-    return min(3, max(2, effective // 2))
+    return min(12, max(2, effective - 2))
+
+
+def build_env(
+    repo_root: Path,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Environment for CMake/NDK builds so ccache hits across git worktrees."""
+    env = dict(os.environ if base_env is None else base_env)
+    if "CCACHE_HASHDIR" not in env:
+        env.setdefault("CCACHE_NOHASHDIR", "1")
+    env.setdefault("CCACHE_BASEDIR", str(repo_root))
+    return env
 
 
 def throttle_prefix(include_ionice: bool = False, system_name: str | None = None) -> list[str]:

@@ -60,7 +60,27 @@ def find_tool_binary(
     return None
 
 
-def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
+def _needs_configure(build_dir: Path, reconfigure: bool) -> bool:
+    if reconfigure:
+        return True
+    build_ninja = build_dir / "build.ninja"
+    if not build_ninja.is_file():
+        return True
+    presets_path = common.REPO_ROOT / "CMakePresets.json"
+    if presets_path.is_file():
+        try:
+            if presets_path.stat().st_mtime > build_ninja.stat().st_mtime:
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def run_build(
+    preset: str,
+    jobs: int,
+    reconfigure: bool = False,
+) -> tuple[int, dict[str, Any], list[str]]:
     if jobs < 1:
         jobs = 1
     build_dir, config = load_preset_info(preset)
@@ -71,27 +91,33 @@ def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
         build_cmd.extend(["--config", config])
     build_cmd.extend(["--parallel", str(jobs)])
 
+    env = procutil.build_env(common.REPO_ROOT)
+    needs_configure = _needs_configure(build_dir, reconfigure)
+
     start = time.monotonic()
     log_sections: list[str] = []
-    configure_rc = 1
+    configure_rc = 0
     build_rc: int | None = None
 
     with lock.acquire_build_lock():
-        proc_cfg = subprocess.run(
-            configure_cmd,
-            cwd=common.REPO_ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        configure_rc = proc_cfg.returncode
-        log_sections.append(f"$ {' '.join(configure_cmd)}\n{proc_cfg.stdout or ''}")
+        if needs_configure:
+            proc_cfg = subprocess.run(
+                configure_cmd,
+                cwd=common.REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            configure_rc = proc_cfg.returncode
+            log_sections.append(f"$ {' '.join(configure_cmd)}\n{proc_cfg.stdout or ''}")
 
         if configure_rc == 0:
             proc_bld = subprocess.run(
                 build_cmd,
                 cwd=common.REPO_ROOT,
+                env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -111,6 +137,7 @@ def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
         "preset": preset,
         "jobs": jobs,
         "config": config,
+        "configured": needs_configure,
         "build_dir": str(build_dir),
         "configure_rc": configure_rc,
         "build_rc": build_rc,
@@ -132,6 +159,7 @@ def run_build(preset: str, jobs: int) -> tuple[int, dict[str, Any], list[str]]:
 def cmd_build(args: argparse.Namespace) -> int:
     preset = args.preset or default_preset()
     jobs = args.jobs if args.jobs is not None else procutil.default_jobs()
-    rc, _payload, lines = run_build(preset, jobs)
+    reconfigure = bool(getattr(args, "reconfigure", False))
+    rc, _payload, lines = run_build(preset, jobs, reconfigure=reconfigure)
     common.emit_summary(lines)
     return rc

@@ -199,7 +199,7 @@ def run_android(
         ]
 
     assert sdk is not None and cmake_dir is not None
-    env = os.environ.copy()
+    env = procutil.build_env(common.REPO_ROOT)
     env["ANDROID_HOME"] = str(sdk)
     env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
     cmd = [
@@ -267,8 +267,8 @@ def run_android(
 
 
 def default_android_jobs(cpu_count: int | None = None) -> int:
-    """Gradle workers and native jobs: 2, since Gradle and the Kotlin daemon also need CPU."""
-    return min(2, procutil.default_jobs(cpu_count))
+    """Gradle workers and native jobs: capped at 4 since Gradle and Kotlin also need CPU."""
+    return min(4, procutil.default_jobs(cpu_count))
 
 
 def cmd_android(args: argparse.Namespace) -> int:

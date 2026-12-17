@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import platform
 import shutil
@@ -61,13 +62,78 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(build.default_preset("Darwin"), "linux-debug")
 
     def test_default_jobs_throttled(self) -> None:
-        self.assertEqual(procutil.default_jobs(1), 2)
-        self.assertEqual(procutil.default_jobs(2), 2)
-        self.assertEqual(procutil.default_jobs(4), 2)
-        self.assertEqual(procutil.default_jobs(6), 3)
-        self.assertEqual(procutil.default_jobs(8), 3)
-        self.assertEqual(procutil.default_jobs(16), 3)
-        self.assertEqual(procutil.default_jobs(0), 2)
+        empty_env: dict[str, str] = {}
+        self.assertEqual(procutil.default_jobs(1, empty_env), 2)
+        self.assertEqual(procutil.default_jobs(2, empty_env), 2)
+        self.assertEqual(procutil.default_jobs(4, empty_env), 2)
+        self.assertEqual(procutil.default_jobs(6, empty_env), 4)
+        self.assertEqual(procutil.default_jobs(8, empty_env), 6)
+        self.assertEqual(procutil.default_jobs(16, empty_env), 12)
+        self.assertEqual(procutil.default_jobs(0, empty_env), 2)
+        self.assertEqual(procutil.default_jobs(8, {"SPECTRAE_JOBS": "5"}), 5)
+        self.assertEqual(procutil.default_jobs(8, {"SPECTRAE_JOBS": "0"}), 6)
+        self.assertEqual(procutil.default_jobs(8, {"SPECTRAE_JOBS": "nope"}), 6)
+
+    def test_build_env_sets_ccache_defaults_without_overriding(self) -> None:
+        repo = Path("/repo")
+        env = procutil.build_env(repo, {})
+        self.assertEqual(env["CCACHE_NOHASHDIR"], "1")
+        self.assertEqual(env["CCACHE_BASEDIR"], str(repo))
+
+        opt_out = procutil.build_env(
+            repo,
+            {"CCACHE_HASHDIR": "true", "CCACHE_BASEDIR": "/custom"},
+        )
+        self.assertNotIn("CCACHE_NOHASHDIR", opt_out)
+        self.assertEqual(opt_out["CCACHE_HASHDIR"], "true")
+        self.assertEqual(opt_out["CCACHE_BASEDIR"], "/custom")
+
+    def test_run_build_skips_reconfigure_when_build_ninja_is_fresh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp) / "build" / "linux-debug"
+            build_dir.mkdir(parents=True)
+            build_ninja = build_dir / "build.ninja"
+            build_ninja.write_text("# ninja\n", encoding="utf-8")
+            presets_mtime = (REPO_ROOT / "CMakePresets.json").stat().st_mtime
+            os.utime(build_ninja, (presets_mtime + 10, presets_mtime + 10))
+            calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append((list(cmd), kwargs.get("env")))
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok\n")
+
+            with (
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.object(lock, "acquire_build_lock", return_value=contextlib.nullcontext()),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+                mock.patch.object(common, "write_log", return_value=REPO_ROOT / "out" / "build.log"),
+                mock.patch.object(common, "write_json", return_value=REPO_ROOT / "out" / "build.json"),
+            ):
+                rc, payload, _lines = build.run_build("linux-debug", 6)
+                self.assertEqual(rc, 0)
+                self.assertFalse(payload["configured"])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][0][:2], ["cmake", "--build"])
+                self.assertIsNotNone(calls[0][1])
+                self.assertEqual(calls[0][1]["CCACHE_NOHASHDIR"], "1")
+
+                calls.clear()
+                os.utime(build_ninja, (presets_mtime - 10, presets_mtime - 10))
+                rc_stale, payload_stale, _lines_stale = build.run_build("linux-debug", 6)
+                self.assertEqual(rc_stale, 0)
+                self.assertTrue(payload_stale["configured"])
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][0][:2], ["cmake", "--preset"])
+
+                calls.clear()
+                os.utime(build_ninja, (presets_mtime + 10, presets_mtime + 10))
+                rc2, payload2, _lines2 = build.run_build("linux-debug", 6, reconfigure=True)
+                self.assertEqual(rc2, 0)
+                self.assertTrue(payload2["configured"])
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][0][:2], ["cmake", "--preset"])
+                self.assertEqual(calls[1][0][:2], ["cmake", "--build"])
 
     def test_throttle_prefix_non_linux_is_empty(self) -> None:
         self.assertEqual(procutil.throttle_prefix(include_ionice=True, system_name="Windows"), [])
