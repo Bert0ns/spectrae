@@ -1,0 +1,21 @@
+#!/bin/sh
+# spectrae-hook: installed by `./x setup`; edit tools/githooks/post-checkout instead.
+# Git does not share submodule objects between worktrees, so each new worktree would
+# clone projectM again. Borrow the objects of the main checkout instead.
+
+# Git passes an all-zero old commit only when it creates a checkout.
+case "$1" in *[!0]*) exit 0 ;; esac
+
+top=$(git rev-parse --show-toplevel) || exit 0
+ref=$(git rev-parse --path-format=absolute --git-common-dir)/modules/third_party/projectm
+eval_ref=$ref/modules/vendor/projectm-eval
+[ -d "$ref/objects" ] && [ -d "$eval_ref/objects" ] || exit 0
+
+# Git exports GIT_DIR and friends to hooks; they would misdirect the submodule commands.
+unset $(git rev-parse --local-env-vars)
+cd "$top" || exit 0
+git submodule update --init --reference "$ref" third_party/projectm &&
+  git -C third_party/projectm submodule update --init --reference "$eval_ref" vendor/projectm-eval
+
+# Never block a checkout: `git submodule update --init --recursive` can still finish the job.
+exit 0

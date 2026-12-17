@@ -32,6 +32,7 @@ AI coding agents write most of this repo. Read this first.
 Run checks through `./x` (at most 10 summary lines; full logs and JSON in `out/`). Run targeted checks while iterating, and `./x check` before opening a PR.
 
 - `./x doctor`: verify toolchains and print fix commands.
+- `./x setup`: install the git hook that lets new worktrees reuse the main checkout's submodules (once per clone).
 - `./x lint-deps`: verify module include and CMake link boundaries.
 - `./x build [--preset <name>]`: build C++ targets with `CMakePresets.json` and local caches.
 - `./x test [--filter <pattern>]`: run deterministic unit and contract tests.
