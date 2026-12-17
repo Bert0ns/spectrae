@@ -21,6 +21,24 @@ std::optional<std::uint32_t> parse_bounded_u32(std::string_view text, std::uint3
   return static_cast<std::uint32_t>(value);
 }
 
+EngineChoice startup_engine(const DesktopCliOptions& options, core::VisualStyle style,
+                            bool native_built) {
+  if (!options.engine_given && style == core::VisualStyle::Spectrum && native_built) {
+    return EngineChoice::Native;
+  }
+  return options.engine;
+}
+
+std::filesystem::path preferences_path(const DesktopCliOptions& options,
+                                       const std::filesystem::path& manifest) {
+  return options.prefs.value_or(manifest.parent_path() / "preferences.json");
+}
+
+std::filesystem::path settings_path(const DesktopCliOptions& options,
+                                    const std::filesystem::path& manifest) {
+  return preferences_path(options, manifest).parent_path() / "settings.json";
+}
+
 std::string_view engine_choice_name(EngineChoice choice) {
   switch (choice) {
   case EngineChoice::Auto:
@@ -113,6 +131,7 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
       } else {
         return fail("--engine needs auto, native, projectm, or none");
       }
+      opts.engine_given = true;
     } else if (arg == "--audio" || arg == "--manifest" || arg == "--prefs" ||
                arg == "--presets-dir" || arg == "--out" || arg == "--screenshot") {
       const std::optional<std::string_view> text = value();

@@ -73,10 +73,10 @@ Commit subjects and PR titles must match `commit-format`: `type(scope): subject`
 
 ## Layout
 
-- `core/`: pure C++20 domain (`AudioFeatures`, `Clock`, `Rng`, `PresetCatalog`, `Scheduler`).
-- `ports/`: interface headers only (`IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `IFrameSink`, `IClock`).
+- `core/`: pure C++20 domain (`AudioFeatures`, `Clock`, `Rng`, `PresetCatalog`, `Scheduler`, `UserSettings`, JSON).
+- `ports/`: interface headers only (`IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `ISettingsStore`, `IFrameSink`, `IClock`).
 - `app/`: use cases (`Session`, `Director`), depends on `core/` and `ports/`.
-- `adapters/`: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `render_gl/`.
+- `adapters/`: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `render_gl/`, `preset_manifest/`, `settings_json/`.
 - `ui/`: UI state, layout, gallery scenes, depends on `app/` and `ports/`.
 - `hosts/`: composition roots (`desktop/`, `android/`).
 - `tools/`: offline CLIs (`triage/`, `golden/`).

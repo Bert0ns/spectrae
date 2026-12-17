@@ -1,7 +1,9 @@
 add_library(spectrae_core STATIC
   src/audio_features.cpp
+  src/json.cpp
   src/preset_catalog.cpp
   src/scheduler.cpp
+  src/user_settings.cpp
   src/wav.cpp
 )
 

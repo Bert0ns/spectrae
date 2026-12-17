@@ -10,6 +10,7 @@
 #include "adapters/engine_native/native_shader_engine.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
+#include "adapters/settings_json/settings_json_store.hpp"
 #include "app/session.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
@@ -17,6 +18,7 @@
 #include "hosts/desktop/gl_compositor.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
+#include "hosts/desktop/settings_keeper.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_visualizer_engine.hpp"
@@ -46,6 +48,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -124,6 +127,7 @@ struct App {
 
   android::PackExtractResult pack;
   std::filesystem::path preferences_path;
+  std::unique_ptr<desktop::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
   bool can_use_projectm = false;
   bool has_active_engine = false;
   EngineKind active_engine = EngineKind::Native;
@@ -251,6 +255,23 @@ void prepare_preset_pack(App& app) {
   }
 }
 
+// settings.json next to preferences.json. Selftest runs never read or write it.
+void load_settings(App& app) {
+  std::unique_ptr<spectrae::ports::ISettingsStore> store;
+  if (!app.selftest && !app.preferences_path.empty()) {
+    store = std::make_unique<spectrae::adapters::settings_json::SettingsJsonStore>(
+        app.preferences_path.parent_path() / "settings.json");
+  }
+  app.keeper = std::make_unique<desktop::SettingsKeeper>(std::move(store));
+}
+
+// Before the app goes to the background or ends: Android may kill it without another callback.
+void flush_settings(App& app) {
+  if (!app.keeper->flush()) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not save settings.json");
+  }
+}
+
 void update_engine_label(App& app) {
   if (app.can_use_projectm) {
     app.controller.set_engine_label(engine_ui_label(app.active_engine));
@@ -286,6 +307,7 @@ bool start_native_pipeline(App& app) {
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
         nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
+    desktop::apply_settings(pipeline->session->director(), app.keeper->settings());
     if (!pipeline->session->start() || !pipeline->session->director().next_preset()) {
       return false;
     }
@@ -335,6 +357,7 @@ bool start_projectm_pipeline(App& app) {
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
         nullptr, director_config(app, seed));
+    desktop::apply_settings(pipeline->session->director(), app.keeper->settings());
     if (!pipeline->session->start() || !pipeline->session->director().next_preset()) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                   "spectrae: ProjectMEngine could not load any preset from pack");
@@ -489,6 +512,13 @@ SDL_AppResult render_frame(App& app) {
       const EngineKind next =
           app.active_engine == EngineKind::ProjectM ? EngineKind::Native : EngineKind::ProjectM;
       activate_engine_with_fallback(app, next); // Also discards the old engine's frame cost.
+      // A fallback is not the user's choice, so it is not stored.
+      if (app.active_engine == next) {
+        spectrae::core::UserSettings settings = app.keeper->settings();
+        settings.style = next == EngineKind::Native ? spectrae::core::VisualStyle::Spectrum
+                                                    : spectrae::core::VisualStyle::Milkdrop;
+        app.keeper->update(std::move(settings));
+      }
     }
   }
 
@@ -504,6 +534,7 @@ SDL_AppResult render_frame(App& app) {
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
   app.controller.tick(dt);
+  app.keeper->tick(dt);
   refresh_viewport(app);
 
   app.overlay_stats_age += dt;
@@ -637,6 +668,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
     prepare_preset_pack(*app);
+    load_settings(*app);
     const std::string_view selftest_engine =
         app->selftest ? std::string_view(app->selftest->test().options().engine) : "auto";
     if (selftest_engine == "native") {
@@ -647,9 +679,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
       }
       app->has_active_engine = true;
     } else {
-      const EngineKind initial = (SPECTRAE_ANDROID_HAS_PROJECTM != 0 && app->pack.ok)
-                                     ? EngineKind::ProjectM
-                                     : EngineKind::Native;
+      // Starting with the Spectrum style keeps the switch to MilkDrop available.
+      app->can_use_projectm = SPECTRAE_ANDROID_HAS_PROJECTM != 0 && app->pack.ok;
+      const bool milkdrop = app->keeper->settings().style == spectrae::core::VisualStyle::Milkdrop;
+      const EngineKind initial =
+          app->can_use_projectm && milkdrop ? EngineKind::ProjectM : EngineKind::Native;
       activate_engine_with_fallback(*app, initial);
     }
     refresh_audio_status(*app);
@@ -684,6 +718,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   case SDL_EVENT_WILL_ENTER_BACKGROUND:
     app.paused = true;
     app.touch.cancel();
+    flush_settings(app);
     break;
   case SDL_EVENT_DID_ENTER_FOREGROUND:
     app.paused = false;
@@ -761,6 +796,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
           static_cast<unsigned long long>(app->frames));
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
+  flush_settings(*app);
   app->release_gl();
   SDL_GL_DestroyContext(app->gl);
   SDL_DestroyWindow(app->window);

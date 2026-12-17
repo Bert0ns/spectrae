@@ -32,6 +32,7 @@ target_link_libraries(spectrae_android PRIVATE
   spectrae_adapter_engine_native
   spectrae_adapter_preset_manifest
   spectrae_adapter_render_gl
+  spectrae_adapter_settings_json
   spectrae_audio_android
   spectrae_warnings
   SDL3::SDL3-shared

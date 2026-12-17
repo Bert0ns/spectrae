@@ -12,6 +12,9 @@
 
 namespace spectrae::core {
 
+inline constexpr int kMinAutoAdvanceSeconds = 5;
+inline constexpr int kMaxAutoAdvanceSeconds = 3600;
+
 struct SchedulerConfig {
   double auto_advance_seconds = 20.0;
   double transition_seconds = 3.0;
@@ -69,8 +72,8 @@ public:
   // True if the pool holds at least one eligible preset.
   [[nodiscard]] bool has_eligible_in(PlaybackPool pool) const;
 
-  // Clamped to 5 to 3600 seconds; non-finite values are ignored. The time already played counts
-  // toward the new interval.
+  // Clamped to kMinAutoAdvanceSeconds to kMaxAutoAdvanceSeconds; non-finite values are ignored. The
+  // time already played counts toward the new interval.
   void set_auto_advance_seconds(double seconds);
 
   [[nodiscard]] double auto_advance_seconds() const {

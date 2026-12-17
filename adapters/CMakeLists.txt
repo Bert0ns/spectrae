@@ -1,4 +1,5 @@
 add_subdirectory(preset_manifest)
+add_subdirectory(settings_json)
 add_subdirectory(render_gl)
 add_subdirectory(audio_android)
 if(UNIX AND NOT APPLE AND NOT ANDROID)

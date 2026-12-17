@@ -1,10 +1,12 @@
 #pragma once
 
 #include "app/session.hpp"
+#include "core/user_settings.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
+#include "ports/i_settings_store.hpp"
 #include "ports/i_visualizer_engine.hpp"
 
 #include <cstdint>
@@ -38,10 +40,16 @@ struct Pipeline {
   std::unique_ptr<app::Session> session;
 };
 
+// The settings file beside preferences.json, or null when the presets have no manifest (the
+// fixtures of a source build), where likes are not stored either.
+[[nodiscard]] std::unique_ptr<ports::ISettingsStore>
+make_settings_store(const DesktopCliOptions& options);
+
 // Throws std::runtime_error when the engine cannot be created.
 [[nodiscard]] std::unique_ptr<Pipeline>
 make_pipeline(EngineKind kind, const DesktopCliOptions& options, ports::IClock& clock,
-              ports::IAudioSource* audio, std::uint64_t seed);
+              ports::IAudioSource* audio, std::uint64_t seed,
+              const core::UserSettings& settings = {});
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;
