@@ -9,6 +9,7 @@
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_settings_store.hpp"
 #include "ports/i_visualizer_engine.hpp"
+#include "ui/i_image_provider.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -45,6 +46,9 @@ struct Pipeline {
 // fixtures of a source build), where likes are not stored either.
 [[nodiscard]] std::unique_ptr<ports::ISettingsStore>
 make_settings_store(const DesktopCliOptions& options);
+
+// The thumbnails of the preset pack, or null without one.
+[[nodiscard]] std::unique_ptr<ui::IImageProvider> make_thumbnails(const DesktopCliOptions& options);
 
 // Throws std::runtime_error when the engine cannot be created.
 [[nodiscard]] std::unique_ptr<Pipeline>

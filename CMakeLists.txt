@@ -162,6 +162,25 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(stb_truetype)
 
+# JPEG and PNG decoder for the thumbnails the hosts show: one header from the same commit.
+set(SPECTRAE_STB_IMAGE_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/stb_image-2.32-src")
+if(NOT FETCHCONTENT_SOURCE_DIR_STB_IMAGE AND EXISTS "${SPECTRAE_STB_IMAGE_SOURCE_DIR}/stb_image.h")
+  set(FETCHCONTENT_SOURCE_DIR_STB_IMAGE "${SPECTRAE_STB_IMAGE_SOURCE_DIR}")
+elseif(FETCHCONTENT_SOURCE_DIR_STB_IMAGE
+       AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_STB_IMAGE}/stb_image.h")
+  unset(FETCHCONTENT_SOURCE_DIR_STB_IMAGE CACHE)
+  unset(FETCHCONTENT_SOURCE_DIR_STB_IMAGE)
+endif()
+FetchContent_Declare(
+  stb_image
+  URL https://raw.githubusercontent.com/nothings/stb/${SPECTRAE_STB_COMMIT}/stb_image.h
+  URL_HASH SHA256=deb4f18c9ca21b751a1323019031c94c0bf5ca1d2929ef5913cc56f00aab6e91
+  DOWNLOAD_NO_EXTRACT TRUE
+  DOWNLOAD_DIR "${SPECTRAE_STB_IMAGE_SOURCE_DIR}"
+  SOURCE_DIR "${SPECTRAE_STB_IMAGE_SOURCE_DIR}"
+)
+FetchContent_MakeAvailable(stb_image)
+
 # SVG parsing and rasterization for the icons in ui/: two headers, pinned by commit (upstream has no
 # tags). SOURCE_SUBDIR names a directory without a CMakeLists.txt, so this only downloads it.
 set(SPECTRAE_NANOSVG_COMMIT 239e102ec2c691f2902e20ace2ed36ee4a35cfe6)

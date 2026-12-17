@@ -973,12 +973,16 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
   controller.set_viewport(ui::desktop_viewport());
   hosts::desktop::OverlayLayer layer;
 
+  const auto has_content = [&layer] {
+    const std::vector<std::uint8_t>& rgba = layer.image().rgba;
+    return std::any_of(rgba.begin(), rgba.end(), [](std::uint8_t v) { return v != 0U; });
+  };
   CHECK(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
-  CHECK_FALSE(layer.has_content());
+  CHECK_FALSE(has_content());
 
   controller.handle_key(Key::H);
   CHECK(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
-  CHECK(layer.has_content());
+  CHECK(has_content());
   CHECK(layer.image().width == 1280);
   // Translucent panels preserve partial alpha (< 255) over the transparent overlay layer.
   bool has_translucent_pixel = false;
@@ -1001,6 +1005,20 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
       layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
   dense.text_scale = 1.2F;
   CHECK(layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
+}
+
+TEST_CASE("the software overlay moves the ring four times per second", "[desktop]") {
+  ui::UiState state;
+  state.interval_seconds = 20;
+  int steps = 0;
+  int last = hosts::desktop::overlay_ring_step(state);
+  for (int frame = 1; frame <= 600; ++frame) { // Ten seconds at 60 FPS.
+    state.ring_progress = static_cast<float>(frame) / 1200.0F;
+    const int step = hosts::desktop::overlay_ring_step(state);
+    steps += step != last ? 1 : 0;
+    last = step;
+  }
+  CHECK(steps == 40);
 }
 
 TEST_CASE("overlay raster shrinks only for dense viewports past the long-edge cap", "[desktop]") {
@@ -1048,7 +1066,6 @@ TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit 
   const ui::RgbaImage& small = layer.image();
   REQUIRE(small.width == 923U);
   REQUIRE(small.height == 1024U);
-  REQUIRE(layer.has_content());
   CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),
                             ui::InputMode::Touch));
 

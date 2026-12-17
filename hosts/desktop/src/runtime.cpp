@@ -2,6 +2,7 @@
 
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
+#include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 
@@ -190,6 +191,16 @@ std::unique_ptr<ports::ISettingsStore> make_settings_store(const DesktopCliOptio
   }
   return std::make_unique<adapters::settings_json::SettingsJsonStore>(
       settings_path(options, *manifest));
+}
+
+std::unique_ptr<ui::IImageProvider> make_thumbnails(const DesktopCliOptions& options) {
+  const std::optional<std::filesystem::path> manifest =
+      options.manifest ? options.manifest : packaged_manifest();
+  if (!manifest) {
+    return nullptr;
+  }
+  return std::make_unique<BackgroundImages>(
+      image_files_in(options.presets_dir.value_or(manifest_dir_of(*manifest))));
 }
 
 std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,

@@ -56,7 +56,7 @@ Third-Party Software Notices
    - https://github.com/Omnibus-Type/Archivo
    - Copyright 2020 The Archivo Project Authors
 
-5. stb_truetype (1.28), compiled into spectrae_desktop.exe
+5. stb_truetype (1.28) and stb_image (2.32), compiled into spectrae_desktop.exe
    - License: public domain or MIT, used as public domain
    - https://github.com/nothings/stb
    - By Sean Barrett / RAD Game Tools.

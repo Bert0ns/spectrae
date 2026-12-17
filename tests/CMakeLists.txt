@@ -47,6 +47,7 @@ endif()
 
 if(TARGET spectrae_desktop_lib)
   target_sources(spectrae_unit_tests PRIVATE
+    unit/test_background_images.cpp
     unit/test_desktop_controller.cpp
     unit/test_settings_keeper.cpp
   )
@@ -105,7 +106,10 @@ if(SPECTRAE_HAS_GL)
   target_link_libraries(spectrae_render_tests PRIVATE spectrae_gl_api)
 endif()
 if(SPECTRAE_ENABLE_HEADLESS_EGL)
-  target_sources(spectrae_render_tests PRIVATE unit/test_headless_render.cpp)
+  target_sources(spectrae_render_tests PRIVATE
+    unit/test_gl_overlay_renderer.cpp
+    unit/test_headless_render.cpp
+  )
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
     spectrae_desktop_lib

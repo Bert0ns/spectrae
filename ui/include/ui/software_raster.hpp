@@ -48,11 +48,6 @@ public:
                                    IImageProvider* images = nullptr)
       : target_(target), theme_(theme), inputs_{.images = images} {}
 
-  // Used from the next render_overlay() on.
-  void set_animation_values(const AnimationValues& values) {
-    inputs_.animation = values;
-  }
-
   void render_overlay(const UiState& state, const Viewport& viewport, InputMode mode) override;
 
 private:

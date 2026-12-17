@@ -1,6 +1,5 @@
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/overlay_layer.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 
@@ -12,6 +11,7 @@
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "hosts/desktop/gl_overlay_renderer.hpp"
 #if defined(_WIN32)
 #include "sdl_session.hpp"
 #else
@@ -207,8 +207,7 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
   // The "swapchain" the window would present, and the engine's adaptive-scale target.
   OffscreenFramebuffer output(w, h);
   OffscreenFramebuffer internal(w, h);
-  GlCompositor compositor;
-  OverlayLayer overlay;
+  GlOverlayRenderer overlay;
 
   std::unique_ptr<Pipeline> pipeline =
       make_pipeline(kind, options, clock, audio.source.get(), kSelftestSeed);
@@ -239,16 +238,16 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
     } else {
       pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
       const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
-      compositor.blit(internal.target().framebuffer, dims.width, dims.height,
-                      output.target().framebuffer, w, h);
+      GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height,
+                         output.target().framebuffer, w, h);
     }
-    bool drawn = false;
+    const std::uint64_t draw_calls = overlay.stats().draw_calls;
     const ui::UiState& state = controller.state();
     if (state.has_content()) {
-      const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
-      compositor.draw_overlay(overlay.image(), changed, output.target().framebuffer, w, h);
-      drawn = overlay.has_content();
+      overlay.set_frame({output.target().framebuffer, w, h}, controller.revision());
+      overlay.render_overlay(state, controller.viewport(), controller.input_mode());
     }
+    const bool drawn = overlay.stats().draw_calls > draw_calls;
     GlCompositor::finish();
     const double ms = Ms(std::chrono::steady_clock::now() - start).count();
     last_ms = covered ? 0.0 : ms;

@@ -1,4 +1,4 @@
-#include "icons.hpp"
+#include "ui/icons.hpp"
 
 #include "embedded_icons.hpp"
 

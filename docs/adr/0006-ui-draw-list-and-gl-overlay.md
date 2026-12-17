@@ -29,4 +29,4 @@ Rejected: Dear ImGui, because it would bring a second layout and input model tha
 - The two renderers can drift. A test renders the same scenes with both and compares them within a tolerance.
 - The APK grows by about 300 KB of subset fonts.
 - `stb_truetype` does not read variable fonts, so the repository holds static instances and the script that makes them.
-- The notices shipped with the app must list Archivo, `stb_truetype`, and `nanosvg`.
+- The notices shipped with the app must list Archivo, `stb_truetype`, `stb_image` (it decodes the thumbnails), and `nanosvg`.

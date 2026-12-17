@@ -22,6 +22,7 @@ PROJECTM_VERSION = "4.1.8"
 SDL3_VERSION = "3.2.30"
 GLEW_VERSION = "2.2.0"
 STB_TRUETYPE_VERSION = "1.28"
+STB_IMAGE_VERSION = "2.32"
 NANOSVG_COMMIT = "239e102"
 PLATFORMS = ("linux", "windows", "android")
 
@@ -121,7 +122,7 @@ Upstream source: https://github.com/Omnibus-Type/Archivo""",
             FONT_LICENSE.read_text(encoding="utf-8").strip(),
         ),
         _section(
-            f"stb_truetype {STB_TRUETYPE_VERSION} (public domain or MIT)",
+            f"stb_truetype {STB_TRUETYPE_VERSION} and stb_image {STB_IMAGE_VERSION} (public domain or MIT)",
             "By Sean Barrett / RAD Game Tools, used as public domain. https://github.com/nothings/stb",
         ),
         _section(

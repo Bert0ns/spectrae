@@ -1,7 +1,7 @@
 #include "ui/text.hpp"
 
 #include "embedded_fonts.hpp"
-#include "glyphs.hpp"
+#include "ui/glyphs.hpp"
 
 #include <algorithm>
 #include <array>

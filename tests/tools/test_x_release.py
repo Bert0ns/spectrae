@@ -361,9 +361,10 @@ class NoticeTest(unittest.TestCase):
         cmake = (xlib_path.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(f"/glew-{build_notice.GLEW_VERSION}.tgz", cmake)
 
-    def test_stb_truetype_version_matches_the_build(self) -> None:
+    def test_stb_versions_match_the_build(self) -> None:
         cmake = (xlib_path.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(f"/stb_truetype-{build_notice.STB_TRUETYPE_VERSION}-src", cmake)
+        self.assertIn(f"/stb_image-{build_notice.STB_IMAGE_VERSION}-src", cmake)
 
     def test_nanosvg_commit_matches_the_build(self) -> None:
         cmake = (xlib_path.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
