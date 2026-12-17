@@ -20,6 +20,7 @@ The previous Flutter prototype lives on the `legacy` branch.
 
 ```bash
 ./x doctor      # Verify local toolchains and print fixes for missing tools
+./x setup       # Install the git hook that speeds up new worktrees (once per clone)
 ./x lint-deps   # Check module include and CMake dependency boundaries
 ./x check       # Run the local PR verification gate
 ```

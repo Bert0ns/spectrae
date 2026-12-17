@@ -16,6 +16,7 @@ from xlib import (
     lint_deps,
     react,
     release,
+    setup,
     test,
     triage,
 )
@@ -43,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("doctor", help="Verify pinned toolchains and print fix hints")
+    sub.add_parser("setup", help="Install the git hook that speeds up new worktrees")
 
     p_lint = sub.add_parser("lint-deps", help="Verify module dependency boundaries")
     p_lint.add_argument("--root", help="Optional root directory to scan (used by tests)")
@@ -133,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     commands = {
         "doctor": doctor.cmd_doctor,
+        "setup": setup.cmd_setup,
         "lint-deps": lint_deps.cmd_lint_deps,
         "format": format_check.cmd_format,
         "check": check.cmd_check,

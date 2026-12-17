@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from xlib import common, procutil
+from xlib import common, procutil, setup
 
 
 def probe_header(paths: list[str]) -> bool:
@@ -76,6 +76,9 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         adb_path or "not found",
         "Install Android platform-tools (prefer Windows adb.exe from WSL)",
     )
+
+    hook = setup.hook_state()
+    add_check("worktree-hook", False, hook == "ok", f"post-checkout hook: {hook}", "./x setup")
 
     missing_req = [c for c in checks if c["required"] and not c["ok"]]
     missing_opt = [c for c in checks if not c["required"] and not c["ok"]]
