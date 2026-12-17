@@ -112,6 +112,10 @@ private:
   std::uint64_t dropped_frames_ = 0;
   std::uint64_t overlay_visible_frames_ = 0;
   std::uint64_t overlay_hidden_frames_ = 0;
+  // The measured frames with the overlay shown, counted in the totals above too.
+  std::vector<double> overlay_interval_ms_;
+  std::vector<double> overlay_render_ms_;
+  std::uint64_t overlay_dropped_frames_ = 0;
 
   std::uint64_t audio_reads_ = 0;
   std::uint64_t underruns_ = 0;

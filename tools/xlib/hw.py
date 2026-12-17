@@ -143,8 +143,10 @@ def run_selftest_on_device(adb: adbutil.Adb, args: argparse.Namespace, payload: 
     if re.search(r"^Error", started, re.MULTILINE):
         raise adbutil.HwError(f"am start failed: {common.tail_lines(started, limit=1)[0]}")
     # Three quarters into the shortest possible run: the app is still rendering, and the script
-    # has closed the overlay and switched back to the requested engine (at 2/3).
-    capture_at = time.monotonic() + 0.75 * max(args.duration, args.frames / 60)
+    # has closed the overlay and switched back to the requested engine (at 2/3). It shows the
+    # controls from 1/3 to 1/2.
+    capture_point = 0.36 if args.screenshot == "overlay" else 0.75
+    capture_at = time.monotonic() + capture_point * max(args.duration, args.frames / 60)
 
     def app_pids() -> list[str]:
         return adbutil.decode(adb.run("shell", "pidof", adbutil.PACKAGE, check=False)[1]).split()
@@ -265,10 +267,14 @@ def run_hw_phone(args: argparse.Namespace) -> tuple[int, dict[str, Any], list[st
     if report is not None:
         audio, video = report.get("audio") or {}, report.get("video") or {}
         frame_ms = report.get("frame_ms") or {}
+        overlay = report.get("overlay") or {}
+        overlay_ms = overlay.get("frame_ms") or {}
         lines += [
             f"render: {report.get('engine')} {report.get('frames_rendered')} frames, "
             f"{report.get('fps')} fps, p50/p95/p99 {frame_ms.get('p50')}/{frame_ms.get('p95')}/"
             f"{frame_ms.get('p99')} ms, dropped {report.get('dropped_frames')}",
+            f"overlay shown: {overlay.get('visible_frames')} frames, p50/p95/p99 {overlay_ms.get('p50')}/"
+            f"{overlay_ms.get('p95')}/{overlay_ms.get('p99')} ms, dropped {overlay.get('dropped_frames')}",
             f"audio: {audio.get('mode')}, {audio.get('callbacks_per_second')} callbacks/s, "
             f"nonzero {audio.get('nonzero_frame_ratio')}, peak {audio.get('peak')}, "
             f"rms {audio.get('rms')}, underruns {audio.get('underruns')}",

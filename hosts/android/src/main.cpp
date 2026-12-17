@@ -14,10 +14,11 @@
 #include "app/session.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
+#include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "hosts/desktop/gl_overlay_renderer.hpp"
 #include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/overlay_layer.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
@@ -58,7 +59,7 @@ namespace android = spectrae::hosts::android;
 
 constexpr std::uint32_t kSampleRate = 48000; // AudioCapture.kt creates its source with these.
 constexpr std::uint32_t kChannels = 2;
-// FPS and scale readout cadence; each update that changes the text re-rasterizes the overlay.
+// FPS and scale readout cadence; each update that changes the text lays the overlay out again.
 constexpr double kOverlayStatsSeconds = 1.0;
 constexpr double kLogStatsSeconds = 5.0;
 // Longer frame gaps (the app was paused) do not advance the overlay timer or the FPS estimate.
@@ -124,9 +125,9 @@ struct App {
   SharedAudioSource audio;
   desktop::DesktopController controller{true};
   android::TouchTracker touch;
-  desktop::OverlayLayer overlay;
 
   android::PackExtractResult pack;
+  std::unique_ptr<desktop::BackgroundImages> thumbnails; // Null without a pack.
   std::filesystem::path preferences_path;
   std::unique_ptr<desktop::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
   bool can_use_projectm = false;
@@ -139,7 +140,7 @@ struct App {
 
   // GL objects: built and destroyed with the context current. Each engine stack is built on first
   // use and then kept warm, so switching engines never rebuilds projectM or recompiles its shaders.
-  std::unique_ptr<desktop::GlCompositor> compositor;
+  std::unique_ptr<desktop::GlOverlayRenderer> overlay;
   std::unique_ptr<desktop::GpuFrameTimer> gpu_timer;
   std::unique_ptr<spectrae::adapters::render_gl::OffscreenFramebuffer> internal;
   std::unique_ptr<EnginePipeline> projectm;
@@ -150,6 +151,7 @@ struct App {
   std::uint32_t height = 0;
   float density = 1.0F;
   bool paused = false;
+  bool context_lost = false;
 
   // Governor input for the next tick: never measured with glFinish, which would stall the GPU.
   desktop::FrameCostTracker frame_cost;
@@ -198,14 +200,12 @@ struct App {
   }
 
   void release_gl() {
-    audio.selftest = nullptr;
-    selftest.reset();
     drop_pipeline(projectm);
     drop_pipeline(native);
     has_active_engine = false;
     gpu_timer.reset();
     internal.reset();
-    compositor.reset();
+    overlay.reset();
   }
 };
 
@@ -248,6 +248,8 @@ void prepare_preset_pack(App& app) {
   app.pack = android::extract_preset_pack(std::filesystem::path(cache_path),
                                           kBundledPackAssetPrefix, &read_apk_asset);
   if (app.pack.ok) {
+    app.thumbnails =
+        std::make_unique<desktop::BackgroundImages>(desktop::image_files_in(app.pack.pack_dir));
     SDL_Log("spectrae: preset pack %s (%s, %zu files) at %s", app.pack.version.c_str(),
             app.pack.extracted ? "extracted" : "cached", app.pack.files_written,
             app.pack.pack_dir.c_str());
@@ -522,10 +524,30 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
 }
 
 void draw_overlay(App& app) {
-  const bool changed =
-      app.overlay.refresh(app.controller.state(), app.controller.viewport(),
-                          app.controller.revision(), spectrae::ui::InputMode::Touch);
-  app.compositor->draw_overlay(app.overlay.image(), changed, 0, app.width, app.height);
+  app.overlay->set_frame({0, app.width, app.height}, app.controller.revision());
+  app.overlay->render_overlay(app.controller.state(), app.controller.viewport(),
+                              app.controller.input_mode());
+}
+
+// Everything that needs only the context and the viewport; the engines come after it.
+void create_gl_objects(App& app) {
+  app.overlay = std::make_unique<desktop::GlOverlayRenderer>(app.thumbnails.get());
+  app.gpu_timer = std::make_unique<desktop::GpuFrameTimer>();
+  app.internal =
+      std::make_unique<spectrae::adapters::render_gl::OffscreenFramebuffer>(app.width, app.height);
+}
+
+// Android may take the GL context away while the app is in the background. SDL has made a new one
+// current by now, and every GL object of the old one is gone.
+void rebuild_after_lost_context(App& app) {
+  SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: GL context lost, rebuilding");
+  const EngineKind engine = app.active_engine;
+  app.release_gl();
+  while (glGetError() != GL_NO_ERROR) { // Deleting a program the new context does not know.
+  }
+  app.gl = SDL_GL_GetCurrentContext();
+  create_gl_objects(app);
+  activate_engine_with_fallback(app, engine);
 }
 
 // One engine frame on the swapchain, measured for the governor, with the overlay on top.
@@ -541,7 +563,8 @@ void render_visual(App& app) {
   const double tick_ms = static_cast<double>(SDL_GetTicksNS() - tick_start) * 1e-6;
   const spectrae::app::Dimensions dims =
       app.session().director().internal_dimensions(app.width, app.height);
-  app.compositor->blit(target.framebuffer, dims.width, dims.height, 0, app.width, app.height);
+  desktop::GlCompositor::blit(target.framebuffer, dims.width, dims.height, 0, app.width,
+                              app.height);
   if (app.selftest) {
     app.selftest->sample(app.width, app.height);
   }
@@ -559,6 +582,10 @@ void render_visual(App& app) {
 }
 
 SDL_AppResult render_frame(App& app) {
+  if (app.context_lost) {
+    app.context_lost = false;
+    rebuild_after_lost_context(app);
+  }
   if (app.selftest) {
     const bool can_toggle =
         app.can_use_projectm && app.selftest->test().options().engine != "native";
@@ -721,15 +748,12 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     // Parsed first, so a startup failure still reaches the report.
     app->selftest = android::SelftestDriver::from_args(argc, argv);
     refresh_viewport(*app);
-    app->compositor = std::make_unique<desktop::GlCompositor>();
-    app->gpu_timer = std::make_unique<desktop::GpuFrameTimer>();
+    prepare_preset_pack(*app);
+    create_gl_objects(*app);
     SDL_Log("spectrae: GPU frame timer %s",
             app->gpu_timer->supported() ? "on (GL_EXT_disjoint_timer_query)" : "off (CPU only)");
-    app->internal = std::make_unique<spectrae::adapters::render_gl::OffscreenFramebuffer>(
-        app->width, app->height);
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
-    prepare_preset_pack(*app);
     load_settings(*app);
     const std::string_view selftest_engine =
         app->selftest ? std::string_view(app->selftest->test().options().engine) : "auto";
@@ -754,6 +778,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     if (app->selftest) {
       app->selftest->fail(std::string("init failed: ") + e.what());
     }
+    app->audio.selftest = nullptr;
+    app->selftest.reset();
     app->release_gl();
     SDL_GL_DestroyContext(app->gl);
     SDL_DestroyWindow(app->window);
@@ -786,6 +812,9 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.paused = false;
     app.last_frame_ns = SDL_GetTicksNS();
     app.discard_frame_cost();
+    break;
+  case SDL_EVENT_RENDER_DEVICE_RESET:
+    app.context_lost = true;
     break;
   case SDL_EVENT_FINGER_DOWN: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
@@ -857,6 +886,8 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
   flush_settings(*app);
+  app->audio.selftest = nullptr;
+  app->selftest.reset();
   app->release_gl();
   SDL_GL_DestroyContext(app->gl);
   SDL_DestroyWindow(app->window);

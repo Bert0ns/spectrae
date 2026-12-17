@@ -9,7 +9,6 @@
 #include "spectrae_gl/gl.hpp"
 #include "tools/triage/flash.hpp"
 #include "tools/triage/thumbnail.hpp"
-#include "ui/software_raster.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -315,44 +314,6 @@ TEST_CASE("GpuFrameTimer reports frame GPU time without blocking, or stays off c
   measured_frame();
   glFinish();
   CHECK(timer.poll().has_value() == timer.supported());
-  CHECK(glGetError() == GL_NO_ERROR);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
-TEST_CASE("GlCompositor stretches a reduced-resolution overlay over the whole output",
-          "[render][egl]") {
-  const bool core33 = GENERATE(false, true);
-  INFO("OpenGL 3.3 Core: " << core33);
-  (core33 ? core_context() : context()).make_current();
-  OffscreenFramebuffer fbo(64, 48);
-  hosts::desktop::GlCompositor compositor;
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo.target().framebuffer);
-  glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
-  glClear(GL_COLOR_BUFFER_BIT);
-  // A 16x12 overlay: opaque red left half, transparent right half.
-  ui::RgbaImage overlay = ui::make_solid_image(16, 12, {0, 0, 0, 0});
-  for (std::uint32_t y = 0; y < 12; ++y) {
-    for (std::uint32_t x = 0; x < 8; ++x) {
-      const std::size_t i = (std::size_t{y} * 16 + x) * 4;
-      overlay.rgba[i] = 255;
-      overlay.rgba[i + 3] = 255;
-    }
-  }
-  compositor.draw_overlay(overlay, true, fbo.target().framebuffer, 64, 48);
-  const ImageBuffer pixels = fbo.read_pixels();
-  const auto red_at = [&](std::uint32_t x, std::uint32_t y) {
-    return pixels.rgba[(std::size_t{y} * pixels.width + x) * 4];
-  };
-  // 4x upscale: the left quarter-width columns away from the seam stay red, the right clear.
-  CHECK(red_at(2, 2) == 255);
-  CHECK(red_at(24, 40) == 255);
-  CHECK(red_at(40, 2) == 0);
-  CHECK(red_at(62, 46) == 0);
-  // Bilinear filtering blends across the seam instead of a hard nearest-neighbour edge.
-  CHECK(red_at(31, 20) > 0);
-  CHECK(red_at(31, 20) < 255);
-  CHECK(red_at(32, 20) > 0);
-  CHECK(red_at(32, 20) < 255);
   CHECK(glGetError() == GL_NO_ERROR);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }

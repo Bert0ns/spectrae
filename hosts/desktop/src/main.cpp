@@ -18,6 +18,7 @@
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "hosts/desktop/gl_overlay_renderer.hpp"
 #include "spectrae_gl/gl.hpp"
 #endif
 
@@ -299,12 +300,12 @@ public:
   }
 
   // After the visualization is drawn into `internal`, before the swap.
-  void sample_video(GlCompositor& compositor, std::uint32_t internal, const app::Dimensions& dims) {
+  void sample_video(std::uint32_t internal, const app::Dimensions& dims) {
     if (report_.frames_rendered % kSampleEvery != 0) {
       return;
     }
-    compositor.blit(internal, dims.width, dims.height, thumbnail_.target().framebuffer,
-                    kThumbnailWidth, kThumbnailHeight);
+    GlCompositor::blit(internal, dims.width, dims.height, thumbnail_.target().framebuffer,
+                       kThumbnailWidth, kThumbnailHeight);
     adapters::render_gl::ImageBuffer image = thumbnail_.read_pixels();
     report_.non_black_samples += image.is_all_black() ? 0U : 1U;
     if (report_.video_samples++ > 0) {
@@ -388,10 +389,10 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     WindowLoop loop(window, options, controller, keeper);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
-    GlCompositor compositor;
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
-    OverlayLayer overlay;
+    const std::unique_ptr<ui::IImageProvider> thumbnails = make_thumbnails(options);
+    GlOverlayRenderer overlay(thumbnails.get());
     std::optional<WindowTelemetry> telemetry;
     if (options.out_given) {
       telemetry.emplace(gl, audio);
@@ -464,14 +465,14 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
 
       const ui::UiState& state = controller.state();
+      overlay.set_frame({0, size.width, size.height}, controller.revision());
       if (controller.visual_covered()) {
         // The overlay is opaque: no engine frame, and nothing for the governor to learn from.
         pipeline->session->tick_covered();
         gpu_timer.discard_in_flight();
         frame_cost.reset();
         frame_cost_ms = 0.0;
-        const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
-        compositor.draw_overlay(overlay.image(), changed, 0, size.width, size.height);
+        overlay.render_overlay(state, controller.viewport(), controller.input_mode());
         SDL_GL_SwapWindow(window);
         if (telemetry) {
           telemetry->end_frame(pipeline->session->director(), 0.0, std::nullopt, true);
@@ -497,11 +498,10 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
               .count();
       const app::Dimensions dims =
           pipeline->session->director().internal_dimensions(size.width, size.height);
-      compositor.blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
-                      size.height);
+      GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
+                         size.height);
       if (state.has_content()) {
-        const bool changed = overlay.refresh(state, controller.viewport(), controller.revision());
-        compositor.draw_overlay(overlay.image(), changed, 0, size.width, size.height);
+        overlay.render_overlay(state, controller.viewport(), controller.input_mode());
       }
       gpu_timer.end();
       frame_cost_ms = frame_cost.cost_ms(tick_ms);
@@ -514,7 +514,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         frame_cost_ms = 0.0;
       }
       if (telemetry) {
-        telemetry->sample_video(compositor, internal.target().framebuffer, dims);
+        telemetry->sample_video(internal.target().framebuffer, dims);
       }
       SDL_GL_SwapWindow(window);
       if (telemetry) {
@@ -553,7 +553,23 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
   SDL_SetRenderVSync(renderer, 1);
 
   int exit_code = 0;
-  SDL_Texture* texture = nullptr;
+  SDL_Texture* background = nullptr;
+  SDL_Texture* overlay_texture = nullptr;
+  const auto replace_texture = [renderer](SDL_Texture*& texture, const ui::RgbaImage& image,
+                                          SDL_BlendMode blend) {
+    const auto w = static_cast<int>(image.width);
+    const auto h = static_cast<int>(image.height);
+    if (texture == nullptr || texture->w != w || texture->h != h) {
+      SDL_DestroyTexture(texture);
+      texture =
+          SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
+      if (texture == nullptr) {
+        throw std::runtime_error(std::string("SDL_CreateTexture: ") + SDL_GetError());
+      }
+      SDL_SetTextureBlendMode(texture, blend);
+    }
+    SDL_UpdateTexture(texture, nullptr, image.rgba.data(), w * 4);
+  };
   try {
     SteadyClock clock;
     DesktopController controller(options.fullscreen);
@@ -566,9 +582,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
     controller.bind_director(&pipeline->session->director());
 
     WindowSize size{};
-    ui::RgbaImage base;
-    ui::RgbaImage frame;
-    std::optional<std::uint64_t> composed_revision;
+    OverlayLayer overlay;
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
       bool toggle_engine = false;
@@ -577,35 +591,25 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
         break;
       }
       const WindowSize next_size = loop.begin_frame();
-      if (texture == nullptr || next_size.width != size.width || next_size.height != size.height) {
+      if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
-        if (texture != nullptr) {
-          SDL_DestroyTexture(texture);
-        }
-        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                    static_cast<int>(size.width), static_cast<int>(size.height));
-        if (texture == nullptr) {
-          throw std::runtime_error(std::string("SDL_CreateTexture: ") + SDL_GetError());
-        }
-        base = ui::make_test_pattern(size.width, size.height);
-        composed_revision.reset();
+        replace_texture(background, ui::make_test_pattern(size.width, size.height),
+                        SDL_BLENDMODE_NONE);
       }
       if (controller.visual_covered()) {
         pipeline->session->tick_covered();
       } else {
         pipeline->session->tick({0, size.width, size.height});
       }
-      if (composed_revision != controller.revision()) {
-        frame = base;
-        if (controller.state().has_content()) {
-          ui::SoftwareOverlayRenderer overlay(frame);
-          overlay.render_overlay(controller.state(), controller.viewport(), ui::InputMode::Pointer);
-        }
-        SDL_UpdateTexture(texture, nullptr, frame.rgba.data(), static_cast<int>(size.width * 4U));
-        composed_revision = controller.revision();
-      }
       SDL_RenderClear(renderer);
-      SDL_RenderTexture(renderer, texture, nullptr, nullptr);
+      SDL_RenderTexture(renderer, background, nullptr, nullptr);
+      if (controller.state().has_content()) {
+        if (overlay.refresh(controller.state(), controller.viewport(), controller.revision(),
+                            controller.input_mode())) {
+          replace_texture(overlay_texture, overlay.image(), SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+        }
+        SDL_RenderTexture(renderer, overlay_texture, nullptr, nullptr);
+      }
       SDL_RenderPresent(renderer);
       loop.end_frame(1.0F);
     }
@@ -613,9 +617,8 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
     std::cerr << "spectrae_desktop: " << e.what() << "\n";
     exit_code = 1;
   }
-  if (texture != nullptr) {
-    SDL_DestroyTexture(texture);
-  }
+  SDL_DestroyTexture(overlay_texture);
+  SDL_DestroyTexture(background);
   SDL_DestroyRenderer(renderer);
   SDL_DestroyWindow(window);
   return exit_code;

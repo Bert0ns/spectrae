@@ -149,6 +149,13 @@ TEST_CASE("slow frames count the refreshes they missed", "[android][selftest]") 
   test.add_frame(3.0 * kFrame, 1.0, false);
   REQUIRE(contains(test.json({}), "\"dropped_frames\": 2"));
   REQUIRE(contains(test.json({}), "\"p99\": 50.000"));
+  REQUIRE(contains(test.json({}), "\"hidden_frames\": 32, \"dropped_frames\": 0"));
+
+  // Frames with the overlay shown are also judged on their own.
+  test.add_frame(4.0 * kFrame, 1.0, true);
+  REQUIRE(contains(test.json({}), "\"dropped_frames\": 5"));
+  REQUIRE(contains(test.json({}), "\"hidden_frames\": 32, \"dropped_frames\": 3, "
+                                  "\"frame_ms\": {\"p50\": 66.667"));
 }
 
 TEST_CASE("selftest scripts engine switches and reports engine telemetry when toggleable",

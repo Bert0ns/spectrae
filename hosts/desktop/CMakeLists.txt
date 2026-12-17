@@ -1,7 +1,8 @@
-# Pure host control logic (CLI, controller, overlay layer, selftest report). No SDL or GL, so its
+# Pure host control logic (CLI, controller, overlay layer, image loading, selftest report). No SDL or GL, so its
 # unit tests run anywhere, including Windows CI without a display. The Android host reuses the
 # controller and overlay layer in touch mode.
 add_library(spectrae_desktop_lib STATIC
+  src/background_images.cpp
   src/desktop_cli.cpp
   src/desktop_controller.cpp
   src/host_support.cpp
@@ -9,15 +10,16 @@ add_library(spectrae_desktop_lib STATIC
   src/settings_keeper.cpp
 )
 target_include_directories(spectrae_desktop_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(spectrae_desktop_lib SYSTEM PRIVATE "${stb_image_SOURCE_DIR}")
 find_package(Threads REQUIRED)
 target_link_libraries(spectrae_desktop_lib
   PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui
   PRIVATE spectrae_warnings Threads::Threads
 )
 
-# GL presenter (upscale blit + overlay blend), shared with the Android host.
+# GL presenter (upscale blit) and overlay renderer, shared with the Android host.
 if(SPECTRAE_HAS_GL)
-  add_library(spectrae_host_gl STATIC src/gl_compositor.cpp)
+  add_library(spectrae_host_gl STATIC src/gl_compositor.cpp src/gl_overlay_renderer.cpp)
   target_include_directories(spectrae_host_gl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(spectrae_host_gl
     PUBLIC spectrae_ui

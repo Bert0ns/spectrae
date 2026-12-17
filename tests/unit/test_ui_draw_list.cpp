@@ -488,6 +488,62 @@ TEST_CASE("Animation values are held between 0 and 1", "[ui][arc]") {
   CHECK(value(kNan) == 0.0F);
 }
 
+TEST_CASE("A revealing command fades and slides in, and others stay", "[ui][raster]") {
+  MapImages images;
+  images.images["picture"] = ui::make_solid_image(2, 2, kGreen);
+  const Rect box{10.0F, 10.0F, 10.0F, 10.0F};
+  const DrawRectCmd still{.rect = {30.0F, 0.0F, 4.0F, 4.0F}, .fill_rgba = kWhite};
+  DrawList list{.width = 40, .height = 40, .commands = {still}, .slide_distance = 12.0F};
+  const auto at = [&](const DrawCmd& command, float reveal) {
+    list.commands = {still, command};
+    RgbaImage img = ui::make_solid_image(40, 40, kNone);
+    ui::rasterize_draw_list(img, list, 1.0F, 1.0F,
+                            {.images = &images, .animation = {.reveal = reveal}});
+    CHECK(pixel(img, 31, 1).a == 255U);
+    return img;
+  };
+  const std::vector<DrawCmd> kinds{
+      DrawRectCmd{
+          .rect = box, .clip_rect = box, .fill_rgba = kGreen, .border_rgba = kNone, .reveal = true},
+      DrawIconCmd{.icon = IconId::HeartFilled,
+                  .rect = {5.0F, 5.0F, 20.0F, 20.0F},
+                  .clip_rect = box,
+                  .tint_rgba = kGreen,
+                  .reveal = true},
+      DrawImageCmd{.key = "picture", .rect = box, .clip_rect = box, .reveal = true},
+      DrawImageCmd{.key = "missing",
+                   .rect = box,
+                   .clip_rect = box,
+                   .placeholder_rgba = kGreen,
+                   .reveal = true},
+      DrawArcCmd{.center_x = 15.0F,
+                 .center_y = 15.0F,
+                 .radius = 1.0F,
+                 .stroke_width = 8.0F,
+                 .sweep = ui::AnimationTag::Reveal,
+                 .clip_rect = box,
+                 .color_rgba = kGreen,
+                 .reveal = true},
+  };
+  for (const DrawCmd& command : kinds) {
+    INFO("kind " << command.index());
+    const RgbaImage rest = at(command, 1.0F);
+    CHECK(same(pixel(rest, 15, 14), kGreen));
+    const RgbaImage half = at(command, 0.5F); // Six pixels lower, clip included.
+    CHECK(pixel(half, 15, 14).a == 0U);
+    CHECK(static_cast<int>(pixel(half, 15, 20).a) == Approx(128).margin(1));
+    CHECK(pixel(half, 15, 26).a == 0U);
+    CHECK(ink(at(command, 0.0F)) == 16.0); // Only the command that stays.
+  }
+
+  const DrawTextCmd text{
+      .text = "Text", .x = 2.0F, .y = 2.0F, .color_rgba = kWhite, .reveal = true};
+  DrawTextCmd lower = text;
+  lower.y += 3.0F;
+  lower.color_rgba.a = 191;
+  CHECK(at(text, 0.75F).rgba == at(lower, 1.0F).rgba);
+}
+
 // All commands ------------------------------------------------------------------------------------
 
 TEST_CASE("Clip rectangles cut every kind of command at any scale", "[ui][raster]") {
@@ -571,7 +627,7 @@ TEST_CASE("SoftwareOverlayRenderer takes images and animation values", "[ui][ras
   RgbaImage with_inputs = plain;
   ui::SoftwareOverlayRenderer(plain).render_overlay(state, vp, ui::InputMode::Pointer);
   ui::SoftwareOverlayRenderer renderer(with_inputs, ui::default_dark_theme(), &images);
-  renderer.set_animation_values({.change_progress = 0.5F});
+  state.ring_progress = 0.5F;
   renderer.render_overlay(state, vp, ui::InputMode::Pointer);
   CHECK(ink(plain) > 0.0);
   CHECK(with_inputs.rgba == plain.rgba);

@@ -6,6 +6,7 @@
 // registry. To use another call or constant, add it here. Include "spectrae_gl/gl.hpp" instead of
 // this file.
 
+#include <cstddef>
 #include <string>
 
 using GLenum = unsigned int;
@@ -17,6 +18,7 @@ using GLint = int;
 using GLuint = unsigned int;
 using GLsizei = int;
 using GLfloat = float;
+using GLsizeiptr = std::ptrdiff_t;
 
 #define GL_FALSE 0
 #define GL_NO_ERROR 0
@@ -24,6 +26,7 @@ using GLfloat = float;
 #define GL_ONE 1
 #define GL_TRUE 1
 #define GL_TRIANGLES 0x0004
+#define GL_TRIANGLE_STRIP 0x0005
 #define GL_DEPTH_BUFFER_BIT 0x00000100
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_STENCIL_BUFFER_BIT 0x00000400
@@ -36,15 +39,19 @@ using GLfloat = float;
 #define GL_UNPACK_SKIP_ROWS 0x0CF3
 #define GL_UNPACK_SKIP_PIXELS 0x0CF4
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_MAX_TEXTURE_SIZE 0x0D33
 #define GL_PACK_ALIGNMENT 0x0D05
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_UNSIGNED_BYTE 0x1401
+#define GL_FLOAT 0x1406
+#define GL_RED 0x1903
 #define GL_RGBA 0x1908
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
 #define GL_EXTENSIONS 0x1F03
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_WRAP_S 0x2802
@@ -55,9 +62,13 @@ using GLfloat = float;
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
 #define GL_NUM_EXTENSIONS 0x821D
+#define GL_R8 0x8229
 #define GL_TEXTURE0 0x84C0
+#define GL_TEXTURE1 0x84C1
 #define GL_QUERY_RESULT 0x8866
 #define GL_QUERY_RESULT_AVAILABLE 0x8867
+#define GL_ARRAY_BUFFER 0x8892
+#define GL_DYNAMIC_DRAW 0x88E8
 #define GL_DEPTH24_STENCIL8 0x88F0
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
@@ -75,6 +86,7 @@ using GLfloat = float;
   X(void, glActiveTexture, (GLenum)) \
   X(void, glAttachShader, (GLuint, GLuint)) \
   X(void, glBeginQuery, (GLenum, GLuint)) \
+  X(void, glBindBuffer, (GLenum, GLuint)) \
   X(void, glBindFramebuffer, (GLenum, GLuint)) \
   X(void, glBindRenderbuffer, (GLenum, GLuint)) \
   X(void, glBindSampler, (GLuint, GLuint)) \
@@ -83,6 +95,7 @@ using GLfloat = float;
   X(void, glBlendEquation, (GLenum)) \
   X(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
   X(void, glBlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
+  X(void, glBufferData, (GLenum, GLsizeiptr, const void*, GLenum)) \
   X(GLenum, glCheckFramebufferStatus, (GLenum)) \
   X(void, glClear, (GLbitfield)) \
   X(void, glClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
@@ -90,6 +103,7 @@ using GLfloat = float;
   X(void, glCompileShader, (GLuint)) \
   X(GLuint, glCreateProgram, ()) \
   X(GLuint, glCreateShader, (GLenum)) \
+  X(void, glDeleteBuffers, (GLsizei, const GLuint*)) \
   X(void, glDeleteFramebuffers, (GLsizei, const GLuint*)) \
   X(void, glDeleteProgram, (GLuint)) \
   X(void, glDeleteQueries, (GLsizei, const GLuint*)) \
@@ -99,16 +113,20 @@ using GLfloat = float;
   X(void, glDeleteVertexArrays, (GLsizei, const GLuint*)) \
   X(void, glDisable, (GLenum)) \
   X(void, glDrawArrays, (GLenum, GLint, GLsizei)) \
+  X(void, glDrawArraysInstanced, (GLenum, GLint, GLsizei, GLsizei)) \
   X(void, glEnable, (GLenum)) \
+  X(void, glEnableVertexAttribArray, (GLuint)) \
   X(void, glEndQuery, (GLenum)) \
   X(void, glFinish, ()) \
   X(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
   X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
+  X(void, glGenBuffers, (GLsizei, GLuint*)) \
   X(void, glGenFramebuffers, (GLsizei, GLuint*)) \
   X(void, glGenQueries, (GLsizei, GLuint*)) \
   X(void, glGenRenderbuffers, (GLsizei, GLuint*)) \
   X(void, glGenTextures, (GLsizei, GLuint*)) \
   X(void, glGenVertexArrays, (GLsizei, GLuint*)) \
+  X(void, glGenerateMipmap, (GLenum)) \
   X(GLenum, glGetError, ()) \
   X(void, glGetIntegerv, (GLenum, GLint*)) \
   X(void, glGetProgramiv, (GLuint, GLenum, GLint*)) \
@@ -133,6 +151,8 @@ using GLfloat = float;
   X(void, glUniform1i, (GLint, GLint)) \
   X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
   X(void, glUseProgram, (GLuint)) \
+  X(void, glVertexAttribDivisor, (GLuint, GLuint)) \
+  X(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)) \
   X(void, glViewport, (GLint, GLint, GLsizei, GLsizei))
 // clang-format on
 

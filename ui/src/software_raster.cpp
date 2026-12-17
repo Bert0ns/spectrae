@@ -1,7 +1,7 @@
 #include "ui/software_raster.hpp"
 
-#include "glyphs.hpp"
-#include "icons.hpp"
+#include "ui/glyphs.hpp"
+#include "ui/icons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -344,6 +344,7 @@ void draw(RgbaImage& target, const DrawImageCmd& cmd, Scale scale, const DrawInp
   if (area.x0 == area.x1) {
     return;
   }
+  const float opacity = std::clamp(cmd.opacity, 0.0F, 1.0F);
   const RoundedRect shape(rect, cmd.corner_radius * scale.uniform());
   const auto image_w = static_cast<float>(image->width);
   const auto image_h = static_cast<float>(image->height);
@@ -355,7 +356,7 @@ void draw(RgbaImage& target, const DrawImageCmd& cmd, Scale scale, const DrawInp
   const Axis columns{rect.x, (image_w - crop_w) * 0.5F, image_w, crop_w / rect.w};
   const Axis rows{rect.y, (image_h - crop_h) * 0.5F, image_h, crop_h / rect.h};
   for_each_pixel(area, [&](std::uint32_t x, std::uint32_t y, float px, float py) {
-    const float coverage = edge_coverage(shape.distance(px, py));
+    const float coverage = edge_coverage(shape.distance(px, py)) * opacity;
     if (coverage > 0.0F) {
       blend_pixel(target, x, y,
                   with_coverage(average(*image, columns.span(px), rows.span(py)), coverage));
@@ -508,9 +509,17 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
   if (!std::isfinite(scale_x) || !std::isfinite(scale_y) || scale_x <= 0.0F || scale_y <= 0.0F) {
     return;
   }
-  for (const DrawCmd& command : draw_list.commands) {
+  const auto draw_any = [&](const DrawCmd& command) {
     std::visit([&](const auto& cmd) { draw(target, cmd, Scale{scale_x, scale_y}, inputs); },
                command);
+  };
+  const float reveal = animation_value(AnimationTag::Reveal, inputs.animation);
+  for (const DrawCmd& command : draw_list.commands) {
+    if (reveal < 1.0F && has_reveal(command)) {
+      draw_any(apply_reveal(command, reveal, draw_list.slide_distance));
+    } else {
+      draw_any(command);
+    }
   }
 }
 
@@ -596,6 +605,7 @@ void SoftwareOverlayRenderer::render_overlay(const UiState& state, const Viewpor
   if (viewport.width == 0 || viewport.height == 0) {
     return;
   }
+  inputs_.animation = animation_values(state);
   rasterize_draw_list(
       target_, draw_list, static_cast<float>(target_.width) / static_cast<float>(viewport.width),
       static_cast<float>(target_.height) / static_cast<float>(viewport.height), inputs_);

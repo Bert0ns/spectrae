@@ -12,6 +12,8 @@
 
 namespace spectrae::ui {
 
+struct UiState;
+
 struct Rect {
   float x = 0.0F;
   float y = 0.0F;
@@ -46,18 +48,24 @@ enum class IconId {
 // renderer looks up the value when it draws, so an animation never forces a new layout (ADR-0006).
 enum class AnimationTag {
   ChangeProgress, // Time played of the current visual: the ring around Stay.
+  Reveal,         // How far a panel has faded and slid in.
 };
 
 // Current values of the animation tags, from 0 to 1.
 struct AnimationValues {
   float change_progress = 0.0F;
+  float reveal = 1.0F; // At rest.
 };
+
+// The current values for `state`, which every renderer reads when it draws.
+[[nodiscard]] AnimationValues animation_values(const UiState& state) noexcept;
 
 // The value behind `tag`, clamped to [0, 1]; NaN counts as 0.
 [[nodiscard]] float animation_value(AnimationTag tag, const AnimationValues& values) noexcept;
 
 // Coordinates and sizes of all commands are viewport pixels. `clip_rect` cuts a command off,
-// rounded out to whole target pixels.
+// rounded out to whole target pixels. A command with `reveal` fades and slides in with
+// AnimationTag::Reveal.
 
 struct DrawRectCmd {
   Rect rect{};
@@ -67,6 +75,7 @@ struct DrawRectCmd {
   float border_width = 0.0F; // Inside the edge of `rect`.
   float corner_radius = 0.0F;
   bool is_focus_ring = false;
+  bool reveal = false;
 };
 
 // One line of text. `x`, `y` is the top left corner of the line box; a positive `max_width` cuts
@@ -80,6 +89,7 @@ struct DrawTextCmd {
   ColorRgba color_rgba{};
   TextStyle style = TextStyle::Label;
   float density = 1.0F;
+  bool reveal = false;
 };
 
 // An icon as large as fits in `rect`, centered, and moved to whole target pixels.
@@ -88,6 +98,7 @@ struct DrawIconCmd {
   Rect rect{};
   std::optional<Rect> clip_rect;
   ColorRgba tint_rgba{255, 255, 255, 255}; // The logo keeps its colors and takes only the alpha.
+  bool reveal = false;
 };
 
 // An image from the renderer's IImageProvider, cropped around its center to fill `rect`.
@@ -97,6 +108,8 @@ struct DrawImageCmd {
   std::optional<Rect> clip_rect;
   float corner_radius = 0.0F;
   ColorRgba placeholder_rgba = UiTheme{}.raised; // Fills `rect` while the image is missing.
+  float opacity = 1.0F;                          // Of the image; the placeholder has its own alpha.
+  bool reveal = false;
 };
 
 // An arc with round caps that grows clockwise from `start_angle` to a full circle as the value of
@@ -110,6 +123,7 @@ struct DrawArcCmd {
   AnimationTag sweep = AnimationTag::ChangeProgress;
   std::optional<Rect> clip_rect;
   ColorRgba color_rgba{};
+  bool reveal = false;
 };
 
 using DrawCmd = std::variant<DrawRectCmd, DrawTextCmd, DrawIconCmd, DrawImageCmd, DrawArcCmd>;
@@ -119,6 +133,13 @@ struct DrawList {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
   std::vector<DrawCmd> commands;
+  float slide_distance = 0.0F; // How far below their place commands with `reveal` start.
 };
+
+[[nodiscard]] bool has_reveal(const DrawCmd& command) noexcept;
+
+// `command` as it looks while `reveal` (from animation_value()) is below 1: more transparent and
+// up to `slide_distance` lower, by whole pixels so text stays sharp while it moves.
+[[nodiscard]] DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance);
 
 } // namespace spectrae::ui

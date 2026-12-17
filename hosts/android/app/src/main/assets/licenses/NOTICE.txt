@@ -330,8 +330,8 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
-stb_truetype 1.28 (public domain or MIT)
-----------------------------------------
+stb_truetype 1.28 and stb_image 2.32 (public domain or MIT)
+-----------------------------------------------------------
 
 By Sean Barrett / RAD Game Tools, used as public domain. https://github.com/nothings/stb
 

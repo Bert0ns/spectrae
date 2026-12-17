@@ -204,9 +204,16 @@ void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay
     interval_ms_.push_back(interval_seconds * 1000.0);
     render_ms_.push_back(render_ms);
     measured_seconds_ += interval_seconds;
+    std::uint64_t dropped = 0;
     if (interval_seconds > 1.5 * kTargetFrameSeconds) {
-      dropped_frames_ +=
+      dropped =
           static_cast<std::uint64_t>(std::llround(interval_seconds / kTargetFrameSeconds) - 1);
+    }
+    dropped_frames_ += dropped;
+    if (overlay_visible) {
+      overlay_interval_ms_.push_back(interval_seconds * 1000.0);
+      overlay_render_ms_.push_back(render_ms);
+      overlay_dropped_frames_ += dropped;
     }
   }
   ++frames_;
@@ -277,7 +284,12 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
   percentiles(render);
   os << ",\n  \"dropped_frames\": " << dropped_frames_ << ",\n";
   os << "  \"overlay\": {\"visible_frames\": " << overlay_visible_frames_
-     << ", \"hidden_frames\": " << overlay_hidden_frames_ << "},\n";
+     << ", \"hidden_frames\": " << overlay_hidden_frames_
+     << ", \"dropped_frames\": " << overlay_dropped_frames_ << ", \"frame_ms\": ";
+  percentiles(desktop::frame_percentiles(overlay_interval_ms_));
+  os << ", \"render_ms\": ";
+  percentiles(desktop::frame_percentiles(overlay_render_ms_));
+  os << "},\n";
   os << "  \"audio\": {\n";
   os << "    \"mode\": " << json_string(device.capture_mode) << ",\n";
   os << "    \"reason\": " << json_string(device.capture_reason) << ",\n";
