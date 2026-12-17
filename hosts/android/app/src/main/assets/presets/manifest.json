@@ -9,323 +9,387 @@
   "presets": [
     {
       "id": "presets/AdamFX_2_Geiss_-_Mash-Up_Sphere_Xibit_Graffiti_Warp_me_020b0883",
-      "name": "AdamFX 2 Geiss - Mash-Up Sphere Xibit Gra...",
+      "name": "AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti Warp me Oval Interprise",
+      "author": "AdamFX 2 Geiss",
       "path": "presets/AdamFX_2_Geiss_-_Mash-Up_Sphere_Xibit_Graffiti_Warp_me_020b0883.milk",
       "tier": "tv-safe",
       "complexity_score": 87,
       "mean_luminance": 0.57045,
       "avg_motion": 0.016485,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/AdamFX_2_Geiss_-_Mash-Up_Sphere_Xibit_Graffiti_Warp_me_020b0883.jpg"
     },
     {
       "id": "presets/Dbleja_-_Hovering_Over_Mars_f3178ba1",
       "name": "Dbleja - Hovering Over Mars",
+      "author": "Dbleja",
       "path": "presets/Dbleja_-_Hovering_Over_Mars_f3178ba1.milk",
       "tier": "tv-safe",
       "complexity_score": 0,
       "mean_luminance": 0.089054,
       "avg_motion": 0.031988,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Dbleja_-_Hovering_Over_Mars_f3178ba1.jpg"
     },
     {
       "id": "presets/EoS_-_starburst_05_phasing_e1a39ab5",
       "name": "EoS - starburst 05 phasing",
+      "author": "EoS",
       "path": "presets/EoS_-_starburst_05_phasing_e1a39ab5.milk",
       "tier": "tv-safe",
       "complexity_score": 90,
       "mean_luminance": 0.128127,
       "avg_motion": 0.011362,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/EoS_-_starburst_05_phasing_e1a39ab5.jpg"
     },
     {
       "id": "presets/Esotic_vs_Rozzor_-_Pixie_Party_Light_No_Wave_Invasion_M_17de6df4",
-      "name": "Esotic vs Rozzor - Pixie Party Light (No...",
+      "name": "Esotic vs Rozzor - Pixie Party Light (No Wave Invasion) Mandala",
+      "author": "Esotic vs Rozzor",
       "path": "presets/Esotic_vs_Rozzor_-_Pixie_Party_Light_No_Wave_Invasion_M_17de6df4.milk",
       "tier": "tv-safe",
       "complexity_score": 16,
       "mean_luminance": 0.598225,
       "avg_motion": 0.026331,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Esotic_vs_Rozzor_-_Pixie_Party_Light_No_Wave_Invasion_M_17de6df4.jpg"
     },
     {
       "id": "presets/Krash_Rovastar_-_Cerebral_Demons_-_Phat_EoS_Killer_Deat_a05acc35",
-      "name": "Krash & Rovastar - Cerebral Demons - Phat...",
+      "name": "Krash & Rovastar - Cerebral Demons - Phat + EoS Killer Death Bunny Remix",
+      "author": "Krash & Rovastar",
       "path": "presets/Krash_Rovastar_-_Cerebral_Demons_-_Phat_EoS_Killer_Deat_a05acc35.milk",
       "tier": "tv-safe",
       "complexity_score": 78,
       "mean_luminance": 0.102188,
       "avg_motion": 0.008533,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Krash_Rovastar_-_Cerebral_Demons_-_Phat_EoS_Killer_Deat_a05acc35.jpg"
     },
     {
       "id": "presets/MackTuesday_-_Tokamak_Derivative_1_nz2_e28254a1",
       "name": "MackTuesday - Tokamak Derivative 1 nz2",
+      "author": "MackTuesday",
       "path": "presets/MackTuesday_-_Tokamak_Derivative_1_nz2_e28254a1.milk",
       "tier": "tv-safe",
       "complexity_score": 70,
       "mean_luminance": 0.538243,
       "avg_motion": 0.022153,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/MackTuesday_-_Tokamak_Derivative_1_nz2_e28254a1.jpg"
     },
     {
       "id": "presets/Martin_-_QBikal_-_Surface_Turbulence_IIe3_by_hakanh_mas_d2a14504",
-      "name": "Martin - QBikal - Surface Turbulence IIe3...",
+      "name": "Martin - QBikal - Surface Turbulence IIe3 (by hakanh mash-up)",
+      "author": "Martin",
       "path": "presets/Martin_-_QBikal_-_Surface_Turbulence_IIe3_by_hakanh_mas_d2a14504.milk",
       "tier": "tv-safe",
       "complexity_score": 90,
       "mean_luminance": 0.183327,
       "avg_motion": 0.023773,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Martin_-_QBikal_-_Surface_Turbulence_IIe3_by_hakanh_mas_d2a14504.jpg"
     },
     {
       "id": "presets/Mig_Oscilloscope008_586865bd",
       "name": "Mig_Oscilloscope008",
+      "author": "",
       "path": "presets/Mig_Oscilloscope008_586865bd.milk",
       "tier": "tv-safe",
       "complexity_score": 62,
       "mean_luminance": 0.199248,
       "avg_motion": 0.036422,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Mig_Oscilloscope008_586865bd.jpg"
     },
     {
       "id": "presets/ORB_-_Going_nowhere_ada1bf52",
       "name": "ORB - Going nowhere",
+      "author": "ORB",
       "path": "presets/ORB_-_Going_nowhere_ada1bf52.milk",
       "tier": "tv-safe",
       "complexity_score": 40,
       "mean_luminance": 0.239037,
       "avg_motion": 0.021037,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/ORB_-_Going_nowhere_ada1bf52.jpg"
     },
     {
       "id": "presets/Roosta_-_Bursting_Flood_meds_ye_olde_rotgasm_nz_b547df0b",
-      "name": "Roosta - Bursting Flood meds ye olde rotg...",
+      "name": "Roosta - Bursting Flood meds ye olde rotgasm nz",
+      "author": "Roosta",
       "path": "presets/Roosta_-_Bursting_Flood_meds_ye_olde_rotgasm_nz_b547df0b.milk",
       "tier": "tv-safe",
       "complexity_score": 97,
       "mean_luminance": 0.051894,
       "avg_motion": 0.081338,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Roosta_-_Bursting_Flood_meds_ye_olde_rotgasm_nz_b547df0b.jpg"
     },
     {
       "id": "presets/Roosta_-_Shine_Spiral_Shine_-_High_Gamma_57cd817b",
       "name": "Roosta - Shine, Spiral, Shine! - High Gamma",
+      "author": "Roosta",
       "path": "presets/Roosta_-_Shine_Spiral_Shine_-_High_Gamma_57cd817b.milk",
       "tier": "tv-safe",
       "complexity_score": 10,
       "mean_luminance": 0.100689,
       "avg_motion": 0.023389,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Roosta_-_Shine_Spiral_Shine_-_High_Gamma_57cd817b.jpg"
     },
     {
       "id": "presets/Rovastar_-_Halcyon_Dreams_3_Jelly_6176d81f",
       "name": "Rovastar - Halcyon Dreams 3 (Jelly)",
+      "author": "Rovastar",
       "path": "presets/Rovastar_-_Halcyon_Dreams_3_Jelly_6176d81f.milk",
       "tier": "tv-safe",
       "complexity_score": 99,
       "mean_luminance": 0.057987,
       "avg_motion": 0.01405,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Rovastar_-_Halcyon_Dreams_3_Jelly_6176d81f.jpg"
     },
     {
       "id": "presets/Royal_-_Mashup_13_27b2cb71",
       "name": "$$$ Royal - Mashup (13)",
+      "author": "Royal",
       "path": "presets/Royal_-_Mashup_13_27b2cb71.milk",
       "tier": "tv-safe",
       "complexity_score": 87,
       "mean_luminance": 0.106417,
       "avg_motion": 0.009082,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Royal_-_Mashup_13_27b2cb71.jpg"
     },
     {
       "id": "presets/Royal_-_Mashup_41_d7cd636f",
       "name": "$$$ Royal - Mashup (41)",
+      "author": "Royal",
       "path": "presets/Royal_-_Mashup_41_d7cd636f.milk",
       "tier": "tv-safe",
       "complexity_score": 98,
       "mean_luminance": 0.127392,
       "avg_motion": 0.025449,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Royal_-_Mashup_41_d7cd636f.jpg"
     },
     {
       "id": "presets/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c",
-      "name": "Shifter & EoS+Phat - Fractical dancer (sh...",
+      "name": "Shifter & EoS+Phat - Fractical dancer (shattered mind)",
+      "author": "Shifter & EoS+Phat",
       "path": "presets/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.milk",
       "tier": "tv-safe",
       "complexity_score": 28,
       "mean_luminance": 0.184548,
       "avg_motion": 0.042977,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.jpg"
     },
     {
       "id": "presets/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab",
       "name": "Stahlregen - Do the Wave (V2 minimal - W)",
+      "author": "Stahlregen",
       "path": "presets/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab.milk",
       "tier": "tv-safe",
       "complexity_score": 12,
       "mean_luminance": 0.434017,
       "avg_motion": 0.014985,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab.jpg"
     },
     {
       "id": "presets/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360",
-      "name": "Stahlregen - Spiral (Oh god my eyes, it b...",
+      "name": "Stahlregen - Spiral (Oh god my eyes, it burns! - rainbow edition)",
+      "author": "Stahlregen",
       "path": "presets/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360.milk",
       "tier": "tv-safe",
       "complexity_score": 8,
       "mean_luminance": 0.060947,
       "avg_motion": 0.011255,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360.jpg"
     },
     {
       "id": "presets/Stahlregen_Aderrasi_Geiss_Loadus_Rovastar_-_Tripmaker_D_2ca1367a",
-      "name": "Stahlregen & Aderrasi + Geiss + Loadus +...",
+      "name": "Stahlregen & Aderrasi + Geiss + Loadus + Rovastar - Tripmaker Dahlia (MashUp 31 RMX) --- Isosceles edit",
+      "author": "Stahlregen & Aderrasi + Geiss + Loadus + Rovastar",
       "path": "presets/Stahlregen_Aderrasi_Geiss_Loadus_Rovastar_-_Tripmaker_D_2ca1367a.milk",
       "tier": "tv-safe",
       "complexity_score": 76,
       "mean_luminance": 0.193717,
       "avg_motion": 0.090976,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Stahlregen_Aderrasi_Geiss_Loadus_Rovastar_-_Tripmaker_D_2ca1367a.jpg"
     },
     {
       "id": "presets/Zylot_-_Spiral_Hypnotic_Crisis_46be22fb",
       "name": "Zylot - Spiral (Hypnotic Crisis)",
+      "author": "Zylot",
       "path": "presets/Zylot_-_Spiral_Hypnotic_Crisis_46be22fb.milk",
       "tier": "tv-safe",
       "complexity_score": 15,
       "mean_luminance": 0.25055,
       "avg_motion": 0.028168,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/Zylot_-_Spiral_Hypnotic_Crisis_46be22fb.jpg"
     },
     {
       "id": "presets/amandio_c_flexi_martin_-_Planet_escher_-_cubesBWa_915f882a",
-      "name": "amandio c, flexi, martin - Planet escher...",
+      "name": "amandio c, flexi, martin - Planet escher - cubesBWa",
+      "author": "amandio c, flexi, martin",
       "path": "presets/amandio_c_flexi_martin_-_Planet_escher_-_cubesBWa_915f882a.milk",
       "tier": "tv-safe",
       "complexity_score": 33,
       "mean_luminance": 0.509973,
       "avg_motion": 0.013894,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/amandio_c_flexi_martin_-_Planet_escher_-_cubesBWa_915f882a.jpg"
     },
     {
       "id": "presets/bmelgren_-_Liqurido_04887c62",
       "name": "bmelgren - Liqurido",
+      "author": "bmelgren",
       "path": "presets/bmelgren_-_Liqurido_04887c62.milk",
       "tier": "tv-safe",
       "complexity_score": 2,
       "mean_luminance": 0.25071,
       "avg_motion": 0.072653,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/bmelgren_-_Liqurido_04887c62.jpg"
     },
     {
       "id": "presets/fiShbRaiN_-_submarine_51b8018d",
       "name": "fiShbRaiN - submarine",
+      "author": "fiShbRaiN",
       "path": "presets/fiShbRaiN_-_submarine_51b8018d.milk",
       "tier": "tv-safe",
       "complexity_score": 44,
       "mean_luminance": 0.460921,
       "avg_motion": 0.040491,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/fiShbRaiN_-_submarine_51b8018d.jpg"
     },
     {
       "id": "presets/phat_EoS_-_Bass_responce_Red_Movements_Disorienting_neb_1db2e6cd",
-      "name": "phat + EoS - Bass_responce_Red_Movements_...",
+      "name": "phat + EoS - Bass_responce_Red_Movements_Disorienting nebula3_fire_works_uninverted seizure85b",
+      "author": "phat + EoS",
       "path": "presets/phat_EoS_-_Bass_responce_Red_Movements_Disorienting_neb_1db2e6cd.milk",
       "tier": "tv-safe",
       "complexity_score": 96,
       "mean_luminance": 0.29288,
       "avg_motion": 0.058924,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/phat_EoS_-_Bass_responce_Red_Movements_Disorienting_neb_1db2e6cd.jpg"
     },
     {
       "id": "presets/shifter_-_lattice_eclipse_7da57f42",
       "name": "shifter - lattice (eclipse)",
+      "author": "shifter",
       "path": "presets/shifter_-_lattice_eclipse_7da57f42.milk",
       "tier": "tv-safe",
       "complexity_score": 90,
       "mean_luminance": 0.600899,
       "avg_motion": 0.095782,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/shifter_-_lattice_eclipse_7da57f42.jpg"
     },
     {
       "id": "presets/shifter_Geiss_-_molten_glass_wrap_908bfb26",
       "name": "shifter + Geiss - molten glass wrap",
+      "author": "shifter + Geiss",
       "path": "presets/shifter_Geiss_-_molten_glass_wrap_908bfb26.milk",
       "tier": "tv-safe",
       "complexity_score": 57,
       "mean_luminance": 0.14472,
       "avg_motion": 0.024607,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/shifter_Geiss_-_molten_glass_wrap_908bfb26.jpg"
     },
     {
       "id": "presets/suksma_-_Fvese_-_MV_Fun_3_-_completely_juiced_by_presse_fe6a47e3",
-      "name": "suksma - Fvese - MV Fun 3 - completely ju...",
+      "name": "suksma - Fvese - MV Fun 3 - completely juiced by presses - life is the epitomy of a dysfunctional multiversal culmination",
+      "author": "suksma",
       "path": "presets/suksma_-_Fvese_-_MV_Fun_3_-_completely_juiced_by_presse_fe6a47e3.milk",
       "tier": "tv-safe",
       "complexity_score": 77,
       "mean_luminance": 0.276212,
       "avg_motion": 0.203624,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_Fvese_-_MV_Fun_3_-_completely_juiced_by_presse_fe6a47e3.jpg"
     },
     {
       "id": "presets/suksma_-_Geiss_-_Cosmic_Dust_2_-_cloud_journey_-_mash00_fde72cf9",
-      "name": "suksma - Geiss - Cosmic Dust 2 - cloud jo...",
+      "name": "suksma - Geiss - Cosmic Dust 2 - cloud journey - mash0000 - monochrome-addict millipede visions",
+      "author": "suksma",
       "path": "presets/suksma_-_Geiss_-_Cosmic_Dust_2_-_cloud_journey_-_mash00_fde72cf9.milk",
       "tier": "tv-safe",
       "complexity_score": 86,
       "mean_luminance": 0.463306,
       "avg_motion": 0.041642,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_Geiss_-_Cosmic_Dust_2_-_cloud_journey_-_mash00_fde72cf9.jpg"
     },
     {
       "id": "presets/suksma_-_last_thing_i_remember_was_reading_tombstones_9e2fc33f",
-      "name": "suksma - last thing i remember was readin...",
+      "name": "suksma - last thing i remember was reading tombstones",
+      "author": "suksma",
       "path": "presets/suksma_-_last_thing_i_remember_was_reading_tombstones_9e2fc33f.milk",
       "tier": "tv-safe",
       "complexity_score": 94,
       "mean_luminance": 0.823107,
       "avg_motion": 0.028923,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_last_thing_i_remember_was_reading_tombstones_9e2fc33f.jpg"
     },
     {
       "id": "presets/suksma_-_movement_within_the_trout_-_i_love_you_i_thank_f17a81a5",
-      "name": "suksma - movement within the trout - i lo...",
+      "name": "suksma - movement within the trout - i love you, i thank you, it meant everything, don't forget",
+      "author": "suksma",
       "path": "presets/suksma_-_movement_within_the_trout_-_i_love_you_i_thank_f17a81a5.milk",
       "tier": "tv-safe",
       "complexity_score": 74,
       "mean_luminance": 0.707868,
       "avg_motion": 0.03699,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_movement_within_the_trout_-_i_love_you_i_thank_f17a81a5.jpg"
     },
     {
       "id": "presets/suksma_-_this_pain_was_saved_for_you_-_maggot_filigree_aad43a66",
-      "name": "suksma - this pain was saved for you - ma...",
+      "name": "suksma - this pain was saved for you - maggot filigree --- Isosceles edit",
+      "author": "suksma",
       "path": "presets/suksma_-_this_pain_was_saved_for_you_-_maggot_filigree_aad43a66.milk",
       "tier": "tv-safe",
       "complexity_score": 88,
       "mean_luminance": 0.359923,
       "avg_motion": 0.06891,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_this_pain_was_saved_for_you_-_maggot_filigree_aad43a66.jpg"
     },
     {
       "id": "presets/suksma_-_willing_you_sick_of_every_shader_37dcfcfc",
       "name": "suksma - willing you sick of every shader",
+      "author": "suksma",
       "path": "presets/suksma_-_willing_you_sick_of_every_shader_37dcfcfc.milk",
       "tier": "tv-safe",
       "complexity_score": 73,
       "mean_luminance": 0.711622,
       "avg_motion": 0.028533,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/suksma_-_willing_you_sick_of_every_shader_37dcfcfc.jpg"
     },
     {
       "id": "presets/va_ultramix_-_244_---_Isosceles_edit_d8d8b411",
       "name": "va ultramix - 244 --- Isosceles edit",
+      "author": "va ultramix",
       "path": "presets/va_ultramix_-_244_---_Isosceles_edit_d8d8b411.milk",
       "tier": "tv-safe",
       "complexity_score": 74,
       "mean_luminance": 0.116954,
       "avg_motion": 0.006068,
-      "reason": ""
+      "reason": "",
+      "thumbnail": "thumbnails/va_ultramix_-_244_---_Isosceles_edit_d8d8b411.jpg"
     }
   ]
 }

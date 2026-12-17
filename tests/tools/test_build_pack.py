@@ -166,6 +166,134 @@ class BuildPackTest(unittest.TestCase):
             for name, preset_id in ids_before.items():
                 self.assertEqual(ids_after[name], preset_id)
 
+    def test_display_name_keeps_the_full_title(self) -> None:
+        long_name = "AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti Warp me Oval Interpolation"
+        self.assertEqual(PACK.clean_display_name(long_name), long_name)
+        self.assertEqual(PACK.clean_display_name("  a \t b\n\nc  "), "a b c")
+        self.assertEqual(PACK.clean_display_name("be\x07ll\x9f"), "bell")
+        self.assertEqual(
+            PACK.clean_display_name("Bj\u00f6rk \u2013 \u0141\u00f3d\u017a"),
+            "Bj\u00f6rk \u2013 \u0141\u00f3d\u017a",
+        )
+        # Decomposed letters are composed; letters outside the UI font become a space.
+        self.assertEqual(PACK.clean_display_name("Bjo\u0308rk"), "Bj\u00f6rk")
+        self.assertEqual(PACK.clean_display_name("Geiss \u97f3\u697d mix"), "Geiss mix")
+        self.assertEqual(PACK.clean_display_name("\u97f3\u697d"), "Untitled Preset")
+
+    def test_preset_author_is_the_part_before_the_first_dash(self) -> None:
+        self.assertEqual(PACK.preset_author("suksma - Geiss - Cosmic Dust 2"), "suksma")
+        self.assertEqual(PACK.preset_author("$$$ Royal - Mashup (13)"), "Royal")
+        self.assertEqual(PACK.preset_author("amandio_c - secret garden"), "amandio c")
+        self.assertEqual(PACK.preset_author("Mig_Oscilloscope008"), "")
+
+
+class PackThumbnailTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out_dir = self.root / "pack"
+        self.names = ["Geiss - One", "Two"]
+
+    def build(self, render) -> dict:
+        presets_zip = self.root / "presets.zip"
+        manifest_path = self.root / "manifest.json"
+        with zipfile.ZipFile(presets_zip, "w") as pz:
+            for name in self.names:
+                pz.writestr(f"pack/cat/{name}.milk", f"[preset00]\n// {name}\n")
+        entries = [
+            {
+                "name": name,
+                "path": f"pack/cat/{name}.milk",
+                "tier": "tv-safe",
+                "mean_luminance": 0.3,
+                "avg_motion": 0.05,
+            }
+            for name in self.names
+        ]
+        manifest_path.write_text(json.dumps({"version": 1, "presets": entries}), encoding="utf-8")
+        return PACK.build_pack(
+            manifest_path, presets_zip, None, self.out_dir, render_thumbnails=render
+        )
+
+    @staticmethod
+    def fake_render(pack_dir: Path) -> dict[str, bytes]:
+        return {p.stem: b"JPEG" + p.read_bytes() for p in (pack_dir / "presets").glob("*.milk")}
+
+    def read_manifest(self) -> list[dict]:
+        return json.loads((self.out_dir / "manifest.json").read_text(encoding="utf-8"))["presets"]
+
+    def test_every_preset_gets_a_listed_thumbnail(self) -> None:
+        summary = self.build(self.fake_render)
+        self.assertEqual(summary["thumbnail_count"], 2)
+        listed = (self.out_dir / "pack_files.txt").read_text(encoding="utf-8").splitlines()
+        presets = self.read_manifest()
+        self.assertEqual({p["name"]: p["author"] for p in presets}, {"Geiss - One": "Geiss", "Two": ""})
+        for p in presets:
+            self.assertEqual(p["thumbnail"], f"thumbnails/{Path(p['path']).stem}.jpg")
+            self.assertIn(p["thumbnail"], listed)
+            self.assertEqual(
+                (self.out_dir / p["thumbnail"]).read_bytes(),
+                b"JPEG" + (self.out_dir / p["path"]).read_bytes(),
+            )
+
+    def test_thumbnails_change_the_version_but_not_the_ids(self) -> None:
+        first = self.build(self.fake_render)
+        ids = [p["id"] for p in self.read_manifest()]
+        self.assertEqual(self.build(self.fake_render)["version"], first["version"])
+        other = self.build(lambda d: {k: v + b"!" for k, v in self.fake_render(d).items()})
+        self.assertNotEqual(other["version"], first["version"])
+        self.assertEqual([p["id"] for p in self.read_manifest()], ids)
+
+    def test_a_removed_preset_loses_its_thumbnail(self) -> None:
+        self.build(self.fake_render)
+        self.names = ["Two"]
+        self.build(self.fake_render)
+        kept = [p.name for p in (self.out_dir / "thumbnails").iterdir()]
+        self.assertEqual(kept, [Path(self.read_manifest()[0]["thumbnail"]).name])
+
+    def test_missing_or_oversized_thumbnails_fail_and_keep_the_old_pack(self) -> None:
+        self.build(self.fake_render)
+        before = (self.out_dir / "pack_version.txt").read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "no thumbnail rendered for: Geiss"):
+            self.build(lambda d: {k: v for k, v in self.fake_render(d).items() if "Two" in k})
+        with self.assertRaisesRegex(RuntimeError, "thumbnails over"):
+            self.build(lambda d: dict.fromkeys(self.fake_render(d), b"x" * (40 * 1024 + 1)))
+        self.assertEqual((self.out_dir / "pack_version.txt").read_bytes(), before)
+
+
+class CommittedPackTest(unittest.TestCase):
+    """The pack in hosts/android/ as it ships."""
+
+    def test_names_and_thumbnails(self) -> None:
+        pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
+        presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
+        listed = (pack / "pack_files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(presets), 32)
+        total = 0
+        for p in presets:
+            self.assertFalse(p["name"].endswith("..."), p["name"])
+            self.assertIn("author", p)
+            self.assertIn(p["thumbnail"], listed)
+            data = (pack / p["thumbnail"]).read_bytes()
+            self.assertEqual(jpeg_size(data), (400, 225), p["thumbnail"])
+            self.assertLessEqual(len(data), PACK.MAX_THUMBNAIL_BYTES)
+            total += len(data)
+        self.assertLessEqual(total, PACK.MAX_THUMBNAILS_TOTAL_BYTES)
+        on_disk = [f"thumbnails/{p.name}" for p in (pack / "thumbnails").iterdir()]
+        self.assertEqual(sorted(on_disk), sorted(p["thumbnail"] for p in presets))
+
+
+def jpeg_size(data: bytes) -> tuple[int, int]:
+    """Width and height from the baseline frame header."""
+    at = 2
+    while data[at + 1] != 0xC0:
+        at += 2 + int.from_bytes(data[at + 2 : at + 4], "big")
+    return (
+        int.from_bytes(data[at + 7 : at + 9], "big"),
+        int.from_bytes(data[at + 5 : at + 7], "big"),
+    )
+
 
 if __name__ == "__main__":
     unittest.main()
