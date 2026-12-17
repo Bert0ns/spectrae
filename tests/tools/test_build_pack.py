@@ -73,6 +73,7 @@ class BuildPackTest(unittest.TestCase):
                         "complexity_score": 25,
                         "mean_luminance": 0.25,
                         "avg_motion": 0.04,
+                        "flashes_per_second": 5,
                         "reason": "",
                     },
                     {
@@ -131,6 +132,14 @@ class BuildPackTest(unittest.TestCase):
             self.assertEqual(out_manifest["version"], 1)
             self.assertEqual(out_manifest["counts"]["tv_safe"], 2)
             self.assertEqual(len(out_manifest["presets"]), 2)
+            # Passed through when triage measured it, left out otherwise.
+            flashes = {p["name"]: p.get("flashes_per_second") for p in out_manifest["presets"]}
+            self.assertEqual(flashes, {"Good One": 5, "Good Two": None})
+            self.assertNotIn(
+                "flashes_per_second",
+                next(p for p in out_manifest["presets"] if p["name"] == "Good Two"),
+            )
+            self.assertEqual(first["unmeasured_flashes"], 1)
             ids_before = {p["name"]: p["id"] for p in out_manifest["presets"]}
             for p in out_manifest["presets"]:
                 self.assertTrue((out_dir / p["path"]).is_file())
@@ -274,6 +283,7 @@ class CommittedPackTest(unittest.TestCase):
         for p in presets:
             self.assertFalse(p["name"].endswith("..."), p["name"])
             self.assertIn("author", p)
+            self.assertGreaterEqual(p["flashes_per_second"], 0, p["name"])
             self.assertIn(p["thumbnail"], listed)
             data = (pack / p["thumbnail"]).read_bytes()
             self.assertEqual(jpeg_size(data), (400, 225), p["thumbnail"])

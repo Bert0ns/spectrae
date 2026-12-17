@@ -357,11 +357,11 @@ TEST_CASE("PresetManifestRepository reads author, motion, and thumbnail when pre
   "version": 1,
   "presets": [
     {"id": "a", "name": "$$$ Royal - Mashup_(13)", "path": "a.milk", "tier": "tv-safe",
-     "avg_motion": 0.009082, "thumbnail": "thumbs/a.webp"},
+     "avg_motion": 0.009082, "flashes_per_second": 4, "thumbnail": "thumbs/a.webp"},
     {"id": "b", "name": "Geiss - Molten Glass", "author": "Ryan Geiss", "path": "b.milk",
      "tier": "tv-safe"},
     {"id": "c", "name": "Geiss - Wrong Types", "author": 5, "path": "c.milk", "tier": "tv-safe",
-     "avg_motion": "fast", "thumbnail": false},
+     "avg_motion": "fast", "flashes_per_second": "no", "thumbnail": false},
     {"id": "dir/Some - id_only", "path": "d.milk", "tier": "tv-safe", "author": ""}
   ]
 })json");
@@ -373,16 +373,19 @@ TEST_CASE("PresetManifestRepository reads author, motion, and thumbnail when pre
   CHECK(presets[0].author == "Royal");
   CHECK(presets[0].name == "Mashup (13)");
   CHECK(presets[0].avg_motion == 0.009082F);
+  CHECK(presets[0].flashes_per_second == 4.0F);
   CHECK(presets[0].thumbnail == "thumbs/a.webp");
 
   CHECK(presets[1].author == "Ryan Geiss");
   CHECK(presets[1].name == "Molten Glass");
   CHECK_FALSE(presets[1].avg_motion.has_value());
+  CHECK_FALSE(presets[1].flashes_per_second.has_value());
   CHECK(presets[1].thumbnail.empty());
 
   CHECK(presets[2].author == "Geiss");
   CHECK(presets[2].name == "Wrong Types");
   CHECK_FALSE(presets[2].avg_motion.has_value());
+  CHECK_FALSE(presets[2].flashes_per_second.has_value());
   CHECK(presets[2].thumbnail.empty());
 
   // Without a name the id is shown as it is.
@@ -403,6 +406,20 @@ TEST_CASE("The bundled pack splits into 9 calm, 16 flow, and 7 wild presets",
   CHECK(count(core::Mood::Calm) == 9);
   CHECK(count(core::Mood::Flow) == 16);
   CHECK(count(core::Mood::Wild) == 7);
+}
+
+TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with some",
+          "[adapters][preset_manifest][flashing]") {
+  PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
+  const std::vector<core::PresetMetadata> presets = repo.list_presets();
+  const auto steady = [&presets](core::Mood mood) {
+    return std::count_if(presets.begin(), presets.end(), [mood](const core::PresetMetadata& p) {
+      return p.flashes_per_second.has_value() && core::mood_of(p) == mood && !core::is_flashing(p);
+    });
+  };
+  CHECK(steady(core::Mood::Calm) == 9);
+  CHECK(steady(core::Mood::Flow) == 12);
+  CHECK(steady(core::Mood::Wild) == 2);
 }
 
 TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest][app]") {

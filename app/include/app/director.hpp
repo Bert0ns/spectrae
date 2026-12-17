@@ -83,6 +83,15 @@ public:
   bool set_pool(core::PlaybackPool pool);
   [[nodiscard]] core::PlaybackPool pool() const;
 
+  // Leaves flashing presets (core::is_flashing) out of automatic changes, next_preset(), and
+  // previous_preset(). Turning it on replaces a flashing current preset at once, without a blend
+  // and even while locked. select_preset() still plays them.
+  void set_skip_flashing(bool skip);
+  [[nodiscard]] bool skip_flashing() const;
+  // True if no preset is current because the user hid or skips every one that works. The host shows
+  // another engine then. step() picks a preset as soon as one may play again.
+  [[nodiscard]] bool emptied_by_user() const;
+
   // See the core::Scheduler methods of the same names.
   void set_auto_advance_seconds(double seconds);
   [[nodiscard]] double auto_advance_seconds() const;
@@ -103,6 +112,8 @@ public:
 
 private:
   bool save_preference(std::string_view id);
+  // Clears the current preset when the scheduler has nothing left to play.
+  void forget_stopped_preset();
   bool try_load_single(const core::PresetChange& change);
   bool apply_preset_change(const core::PresetChange& initial_change,
                            bool fallback_to_previous = false);

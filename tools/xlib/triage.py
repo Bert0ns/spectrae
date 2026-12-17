@@ -45,6 +45,7 @@ def run_triage(
     limit: int = 0,
     seed: int = 1,
     out_path: Path | None = None,
+    flashes: bool = False,
     ensure_build: bool = True,
     system_name: str | None = None,
 ) -> tuple[int, dict[str, Any], list[str]]:
@@ -112,6 +113,8 @@ def run_triage(
     ]
     if textures_dir is not None:
         cmd.extend(["--textures-dir", str(textures_dir)])
+    if flashes:
+        cmd.append("--flashes")
     env = procutil.headless_gl_env()
 
     # A failed run must not leave an earlier run's outputs behind to be read as its result.
@@ -157,6 +160,7 @@ def run_triage(
         "preset": preset,
         "limit": limit,
         "seed": seed,
+        "flashes": flashes,
         "returncode": proc.returncode,
         "summary": summary,
         "counts": counts,
@@ -184,6 +188,6 @@ def run_triage(
 def cmd_triage(args: argparse.Namespace) -> int:
     preset = args.preset or build.default_preset()
     out_path = Path(args.out).resolve() if args.out else None
-    rc, _payload, lines = run_triage(preset, args.limit, args.seed, out_path)
+    rc, _payload, lines = run_triage(preset, args.limit, args.seed, out_path, args.flashes)
     common.emit_summary(lines)
     return rc

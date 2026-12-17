@@ -28,6 +28,8 @@ std::optional<PresetChange> Scheduler::update(const FrameTime& time) {
 std::optional<PresetChange> Scheduler::next() {
   std::optional<std::string> id = pick();
   if (!id) {
+    push_history({});
+    current_.clear();
     return std::nullopt;
   }
   push_history(*id);
@@ -48,18 +50,33 @@ std::optional<PresetChange> Scheduler::previous() {
     std::string id = std::move(history_.back());
     history_.pop_back();
     const PresetMetadata* preset = catalog_.find(id);
-    if (preset != nullptr && is_eligible(*preset, config_.max_tier)) {
+    // Leaving out the presets in between can bring up the current one again.
+    if (id != current_ && preset != nullptr && may_pick(*preset, PlaybackPool::Everything)) {
       return switch_to(std::move(id));
     }
   }
   return std::nullopt;
 }
 
+bool Scheduler::may_pick(const PresetMetadata& preset, PlaybackPool pool) const {
+  return is_eligible(preset, config_.max_tier) && in_pool(preset, pool) &&
+         !(skip_flashing_ && is_flashing(preset));
+}
+
 bool Scheduler::has_eligible_in(PlaybackPool pool) const {
   const std::vector<PresetMetadata>& presets = catalog_.presets();
-  return std::any_of(presets.begin(), presets.end(), [this, pool](const PresetMetadata& preset) {
-    return is_eligible(preset, config_.max_tier) && in_pool(preset, pool);
-  });
+  return std::any_of(presets.begin(), presets.end(),
+                     [this, pool](const PresetMetadata& preset) { return may_pick(preset, pool); });
+}
+
+bool Scheduler::emptied_by_user() const {
+  const std::vector<PresetMetadata>& presets = catalog_.presets();
+  const bool any_works =
+      std::any_of(presets.begin(), presets.end(), [this](const PresetMetadata& preset) {
+        return preset.tier != PresetTier::Blocked && preset.tier <= config_.max_tier &&
+               !preset.broken;
+      });
+  return any_works && !has_eligible_in(PlaybackPool::Everything);
 }
 
 void Scheduler::set_auto_advance_seconds(double seconds) {
@@ -93,10 +110,9 @@ double Scheduler::elapsed_seconds() const {
 }
 
 std::optional<std::string> Scheduler::pick() {
+  const PlaybackPool pool = has_eligible_in(pool_) ? pool_ : PlaybackPool::Everything;
   std::vector<const PresetMetadata*> candidates = catalog_.eligible_for_tier(config_.max_tier);
-  if (has_eligible_in(pool_)) {
-    std::erase_if(candidates, [this](const PresetMetadata* p) { return !in_pool(*p, pool_); });
-  }
+  std::erase_if(candidates, [&](const PresetMetadata* p) { return !may_pick(*p, pool); });
   if (candidates.size() > 1) {
     std::erase_if(candidates, [this](const PresetMetadata* p) { return p->id == current_; });
   }

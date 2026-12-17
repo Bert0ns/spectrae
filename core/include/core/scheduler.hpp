@@ -37,13 +37,15 @@ public:
 
   // Call once per frame. Picks the first preset on the first call, then advances every
   // auto_advance_seconds unless locked or paused. Automatic changes and next() pick inside the
-  // pool, or from every eligible preset while the pool has none.
+  // pool, or from every eligible preset while the pool has none. When nothing at all may be picked,
+  // current() becomes empty and update() picks again as soon as something may.
   std::optional<PresetChange> update(const FrameTime& time);
 
   // Manual skip; works even when locked and restarts the auto-advance timer.
   std::optional<PresetChange> next();
 
   // Returns to the most recent earlier preset that is still eligible, inside the pool or not.
+  // Leaves out flashing presets while they are skipped.
   std::optional<PresetChange> previous();
 
   // Jumps directly to an eligible preset by id; works even when locked and restarts the
@@ -69,8 +71,24 @@ public:
     return pool_;
   }
 
-  // True if the pool holds at least one eligible preset.
+  // Leaves flashing presets out of every pool, next(), and previous(). select_preset() still plays
+  // them. Takes effect on the next pick.
+  void set_skip_flashing(bool skip) {
+    skip_flashing_ = skip;
+  }
+
+  [[nodiscard]] bool skip_flashing() const {
+    return skip_flashing_;
+  }
+
+  // True if an automatic change may pick the preset while this pool is chosen.
+  [[nodiscard]] bool may_pick(const PresetMetadata& preset, PlaybackPool pool) const;
+
+  // True if the pool holds at least one preset that may be picked.
   [[nodiscard]] bool has_eligible_in(PlaybackPool pool) const;
+
+  // True if nothing may be picked although some presets work: the user hid or skips all of them.
+  [[nodiscard]] bool emptied_by_user() const;
 
   // Clamped to kMinAutoAdvanceSeconds to kMaxAutoAdvanceSeconds; non-finite values are ignored. The
   // time already played counts toward the new interval.
@@ -91,7 +109,7 @@ public:
   // Time left as of the last update(). Empty while locked or before the first pick.
   [[nodiscard]] std::optional<double> seconds_until_next() const;
 
-  // Empty until the first pick.
+  // Empty until the first pick, and while nothing may be picked.
   [[nodiscard]] const std::string& current() const {
     return current_;
   }
@@ -112,6 +130,7 @@ private:
   std::optional<double> paused_elapsed_; // Time played when paused; empty while running.
   PlaybackPool pool_ = PlaybackPool::Everything;
   bool locked_ = false;
+  bool skip_flashing_ = false;
 };
 
 } // namespace spectrae::core

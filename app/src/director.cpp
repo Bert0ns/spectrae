@@ -81,6 +81,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
     result.preset_loaded = apply_preset_change(*change);
   }
+  forget_stopped_preset();
 
   const ResolutionDecision decision = (observed_gpu_ms > 0.0)
                                           ? governor_.observe(static_cast<float>(observed_gpu_ms))
@@ -114,6 +115,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
 bool Director::next_preset() {
   const std::optional<core::PresetChange> change = scheduler_.next();
   if (!change) {
+    forget_stopped_preset();
     return false;
   }
   return apply_preset_change(*change);
@@ -204,7 +206,7 @@ bool Director::set_pool(core::PlaybackPool pool) {
   // Before the first pick there is nothing to replace: the first step() picks inside the pool.
   if (!scheduler_.current().empty()) {
     const core::PresetMetadata* preset = current_preset();
-    if (preset == nullptr || !core::in_pool(*preset, pool)) {
+    if (preset == nullptr || !scheduler_.may_pick(*preset, pool)) {
       next_preset();
     }
   }
@@ -213,6 +215,31 @@ bool Director::set_pool(core::PlaybackPool pool) {
 
 core::PlaybackPool Director::pool() const {
   return scheduler_.pool();
+}
+
+void Director::set_skip_flashing(bool skip) {
+  if (skip == scheduler_.skip_flashing()) {
+    return;
+  }
+  scheduler_.set_skip_flashing(skip);
+  const core::PresetMetadata* preset = current_preset();
+  if (!skip || preset == nullptr || !core::is_flashing(*preset)) {
+    return;
+  }
+  // A blend would keep the flashing preset on screen for its whole length.
+  if (std::optional<core::PresetChange> change = scheduler_.next()) {
+    change->transition_seconds = 0.0;
+    apply_preset_change(*change);
+  }
+  forget_stopped_preset();
+}
+
+bool Director::skip_flashing() const {
+  return scheduler_.skip_flashing();
+}
+
+bool Director::emptied_by_user() const {
+  return active_preset_id_.empty() && scheduler_.emptied_by_user();
 }
 
 void Director::set_auto_advance_seconds(double seconds) {
@@ -279,6 +306,12 @@ bool Director::save_preference(std::string_view id) {
           repository_->save_preference(preset->id, preset->favorite, preset->banned));
 }
 
+void Director::forget_stopped_preset() {
+  if (scheduler_.current().empty()) {
+    active_preset_id_.clear();
+  }
+}
+
 bool Director::try_load_single(const core::PresetChange& change) {
   const core::PresetMetadata* preset = catalog_.find(change.preset_id);
   if (preset == nullptr) {
@@ -286,7 +319,9 @@ bool Director::try_load_single(const core::PresetChange& change) {
   }
   if (engine_ != nullptr) {
     const ports::PresetRef ref{preset->id, preset->path};
-    const ports::Transition transition{change.transition_seconds};
+    // After a stop the engine still holds the preset that may not play: cut instead of blending.
+    const bool stopped = active_preset_id_.empty() && presets_loaded_ > 0;
+    const ports::Transition transition{stopped ? 0.0 : change.transition_seconds};
     if (!engine_->load_preset(ref, transition)) {
       return false;
     }
@@ -306,6 +341,9 @@ bool Director::apply_preset_change(const core::PresetChange& initial_change,
     // Exclude broken presets in memory so the scheduler advances rather than getting stuck.
     catalog_.set_broken(current_change->preset_id, true);
     current_change = fallback_to_previous ? scheduler_.previous() : scheduler_.next();
+    if (current_change) {
+      current_change->transition_seconds = initial_change.transition_seconds;
+    }
   }
   return false;
 }

@@ -12,6 +12,7 @@ add_executable(spectrae_unit_tests
   unit/test_ui_layout.cpp
   unit/test_ui_text.cpp
   unit/test_triage_classifier.cpp
+  unit/test_triage_flash.cpp
   unit/test_triage_thumbnail.cpp
   unit/test_android_audio_source.cpp
 )
@@ -104,7 +105,9 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   target_sources(spectrae_render_tests PRIVATE unit/test_headless_render.cpp)
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
+    spectrae_desktop_lib
     spectrae_host_gl
+    spectrae_triage_lib
   )
 endif()
 catch_discover_tests(spectrae_render_tests

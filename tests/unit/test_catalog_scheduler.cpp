@@ -528,5 +528,103 @@ TEST_CASE("Scheduler still makes its first pick while paused", "[core][scheduler
   REQUIRE(scheduler.seconds_until_next() == 10.0);
 }
 
+core::PresetMetadata with_flashes(const std::string& id, float motion,
+                                  std::optional<float> flashes) {
+  core::PresetMetadata preset = with_motion(id, motion);
+  preset.flashes_per_second = flashes;
+  return preset;
+}
+
+TEST_CASE("is_flashing starts above three flashes per second", "[core][catalog][flashing]") {
+  using Limits = std::numeric_limits<float>;
+  CHECK_FALSE(core::is_flashing(with_flashes("a", 0.0F, 0.0F)));
+  CHECK_FALSE(core::is_flashing(with_flashes("a", 0.0F, 3.0F)));
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, 3.5F)));
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, 4.0F)));
+  // Never measured, or not a measurement.
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, std::nullopt)));
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, -1.0F)));
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, Limits::quiet_NaN())));
+  CHECK(core::is_flashing(with_flashes("a", 0.0F, Limits::infinity())));
+}
+
+TEST_CASE("Scheduler leaves flashing presets out of every pool", "[core][scheduler][flashing]") {
+  using core::PlaybackPool;
+  core::PresetCatalog catalog;
+  catalog.add(with_flashes("calm-steady", 0.01F, 0.0F));
+  catalog.add(with_flashes("calm-strobe", 0.01F, 8.0F));
+  catalog.add(with_flashes("wild-steady", 0.09F, 3.0F));
+  catalog.add(with_flashes("wild-unknown", 0.09F, std::nullopt));
+  catalog.add(with_flashes("flow-strobe", 0.03F, 4.0F));
+  const auto played = [&catalog](PlaybackPool pool) {
+    core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 5);
+    scheduler.set_skip_flashing(true);
+    scheduler.set_pool(pool);
+    std::set<std::string> seen;
+    for (int i = 0; i < 50; ++i) {
+      seen.insert(scheduler.update(at(i * 10.0))->preset_id);
+      seen.insert(scheduler.next()->preset_id);
+    }
+    return seen;
+  };
+  CHECK(played(PlaybackPool::Everything) == std::set<std::string>{"calm-steady", "wild-steady"});
+  CHECK(played(PlaybackPool::Calm) == std::set<std::string>{"calm-steady"});
+  CHECK(played(PlaybackPool::Wild) == std::set<std::string>{"wild-steady"});
+  // The filter empties Flow, so it falls back to Everything.
+  CHECK(played(PlaybackPool::Flow) == std::set<std::string>{"calm-steady", "wild-steady"});
+
+  core::Scheduler scheduler(catalog, {}, 5);
+  CHECK_FALSE(scheduler.skip_flashing());
+  CHECK(scheduler.has_eligible_in(PlaybackPool::Flow));
+  scheduler.set_skip_flashing(true);
+  CHECK_FALSE(scheduler.has_eligible_in(PlaybackPool::Flow));
+}
+
+TEST_CASE("Scheduler previous skips flashing presets and select_preset plays them",
+          "[core][scheduler][flashing]") {
+  core::PresetCatalog catalog;
+  catalog.add(with_flashes("steady-1", 0.03F, 0.0F));
+  catalog.add(with_flashes("strobe", 0.03F, 9.0F));
+  catalog.add(with_flashes("steady-2", 0.03F, 1.0F));
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 5);
+  scheduler.set_skip_flashing(true);
+  REQUIRE(scheduler.select_preset("steady-1"));
+  REQUIRE(scheduler.select_preset("strobe")->preset_id == "strobe");
+  REQUIRE(scheduler.select_preset("steady-2"));
+  CHECK(scheduler.previous()->preset_id == "steady-1");
+
+  REQUIRE(scheduler.select_preset("strobe"));
+  CHECK(scheduler.update(at(10.0))->preset_id.starts_with("steady-"));
+}
+
+TEST_CASE("Scheduler stops while nothing may play and resumes when something may",
+          "[core][scheduler][flashing]") {
+  core::PresetCatalog catalog;
+  catalog.add(with_flashes("strobe", 0.03F, 9.0F));
+  core::Scheduler scheduler(catalog, {.auto_advance_seconds = 10.0}, 5);
+  CHECK_FALSE(scheduler.emptied_by_user());
+  scheduler.set_skip_flashing(true);
+  CHECK(scheduler.emptied_by_user());
+  CHECK_FALSE(scheduler.update(at(0.0)).has_value());
+
+  // Picked by hand it plays until the next automatic change is due.
+  REQUIRE(scheduler.select_preset("strobe"));
+  CHECK_FALSE(scheduler.update(at(9.0)).has_value());
+  CHECK(scheduler.current() == "strobe");
+  CHECK_FALSE(scheduler.update(at(10.0)).has_value());
+  CHECK(scheduler.current().empty());
+  CHECK_FALSE(scheduler.seconds_until_next().has_value());
+
+  scheduler.set_skip_flashing(false);
+  CHECK_FALSE(scheduler.emptied_by_user());
+  CHECK(scheduler.update(at(10.1))->preset_id == "strobe");
+
+  // Hidden by the user counts, broken does not.
+  catalog.set_banned("strobe", true);
+  CHECK(scheduler.emptied_by_user());
+  catalog.set_broken("strobe", true);
+  CHECK_FALSE(scheduler.emptied_by_user());
+}
+
 } // namespace
 } // namespace spectrae

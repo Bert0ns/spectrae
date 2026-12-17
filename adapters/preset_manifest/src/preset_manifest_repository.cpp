@@ -111,6 +111,10 @@ std::optional<core::PresetMetadata> parse_preset_entry(const JsonValue& entry) {
       motion_val != nullptr && motion_val->is_number()) {
     meta.avg_motion = static_cast<float>(std::get<double>(motion_val->data));
   }
+  if (const JsonValue* flashes_val = find_field(obj, "flashes_per_second");
+      flashes_val != nullptr && flashes_val->is_number()) {
+    meta.flashes_per_second = static_cast<float>(std::get<double>(flashes_val->data));
+  }
   if (const JsonValue* thumbnail_val = find_field(obj, "thumbnail");
       thumbnail_val != nullptr && thumbnail_val->is_string()) {
     meta.thumbnail = std::get<std::string>(thumbnail_val->data);

@@ -5,7 +5,10 @@
 #include "core/clock.hpp"
 #include "core/wav.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
+#include "hosts/desktop/host_support.hpp"
 #include "spectrae_gl/gl.hpp"
+#include "tools/triage/flash.hpp"
+#include "tools/triage/thumbnail.hpp"
 #include "ui/software_raster.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -373,6 +376,29 @@ TEST_CASE("OpenGL 3.3 Core renders the native engine exactly like GLES 3.0", "[r
     const ImageBuffer core33 = render(core_context(), id);
     CHECK_FALSE(core33.is_all_black());
     CHECK(core33.rgba == render(context(), id).rgba);
+  }
+}
+
+// Spectrum bars is what plays when every MilkDrop preset is skipped for flashing, so it must pass
+// the same test. native_builtin_presets() holds these numbers.
+TEST_CASE("NativeShaderEngine presets stay within the flash limit", "[render][native][flashing]") {
+  const core::WavData music = tools::triage::generate_thumbnail_music({kRate, 2, 12.0});
+  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+    INFO("preset: " << builtin.id);
+    context().make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    NativeShaderEngine engine;
+    REQUIRE(engine.load_preset(preset(builtin.id), {}));
+    core::FixedStepClock clock;
+    tools::triage::FlashMeter meter(kWidth, kHeight);
+    const std::span<const float> pcm(music.samples);
+    for (std::size_t at = 0; at + kSamplesPerFrame <= pcm.size(); at += kSamplesPerFrame) {
+      engine.submit_audio({pcm.subspan(at, kSamplesPerFrame), kRate, 2});
+      engine.render_frame(clock.advance(), fbo.target());
+      meter.add_frame(fbo.read_pixels().rgba);
+    }
+    CHECK(static_cast<float>(meter.flashes_per_second()) == builtin.flashes_per_second);
+    CHECK_FALSE(core::is_flashing(builtin));
   }
 }
 

@@ -666,5 +666,98 @@ TEST_CASE("Director forwards pace and pause to the scheduler", "[app][director][
   REQUIRE_FALSE(director.seconds_until_next().has_value());
 }
 
+core::PresetMetadata with_flashes(const std::string& id, float flashes,
+                                  const char* path = "x.milk") {
+  core::PresetMetadata preset{id, id, path, core::PresetTier::TvSafe};
+  preset.flashes_per_second = flashes;
+  return preset;
+}
+
+TEST_CASE("Director set_skip_flashing replaces a flashing preset at once",
+          "[app][director][flashing]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo({with_flashes("strobe-1", 12.0F), with_flashes("strobe-2", 4.0F),
+                               with_flashes("bad", 0.0F, "invalid"), with_flashes("steady", 2.0F)});
+  app::Session session(clock, nullptr, &engine, &repo);
+  app::Director& director = session.director();
+  session.start();
+
+  REQUIRE(director.select_preset("strobe-1"));
+  REQUIRE(engine.last_transition_seconds() > 0.0);
+  director.toggle_lock();
+  director.set_skip_flashing(true);
+  CHECK(director.skip_flashing());
+  CHECK(director.is_locked());
+  CHECK(director.current_preset()->id == "steady");
+  // A cut: during a blend the flashing preset would stay on screen.
+  CHECK(engine.last_transition_seconds() == 0.0);
+
+  // Neither repeating it nor turning it off touches a preset that may play.
+  const std::uint64_t loaded = director.presets_loaded();
+  director.set_skip_flashing(true);
+  director.set_skip_flashing(false);
+  director.set_skip_flashing(true);
+  CHECK(director.presets_loaded() == loaded);
+
+  // A library pick still plays it, and picking a pool again leaves it.
+  REQUIRE(director.select_preset("strobe-2"));
+  session.tick(kTarget);
+  CHECK(director.current_preset()->id == "strobe-2");
+  REQUIRE(director.set_pool(core::PlaybackPool::Everything));
+  CHECK(director.current_preset()->id == "steady");
+
+  CHECK_FALSE(director.previous_preset());
+  CHECK(director.current_preset()->id == "steady");
+}
+
+TEST_CASE("Director skips flashing presets from the first pick on", "[app][director][flashing]") {
+  for (std::uint64_t seed = 0; seed < 20; ++seed) {
+    ports::FixedClock clock(1.0);
+    contract::NullVisualizerEngine engine;
+    MemoryPresetRepository repo({with_flashes("strobe-1", 12.0F), with_flashes("strobe-2", 4.0F),
+                                 with_flashes("steady", 2.0F)});
+    app::Session session(clock, nullptr, &engine, &repo, nullptr, nullptr, {.seed = seed});
+    session.start();
+    session.director().set_skip_flashing(true);
+    session.tick(kTarget);
+    REQUIRE(engine.loaded_presets() == std::vector<std::string>{"steady"});
+  }
+}
+
+TEST_CASE("Director reports when the user's choices leave nothing to play",
+          "[app][director][flashing]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo({with_flashes("strobe", 12.0F), with_flashes("steady", 2.0F)});
+  app::Session session(clock, nullptr, &engine, &repo);
+  app::Director& director = session.director();
+  session.start();
+  session.tick(kTarget);
+  REQUIRE(director.select_preset("strobe"));
+  director.set_skip_flashing(true);
+  REQUIRE(director.current_preset()->id == "steady");
+  REQUIRE(director.ban_current());
+  CHECK(director.current_preset() == nullptr);
+  CHECK(director.emptied_by_user());
+  CHECK_FALSE(director.next_preset());
+
+  // Picked by hand it plays, until the next automatic change finds nothing.
+  REQUIRE(director.select_preset("strobe"));
+  CHECK_FALSE(director.emptied_by_user());
+  for (int second = 0; second < 25; ++second) { // Longer than the default interval.
+    session.tick(kTarget);
+  }
+  CHECK(director.current_preset() == nullptr);
+  CHECK(director.emptied_by_user());
+
+  // It resumes on the next frame, without blending from the preset it stopped.
+  REQUIRE(director.unhide("steady"));
+  session.tick(kTarget);
+  REQUIRE(director.current_preset() != nullptr);
+  CHECK(director.current_preset()->id == "steady");
+  CHECK(engine.last_transition_seconds() == 0.0);
+}
+
 } // namespace
 } // namespace spectrae
