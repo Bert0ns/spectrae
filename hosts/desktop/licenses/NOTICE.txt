@@ -50,3 +50,13 @@ Third-Party Software Notices
    - License: public domain or MIT No Attribution
    - https://github.com/mackron/miniaudio
    - Copyright David Reid.
+
+4. Archivo fonts, static subsets compiled into spectrae_desktop.exe
+   - License: SIL Open Font License, Version 1.1 (OFL-1.1.txt)
+   - https://github.com/Omnibus-Type/Archivo
+   - Copyright 2020 The Archivo Project Authors
+
+5. stb_truetype (1.28), compiled into spectrae_desktop.exe
+   - License: public domain or MIT, used as public domain
+   - https://github.com/nothings/stb
+   - By Sean Barrett / RAD Game Tools.
