@@ -5,6 +5,7 @@
 #include "ui/theme.hpp"
 #include "ui/ui_state.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,9 +14,21 @@
 
 namespace spectrae::ui {
 
+// How the controls are arranged; see "Form factors" in docs/ui/spec.md.
+enum class FormFactor : std::uint8_t {
+  Tv,
+  Bar,      // One row along the bottom.
+  WideDock, // A stacked panel, 452 dp wide and centered.
+  Dock,     // A stacked panel as wide as the screen.
+};
+
+// Picked from the size in dp left inside the insets.
+[[nodiscard]] FormFactor form_factor(const Viewport& viewport, InputMode input_mode) noexcept;
+
+// One element: a button, a panel, one line of text, or an icon on top of one of those.
 struct WidgetBox {
   std::string id;
-  std::string label;
+  std::string label; // Text drawn in the box.
   Rect rect{};
   std::optional<Rect> clip_rect;
   ColorRgba fg_rgba{};
@@ -30,6 +43,18 @@ struct WidgetBox {
   TextStyle text_style = TextStyle::Label;
   float text_density = 1.0F; // Pixels per dp of the label: text_density() or less.
   float corner_radius = 8.0F;
+
+  // What a button without its own text says, for tooltips' and screen readers' sake.
+  std::string accessible_label{};
+  std::optional<IconId> icon{}; // Centered, in `fg_rgba`.
+  float icon_px = 0.0F;
+  ColorRgba outline_rgba{0, 0, 0, 0}; // Outline around the icon, `outline_px` wide.
+  float outline_px = 0.0F;
+  ColorRgba track_rgba{0, 0, 0, 0}; // Ring just inside the box, `ring_px` wide.
+  ColorRgba arc_rgba{0, 0, 0, 0};   // The elapsed time, on that ring.
+  float ring_px = 0.0F;
+  bool passive = false; // Only drawn: clicks and the pointer go to what is below.
+  bool reveal = false;  // Fades and slides in with AnimationTag::Reveal, like the whole panel.
 };
 
 struct FocusLink {

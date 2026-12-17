@@ -24,15 +24,19 @@ float animation_value(AnimationTag tag, const AnimationValues& values) noexcept 
 }
 
 AnimationValues animation_values(const UiState& state) noexcept {
-  return {.change_progress = state.ring_progress};
+  return {.change_progress = state.ring_progress, .reveal = state.panel_reveal};
 }
 
 bool has_reveal(const DrawCmd& command) noexcept {
   return std::visit([](const auto& cmd) { return cmd.reveal; }, command);
 }
 
+float reveal_offset(float reveal, float slide_distance) noexcept {
+  return std::round((1.0F - reveal) * slide_distance);
+}
+
 DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance) {
-  const float down = std::round((1.0F - reveal) * slide_distance);
+  const float down = reveal_offset(reveal, slide_distance);
   const auto fade = [reveal](ColorRgba& color) {
     color.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(color.a) * reveal));
   };

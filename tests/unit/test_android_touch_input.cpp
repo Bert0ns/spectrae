@@ -9,6 +9,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -218,18 +220,6 @@ TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
   CHECK(rig.current_id() == first);
 }
 
-TEST_CASE("tapping the engine button requests an engine toggle and keeps overlay up", "[android]") {
-  Rig rig;
-  rig.controller.bind_director(&rig.session.director(), core::VisualStyle::Milkdrop, true);
-  apply_gesture(rig.controller, Gesture::Tap, {540.0F, 1200.0F});
-  REQUIRE(rig.controller.state().overlay_visible());
-
-  const hosts::desktop::HostRequest req =
-      apply_gesture(rig.controller, Gesture::Tap, widget_center(rig.controller, "engine_toggle"));
-  CHECK(req == hosts::desktop::HostRequest::ToggleEngine);
-  CHECK(rig.controller.state().overlay_visible());
-}
-
 TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset tap-to-select",
           "[android]") {
   std::vector<core::PresetMetadata> many;
@@ -435,6 +425,80 @@ TEST_CASE("buttons and the visual beside a panel react at once", "[android]") {
   REQUIRE(touch_target(f.rig.controller, beside) == TouchTarget::BesideSheet);
   f.tap(beside);
   CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("gaps between the buttons belong to the panel, the visual around it keeps its gestures",
+          "[android]") {
+  for (const ui::Viewport& viewport :
+       {ui::mobile_viewport(), ui::narrow_phone_viewport(), ui::large_text_phone_viewport(),
+        ui::landscape_phone_viewport(), ui::foldable_viewport()}) {
+    INFO(viewport.name);
+    Fingers f;
+    DesktopController& controller = f.rig.controller;
+    controller.set_viewport(viewport);
+    controller.dispatch(ui::UiAction::ShowOverlay);
+    controller.tick(1.0);
+    const ui::LayoutResult layout =
+        ui::compute_layout(controller.state(), viewport, ui::InputMode::Touch);
+    const auto inside = [](const ui::Rect& r, TouchPoint p) {
+      return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+    };
+    const auto dock = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                   [](const ui::WidgetBox& w) { return w.id == "transport_dock"; });
+    REQUIRE(dock != layout.widgets.end());
+
+    // Every point of the panel that is on no button, the passive name and author included.
+    std::vector<TouchPoint> gaps;
+    int on_visual = 0;
+    const float step = 4.0F * viewport.density_scale;
+    for (float y = dock->rect.y + 1.0F; y < dock->rect.y + dock->rect.h; y += step) {
+      for (float x = dock->rect.x + 1.0F; x < dock->rect.x + dock->rect.w; x += step) {
+        const TouchPoint at{x, y};
+        on_visual += touch_target(controller, at) == TouchTarget::Panel ? 0 : 1;
+        if (std::none_of(layout.widgets.begin(), layout.widgets.end(), [&](const ui::WidgetBox& w) {
+              return w.focusable && inside(w.rect, at);
+            })) {
+          gaps.push_back(at);
+        }
+      }
+    }
+    CHECK(on_visual == 0);
+    REQUIRE(gaps.size() > 50U);
+
+    const std::string playing = f.rig.current_id();
+    for (std::size_t i = 0; i < gaps.size(); i += gaps.size() / 16U) {
+      f.tap(gaps[i]);
+      f.tap(gaps[i]);
+      f.stroke(gaps[i], {gaps[i].x, gaps[i].y - 400.0F});
+      f.stroke(gaps[i], {gaps[i].x - 400.0F, gaps[i].y});
+      f.wait(300);
+    }
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK_FALSE(f.liked());
+    CHECK(f.rig.current_id() == playing);
+
+    // Just above the panel: double tap, swipe up, and a single tap.
+    const TouchPoint above{dock->rect.x + dock->rect.w * 0.5F, dock->rect.y - 2.0F};
+    REQUIRE(touch_target(controller, above) == TouchTarget::Visual);
+    f.tap(above);
+    f.tap(above);
+    f.wait(300);
+    CHECK(f.liked());
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    controller.tick(3.0); // The message over the panel goes away.
+    f.stroke(above, {above.x, above.y - 400.0F});
+    CHECK(f.screen() == ui::UiScreen::Library);
+    controller.dispatch(ui::UiAction::CloseScreen);
+    f.tap(above);
+    f.wait(300);
+    CHECK(f.screen() == ui::UiScreen::None);
+
+    // The panel is still fading out, but the visual under it already takes the gestures.
+    REQUIRE(controller.state().panel_leaving);
+    CHECK(touch_target(controller, gaps.front()) == TouchTarget::Visual);
+    f.stroke(gaps.front(), {gaps.front().x, gaps.front().y - 400.0F});
+    CHECK(f.screen() == ui::UiScreen::Library);
+  }
 }
 
 TEST_CASE("swipe up opens the library without showing the controls", "[android]") {

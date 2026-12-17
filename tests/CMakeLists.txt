@@ -110,6 +110,7 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
     unit/test_gl_overlay_renderer.cpp
     unit/test_headless_render.cpp
   )
+  target_include_directories(spectrae_render_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
     spectrae_desktop_lib

@@ -83,8 +83,9 @@ bool has_rule(const LintReport& report, LintRule rule) {
 TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile, and TV",
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
-  const std::array<Viewport, 3> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 11);
+  const std::vector<Viewport> viewports = ui::default_viewports();
+  REQUIRE(scenes.size() == 14);
+  REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
     for (const Viewport& vp : viewports) {
@@ -135,9 +136,9 @@ TEST_CASE("Lint detects TV overscan 5 percent safe-area breaches", "[ui][lint]")
   LayoutResult layout = make_valid_layout(ui::tv_viewport(), InputMode::DPad);
   REQUIRE(ui::lint_layout(layout).passed());
 
-  // 5% of 1920 = 96px. Place brand_title at x = 95px.
+  // 5% of 1920 = 96px. Place preset_title at x = 95px.
   for (WidgetBox& w : layout.widgets) {
-    if (w.id == "brand_title") {
+    if (w.id == "preset_title") {
       w.rect.x = 95.0F;
     }
   }
@@ -179,7 +180,7 @@ TEST_CASE("Lint detects unreachable D-pad focus nodes and invalid focused_id", "
 
   // Also fail when focused_id points to a non-existent or non-focusable widget.
   LayoutResult bad_focus = make_valid_layout(ui::tv_viewport(), InputMode::DPad);
-  bad_focus.focused_id = "brand_title"; // Non-focusable label.
+  bad_focus.focused_id = "preset_title"; // Non-focusable label.
   const LintReport bad_focus_report = ui::lint_layout(bad_focus);
   CHECK_FALSE(bad_focus_report.focus_reachability_ok);
   CHECK(has_rule(bad_focus_report, LintRule::FocusReachability));
@@ -191,7 +192,7 @@ TEST_CASE("Lint detects touch targets smaller than 48dp on Touch mode", "[ui][li
 
   // At density_scale 3.0, 48dp = 144px; 143px = 47.67dp must fail.
   for (WidgetBox& w : layout.widgets) {
-    if (w.id == "ban") {
+    if (w.id == "next") {
       w.rect.h = 143.0F;
     }
   }
@@ -213,7 +214,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
 
   LayoutResult pass_layout = make_valid_layout(ui::desktop_viewport(), InputMode::Pointer);
   for (WidgetBox& w : pass_layout.widgets) {
-    if (w.id == "tier_badge") {
+    if (w.id == "preset_title") {
       w.fg_rgba = grey_pass;
       w.bg_rgba = white;
     }
@@ -222,7 +223,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
 
   LayoutResult fail_layout = make_valid_layout(ui::desktop_viewport(), InputMode::Pointer);
   for (WidgetBox& w : fail_layout.widgets) {
-    if (w.id == "tier_badge") {
+    if (w.id == "preset_title") {
       w.fg_rgba = grey_fail;
       w.bg_rgba = white;
     }
@@ -235,7 +236,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   REQUIRE(ui::lint_layout(layout).passed());
 
   for (WidgetBox& w : layout.widgets) {
-    if (w.id == "tier_badge") {
+    if (w.id == "preset_title") {
       w.fg_rgba = {110, 118, 129, 255};
       w.bg_rgba = {48, 54, 61, 255};
     }
@@ -245,7 +246,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   CHECK(has_rule(report, LintRule::ContrastRatio));
 }
 
-TEST_CASE("Portrait mobile DPad layout connects 3x2 controls and drawer items",
+TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
           "[ui][dpad][lint]") {
   const LayoutResult closed = make_valid_layout(ui::mobile_viewport(), InputMode::DPad);
   const LintReport closed_report = ui::lint_layout(closed);
@@ -294,14 +295,14 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items"
   const SceneEvaluation eval = ui::evaluate_scene(*it, ui::tv_viewport());
   CHECK(eval.layout.focused_id == "next");
   REQUIRE(eval.focus_chain.size() == 4);
-  CHECK(eval.focus_chain[0] == "prev");
+  CHECK(eval.focus_chain[0] == "next"); // docs/ui/spec.md: the first focus on TV.
   CHECK(eval.focus_chain[1] == "play_pause_lock");
   CHECK(eval.focus_chain[2] == "next");
   CHECK(eval.focus_chain[3] == "next");
 
-  // Wrapping left from prev lands on presets_drawer.
+  // Wrapping left from the first button lands on the last one.
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
-  CHECK(ui::apply_dpad_sequence(eval.layout, "prev", left_key) == "presets_drawer");
+  CHECK(ui::apply_dpad_sequence(eval.layout, "favorite", left_key) == "more");
 
   // In the library, Down walks the rows, and Back or Up from the first one reaches the close
   // button.
@@ -343,7 +344,8 @@ TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][ras
   CHECK(any_diff);
 }
 
-TEST_CASE("fullscreen_pure draws no HUD on desktop, mobile, and TV", "[ui][gallery][overlay]") {
+TEST_CASE("fullscreen_pure draws no controls on desktop, mobile, and TV",
+          "[ui][gallery][overlay]") {
   CHECK_FALSE(UiState{}.has_content());
   CHECK(UiState{}.fullscreen);
 
@@ -460,8 +462,8 @@ TEST_CASE("every message fits on every screen, and only Hidden offers Undo", "[u
       const LayoutResult layout = ui::compute_layout(UiState{.message = message}, vp, mode);
       INFO("viewport=" << vp.name << " message=" << ui::message_text(message, mode));
       CHECK(ui::lint_layout(layout).passed());
-      REQUIRE(layout.widgets.size() == (message == UiMessage::Hidden ? 2U : 1U));
-      CHECK(layout.widgets.front().label == ui::message_text(message, mode));
+      REQUIRE(layout.widgets.size() == (message == UiMessage::Hidden ? 3U : 2U));
+      CHECK(layout.widgets[1].label == ui::message_text(message, mode));
     }
   }
   CHECK(ui::message_text(UiMessage::FirstRunHint, InputMode::Pointer) == "Click for controls");
@@ -474,7 +476,7 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   ui::UiTheme theme = ui::default_dark_theme();
   theme.pane = {255, 0, 255, 255};
   theme.ink = {0, 255, 0, 255};
-  theme.radius_bar = 0.0F;
+  theme.radius_dock = 0.0F; // A remote on a desktop screen gets the wide dock.
   theme.focus_ring_width = 4.0F;
 
   const LayoutResult dark = ui::compute_layout(state, vp, InputMode::DPad);
@@ -488,9 +490,9 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
     CHECK(custom.widgets[i].rect.y == dark.widgets[i].rect.y);
     CHECK(custom.widgets[i].rect.w == dark.widgets[i].rect.w);
     CHECK(custom.widgets[i].rect.h == dark.widgets[i].rect.h);
-    CHECK(custom.widgets[i].corner_radius == 0.0F);
   }
-  REQUIRE(custom.widgets.front().id == "brand_title");
+  REQUIRE(custom.widgets.front().id == "transport_dock");
+  CHECK(custom.widgets.front().corner_radius == 0.0F);
   CHECK(custom.widgets.front().bg_rgba.g == 0);
   const std::vector<ui::DrawRectCmd> rects = commands_of<ui::DrawRectCmd>(custom.draw_list);
   CHECK(std::any_of(rects.begin(), rects.end(), [](const ui::DrawRectCmd& r) {
@@ -505,8 +507,9 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   ui::IUiOverlayRenderer& renderer = custom_renderer;
   dark_renderer.render_overlay(state, vp, InputMode::DPad);
   renderer.render_overlay(state, vp, InputMode::DPad);
-  CHECK(dark_frame.rgba == ui::render_gallery_frame(dark).rgba);
-  CHECK(custom_frame.rgba == ui::render_gallery_frame(custom).rgba);
+  const ui::AnimationValues playing{.change_progress = state.ring_progress};
+  CHECK(dark_frame.rgba == ui::render_gallery_frame(dark, playing).rgba);
+  CHECK(custom_frame.rgba == ui::render_gallery_frame(custom, playing).rgba);
   CHECK(custom_frame.rgba != dark_frame.rgba);
 
   // A hidden overlay leaves the visualizer frame untouched.
@@ -671,7 +674,7 @@ TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][lay
   const UiState state = library_state(presets);
 
   for (const Viewport& vp :
-       {Viewport{"short", 640, 220, 1.0F, false}, Viewport{"ultra_short", 640, 130, 1.0F, false}}) {
+       {Viewport{"short", 640, 220, 1.0F, false}, Viewport{"ultra_short", 640, 110, 1.0F, false}}) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
     const ui::Rect& panel = layout.drawer_scroll.drawer_rect;
@@ -732,46 +735,15 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
         bot_layout.drawer_scroll.drawer_rect.y + bot_layout.drawer_scroll.drawer_rect.h + 0.01F);
 }
 
-TEST_CASE("Engine toggle button passes all layout lints across desktop, mobile, and TV",
-          "[ui][layout][lint]") {
-  for (const core::VisualStyle style : {core::VisualStyle::Milkdrop, core::VisualStyle::Spectrum}) {
-    for (const Viewport& vp : ui::default_viewports()) {
-      const UiState state{
-          .screen = UiScreen::Controls,
-          .title = "Geiss - Cosmic Plasma",
-          .style = style,
-          .can_switch_style = true,
-          .audio_source_label = "AUDIO: VISUALIZER(0)",
-          .audio_status_banner = "FALLBACK: Visualizer API active",
-          .focused_id = "prev",
-      };
-      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
-      INFO("viewport=" << vp.name << " style=" << static_cast<int>(style));
-      CHECK(ui::lint_layout(layout).passed());
-      const auto button =
-          std::find_if(layout.widgets.begin(), layout.widgets.end(),
-                       [](const WidgetBox& w) { return w.id == "engine_toggle" && w.visible; });
-      REQUIRE(button != layout.widgets.end());
-      CHECK(button->label ==
-            (style == core::VisualStyle::Spectrum ? "ENGINE: NATIVE" : "ENGINE: MILKDROP"));
-    }
-  }
-}
-
 TEST_CASE("Names too long for their box are cut with an ellipsis on every screen",
           "[ui][layout][lint]") {
   const std::string name = "\xC5\x81ukasz & Rovastar - Hyperkaleidoscope (Glow Mix) [Extended "
                            "Remix for Very Wide Screens, Second Edition]";
-  std::vector<Viewport> viewports{{"phone_landscape", 2400, 1080, 3.0F, false},
-                                  {"foldable", 1968, 2184, 2.625F, false}};
+  REQUIRE(name.size() > 80U);
   for (const Viewport& vp : ui::default_viewports()) {
-    viewports.push_back(vp);
-  }
-  for (const Viewport& vp : viewports) {
     UiState controls{.screen = UiScreen::Controls};
     controls.title = name;
-    controls.audio_source_label = "AUDIO: " + name;
-    controls.audio_status_banner = "FALLBACK: " + name;
+    controls.author = name;
     std::size_t cut = 0;
     for (const UiState& state : {controls, library_state({{.id = "a", .title = name}})}) {
       const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
@@ -782,7 +754,7 @@ TEST_CASE("Names too long for their box are cut with an ellipsis on every screen
         cut += w.label.ends_with("\xE2\x80\xA6") ? 1U : 0U;
       }
     }
-    CHECK(cut >= 3U); // The banner fits in full on desktop.
+    CHECK(cut >= 2U); // Name and author in the controls; a TV's library row holds the name.
   }
 }
 
@@ -957,7 +929,7 @@ TEST_CASE("text_density follows the system font size within limits and not on TV
   CHECK(ui::text_density(tv) == 1.5F);
 }
 
-TEST_CASE("Larger system text grows the labels and still fits every scene", "[ui][layout][lint]") {
+TEST_CASE("Larger system text grows the text rows but not the buttons", "[ui][layout][lint]") {
   const auto find = [](const LayoutResult& layout, std::string_view id) {
     return *std::find_if(layout.widgets.begin(), layout.widgets.end(),
                          [id](const WidgetBox& w) { return w.id == id; });
@@ -971,18 +943,17 @@ TEST_CASE("Larger system text grows the labels and still fits every scene", "[ui
         vp.text_scale = scale;
         const SceneEvaluation large = ui::evaluate_scene(scene, vp);
         CHECK(large.lint.passed());
-        if (scene.state.screen != UiScreen::Controls) {
+        if (scene.id != "controls") {
           continue;
         }
-        // The top row holds its four labels side by side.
-        CHECK(find(large.layout, "brand_title").rect.x + find(large.layout, "brand_title").rect.w <=
-              find(large.layout, "tier_badge").rect.x);
         // Text grows, buttons do not, and TV ignores the setting.
         const WidgetBox before = find(normal, "preset_title");
         const WidgetBox after = find(large.layout, "preset_title");
         CHECK(after.text_density == Catch::Approx(before.text_density * (vp.is_tv ? 1.0F : scale)));
+        CHECK(after.rect.h >= before.rect.h);
         CHECK(find(large.layout, "next").rect.h == find(normal, "next").rect.h);
-        CHECK(find(large.layout, "next").text_density >= find(normal, "next").text_density);
+        CHECK(find(large.layout, "next").icon_px == find(normal, "next").icon_px);
+        CHECK(find(large.layout, "transport_dock").rect.h >= find(normal, "transport_dock").rect.h);
       }
     }
   }
@@ -998,6 +969,317 @@ TEST_CASE("Larger system text grows the labels and still fits every scene", "[ui
   }
   CHECK(std::any_of(texts.begin(), texts.end(),
                     [](const ui::DrawTextCmd& cmd) { return cmd.density == Catch::Approx(3.9F); }));
+}
+
+std::optional<WidgetBox> widget(const LayoutResult& layout, std::string_view id) {
+  for (const WidgetBox& w : layout.widgets) {
+    if (w.id == id) {
+      return w;
+    }
+  }
+  return std::nullopt;
+}
+
+LayoutResult controls_on(const Viewport& vp, UiState state = ui::default_scenes().front().state) {
+  return ui::compute_layout(state, vp, ui::default_input_mode(vp));
+}
+
+TEST_CASE("the form factor follows the size in dp inside the insets", "[ui][layout]") {
+  using ui::FormFactor;
+  const auto touch = [](std::uint32_t w, std::uint32_t h, ui::Insets insets = {}) {
+    Viewport vp{.name = "v", .width = w, .height = h, .density_scale = 1.0F, .insets = insets};
+    return ui::form_factor(vp, InputMode::Touch);
+  };
+  CHECK(touch(390, 844) == FormFactor::Dock);
+  CHECK(touch(599, 900) == FormFactor::Dock);
+  CHECK(touch(600, 900) == FormFactor::WideDock);
+  CHECK(touch(844, 390) == FormFactor::Bar);
+  CHECK(touch(680, 390) == FormFactor::Bar);
+  CHECK(touch(679, 390) == FormFactor::WideDock);
+  CHECK(touch(700, 390, {.left = 30.0F}) == FormFactor::WideDock); // 670 dp are left.
+  CHECK(touch(844, 600) == FormFactor::WideDock);                  // Not low enough.
+  CHECK(ui::form_factor(ui::desktop_viewport(), InputMode::Pointer) == FormFactor::Bar);
+  CHECK(ui::form_factor({"d", 839, 900, 1.0F, false}, InputMode::Pointer) == FormFactor::WideDock);
+  CHECK(ui::form_factor(ui::foldable_viewport(), InputMode::Touch) == FormFactor::WideDock);
+  CHECK(ui::form_factor(ui::tv_viewport(), InputMode::DPad) == FormFactor::Tv);
+}
+
+TEST_CASE("the dock has the sizes of the spec on a phone, a narrow phone, and a foldable",
+          "[ui][layout]") {
+  const auto width_dp = [](const LayoutResult& layout, std::string_view id) {
+    return widget(layout, id)->rect.w / layout.viewport.density_scale;
+  };
+  const std::array<std::string_view, 5> row{"presets_drawer", "prev", "play_pause_lock", "next",
+                                            "more"};
+  struct Case {
+    Viewport viewport;
+    float panel;
+    std::array<float, 5> sizes;
+    float gap;
+    float bottom;
+  };
+  const Viewport phone{"phone", 390, 844, 1.0F, false};
+  const Viewport at_360{"phone", 360, 780, 1.0F, false};
+  const Viewport at_320{"phone", 320, 700, 1.0F, false};
+  const Viewport fold{"foldable", 750, 832, 1.0F, false};
+  for (const Case& c : {Case{phone, 358.0F, {52, 56, 76, 56, 52}, 8.5F, 20.0F},
+                        Case{at_360, 344.0F, {48, 48, 64, 48, 48}, 18.0F, 20.0F},
+                        Case{at_320, 304.0F, {48, 48, 64, 48, 48}, 8.0F, 20.0F},
+                        Case{fold, 452.0F, {52, 56, 76, 56, 52}, 32.0F, 28.0F}}) {
+    INFO("width=" << c.viewport.width);
+    const LayoutResult layout = controls_on(c.viewport);
+    const ui::Rect panel = widget(layout, "transport_dock")->rect;
+    CHECK(panel.w == Catch::Approx(c.panel));
+    CHECK(panel.x == Catch::Approx((static_cast<float>(c.viewport.width) - c.panel) / 2.0F));
+    CHECK(static_cast<float>(c.viewport.height) - panel.y - panel.h == Catch::Approx(c.bottom));
+    for (std::size_t i = 0; i < row.size(); ++i) {
+      CHECK(width_dp(layout, row[i]) == Catch::Approx(c.sizes[i]));
+    }
+    for (std::size_t i = 1; i < row.size(); ++i) {
+      const ui::Rect left = widget(layout, row[i - 1])->rect;
+      CHECK(widget(layout, row[i])->rect.x - left.x - left.w == Catch::Approx(c.gap));
+    }
+    CHECK(widget(layout, "mood")->rect.h == Catch::Approx(48.0F));
+    CHECK(widget(layout, "mood_detail")->label == "next in 13 s");
+    CHECK_FALSE(widget(layout, "fullscreen").has_value());
+  }
+}
+
+TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]") {
+  const LayoutResult desktop = controls_on(ui::desktop_viewport());
+  const LayoutResult landscape = controls_on(ui::landscape_phone_viewport());
+  for (const LayoutResult* layout : {&desktop, &landscape}) {
+    float x = 0.0F;
+    for (const std::string_view id :
+         {"favorite", "prev", "play_pause_lock", "next", "mood", "presets_drawer", "more"}) {
+      INFO(layout->viewport.name << " " << id);
+      const ui::Rect rect = widget(*layout, id)->rect;
+      CHECK(rect.x >= x);
+      x = rect.x + rect.w;
+    }
+  }
+  CHECK(widget(desktop, "fullscreen").has_value());
+  CHECK_FALSE(widget(landscape, "fullscreen").has_value());
+  CHECK(widget(desktop, "transport_dock")->rect.x == Catch::Approx(28.0F));
+  CHECK(widget(landscape, "transport_dock")->rect.x == Catch::Approx(14.0F * 2.75F));
+  // Stay is centered; from 1000 dp the mood button is one line, below it two.
+  const ui::Rect stay = widget(desktop, "play_pause_lock")->rect;
+  CHECK(stay.x + stay.w / 2.0F == Catch::Approx(640.0F));
+  CHECK(widget(desktop, "mood_name")->rect.y == widget(desktop, "mood_detail")->rect.y);
+  CHECK(widget(landscape, "mood_name")->rect.y < widget(landscape, "mood_detail")->rect.y);
+
+  // A narrow bar keeps the right group whole and cuts the name.
+  UiState state = ui::default_scenes().front().state;
+  state.title = std::string(90, 'W');
+  state.locked = true;
+  const LayoutResult narrow = controls_on({"phone_w", 680, 360, 1.0F, false}, state);
+  CHECK(widget(narrow, "preset_title")->label.ends_with("\xE2\x80\xA6"));
+  CHECK(widget(narrow, "mood_detail")->label == "staying");
+  const ui::Rect mood = widget(narrow, "mood")->rect;
+  CHECK(widget(narrow, "next")->rect.x + widget(narrow, "next")->rect.w < mood.x);
+}
+
+TEST_CASE("Stay shows the elapsed time, or a white button while on", "[ui][layout]") {
+  UiState state = ui::default_scenes().front().state;
+  const Viewport phone = ui::mobile_viewport();
+  const LayoutResult playing = controls_on(phone, state);
+  CHECK(widget(playing, "play_pause_lock")->icon == ui::IconId::LockOpen);
+  CHECK(commands_of<ui::DrawArcCmd>(playing.draw_list).size() == 1U);
+  CHECK(widget(playing, "mood_name")->label == "Everything");
+
+  state.locked = true;
+  state.seconds_left.reset();
+  state.pool = core::PlaybackPool::Calm;
+  const LayoutResult held = controls_on(phone, state);
+  const WidgetBox stay = *widget(held, "play_pause_lock");
+  CHECK(stay.icon == ui::IconId::Lock);
+  CHECK(stay.bg_rgba.r == 255);
+  CHECK(commands_of<ui::DrawArcCmd>(held.draw_list).empty());
+  CHECK(widget(held, "mood_name")->label == "Calm");
+  CHECK(widget(held, "mood_detail")->label == "staying on this one");
+
+  state.locked = false;
+  state.seconds_left = ui::countdown_seconds(100.0);
+  CHECK(widget(controls_on(phone, state), "mood_detail")->label == "next in 2 min");
+
+  state.style = core::VisualStyle::Spectrum;
+  state.can_switch_style = true;
+  state.seconds_left.reset();
+  const LayoutResult bars = controls_on(phone, state);
+  CHECK(widget(bars, "mood_name")->label == "Spectrum bars");
+  CHECK_FALSE(widget(bars, "mood_detail").has_value());
+  CHECK(commands_of<ui::DrawArcCmd>(bars.draw_list).empty());
+}
+
+TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]") {
+  for (Viewport vp : ui::default_viewports()) {
+    if (vp.is_tv) {
+      continue;
+    }
+    const float d = vp.density_scale;
+    // Side insets leave the 320 dp the layout needs; narrower safe areas are scaled down.
+    const float side = std::clamp((static_cast<float>(vp.width) / d - 320.0F) / 2.0F, 0.0F, 20.0F);
+    vp.insets = {.left = side * d, .top = 40.0F * d, .right = side * d, .bottom = 34.0F * d};
+    for (const SceneSpec& scene : ui::default_scenes()) {
+      INFO("viewport=" << vp.name << " scene=" << scene.id);
+      const SceneEvaluation eval = ui::evaluate_scene(scene, vp);
+      std::string failures;
+      for (const ui::LintViolation& violation : eval.lint.violations) {
+        failures += violation.widget_id + ": " + violation.message + "; ";
+      }
+      INFO(failures);
+      CHECK(eval.lint.passed());
+      for (const WidgetBox& w : eval.layout.widgets) {
+        const float top = w.clip_rect ? std::max(w.rect.y, w.clip_rect->y) : w.rect.y;
+        const float bottom = w.clip_rect
+                                 ? std::min(w.rect.y + w.rect.h, w.clip_rect->y + w.clip_rect->h)
+                                 : w.rect.y + w.rect.h;
+        CHECK(w.rect.x >= vp.insets.left - 0.1F);
+        CHECK(w.rect.x + w.rect.w <= static_cast<float>(vp.width) - vp.insets.right + 0.1F);
+        CHECK(top >= vp.insets.top - 0.1F);
+        CHECK(bottom <= static_cast<float>(vp.height) - vp.insets.bottom + 0.1F);
+      }
+    }
+  }
+  CHECK(ui::safe_area_insets(400, 800, 10, 20, 370, 750, 2.0F) ==
+        ui::Insets{20.0F, 40.0F, 40.0F, 60.0F});
+  CHECK(ui::safe_area_insets(400, 800, 0, 0, 0, 0, 2.0F) == ui::Insets{});
+  CHECK(ui::safe_area_insets(0, 0, 0, 0, 10, 10, 2.0F) == ui::Insets{});
+}
+
+TEST_CASE("below 320 dp the panel is laid out at 320 and scaled down", "[ui][layout]") {
+  const LayoutResult at_320 = controls_on({"phone_s", 320, 640, 1.0F, false});
+  const LayoutResult at_240 = controls_on({"phone_s", 240, 480, 1.0F, false});
+  REQUIRE(at_240.widgets.size() == at_320.widgets.size());
+  for (std::size_t i = 0; i < at_240.widgets.size(); ++i) {
+    INFO(at_240.widgets[i].id);
+    // Text boxes round to whole pixels.
+    CHECK(at_240.widgets[i].rect.x == Catch::Approx(0.75F * at_320.widgets[i].rect.x).margin(1.0));
+    CHECK(at_240.widgets[i].rect.w == Catch::Approx(0.75F * at_320.widgets[i].rect.w).margin(1.0));
+    CHECK(at_240.widgets[i].rect.h == Catch::Approx(0.75F * at_320.widgets[i].rect.h).margin(1.0));
+  }
+  CHECK(ui::lint_layout(at_240).text_overflow_ok);
+}
+
+TEST_CASE("larger text never cuts the title of a sheet", "[ui][layout]") {
+  for (const ui::UiScreen screen :
+       {ui::UiScreen::Library, ui::UiScreen::Mood, ui::UiScreen::More, ui::UiScreen::Settings}) {
+    UiState state = library_state(numbered_visuals(3, "Visual "));
+    state.screen = screen;
+    for (const Viewport& vp : {ui::large_text_phone_viewport(), ui::narrow_phone_viewport()}) {
+      INFO("viewport=" << vp.name << " screen=" << static_cast<int>(screen));
+      Viewport large = vp;
+      large.text_scale = 1.3F;
+      CHECK_FALSE(
+          widget(controls_on(large, state), "drawer_header")->label.ends_with("\xE2\x80\xA6"));
+    }
+  }
+}
+
+TEST_CASE("the large heart stays clear of the message and the panel", "[ui][layout]") {
+  UiState state = ui::default_scenes().front().state;
+  state.heart = true;
+  state.message = ui::UiMessage::Liked;
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    const ui::Rect heart = widget(layout, "heart")->rect;
+    CHECK(heart.y >= 0.0F);
+    CHECK(heart.y + heart.h <= widget(layout, "message")->rect.y);
+  }
+}
+
+TEST_CASE("folding keeps the open screen and moves it to the new shape", "[ui][layout]") {
+  const UiState state = library_state(numbered_visuals(30, "Visual "));
+  const LayoutResult open = controls_on(ui::foldable_viewport(), state);
+  const LayoutResult closed = controls_on(ui::mobile_viewport(), state);
+  CHECK(open.drawer_scroll.open);
+  CHECK(closed.drawer_scroll.open);
+  CHECK_FALSE(open.visual_covered);
+  CHECK(closed.visual_covered);
+  CHECK(open.drawer_scroll.drawer_rect.w == Catch::Approx(1968.0F / 2.0F)); // Half beats 400 dp.
+  CHECK(closed.drawer_scroll.drawer_rect.w == Catch::Approx(1080.0F));
+}
+
+TEST_CASE("every button says what it does, and internals stay off the screen", "[ui][layout]") {
+  for (const Viewport& vp : ui::default_viewports()) {
+    for (const SceneSpec& scene : ui::default_scenes()) {
+      INFO("viewport=" << vp.name << " scene=" << scene.id);
+      for (const WidgetBox& w : ui::evaluate_scene(scene, vp).layout.widgets) {
+        if (w.focusable) {
+          CHECK_FALSE((w.label.empty() && w.accessible_label.empty()));
+        }
+        CHECK(w.id != "ban");
+        CHECK(w.id != "engine_toggle");
+        CHECK(w.id != "tier_badge");
+        CHECK(w.label.find("AUDIO") == std::string::npos);
+        CHECK(w.label.find("SPECTRAE") == std::string::npos);
+        if (scene.id != "performance") {
+          CHECK(w.label.find("fps") == std::string::npos);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("the performance readout names the sound source in words", "[ui][layout]") {
+  UiState state;
+  state.show_performance = true;
+  state.fps = 120.0F;
+  state.internal_scale = 1.0F;
+  for (const auto& [label, words] :
+       {std::pair{"AUDIO: PULSE MONITOR", "system sound"},
+        std::pair{"AUDIO: VISUALIZER(0)", "system sound"},
+        std::pair{"AUDIO: MICROPHONE", "microphone"}, std::pair{"AUDIO: SYNTHETIC", "demo beat"},
+        std::pair{"AUDIO: BEAT.WAV", "audio file"}, std::pair{"AUDIO: NONE", "no sound"}}) {
+    state.audio_source_label = label;
+    const LayoutResult layout = controls_on(ui::desktop_viewport(), state);
+    CHECK(widget(layout, "perf_text")->label == std::string("120 fps, scale 1.00, ") + words);
+    CHECK(widget(layout, "perf_pill")->rect.x < 100.0F);
+    CHECK(widget(layout, "perf_pill")->rect.y < 100.0F);
+  }
+  state.show_performance = false;
+  CHECK(controls_on(ui::desktop_viewport(), state).widgets.empty());
+}
+
+TEST_CASE("every command of the panel slides and fades, and nothing else does", "[ui][raster]") {
+  const Viewport phone = ui::mobile_viewport();
+  const LayoutResult layout = controls_on(phone);
+  const ui::DrawList& list = layout.draw_list;
+  REQUIRE_FALSE(list.commands.empty());
+  CHECK(std::all_of(list.commands.begin(), list.commands.end(), ui::has_reveal));
+  CHECK(list.slide_distance == 18.0F * 3.0F);
+
+  const auto render = [&list](float shown) {
+    ui::RgbaImage image = ui::make_solid_image(list.width, list.height, {0, 0, 0, 0});
+    ui::rasterize_draw_list(image, list, 1.0F, 1.0F, {.animation = {.reveal = shown}});
+    return image;
+  };
+  const auto first_row = [](const ui::RgbaImage& image) {
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4U) {
+      if (image.rgba[i] != 0U) {
+        return std::pair{(i / 4U) / image.width, image.rgba[i]};
+      }
+    }
+    return std::pair{std::size_t{0}, std::uint8_t{0}};
+  };
+  const auto [full_y, full_alpha] = first_row(render(1.0F));
+  const auto [half_y, half_alpha] = first_row(render(0.5F));
+  CHECK(half_y == full_y + 27U);
+  CHECK(half_alpha < full_alpha);
+  CHECK(first_row(render(0.0F)).second == 0U);
+
+  // What floats over the panel stays where it is, and so do sheets.
+  UiState state;
+  state.show_performance = true;
+  state.message = ui::UiMessage::Hidden;
+  state.heart = true;
+  for (const ui::UiScreen screen : {ui::UiScreen::None, ui::UiScreen::Library}) {
+    state.screen = screen;
+    const ui::DrawList still = ui::compute_layout(state, phone, ui::InputMode::Touch).draw_list;
+    REQUIRE_FALSE(still.commands.empty());
+    CHECK(std::none_of(still.commands.begin(), still.commands.end(), ui::has_reveal));
+  }
 }
 
 } // namespace

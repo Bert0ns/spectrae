@@ -1,0 +1,170 @@
+#include "layout_parts.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+
+// What floats over the screens: the performance readout, the heart, messages, and tooltips.
+namespace spectrae::ui::detail {
+namespace {
+
+// The words for the host's name of the capture in use.
+std::string_view sound_source(std::string_view label) {
+  const auto has = [label](std::string_view word) {
+    return label.find(word) != std::string_view::npos;
+  };
+  if (has("MICROPHONE")) {
+    return "microphone";
+  }
+  if (has("SYNTHETIC")) {
+    return "demo beat";
+  }
+  if (has(".WAV")) {
+    return "audio file";
+  }
+  if (has("PULSE") || has("WASAPI") || has("CAPTURE") || has("VISUALIZER")) {
+    return "system sound";
+  }
+  return "no sound";
+}
+
+std::string tooltip_text(const WidgetBox& widget) {
+  const std::string_view id = widget.id;
+  const std::string_view key = id == "prev"              ? "Left"
+                               : id == "next"            ? "Right"
+                               : id == "play_pause_lock" ? "L"
+                               : id == "favorite"        ? "V"
+                               : id == "presets_drawer"  ? "D"
+                               : id == "mood"            ? "M"
+                               : id == "fullscreen"      ? "F"
+                               : id == "close"           ? "Esc"
+                               : id == "undo"            ? "Z"
+                                                         : "";
+  std::string text = id == "mood"           ? "What plays next"
+                     : widget.label.empty() ? widget.accessible_label
+                                            : widget.label;
+  if (!text.empty() && !key.empty()) {
+    text += " (" + std::string(key) + ")";
+  }
+  return text;
+}
+
+} // namespace
+
+void layout_performance(Frame& f) {
+  const UiState& state = f.state;
+  if (!state.show_performance || is_sheet(state.screen)) {
+    return;
+  }
+  char numbers[48];
+  std::snprintf(numbers, sizeof(numbers), "%d fps, scale %.2f, ",
+                static_cast<int>(std::lround(state.fps)),
+                static_cast<double>(state.internal_scale));
+  const std::string text = numbers + std::string(sound_source(state.audio_source_label));
+  const float margin = f.form == FormFactor::Tv ? 0.0F : f.px(12.0F);
+  const float pad = f.px(12.0F);
+  const float room = std::max(0.0F, f.safe.w - 2.0F * margin - 2.0F * pad);
+  const float width = std::min(room, std::ceil(measure_text(TextStyle::Secondary, text, f.text)));
+  const float height = f.line(TextStyle::Secondary) + f.px(12.0F);
+  const Rect pane{f.safe.x + margin, f.safe.y + margin, width + 2.0F * pad, height};
+  f.add(fill_box("perf_pill", pane, f.theme.pane, height * 0.5F));
+  f.add(text_box("perf_text", text, {pane.x + pad, pane.y, width, pane.h}, f.theme.ink_secondary,
+                 TextStyle::Secondary, f.text));
+}
+
+namespace {
+
+float message_height(const Frame& f) {
+  return std::max(f.px(52.0F), f.line(TextStyle::Label));
+}
+
+} // namespace
+
+void layout_heart(Frame& f, float message_bottom) {
+  if (!f.state.heart) {
+    return;
+  }
+  // Centered, unless the message or the panel needs the room: then it moves up.
+  const float lowest = f.state.message == UiMessage::None
+                           ? message_bottom
+                           : message_bottom - message_height(f) - f.px(12.0F);
+  const float side =
+      std::max(0.0F, std::min({f.px(120.0F), f.safe.w, f.safe.h, lowest - f.safe.y}));
+  const float y = std::max(f.safe.y, std::min(f.safe.y + (f.safe.h - side) * 0.5F, lowest - side));
+  WidgetBox heart =
+      icon_box("heart", IconId::HeartFilled, {f.safe.x + (f.safe.w - side) * 0.5F, y, side, side},
+               f.theme.ink, side * 0.8F);
+  heart.outline_rgba = f.theme.solid;
+  heart.outline_px = f.px(3.0F);
+  f.add(std::move(heart));
+}
+
+void layout_message(Frame& f, float bottom, FocusRows& rows) {
+  const bool undo = f.state.message == UiMessage::Hidden;
+  const std::string_view text = message_text(f.state.message, f.result.input_mode);
+  const float pad = f.px(20.0F);
+  const float height = message_height(f);
+  const float room = std::max(0.0F, f.safe.w - f.px(16.0F));
+  const float undo_w =
+      undo ? std::max(f.px(64.0F),
+                      std::ceil(measure_text(TextStyle::Label, "Undo", f.text)) + 2.0F * pad)
+           : 0.0F;
+  const float text_room = std::max(0.0F, room - undo_w - (undo ? pad : 2.0F * pad));
+  // A long message shrinks before it is cut.
+  const float density =
+      fit_density(TextStyle::Label, text, text_room, f.text, std::min(f.dp, f.text));
+  const float text_w =
+      std::min(text_room, std::ceil(measure_text(TextStyle::Label, text, density)));
+  const float width = text_w + (undo ? pad + undo_w : 2.0F * pad);
+  const Rect pane{f.safe.x + (f.safe.w - width) * 0.5F, bottom - height, width, height};
+  f.add(fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel)));
+  f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink,
+                 TextStyle::Label, density));
+  if (undo) {
+    WidgetBox button = text_box("undo", "Undo", {pane.x + pane.w - undo_w, pane.y, undo_w, height},
+                                f.theme.accent_text, TextStyle::Label, f.text, true);
+    button.passive = false;
+    button.focusable = true;
+    button.touch_target = true;
+    button.corner_radius = f.px(f.theme.radius_panel);
+    f.add(std::move(button));
+    rows.insert(rows.begin(), {"undo"});
+    if (f.state.screen == UiScreen::None) {
+      f.result.initial_focus_id = "undo";
+    }
+  }
+}
+
+void layout_tooltip(Frame& f) {
+  if (!f.state.tooltip) {
+    return;
+  }
+  const auto& widgets = f.result.widgets;
+  const auto it = std::find_if(widgets.begin(), widgets.end(), [&](const WidgetBox& w) {
+    return !w.passive && w.focusable && w.id == f.state.hovered_id;
+  });
+  if (it == widgets.end()) {
+    return;
+  }
+  const std::string text = tooltip_text(*it);
+  if (text.empty()) {
+    return;
+  }
+  const Rect target = it->rect;
+  const float pad = f.px(10.0F);
+  const float height = f.line(TextStyle::Secondary) + f.px(12.0F);
+  const float text_w = std::min(std::max(0.0F, f.safe.w - 2.0F * pad),
+                                std::ceil(measure_text(TextStyle::Secondary, text, f.text)));
+  const float width = text_w + 2.0F * pad;
+  const float x = std::clamp(target.x + (target.w - width) * 0.5F, f.safe.x,
+                             std::max(f.safe.x, f.safe.x + f.safe.w - width));
+  const float above = target.y - f.px(8.0F) - height;
+  const float y = above >= f.safe.y ? above : target.y + target.h + f.px(8.0F);
+  f.add(fill_box("tooltip", {x, y, width, height}, f.theme.pane, f.px(8.0F)));
+  f.add(text_box("tooltip_text", text, {x + pad, y, text_w, height}, f.theme.ink,
+                 TextStyle::Secondary, f.text));
+}
+
+} // namespace spectrae::ui::detail

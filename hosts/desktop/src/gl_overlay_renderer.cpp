@@ -25,7 +25,8 @@ namespace {
 
 // Every shape is one instance of a four-vertex strip, in pixels of the draw list from the top left.
 // The quad is already cut to the clip rectangle, so clipping never splits a batch.
-// a_params.x is the Kind below; the others depend on it, as noted at the functions that add them.
+// a_params.x is the Kind below and a_params.w is 1 for commands with `reveal`; the others depend on
+// the kind, as noted at the functions that add them.
 constexpr const char* kVertexShader = R"(
 layout(location = 0) in vec4 a_bounds;
 layout(location = 1) in vec4 a_shape;
@@ -35,6 +36,7 @@ layout(location = 4) in vec4 a_fill;
 layout(location = 5) in vec4 a_border;
 uniform vec2 u_size;
 uniform float u_animation[2]; // By AnimationTag.
+uniform float u_reveal_offset;
 out vec2 v_pos;
 flat out vec4 v_shape;
 flat out vec4 v_params;
@@ -48,7 +50,13 @@ void main() {
   v_uv = a_uv;
   v_fill = vec4(a_fill.rgb * a_fill.a, a_fill.a);
   v_border = vec4(a_border.rgb * a_border.a, a_border.a);
-  vec2 ndc = v_pos / u_size * 2.0 - 1.0;
+  vec2 pos = v_pos;
+  if (a_params.w > 0.0) { // Only the quad moves: the fragment shader works in the list's place.
+    pos.y += u_reveal_offset;
+    v_fill *= u_animation[1];
+    v_border *= u_animation[1];
+  }
+  vec2 ndc = pos / u_size * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
   if (int(a_params.x) == 3) {
     float sweep = u_animation[int(a_params.z)];
@@ -274,15 +282,16 @@ bool is_finite(const ui::Rect& r) {
   return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.w) && std::isfinite(r.h);
 }
 
-// The whole pixels `rect` touches on a canvas of `width` x `height`, inside `clip`.
+// The whole pixels `rect` touches between `top` and the other edges of a canvas of `width` x
+// `height`, inside `clip`.
 std::optional<std::array<float, 4>> touched_pixels(const ui::Rect& rect,
-                                                   const std::optional<ui::Rect>& clip, float width,
-                                                   float height) {
+                                                   const std::optional<ui::Rect>& clip, float top,
+                                                   float width, float height) {
   if (!is_finite(rect) || !(rect.w > 0.0F && rect.h > 0.0F) ||
       (clip.has_value() && !is_finite(*clip))) {
     return std::nullopt;
   }
-  std::array<float, 4> b{std::max(0.0F, std::floor(rect.x)), std::max(0.0F, std::floor(rect.y)),
+  std::array<float, 4> b{std::max(0.0F, std::floor(rect.x)), std::max(top, std::floor(rect.y)),
                          std::min(width, std::ceil(rect.x + rect.w)),
                          std::min(height, std::ceil(rect.y + rect.h))};
   if (clip.has_value()) {
@@ -341,6 +350,7 @@ struct GlOverlayRenderer::Impl {
   GLuint program = 0;
   GLint size_location = -1;
   GLint animation_location = -1;
+  GLint reveal_offset_location = -1;
   GLuint vertex_array = 0;
   GLuint buffer = 0;
   GLuint atlas_texture = 0;
@@ -355,12 +365,11 @@ struct GlOverlayRenderer::Impl {
   std::optional<std::tuple<std::uint64_t, ui::Viewport, ui::InputMode>> layout_key;
 
   ui::DrawList list;
-  bool list_reveals = false;
   std::vector<ImageUse> uses; // In list order.
   std::uint64_t frame = 0;
 
-  bool stale = true; // The geometry no longer matches the list.
-  float built_reveal = 1.0F;
+  bool stale = true;      // The geometry no longer matches the list.
+  bool revealing = false; // The command being built has `reveal`.
   std::vector<Instance> instances;
   std::vector<Batch> batches;
   bool atlas_full = false;
@@ -471,6 +480,11 @@ struct GlOverlayRenderer::Impl {
   // Geometry
   // ---------------------------------------------------------------------------------------
 
+  // The upper edge of what can be seen. Commands that slide down start higher.
+  [[nodiscard]] float top() const {
+    return revealing ? -std::ceil(std::max(list.slide_distance, 0.0F)) : 0.0F;
+  }
+
   void add(const Instance& instance, GLuint texture = 0) {
     if (batches.empty() ||
         (texture != 0U && batches.back().texture != 0U && batches.back().texture != texture)) {
@@ -479,12 +493,13 @@ struct GlOverlayRenderer::Impl {
       batches.back().texture = texture;
     }
     instances.push_back(instance);
+    instances.back().params[3] = revealing ? 1.0F : 0.0F;
     ++batches.back().count;
   }
 
   [[nodiscard]] std::optional<std::array<float, 4>>
   bounds_of(const ui::Rect& rect, const std::optional<ui::Rect>& clip) const {
-    return touched_pixels(rect, clip, static_cast<float>(list.width),
+    return touched_pixels(rect, clip, top(), static_cast<float>(list.width),
                           static_cast<float>(list.height));
   }
 
@@ -522,7 +537,7 @@ struct GlOverlayRenderer::Impl {
       if (clip.has_value()) {
         clip->w = std::min(clip->x + clip->w, end) - clip->x;
       } else {
-        clip = ui::Rect{0.0F, 0.0F, end, static_cast<float>(list.height)};
+        clip = ui::Rect{0.0F, top(), end, static_cast<float>(list.height) - top()};
       }
     }
     // The same quarter and whole pixels as SoftwareOverlayRenderer.
@@ -658,28 +673,24 @@ struct GlOverlayRenderer::Impl {
     }
   }
 
-  void build_all(float reveal) {
+  void build_all() {
     instances.clear();
     batches.clear();
     atlas_full = false;
     std::size_t next_use = 0;
     for (const ui::DrawCmd& command : list.commands) {
       ImageUse* use = texture_key(command).has_value() ? &uses[next_use++] : nullptr;
-      const auto build_one = [&](const auto& cmd) { build(cmd, use); };
-      if (reveal < 1.0F && ui::has_reveal(command)) {
-        std::visit(build_one, ui::apply_reveal(command, reveal, list.slide_distance));
-      } else {
-        std::visit(build_one, command);
-      }
+      revealing = ui::has_reveal(command);
+      std::visit([&](const auto& cmd) { build(cmd, use); }, command);
     }
   }
 
-  void rebuild(float reveal) {
-    build_all(reveal);
+  void rebuild() {
+    build_all();
     if (atlas_full) {
       // Starts over with only what this list needs. What still does not fit is left out.
       atlas.clear();
-      build_all(reveal);
+      build_all();
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlas_texture);
@@ -688,7 +699,6 @@ struct GlOverlayRenderer::Impl {
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(instances.size() * sizeof(Instance)),
                  instances.data(), GL_DYNAMIC_DRAW);
     ++stats.layouts;
-    built_reveal = reveal;
     stale = false;
   }
 
@@ -741,6 +751,7 @@ GlOverlayRenderer::GlOverlayRenderer(ui::IImageProvider* images, const ui::UiThe
   }
   r.size_location = glGetUniformLocation(r.program, "u_size");
   r.animation_location = glGetUniformLocation(r.program, "u_animation");
+  r.reveal_offset_location = glGetUniformLocation(r.program, "u_reveal_offset");
   glUseProgram(r.program);
   glUniform1i(glGetUniformLocation(r.program, "u_atlas"), 0);
   glUniform1i(glGetUniformLocation(r.program, "u_image"), 1);
@@ -793,7 +804,6 @@ void GlOverlayRenderer::set_draw_list(ui::DrawList list) {
   Impl& r = *impl_;
   r.layout_key.reset();
   r.list = std::move(list);
-  r.list_reveals = std::any_of(r.list.commands.begin(), r.list.commands.end(), ui::has_reveal);
   r.uses.clear();
   for (const ui::DrawCmd& command : r.list.commands) {
     if (auto key = Impl::texture_key(command)) {
@@ -811,9 +821,8 @@ void GlOverlayRenderer::draw(const ui::AnimationValues& animation) {
   ++r.frame;
   glActiveTexture(GL_TEXTURE1);
   r.refresh_images();
-  const float reveal = ui::animation_value(ui::AnimationTag::Reveal, animation);
-  if (r.stale || (r.list_reveals && reveal != r.built_reveal)) {
-    r.rebuild(reveal);
+  if (r.stale) {
+    r.rebuild();
   }
 
   if (!r.batches.empty()) {
@@ -832,6 +841,8 @@ void GlOverlayRenderer::draw(const ui::AnimationValues& animation) {
     glUseProgram(r.program);
     glUniform2f(r.size_location, static_cast<float>(r.list.width),
                 static_cast<float>(r.list.height));
+    const float reveal = ui::animation_value(ui::AnimationTag::Reveal, animation);
+    glUniform1f(r.reveal_offset_location, ui::reveal_offset(reveal, r.list.slide_distance));
     const std::array<GLfloat, 2> values{
         ui::animation_value(ui::AnimationTag::ChangeProgress, animation), reveal};
     glUniform1fv(r.animation_location, static_cast<GLsizei>(values.size()), values.data());

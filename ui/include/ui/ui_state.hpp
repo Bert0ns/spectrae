@@ -3,7 +3,6 @@
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -13,6 +12,21 @@
 
 namespace spectrae::ui {
 
+// Parts of the viewport that display cutouts and system bars cover, in viewport pixels.
+struct Insets {
+  float left = 0.0F;
+  float top = 0.0F;
+  float right = 0.0F;
+  float bottom = 0.0F;
+
+  bool operator==(const Insets&) const = default;
+};
+
+// The insets of a safe rectangle given in window coordinates, `pixels_per_unit` viewport pixels
+// each, as SDL_GetWindowSafeArea() reports it. No insets for a window or rectangle without area.
+[[nodiscard]] Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,
+                                      float pixels_per_unit) noexcept;
+
 struct Viewport {
   std::string name;
   std::uint32_t width = 1280;
@@ -20,6 +34,8 @@ struct Viewport {
   float density_scale = 1.0F;
   bool is_tv = false;
   float text_scale = 1.0F; // The system's font size setting; see text_density().
+  Insets insets{};
+  bool reduced_motion = false; // The system asks for no animations.
 
   bool operator==(const Viewport&) const = default;
 };
@@ -186,7 +202,10 @@ struct UiState {
   float fps = 60.0F;
   float internal_scale = 1.0F;
 
-  // Text from the host for the two audio rows of the old HUD. They leave with it (#87).
+  // The performance readout, a setting. It names the sound source from `audio_source_label`.
+  bool show_performance = false;
+
+  // The host's words for the capture in use and for a fallback. Only the readout shows the source.
   std::string audio_source_label{};
   std::string audio_status_banner{};
 
@@ -196,12 +215,23 @@ struct UiState {
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;
 
+  // The button under the pointer, and whether it has been there long enough for its tooltip.
+  std::string hovered_id{};
+  bool tooltip = false;
+
+  // How far the controls have slid and faded in, 0 to 1. Like `ring_progress`, renderers read it
+  // when they draw, so it never counts as a change of the layout.
+  float panel_reveal = 1.0F;
+  // The controls are on their way out: still drawn, but nothing on them reacts.
+  bool panel_leaving = false;
+
   [[nodiscard]] bool overlay_visible() const {
     return screen != UiScreen::None;
   }
   // True if there is anything to draw: a message can outlive the controls.
   [[nodiscard]] bool has_content() const {
-    return overlay_visible() || message != UiMessage::None || heart;
+    return overlay_visible() || message != UiMessage::None || heart || panel_leaving ||
+           show_performance;
   }
   // Like, Stay, and Never show this again do nothing for a style without visuals to choose from.
   [[nodiscard]] bool visual_actions_enabled() const {
@@ -212,7 +242,12 @@ struct UiState {
 [[nodiscard]] Viewport desktop_viewport();
 [[nodiscard]] Viewport mobile_viewport();
 [[nodiscard]] Viewport tv_viewport();
-[[nodiscard]] std::array<Viewport, 3> default_viewports();
+[[nodiscard]] Viewport narrow_phone_viewport();
+[[nodiscard]] Viewport large_text_phone_viewport();
+[[nodiscard]] Viewport landscape_phone_viewport();
+[[nodiscard]] Viewport foldable_viewport();
+// Every screen shape the gallery covers.
+[[nodiscard]] std::vector<Viewport> default_viewports();
 [[nodiscard]] InputMode default_input_mode(const Viewport& viewport);
 
 } // namespace spectrae::ui

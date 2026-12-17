@@ -91,6 +91,56 @@ spectrae::core::VisualStyle engine_style(EngineKind kind) {
 // destroys it only after this native thread has ended, so a loaded pointer stays valid.
 std::atomic<AndroidAudioSource*> g_audio{nullptr};
 
+// The system's font size and animation settings, which the UI follows.
+struct DisplaySettings {
+  float text_scale = 1.0F;
+  bool reduced_motion = false;
+};
+
+// Read at start and on return, since both are changed outside the app.
+DisplaySettings read_display_settings() {
+  // Larger system text would no longer fit the controls (docs/ui/spec.md).
+  constexpr float kMaxTextScale = 1.3F;
+  DisplaySettings settings;
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (env == nullptr || activity == nullptr) {
+    return settings;
+  }
+  if (env->PushLocalFrame(16) == 0) {
+    const auto get = [env](jobject object, const char* name, const char* signature) -> jobject {
+      jmethodID method = env->GetMethodID(env->GetObjectClass(object), name, signature);
+      return method != nullptr ? env->CallObjectMethod(object, method) : nullptr;
+    };
+    jobject resources = get(activity, "getResources", "()Landroid/content/res/Resources;");
+    jobject config = resources != nullptr ? get(resources, "getConfiguration",
+                                                "()Landroid/content/res/Configuration;")
+                                          : nullptr;
+    if (config != nullptr) {
+      jfieldID field = env->GetFieldID(env->GetObjectClass(config), "fontScale", "F");
+      if (field != nullptr) {
+        settings.text_scale = std::min(env->GetFloatField(config, field), kMaxTextScale);
+      }
+    }
+    jobject resolver = get(activity, "getContentResolver", "()Landroid/content/ContentResolver;");
+    jclass global = env->FindClass("android/provider/Settings$Global");
+    if (resolver != nullptr && global != nullptr) {
+      jmethodID get_float = env->GetStaticMethodID(
+          global, "getFloat", "(Landroid/content/ContentResolver;Ljava/lang/String;F)F");
+      jstring name = env->NewStringUTF("animator_duration_scale");
+      if (get_float != nullptr && name != nullptr) {
+        // "Remove animations" sets the scale to zero.
+        settings.reduced_motion =
+            env->CallStaticFloatMethod(global, get_float, resolver, name, 1.0F) == 0.0F;
+      }
+    }
+    env->ExceptionClear();
+    env->PopLocalFrame(nullptr);
+  }
+  env->DeleteLocalRef(activity);
+  return settings;
+}
+
 // The render side of the capture source; silent until the activity publishes it.
 class SharedAudioSource final : public spectrae::ports::IAudioSource {
 public:
@@ -120,6 +170,7 @@ struct EnginePipeline {
 
 struct App {
   SDL_Window* window = nullptr;
+  DisplaySettings display;
   SDL_GLContext gl = nullptr;
 
   SharedAudioSource audio;
@@ -434,7 +485,28 @@ void refresh_viewport(App& app) {
       app.internal->resize(w, h);
     }
   }
-  app.controller.set_viewport(spectrae::ui::Viewport{"android", w, h, app.density, false});
+  spectrae::ui::Viewport viewport{.name = "android",
+                                  .width = w,
+                                  .height = h,
+                                  .density_scale = app.density,
+                                  .text_scale = app.display.text_scale,
+                                  .reduced_motion = app.display.reduced_motion};
+  int window_w = 0;
+  int window_h = 0;
+  SDL_Rect safe{};
+  if (SDL_GetWindowSize(app.window, &window_w, &window_h) && window_w > 0 &&
+      SDL_GetWindowSafeArea(app.window, &safe)) {
+    viewport.insets =
+        spectrae::ui::safe_area_insets(window_w, window_h, safe.x, safe.y, safe.w, safe.h,
+                                       static_cast<float>(w) / static_cast<float>(window_w));
+  }
+  if (viewport.insets != app.controller.viewport().insets) {
+    SDL_Log("spectrae: insets left=%.0f top=%.0f right=%.0f bottom=%.0f text_scale=%.2f",
+            static_cast<double>(viewport.insets.left), static_cast<double>(viewport.insets.top),
+            static_cast<double>(viewport.insets.right), static_cast<double>(viewport.insets.bottom),
+            static_cast<double>(viewport.text_scale));
+  }
+  app.controller.set_viewport(viewport);
 }
 
 // SDL's safe area covers the insets Android reports for its Back and Home gestures.
@@ -747,6 +819,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
   try {
     // Parsed first, so a startup failure still reaches the report.
     app->selftest = android::SelftestDriver::from_args(argc, argv);
+    app->display = read_display_settings();
     refresh_viewport(*app);
     prepare_preset_pack(*app);
     create_gl_objects(*app);
@@ -810,6 +883,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     break;
   case SDL_EVENT_DID_ENTER_FOREGROUND:
     app.paused = false;
+    app.display = read_display_settings();
     app.last_frame_ns = SDL_GetTicksNS();
     app.discard_frame_cost();
     break;

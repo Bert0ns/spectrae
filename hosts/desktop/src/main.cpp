@@ -114,6 +114,7 @@ struct WindowSize {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
   float density = 1.0F;
+  ui::Insets insets{};
 };
 
 WindowSize window_size(SDL_Window* window) {
@@ -127,6 +128,10 @@ WindowSize window_size(SDL_Window* window) {
   size.width = static_cast<std::uint32_t>(std::max(pw, 1));
   size.height = static_cast<std::uint32_t>(std::max(ph, 1));
   size.density = (w > 0) ? static_cast<float>(pw) / static_cast<float>(w) : 1.0F;
+  SDL_Rect safe{};
+  if (SDL_GetWindowSafeArea(window, &safe)) {
+    size.insets = ui::safe_area_insets(w, h, safe.x, safe.y, safe.w, safe.h, size.density);
+  }
   return size;
 }
 
@@ -160,8 +165,13 @@ public:
               controller_.handle_pointer_click(event.button.x * density, event.button.y * density);
         }
         break;
-      case SDL_EVENT_MOUSE_MOTION:
-        controller_.handle_pointer_motion();
+      case SDL_EVENT_MOUSE_MOTION: {
+        const float density = window_size(window_).density;
+        controller_.handle_pointer_motion(event.motion.x * density, event.motion.y * density);
+        break;
+      }
+      case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        controller_.handle_pointer_motion(-1.0F, -1.0F);
         break;
       case SDL_EVENT_MOUSE_WHEEL:
         if (controller_.state().screen == ui::UiScreen::Library && event.wheel.y != 0.0F) {
@@ -215,7 +225,11 @@ public:
     keeper_.tick(dt);
 
     const WindowSize size = window_size(window_);
-    controller_.set_viewport(ui::Viewport{"desktop", size.width, size.height, size.density, false});
+    controller_.set_viewport(ui::Viewport{.name = "desktop",
+                                          .width = size.width,
+                                          .height = size.height,
+                                          .density_scale = size.density,
+                                          .insets = size.insets});
     const ui::UiState& state = controller_.state();
     const bool show_cursor =
         state.overlay_visible() || state.message == ui::UiMessage::Hidden || !state.fullscreen;

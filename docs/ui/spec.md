@@ -217,7 +217,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 
 | Message | When | Time |
 |---|---|---|
-| `Liked. It will come up more often` | Like added; also a large heart for 700 ms | 2.2 s |
+| `Liked. It will come up more often` | Like added; also a large heart for 700 ms, centered or just above the message when space is short | 2.2 s |
 | `Removed from Liked` | Like removed | 2.2 s |
 | `Hidden` + `Undo` | After Never show this again | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |

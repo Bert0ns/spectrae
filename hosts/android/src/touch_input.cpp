@@ -208,7 +208,7 @@ TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoin
 
 void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t finger,
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge) {
-  controller.handle_pointer_motion(); // Controls do not hide under a finger.
+  controller.handle_pointer_motion(at.x, at.y); // Controls do not hide under a finger.
   tracker.down(finger, at, timestamp_ns, touch_target(controller, at), density, from_system_edge);
   touch_tick(controller, tracker, timestamp_ns);
 }

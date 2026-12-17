@@ -1,0 +1,210 @@
+#include "layout_parts.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The sheets that replace the controls.
+namespace spectrae::ui::detail {
+namespace {
+
+std::string_view sheet_title(UiScreen screen) {
+  switch (screen) {
+  case UiScreen::None:
+  case UiScreen::Controls:
+    break;
+  case UiScreen::Library:
+    return "Library";
+  case UiScreen::Mood:
+    return "What plays next";
+  case UiScreen::More:
+    return "More";
+  case UiScreen::Settings:
+    return "Settings";
+  case UiScreen::FirstRun:
+    return "Spectrae";
+  case UiScreen::NoSound:
+    return "No sound yet";
+  case UiScreen::SoundSource:
+    return "Listening to";
+  case UiScreen::About:
+    return "About";
+  }
+  return "";
+}
+
+// Where a sheet may go: all of it for the tall ones, its bottom for the short ones.
+Rect sheet_area(const Frame& f) {
+  const UiScreen screen = f.state.screen;
+  if (screen == UiScreen::FirstRun) {
+    return f.safe;
+  }
+  if (f.form == FormFactor::Tv) {
+    if (screen == UiScreen::Library) {
+      return f.safe;
+    }
+    const float width = std::min(f.px(440.0F), f.safe.w);
+    return {f.safe.x + f.safe.w - width, f.safe.y, width, f.safe.h};
+  }
+  if (f.form == FormFactor::Dock) {
+    return f.safe;
+  }
+  // A panel on the right, with the visual running beside it.
+  const bool phone_landscape = f.form == FormFactor::Bar && !f.pointer();
+  const float margin = f.px(phone_landscape ? 12.0F : 16.0F);
+  const float widest = f.form == FormFactor::WideDock ? 400.0F : 440.0F;
+  const float width = std::min(f.px(widest), f.safe.w * 0.5F);
+  return {f.safe.x + f.safe.w - margin - width, f.safe.y + margin, width,
+          std::max(0.0F, f.safe.h - 2.0F * margin)};
+}
+
+} // namespace
+
+// A title, a close button, and the list for the library. The other sheets have no content yet
+// (#89 to #92).
+void layout_sheet(Frame& f) {
+  const UiState& state = f.state;
+  const bool tv = f.form == FormFactor::Tv;
+  const std::vector<VisualItem> no_items;
+  const std::vector<VisualItem>& items =
+      state.screen == UiScreen::Library ? state.visuals : no_items;
+  const Rect area = sheet_area(f);
+  const bool tall = state.screen == UiScreen::Library || state.screen == UiScreen::Settings ||
+                    state.screen == UiScreen::FirstRun;
+  const bool full_screen = covers_visual(state.screen, f.result.viewport);
+
+  const TextStyle title_style =
+      tv ? TextStyle::TvRowTitle
+      : state.screen == UiScreen::Library || state.screen == UiScreen::Settings
+          ? TextStyle::Title
+          : TextStyle::SheetTitle;
+  const TextStyle item_style = tv ? TextStyle::TvCardName : TextStyle::Label;
+  const float pad = f.px(16.0F);
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const float item_h = std::max(f.px(52.0F), f.line(item_style));
+  const float item_gap = f.px(10.0F);
+  const float stride = item_h + item_gap;
+
+  const std::size_t total_items = items.size();
+  const float content_h =
+      total_items > 0 ? static_cast<float>(total_items) * stride - item_gap : 0.0F;
+  const float max_list_h = std::max(0.0F, area.h - 2.0F * pad - header_h - item_gap);
+  const float list_h = std::min(content_h, max_list_h);
+  const bool overflows = content_h > max_list_h;
+  const bool show_scrollbar = overflows && list_h > 0.0F;
+  const float fitted = 2.0F * pad + header_h + (total_items > 0 ? item_gap + list_h : 0.0F);
+  const float height = tall || overflows ? area.h : std::min(area.h, fitted);
+  const Rect sheet{area.x, area.y + area.h - height, area.w, height};
+  const float max_scroll = show_scrollbar ? std::max(0.0F, content_h - list_h) : 0.0F;
+  const float raw_scroll =
+      std::isfinite(state.drawer_scroll_offset) ? state.drawer_scroll_offset : 0.0F;
+  const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
+
+  const float bar_w = f.px(4.0F);
+  const float bar_gap = f.px(6.0F);
+  const float item_x = sheet.x + pad;
+  const float item_w =
+      std::max(0.0F, sheet.w - 2.0F * pad - (show_scrollbar ? bar_w + bar_gap : 0.0F));
+  const float list_y = list_h > 0.0F ? sheet.y + pad + header_h + item_gap : sheet.y + sheet.h;
+  const Rect list{item_x, list_y, item_w, list_h};
+
+  f.result.drawer_scroll = DrawerScrollInfo{
+      .open = true,
+      .drawer_rect = sheet,
+      .list_rect = list,
+      .content_height = content_h,
+      .scroll_offset = scroll,
+      .max_scroll = max_scroll,
+      .item_stride = stride,
+  };
+
+  if (height > 0.0F) {
+    f.add(fill_box("preset_drawer", sheet, f.theme.solid,
+                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    const float pad_y = std::min(pad, std::max(0.0F, (height - header_h) * 0.5F));
+    const float row_h = std::min(header_h, std::max(0.0F, height - 2.0F * pad_y));
+    if (row_h > 0.0F) {
+      const float close = f.px(48.0F);
+      const float close_x = sheet.x + sheet.w - pad - close;
+      const Rect title_rect{sheet.x + pad, sheet.y + pad_y,
+                            std::max(0.0F, close_x - item_gap - sheet.x - pad), row_h};
+      // A fixed title is never cut: larger text grows it only as far as it fits.
+      WidgetBox title =
+          text_box("drawer_header", sheet_title(state.screen), title_rect, f.theme.ink, title_style,
+                   fit_density(title_style, sheet_title(state.screen), title_rect.w, f.text,
+                               std::min(f.dp, f.text)));
+      title.passive = false; // Rows scrolled under it must not take its click.
+      WidgetBox button = button_box("close", "Close", {close_x, sheet.y + pad_y, close, row_h},
+                                    f.theme.ink, close * 0.5F);
+      button.bg_rgba = f.theme.raised;
+      button.icon = IconId::Close;
+      button.icon_px = f.px(24.0F);
+      if (height < 2.0F * pad + header_h) {
+        title.clip_rect = sheet;
+        button.clip_rect = sheet;
+      }
+      f.add(std::move(title));
+      f.add(std::move(button));
+    }
+  }
+
+  std::vector<std::string> ids;
+  if (total_items > 0 && list_h > 0.0F && stride > 0.0F) {
+    const auto first = static_cast<std::size_t>(std::max(0.0F, std::floor(scroll / stride)));
+    for (std::size_t i = first; i < total_items; ++i) {
+      const float item_y = list_y + static_cast<float>(i) * stride - scroll;
+      if (item_y >= list_y + list_h) {
+        break;
+      }
+      if (item_y + item_h <= list_y) {
+        continue;
+      }
+      std::string id = "drawer_item_" + std::to_string(i);
+      const bool current = items[i].id == state.visual_id;
+      WidgetBox row = text_box(id, items[i].title, {item_x, item_y, item_w, item_h},
+                               current ? f.theme.ink_on_accent : f.theme.ink, item_style, f.text);
+      const float text_pad = f.px(12.0F);
+      row.available_text_width_px = std::max(0.0F, item_w - 2.0F * text_pad);
+      row.label = ellipsize(item_style, items[i].title, row.available_text_width_px, f.text);
+      row.text_width_px = measure_text(item_style, row.label, f.text);
+      row.bg_rgba = current ? f.theme.accent : f.theme.raised;
+      row.corner_radius = f.px(f.theme.radius_card);
+      row.passive = false;
+      row.focusable = true;
+      row.touch_target = true;
+      row.active = current;
+      row.clip_rect = list;
+      f.add(std::move(row));
+      ids.push_back(std::move(id));
+    }
+  }
+
+  if (show_scrollbar) {
+    const float x = sheet.x + sheet.w - pad - bar_w;
+    f.add(fill_box("drawer_scrollbar_track", {x, list_y, bar_w, list_h}, f.theme.raised,
+                   bar_w * 0.5F));
+    const float ratio = std::clamp(list_h / content_h, 0.0F, 1.0F);
+    const float thumb_h = std::clamp(list_h * ratio, std::min(list_h, f.px(24.0F)), list_h);
+    const float travel = max_scroll > 0.0F ? std::clamp(scroll / max_scroll, 0.0F, 1.0F) : 0.0F;
+    f.add(fill_box("drawer_scrollbar_thumb",
+                   {x, list_y + (list_h - thumb_h) * travel, bar_w, thumb_h}, f.theme.ink,
+                   bar_w * 0.5F));
+  }
+
+  std::vector<FocusLink>& links = f.result.focus_links;
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    links.push_back(FocusLink{.from = ids[i],
+                              .up = i > 0 ? ids[i - 1U] : "close",
+                              .down = i + 1U < ids.size() ? ids[i + 1U] : "",
+                              .left = "close"});
+  }
+  const std::string first_row = ids.empty() ? "" : ids.front();
+  links.push_back(FocusLink{.from = "close", .down = first_row});
+  f.result.initial_focus_id = first_row.empty() ? "close" : first_row;
+}
+
+} // namespace spectrae::ui::detail
