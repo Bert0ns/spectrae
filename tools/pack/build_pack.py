@@ -11,6 +11,11 @@ presets from `assets/presets.zip`, bundles any textures they sample from
     pack_version.txt   Deterministic content-hash version stamp (v1-<sha256[:16]>)
     presets/*.milk     Selected .milk files with portable ASCII filenames
     textures/*         Textures referenced by the selected presets (if any)
+    thumbnails/*.jpg   One 400x225 picture per preset, rendered by spectrae_thumbnails
+
+Rebuild the committed pack with:
+
+  ./x build && ./x triage --limit 300 --seed 38 && python3 tools/pack/build_pack.py
 """
 
 from __future__ import annotations
@@ -20,12 +25,42 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import unicodedata
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+
+from xlib import build, procutil  # noqa: E402
+
+MAX_THUMBNAIL_BYTES = 40 * 1024
+MAX_THUMBNAILS_TOTAL_BYTES = 1536 * 1024
+
+# Renders PACK_DIR/presets/*.milk and returns the JPEG bytes by preset file stem.
+ThumbnailRenderer = Callable[[Path], dict[str, bytes]]
+
+# The printable part of UNICODE_RANGES in tools/fonts/build_fonts.py.
+FONT_RANGES = (
+    (0x20, 0x7E),
+    (0xA1, 0x17F),
+    (0x2010, 0x2015),
+    (0x2018, 0x201E),
+    (0x2020, 0x2022),
+    (0x2026, 0x2026),
+    (0x2030, 0x2030),
+    (0x2032, 0x2033),
+    (0x2039, 0x203A),
+    (0x2044, 0x2044),
+    (0x20AC, 0x20AC),
+    (0x2122, 0x2122),
+    (0x2212, 0x2212),
+)
 
 SAMPLER_RE = re.compile(r"\bsampler_(?:(?:fw|fc|pw|pc)_)?([a-z0-9_]+)\b", re.IGNORECASE)
 BUILTIN_SAMPLERS = {
@@ -62,13 +97,21 @@ def stable_preset_stem(name: str, content: bytes, max_name_len: int = 55) -> str
     return f"{base}_{digest}"
 
 
-def sanitize_display_name(name: str, max_len: int = 44) -> str:
-    """Keeps preset titles clean ASCII and concise for the bitmap overlay UI."""
-    ascii_only = "".join(ch if 0x20 <= ord(ch) <= 0x7E else " " for ch in name)
-    collapsed = re.sub(r"\s+", " ", ascii_only).strip()
-    if len(collapsed) > max_len:
-        collapsed = collapsed[: max_len - 3].rstrip() + "..."
-    return collapsed or "Untitled Preset"
+def clean_display_name(name: str) -> str:
+    """The full title: control characters dropped, letters the UI font lacks and runs of spaces
+    collapsed to one space."""
+    kept: list[str] = []
+    for ch in unicodedata.normalize("NFC", name):
+        if unicodedata.category(ch) in ("Cc", "Cf") and not ch.isspace():
+            continue
+        kept.append(ch if any(lo <= ord(ch) <= hi for lo, hi in FONT_RANGES) else " ")
+    return re.sub(r" +", " ", "".join(kept)).strip() or "Untitled Preset"
+
+
+def preset_author(display_name: str) -> str:
+    """The part before the first " - ", or "" when the name does not credit anyone."""
+    author, separator, _title = display_name.removeprefix("$$$ ").partition(" - ")
+    return author.replace("_", " ").strip() if separator else ""
 
 
 def extract_sampler_references(milk_text: str) -> tuple[set[str], bool]:
@@ -172,6 +215,58 @@ def compute_pack_version(files: dict[str, bytes]) -> str:
     return f"v1-{hasher.hexdigest()[:16]}"
 
 
+def thumbnail_renderer(binary: Path) -> ThumbnailRenderer:
+    """Renders with the spectrae_thumbnails binary on llvmpipe, passing its warnings through."""
+
+    def render(pack_dir: Path) -> dict[str, bytes]:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [*procutil.throttle_prefix(), str(binary), str(pack_dir), tmp],
+                env=procutil.headless_gl_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(f"{binary.name} failed (rc={proc.returncode}):\n{proc.stdout}")
+            for line in proc.stdout.splitlines():
+                if line.startswith("warning:"):
+                    print(line)
+            return {path.stem: path.read_bytes() for path in Path(tmp).glob("*.jpg")}
+
+    return render
+
+
+def render_pack_thumbnails(
+    pack_files: dict[str, bytes], render: ThumbnailRenderer
+) -> dict[str, bytes]:
+    """Renders the pack's own presets and textures, so every picture shows what ships."""
+    with tempfile.TemporaryDirectory() as tmp:
+        write_files(Path(tmp), pack_files)
+        rendered = render(Path(tmp))
+    stems = [Path(rel).stem for rel in sorted(pack_files) if rel.startswith("presets/")]
+    missing = [stem for stem in stems if not rendered.get(stem)]
+    if missing:
+        raise RuntimeError(f"no thumbnail rendered for: {', '.join(missing)}")
+    thumbnails = {f"thumbnails/{stem}.jpg": rendered[stem] for stem in stems}
+    too_big = [rel for rel, data in thumbnails.items() if len(data) > MAX_THUMBNAIL_BYTES]
+    if too_big:
+        raise RuntimeError(f"thumbnails over {MAX_THUMBNAIL_BYTES} bytes: {', '.join(too_big)}")
+    total = sum(len(data) for data in thumbnails.values())
+    if total > MAX_THUMBNAILS_TOTAL_BYTES:
+        raise RuntimeError(f"thumbnails take {total} bytes, over {MAX_THUMBNAILS_TOTAL_BYTES}")
+    return thumbnails
+
+
+def write_files(root: Path, files: dict[str, bytes]) -> None:
+    for rel_path, data in sorted(files.items()):
+        dest = root / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
+
 def build_pack(
     manifest_path: Path,
     presets_zip: Path,
@@ -182,6 +277,7 @@ def build_pack(
     min_luminance: float = 0.05,
     max_luminance: float = 0.85,
     min_motion: float = 0.005,
+    render_thumbnails: ThumbnailRenderer | None = None,
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("version") != 1:
@@ -226,10 +322,12 @@ def build_pack(
                 )
                 rel_preset_path = f"presets/{file_stem}.milk"
             pack_files[rel_preset_path] = raw_bytes
+            display_name = clean_display_name(orig_name)
             manifest_presets.append(
                 {
                     "id": f"presets/{file_stem}",
-                    "name": sanitize_display_name(orig_name),
+                    "name": display_name,
+                    "author": preset_author(display_name),
                     "path": rel_preset_path,
                     "tier": "tv-safe",
                     "complexity_score": int(entry.get("complexity_score", 0)),
@@ -268,6 +366,13 @@ def build_pack(
                 pack_files[rel_tex_path] = tz.read(info.filename)
                 bundled_textures.append(rel_tex_path)
 
+    thumbnails: dict[str, bytes] = {}
+    if render_thumbnails is not None:
+        thumbnails = render_pack_thumbnails(pack_files, render_thumbnails)
+        pack_files.update(thumbnails)
+        for item in manifest_presets:
+            item["thumbnail"] = f"thumbnails/{Path(item['path']).stem}.jpg"
+
     pack_manifest = {
         "version": 1,
         "generated_by": "spectrae_pack",
@@ -288,10 +393,7 @@ def build_pack(
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    for rel_path, data in sorted(pack_files.items()):
-        dest = out_dir / rel_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+    write_files(out_dir, pack_files)
     (out_dir / "pack_files.txt").write_bytes(file_list_bytes)
     (out_dir / "pack_version.txt").write_bytes(version_bytes)
 
@@ -302,6 +404,7 @@ def build_pack(
         "version": version,
         "preset_count": len(manifest_presets),
         "texture_count": len(bundled_textures),
+        "thumbnail_count": len(thumbnails),
         "total_bytes": total_bytes,
         "out_dir": str(out_dir),
     }
@@ -336,7 +439,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Destination pack directory",
     )
     parser.add_argument("--count", type=int, default=32, help="Number of tv-safe presets to bundle")
+    parser.add_argument(
+        "--thumbnails-bin",
+        type=Path,
+        help="spectrae_thumbnails binary (default: the one `./x build` makes)",
+    )
     args = parser.parse_args(argv)
+
+    thumbnails_bin = args.thumbnails_bin
+    if thumbnails_bin is None:
+        build_dir, config = build.load_preset_info(build.default_preset())
+        thumbnails_bin = build.find_tool_binary(build_dir, config, "spectrae_thumbnails")
+    if thumbnails_bin is None or not thumbnails_bin.is_file():
+        parser.error("spectrae_thumbnails not found; run ./x build (Linux, with libprojectM)")
 
     summary = build_pack(
         args.manifest,
@@ -344,9 +459,11 @@ def main(argv: list[str] | None = None) -> int:
         args.textures_zip if args.textures_zip.is_file() else None,
         args.out_dir,
         count=args.count,
+        render_thumbnails=thumbnail_renderer(thumbnails_bin.resolve()),
     )
     print(
         f"pack: ok ({summary['preset_count']} presets, {summary['texture_count']} textures, "
+        f"{summary['thumbnail_count']} thumbnails, "
         f"{summary['total_bytes'] / 1024:.1f} KiB, version={summary['version']})"
     )
     return 0

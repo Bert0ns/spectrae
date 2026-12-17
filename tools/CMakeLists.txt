@@ -48,8 +48,9 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   endif()
 endif()
 
-# Triage tier rules and manifest writer: pure C++, unit-tested on every platform.
+# Triage tier rules, manifest writer, and thumbnail scoring: pure C++, unit-tested on every platform.
 add_library(spectrae_triage_lib STATIC
+  triage/thumbnail.cpp
   triage/triage.cpp
 )
 target_include_directories(spectrae_triage_lib PUBLIC
@@ -65,6 +66,24 @@ if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL)
     triage/main.cpp
   )
   target_link_libraries(spectrae_triage
+    PRIVATE
+      spectrae_triage_lib
+      spectrae_core
+      spectrae_ports
+      spectrae_adapter_engine_projectm
+      spectrae_adapter_render_gl
+      spectrae_warnings
+  )
+endif()
+
+if(SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR)
+  add_executable(spectrae_thumbnails
+    triage/thumbnails_main.cpp
+  )
+  target_include_directories(spectrae_thumbnails SYSTEM PRIVATE
+    "${SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR}"
+  )
+  target_link_libraries(spectrae_thumbnails
     PRIVATE
       spectrae_triage_lib
       spectrae_core

@@ -177,6 +177,28 @@ if(WIN32 AND SPECTRAE_ENABLE_PROJECTM)
   FetchContent_MakeAvailable(glew)
 endif()
 
+# JPEG encoder of spectrae_thumbnails (tools/triage), a dev-time tool; no shipped binary links it.
+if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL AND NOT ANDROID)
+  set(SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/stb_image_write-1.18-src")
+  if(NOT FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE
+     AND EXISTS "${SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR}/stb_image_write.h")
+    set(FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE "${SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR}")
+  elseif(FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE
+         AND NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE}/stb_image_write.h")
+    unset(FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE CACHE)
+    unset(FETCHCONTENT_SOURCE_DIR_STB_IMAGE_WRITE)
+  endif()
+  FetchContent_Declare(
+    stb_image_write
+    URL https://raw.githubusercontent.com/nothings/stb/${SPECTRAE_STB_COMMIT}/stb_image_write.h
+    URL_HASH SHA256=a8e7f77f0ccfdc9bac09a71268b131931ff81aafca82c393aeb6aaba10d9e7ca
+    DOWNLOAD_NO_EXTRACT TRUE
+    DOWNLOAD_DIR "${SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR}"
+    SOURCE_DIR "${SPECTRAE_STB_IMAGE_WRITE_SOURCE_DIR}"
+  )
+  FetchContent_MakeAvailable(stb_image_write)
+endif()
+
 # SDL3 owns the desktop window, input, and GL context (ADR-0001). Static, with only the
 # subsystems the host uses, so it builds quickly and adds no runtime DLL.
 set(_spectrae_desktop_default ON)
