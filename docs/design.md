@@ -90,7 +90,7 @@ The visualization owns the whole screen. `UiState` defaults to `fullscreen = tru
 
 `UiState` carries data (title, author, tier, `seconds_left`, `VisualItem`s), and the layout turns it into text. The controller's `revision()` goes up only when that layout would change: once per second for the countdown, and never for `ring_progress`.
 
-The library lists the full playable catalog with vertical pixel scrolling (`UiState::drawer_scroll_offset`), clipped rows (`clip_rect`), and a scrollbar when the list overflows. The sheets without content so far (all but the library) show only their title and a close button.
+The library lists the full playable catalog with vertical pixel scrolling (`UiState::drawer_scroll_offset`), clipped rows (`clip_rect`), and a scrollbar when the list overflows. What plays next (`UiScreen::Mood`, a bottom sheet on phones and a bottom-aligned right panel elsewhere) shows three mood cards (`Calm`, `Flow`, `Wild`) with thumbnails from `Mashup (13)`, `Fractical dancer`, and `maggot filigree` (falling back to the first eligible visual of that mood), `Everything` and `Liked` buttons, and a four-part `Change visual every` switch (`10 s`, `20 s`, `1 min`, `5 min`, with none selected when the stored interval differs). Choices apply at once through `Director::set_pool()` and `Director::set_auto_advance_seconds()`, are saved, and keep the sheet open; an empty pool changes nothing and shows its message clear of the sheet. More (`UiScreen::More`) has three icon rows at least 64 dp high: `Never show this again` (disabled on Spectrum bars; closes the menu, hides the visual, and shows the controls with `Hidden` and Undo), `Settings`, and `Close`. The remaining sheets still show only their title and a close button (#47, #91, #92).
 
 Hosts reach the overlay through three types, so its look can change without touching `core/`, `ports/`, `app/`, or `adapters/`:
 
@@ -108,7 +108,7 @@ Hosts reach the overlay through three types, so its look can change without touc
 - **Pointer:** on desktop a resting pointer lightens a button and, after 500 ms, shows its name and key.
 - **Performance readout:** at the top left, only with `UserSettings::show_performance`, which has no switch on screen yet (#91).
 
-No internals are drawn otherwise. Hiding a visual has no button until the More sheet (#90) and switching engines none until Settings (#91); `B` and `E` do both, and the audio fallback banner waits for the No sound sheet (#92).
+No internals are drawn otherwise. Switching engines has no button until Settings (#91) and the audio fallback banner waits for the No sound sheet (#92); `E` still switches engines directly.
 
 The built-in layout takes its colors, corner radii, and focus ring from `UiTheme` (`default_dark_theme()`), which holds the theme tokens of [`docs/ui/spec.md`](ui/spec.md). A new theme restyles it without layout changes; a different skin implements `IUiOverlayRenderer`.
 

@@ -84,7 +84,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 14);
+  REQUIRE(scenes.size() == 16);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1322,6 +1322,120 @@ TEST_CASE("every command of the panel slides and fades, and nothing else does", 
     REQUIRE_FALSE(still.commands.empty());
     CHECK(std::none_of(still.commands.begin(), still.commands.end(), ui::has_reveal));
   }
+}
+
+TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhere",
+          "[ui][layout][mood]") {
+  const UiState state{
+      .screen = UiScreen::Mood,
+      .pool = core::PlaybackPool::Calm,
+      .interval_seconds = 60,
+      .mood_thumbnails = {"thumbs/calm.jpg", "thumbs/flow.jpg", "thumbs/wild.jpg"},
+  };
+
+  const LayoutResult phone = controls_on(ui::mobile_viewport(), state);
+  const ui::Rect phone_panel = widget(phone, "preset_drawer")->rect;
+  CHECK(phone_panel.x == Catch::Approx(0.0F));
+  CHECK(phone_panel.w == Catch::Approx(static_cast<float>(ui::mobile_viewport().width)));
+  CHECK(phone_panel.y > 0.0F);
+  CHECK(phone_panel.y + phone_panel.h ==
+        Catch::Approx(static_cast<float>(ui::mobile_viewport().height)));
+
+  for (const Viewport& vp :
+       {ui::desktop_viewport(), ui::foldable_viewport(), ui::landscape_phone_viewport()}) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    const ui::Rect panel = widget(layout, "preset_drawer")->rect;
+    CHECK(panel.x > 0.0F);
+    CHECK(panel.w <= static_cast<float>(vp.width) * 0.5F + 0.1F);
+    CHECK(panel.y + panel.h < static_cast<float>(vp.height));
+  }
+
+  CHECK(widget(phone, "drawer_header")->label == "What plays next");
+  CHECK(widget(phone, "pace_label")->label == "Change visual every");
+  const WidgetBox calm = *widget(phone, "mood_calm");
+  const WidgetBox flow = *widget(phone, "mood_flow");
+  const WidgetBox wild = *widget(phone, "mood_wild");
+  CHECK(calm.image_key == "thumbs/calm.jpg");
+  CHECK(flow.image_key == "thumbs/flow.jpg");
+  CHECK(wild.image_key == "thumbs/wild.jpg");
+  CHECK(calm.active);
+  CHECK(calm.border_rgba.r == ui::default_dark_theme().accent.r);
+  CHECK(calm.border_width > 0.0F);
+  CHECK_FALSE(flow.active);
+  CHECK(flow.border_width == 0.0F);
+  CHECK_FALSE(wild.active);
+  const auto images = commands_of<ui::DrawImageCmd>(phone.draw_list);
+  REQUIRE(images.size() == 3U);
+  CHECK(images[0].key == "thumbs/calm.jpg");
+  CHECK(images[1].key == "thumbs/flow.jpg");
+  CHECK(images[2].key == "thumbs/wild.jpg");
+
+  CHECK_FALSE(widget(phone, "pool_everything")->active);
+  CHECK_FALSE(widget(phone, "pool_liked")->active);
+  CHECK(widget(phone, "pace_60")->active);
+  CHECK(widget(phone, "pace_60")->bg_rgba.r == 255);
+  CHECK(widget(phone, "pace_60")->fg_rgba.r == ui::default_dark_theme().ink_on_light.r);
+  CHECK_FALSE(widget(phone, "pace_20")->active);
+
+  // Non-standard stored interval leaves every switch part unselected.
+  UiState custom = state;
+  custom.pool = core::PlaybackPool::Everything;
+  custom.interval_seconds = 45;
+  const LayoutResult custom_layout = controls_on(ui::desktop_viewport(), custom);
+  CHECK(widget(custom_layout, "pool_everything")->active);
+  CHECK(widget(custom_layout, "pool_everything")->bg_rgba.r == 255);
+  for (const std::string_view id : {"pace_10", "pace_20", "pace_60", "pace_300"}) {
+    CHECK_FALSE(widget(custom_layout, id)->active);
+    CHECK(widget(custom_layout, id)->bg_rgba.a == 0U);
+  }
+}
+
+TEST_CASE("empty pool messages stay clear of What plays next", "[ui][layout][mood]") {
+  for (const ui::UiMessage msg : {ui::UiMessage::LikedPoolEmpty, ui::UiMessage::MoodPoolEmpty}) {
+    const UiState state{.screen = UiScreen::Mood, .message = msg};
+    for (const Viewport& vp : ui::default_viewports()) {
+      INFO("viewport=" << vp.name << " msg=" << static_cast<int>(msg));
+      const LayoutResult layout = controls_on(vp, state);
+      CHECK(ui::lint_layout(layout).passed());
+      const ui::Rect sheet = widget(layout, "preset_drawer")->rect;
+      const ui::Rect pill = widget(layout, "message")->rect;
+      const bool separated_x = pill.x + pill.w <= sheet.x || sheet.x + sheet.w <= pill.x;
+      const bool separated_y = pill.y + pill.h <= sheet.y || sheet.y + sheet.h <= pill.y;
+      CHECK((separated_x || separated_y));
+    }
+  }
+}
+
+TEST_CASE("More menu has three rows at least 64 dp high with icons and disables hide on Spectrum",
+          "[ui][layout][more]") {
+  const UiState milkdrop{.screen = UiScreen::More};
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, milkdrop);
+    CHECK(ui::lint_layout(layout).passed());
+    CHECK(widget(layout, "drawer_header")->label == "More");
+    for (const std::string_view id : {"more_hide", "more_settings", "more_close"}) {
+      const WidgetBox row = *widget(layout, id);
+      CHECK(row.rect.h / vp.density_scale >= 64.0F - 0.01F);
+      CHECK(row.focusable);
+      CHECK(row.touch_target);
+    }
+    CHECK(widget(layout, "more_hide_icon")->icon == ui::IconId::Hide);
+    CHECK(widget(layout, "more_hide_title")->label == "Never show this again");
+    CHECK(widget(layout, "more_hide_subtitle")->label == "You can bring it back from Settings");
+    CHECK(widget(layout, "more_settings_icon")->icon == ui::IconId::Settings);
+    CHECK(widget(layout, "more_settings_title")->label == "Settings");
+    CHECK(widget(layout, "more_settings_subtitle")->label == "Sound, pace, your visuals");
+    CHECK(widget(layout, "more_close_icon")->icon == ui::IconId::Close);
+    CHECK(widget(layout, "more_close_title")->label == "Close");
+    CHECK(widget(layout, "more_close_subtitle")->label == "Back to the visual");
+  }
+
+  const UiState spectrum{
+      .screen = UiScreen::More, .style = core::VisualStyle::Spectrum, .can_switch_style = true};
+  const LayoutResult disabled = controls_on(ui::mobile_viewport(), spectrum);
+  CHECK(widget(disabled, "more_hide_title")->fg_rgba.a == ui::default_dark_theme().ink_secondary.a);
 }
 
 } // namespace

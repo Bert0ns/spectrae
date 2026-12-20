@@ -58,14 +58,14 @@ struct Frame {
 // The controls in the frame's form factor. Returns the top of the panel.
 float layout_controls(Frame& frame, FocusRows& rows);
 
-// The open sheet, with its focus links.
-void layout_sheet(Frame& frame);
+// The open sheet, with its focus links. Returns the sheet's bounds.
+Rect layout_sheet(Frame& frame, FocusRows& rows);
 
 // What floats over the screens.
 void layout_performance(Frame& frame);
 void layout_heart(Frame& frame, float message_bottom);
-// One message centered above `bottom`, with its Undo button.
-void layout_message(Frame& frame, float bottom, FocusRows& rows);
+// One message centered in `area` above `bottom`, with its Undo button.
+void layout_message(Frame& frame, Rect area, float bottom, FocusRows& rows);
 // The tooltip of the hovered button.
 void layout_tooltip(Frame& frame);
 

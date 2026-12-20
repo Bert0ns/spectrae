@@ -32,7 +32,8 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
                          float scale_y = 1.0F, const DrawInputs& inputs = {});
 
 [[nodiscard]] RgbaImage render_gallery_frame(const LayoutResult& layout,
-                                             const AnimationValues& animation = {});
+                                             const AnimationValues& animation = {},
+                                             IImageProvider* images = nullptr);
 
 [[nodiscard]] RgbaImage downsample_image(const RgbaImage& src, std::uint32_t dst_width,
                                          std::uint32_t dst_height);

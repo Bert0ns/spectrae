@@ -215,6 +215,25 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
           .corner_radius = w.corner_radius,
       });
     }
+    if (w.image_key.has_value()) {
+      dl.commands.push_back(DrawImageCmd{
+          .key = *w.image_key,
+          .rect = w.rect,
+          .clip_rect = w.clip_rect,
+          .corner_radius = w.corner_radius,
+          .placeholder_rgba = theme.raised,
+      });
+    }
+    if (w.border_rgba.a > 0U && w.border_width > 0.0F) {
+      dl.commands.push_back(DrawRectCmd{
+          .rect = w.rect,
+          .clip_rect = w.clip_rect,
+          .fill_rgba = {0, 0, 0, 0},
+          .border_rgba = w.border_rgba,
+          .border_width = w.border_width,
+          .corner_radius = w.corner_radius,
+      });
+    }
     if (w.track_rgba.a > 0U) {
       dl.commands.push_back(DrawRectCmd{
           .rect = w.rect,
@@ -334,6 +353,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   result.visual_covered = covers_visual(state.screen, viewport);
   detail::Frame frame = frame_for(result, state, theme);
   detail::FocusRows rows;
+  Rect message_area = frame.safe;
   float message_bottom = frame.safe.y + frame.safe.h - (viewport.is_tv ? 0.0F : frame.px(20.0F));
   const bool leaving = state.screen == UiScreen::None && state.panel_leaving;
   if (state.screen == UiScreen::Controls || leaving) {
@@ -352,12 +372,18 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
       result.initial_focus_id = "next";
     }
   } else if (is_sheet(state.screen)) {
-    detail::layout_sheet(frame);
+    const Rect sheet = detail::layout_sheet(frame, rows);
+    if (sheet.x > frame.safe.x + frame.px(1.0F)) {
+      message_area = {frame.safe.x, frame.safe.y,
+                      std::max(0.0F, sheet.x - frame.px(12.0F) - frame.safe.x), frame.safe.h};
+    } else {
+      message_bottom = sheet.y - frame.px(12.0F);
+    }
   }
   detail::layout_performance(frame);
   detail::layout_heart(frame, message_bottom);
   if (state.message != UiMessage::None) {
-    detail::layout_message(frame, message_bottom, rows);
+    detail::layout_message(frame, message_area, message_bottom, rows);
   }
   link_rows(result, rows);
 
