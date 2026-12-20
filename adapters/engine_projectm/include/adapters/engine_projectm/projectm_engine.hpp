@@ -57,6 +57,11 @@ public:
   // Throws std::runtime_error if libprojectM cannot be created or a GL call fails.
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
+  // Scales the "bass" and "bass_att" values presets read to 1 + (value - 1) * percent / 100, after
+  // libprojectM has normalized them: 0% pins them to 1 (no bass), 100% leaves them untouched
+  // (identical frames), 200% doubles every swing. libprojectM divides bass by its own recent
+  // average, which would cancel a filter on the audio, so this acts on the result instead.
+  void set_bass_reaction_percent(int percent) override;
 
 private:
   struct Impl;

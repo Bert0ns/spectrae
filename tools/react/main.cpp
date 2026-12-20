@@ -236,6 +236,9 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
 
   spectrae::core::FixedStepClock clock(1.0 / 60.0);
   spectrae::core::AudioAnalyzer analyzer;
+  // Same split as app::Director: an engine that scales bass itself gets the audio untouched.
+  engine->set_bass_reaction_percent(bass_reaction_percent);
+  const bool filter_audio = !engine->capabilities().handles_bass_reaction;
   spectrae::core::BassShelf bass_shelf;
   bass_shelf.set_format(kSampleRate, kChannels);
   bass_shelf.set_percent(bass_reaction_percent);
@@ -253,7 +256,9 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
   for (std::uint32_t i = 0; i < frames; ++i) {
     pcm.fill(0.0F);
     (void)source->read(pcm);
-    bass_shelf.process(pcm);
+    if (filter_audio) {
+      bass_shelf.process(pcm);
+    }
 
     const spectrae::core::AudioFrame audio_frame{pcm, kSampleRate, kChannels};
     const spectrae::core::SpectrumSnapshot& snap = analyzer.process(audio_frame);

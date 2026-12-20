@@ -1,5 +1,6 @@
 #include "adapters/engine_projectm/projectm_engine.hpp"
 
+#include "core/user_settings.hpp"
 #include "spectrae_gl/gl.hpp"
 
 #include <projectM-4/projectM.h>
@@ -50,6 +51,7 @@ struct ProjectMEngine::Impl {
   projectm_handle handle = nullptr;
   std::uint32_t width = 0;
   std::uint32_t height = 0;
+  float bass_scale = 1.0F;
   bool load_failed = false;
   // The newest sanitized block, mono or stereo. Kept until libprojectM exists, see
   // ensure_created().
@@ -88,6 +90,7 @@ struct ProjectMEngine::Impl {
     }
     projectm_set_preset_locked(handle, true);
     projectm_set_hard_cut_enabled(handle, false);
+    projectm_set_bass_scale(handle, bass_scale);
     projectm_set_mesh_size(handle, config.mesh_width, config.mesh_height);
     projectm_set_preset_switch_failed_event_callback(handle, &Impl::on_load_failed, this);
     if (!config.texture_search_paths.empty()) {
@@ -118,7 +121,7 @@ ProjectMEngine::ProjectMEngine(ProjectMConfig config)
 ProjectMEngine::~ProjectMEngine() = default;
 
 ports::EngineCapabilities ProjectMEngine::capabilities() const {
-  return {"projectm", true, true};
+  return {"projectm", true, true, true};
 }
 
 void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
@@ -192,6 +195,16 @@ void ProjectMEngine::set_mesh_size(std::uint32_t width, std::uint32_t height) {
   s.config.mesh_height = height;
   if (s.handle != nullptr) {
     projectm_set_mesh_size(s.handle, width, height);
+  }
+}
+
+void ProjectMEngine::set_bass_reaction_percent(int percent) {
+  Impl& s = *impl_;
+  s.bass_scale = static_cast<float>(std::clamp(percent, core::kMinBassReactionPercent,
+                                               core::kMaxBassReactionPercent)) /
+                 100.0F;
+  if (s.handle != nullptr) {
+    projectm_set_bass_scale(s.handle, s.bass_scale);
   }
 }
 

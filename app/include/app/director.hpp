@@ -105,7 +105,8 @@ public:
   void set_paused(bool paused);
   [[nodiscard]] bool is_paused() const;
 
-  // How strongly bass drives the visuals, see core::BassShelf.
+  // How strongly bass drives the visuals. An engine that reports handles_bass_reaction scales its
+  // own bass values (projectM); for any other the audio goes through core::BassShelf first.
   void set_bass_reaction_percent(int percent);
   [[nodiscard]] int bass_reaction_percent() const;
 
@@ -145,6 +146,7 @@ private:
   std::uint32_t audio_sample_rate_ = 48000U;
   std::uint32_t audio_channels_ = 2U;
   bool supports_mesh_size_ = false;
+  bool engine_handles_bass_ = false;
   std::vector<float> audio_scratch_;
   std::string active_preset_id_;
   std::uint32_t last_mesh_w_ = 0;

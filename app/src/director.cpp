@@ -48,7 +48,10 @@ void Director::refresh_device_info() {
     bass_shelf_.set_format(audio_sample_rate_, audio_channels_);
   }
   if (engine_ != nullptr) {
-    supports_mesh_size_ = engine_->capabilities().supports_mesh_size;
+    const ports::EngineCapabilities caps = engine_->capabilities();
+    supports_mesh_size_ = caps.supports_mesh_size;
+    engine_handles_bass_ = caps.handles_bass_reaction;
+    engine_->set_bass_reaction_percent(bass_shelf_.percent());
   }
 }
 
@@ -68,7 +71,9 @@ std::size_t Director::consume_audio(const core::FrameTime& time) {
   const std::size_t read_samples =
       audio_source_->read(std::span<float>(audio_scratch_.data(), desired_samples));
   if (read_samples > 0) {
-    bass_shelf_.process(std::span<float>(audio_scratch_.data(), read_samples));
+    if (!engine_handles_bass_) {
+      bass_shelf_.process(std::span<float>(audio_scratch_.data(), read_samples));
+    }
     const core::AudioFrame frame{std::span<const float>(audio_scratch_.data(), read_samples),
                                  audio_sample_rate_, audio_channels_};
     analyzer_.process(frame);
@@ -281,6 +286,9 @@ bool Director::is_paused() const {
 
 void Director::set_bass_reaction_percent(int percent) {
   bass_shelf_.set_percent(percent);
+  if (engine_ != nullptr) {
+    engine_->set_bass_reaction_percent(bass_shelf_.percent());
+  }
 }
 
 int Director::bass_reaction_percent() const {

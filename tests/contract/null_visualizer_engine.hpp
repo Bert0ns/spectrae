@@ -12,11 +12,11 @@ namespace spectrae::contract {
 // Minimal headless reference engine used by unit and contract tests.
 class NullVisualizerEngine final : public ports::IVisualizerEngine {
 public:
-  explicit NullVisualizerEngine(bool supports_mesh_size = true)
-      : supports_mesh_size_(supports_mesh_size) {}
+  explicit NullVisualizerEngine(bool supports_mesh_size = true, bool handles_bass_reaction = false)
+      : supports_mesh_size_(supports_mesh_size), handles_bass_reaction_(handles_bass_reaction) {}
 
   [[nodiscard]] ports::EngineCapabilities capabilities() const override {
-    return ports::EngineCapabilities{"null", false, supports_mesh_size_};
+    return ports::EngineCapabilities{"null", false, supports_mesh_size_, handles_bass_reaction_};
   }
 
   void submit_audio(const core::AudioFrame& frame) override {
@@ -44,6 +44,14 @@ public:
     mesh_w_ = width;
     mesh_h_ = height;
     mesh_updates_.emplace_back(width, height);
+  }
+
+  void set_bass_reaction_percent(int percent) override {
+    bass_reaction_percent_ = percent;
+  }
+
+  [[nodiscard]] int bass_reaction_percent() const {
+    return bass_reaction_percent_;
   }
 
   [[nodiscard]] std::uint64_t audio_submissions() const {
@@ -92,6 +100,8 @@ public:
 
 private:
   bool supports_mesh_size_ = true;
+  bool handles_bass_reaction_ = false;
+  int bass_reaction_percent_ = 100;
   std::uint64_t audio_submissions_ = 0;
   std::uint64_t audio_samples_submitted_ = 0;
   std::vector<float> last_audio_;

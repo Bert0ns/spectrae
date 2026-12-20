@@ -494,6 +494,35 @@ TEST_CASE("Director applies the bass reaction once, to both the analyzer and the
   CHECK(boost_spectrum.bass / plain_spectrum.bass == Catch::Approx(1.95).margin(0.05));
 }
 
+TEST_CASE("Director hands the bass reaction to an engine that scales bass itself",
+          "[app][director][audio]") {
+  const core::WavData tone =
+      core::generate_sine({.sample_rate = 48000, .channels = 2, .duration_seconds = 1.0}, 60.0);
+  ports::MemoryAudioSource audio(tone);
+  contract::NullVisualizerEngine engine(true, true);
+  app::Director director(&audio, &engine);
+  director.set_bass_reaction_percent(0);
+  CHECK(engine.bass_reaction_percent() == 0);
+  CHECK(director.bass_reaction_percent() == 0);
+  director.set_bass_reaction_percent(500);
+  CHECK(engine.bass_reaction_percent() == 200);
+  for (std::uint64_t i = 0; i < 30; ++i) {
+    director.step({static_cast<double>(i) / 60.0, 1.0 / 60.0, i}, {0U, 640U, 360U});
+  }
+  // The audio reaches the engine untouched, so the filter is not applied on top of its own scaling.
+  const std::vector<float>& last = engine.last_audio();
+  CHECK(std::equal(last.begin(), last.end(), tone.samples.begin() + 29 * 1600));
+}
+
+TEST_CASE("Director leaves an engine without bass scaling to the filter",
+          "[app][director][audio]") {
+  ports::MemoryAudioSource audio(make_sine_wav(48000U, 4800U));
+  contract::NullVisualizerEngine engine;
+  app::Director director(&audio, &engine);
+  director.set_bass_reaction_percent(50);
+  CHECK(engine.bass_reaction_percent() == 50);
+}
+
 TEST_CASE("Director works with null optional dependencies and read-only repository",
           "[app][director]") {
   ports::FixedClock clock(1.0 / 60.0);

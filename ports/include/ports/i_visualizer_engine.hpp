@@ -12,6 +12,9 @@ struct EngineCapabilities {
   std::string name;
   bool supports_milkdrop_presets = false;
   bool supports_mesh_size = false;
+  // True if the engine applies set_bass_reaction_percent() itself. The host then leaves the audio
+  // it submits untouched instead of passing it through core::BassShelf.
+  bool handles_bass_reaction = false;
 };
 
 struct PresetRef {
@@ -47,6 +50,12 @@ public:
 
   // Per-vertex mesh resolution, lowered by the adaptive resolution governor on weak GPUs.
   virtual void set_mesh_size(std::uint32_t width, std::uint32_t height) = 0;
+
+  // The "Reaction to bass" setting, 0 to 200 (clamped), 100 meaning unchanged. Only engines whose
+  // capabilities() set handles_bass_reaction act on it. Takes effect on the next frame.
+  virtual void set_bass_reaction_percent(int percent) {
+    static_cast<void>(percent);
+  }
 };
 
 } // namespace spectrae::ports

@@ -78,10 +78,11 @@ struct Run {
 
 // Feeds `wav` one video frame at a time into a fresh engine and reads back every frame.
 Run render_run(const core::WavData& wav, const std::string& preset_path = kBassPulse,
-               ProjectMConfig config = {}) {
+               ProjectMConfig config = {}, int bass_reaction_percent = 100) {
   require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   ProjectMEngine engine(std::move(config));
+  engine.set_bass_reaction_percent(bass_reaction_percent);
   REQUIRE(engine.load_preset(preset(preset_path), {}));
   core::FixedStepClock clock;
   const std::span<const float> pcm(wav.samples);
@@ -100,6 +101,7 @@ TEST_CASE("ProjectMEngine reports its capabilities", "[projectm]") {
   CHECK(caps.name == "projectm");
   CHECK(caps.supports_milkdrop_presets);
   CHECK(caps.supports_mesh_size);
+  CHECK(caps.handles_bass_reaction);
 }
 
 TEST_CASE("ProjectMEngine satisfies the IVisualizerEngine contract", "[projectm][contract]") {
@@ -207,6 +209,44 @@ TEST_CASE("ProjectMEngine reacts to a click track far more than to silence", "[p
   INFO("last-frame diff=" << mean_abs_diff(silence.frames.back(), clicks.frames.back()));
   CHECK(clicks.motion() > 2.0 * silence.motion());
   CHECK(mean_abs_diff(silence.frames.back(), clicks.frames.back()) > 0.01);
+}
+
+// The fixture's zoom follows bass_att and its wave color follows bass, both scaled after
+// libprojectM's own normalization. 100% must not change a single pixel.
+TEST_CASE("ProjectMEngine scales the bass its presets read", "[projectm][react]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  const Run plain = render_run(clicks);
+  const Run unchanged = render_run(clicks, kBassPulse, {}, 100);
+  const Run quiet = render_run(clicks, kBassPulse, {}, 0);
+  const Run loud = render_run(clicks, kBassPulse, {}, 200);
+  REQUIRE(plain.frames.size() == unchanged.frames.size());
+  for (std::size_t i = 0; i < plain.frames.size(); ++i) {
+    INFO("frame " << i);
+    REQUIRE(plain.frames[i].rgba == unchanged.frames[i].rgba);
+  }
+  INFO("motion 0%=" << quiet.motion() << " 100%=" << plain.motion() << " 200%=" << loud.motion());
+  CHECK(quiet.motion() < 0.9 * plain.motion());
+  CHECK(loud.motion() > 1.1 * plain.motion());
+}
+
+TEST_CASE("ProjectMEngine applies the bass reaction before and after creation", "[projectm]") {
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  const Run before = render_run(clicks, kBassPulse, {}, 0);
+  require_gl();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  ProjectMEngine engine;
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  engine.set_bass_reaction_percent(0);
+  core::FixedStepClock clock;
+  for (std::size_t i = 0; i < kFrames; ++i) {
+    engine.submit_audio(
+        {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+    engine.render_frame(clock.advance(), fbo.target());
+    REQUIRE(fbo.read_pixels().rgba == before.frames[i].rgba);
+  }
+  // Out-of-range values clamp instead of failing.
+  engine.set_bass_reaction_percent(-50);
+  engine.set_bass_reaction_percent(1000);
 }
 
 TEST_CASE("ProjectMEngine applies mesh size before and after creation", "[projectm]") {
