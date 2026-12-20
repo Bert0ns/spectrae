@@ -5,6 +5,7 @@
 #include "ui/layout.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -55,9 +56,12 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
   case UiScreen::Library:
     return a.visual_id == b.visual_id && a.visuals == b.visuals &&
            a.drawer_scroll_offset == b.drawer_scroll_offset;
+  case UiScreen::Mood:
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
+           a.can_switch_style == b.can_switch_style && a.mood_thumbnails == b.mood_thumbnails;
   default:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
-           a.hidden_count == b.hidden_count;
+           a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count;
   }
 }
 
@@ -146,6 +150,42 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "mood") {
     return open_action(UiScreen::Mood);
   }
+  if (id == "mood_calm") {
+    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
+  }
+  if (id == "mood_flow") {
+    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Flow});
+  }
+  if (id == "mood_wild") {
+    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Wild});
+  }
+  if (id == "pool_everything") {
+    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Everything});
+  }
+  if (id == "pool_liked") {
+    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Liked});
+  }
+  if (id == "pace_10") {
+    return ui_action(UiAction::SetPace, {.seconds = 10});
+  }
+  if (id == "pace_20") {
+    return ui_action(UiAction::SetPace, {.seconds = 20});
+  }
+  if (id == "pace_60") {
+    return ui_action(UiAction::SetPace, {.seconds = 60});
+  }
+  if (id == "pace_300") {
+    return ui_action(UiAction::SetPace, {.seconds = 300});
+  }
+  if (id == "more_hide") {
+    return ui_action(UiAction::HideVisual);
+  }
+  if (id == "more_settings") {
+    return open_action(UiScreen::Settings);
+  }
+  if (id == "more_close") {
+    return ui_action(UiAction::CloseScreen);
+  }
   if (id == "fullscreen") {
     return ui_action(UiAction::ToggleFullscreen);
   }
@@ -176,6 +216,54 @@ std::optional<ui::DPadKey> arrow(Key key) {
 // Sheets that Settings links to and that go back to it.
 bool returns_to_settings(UiScreen screen) {
   return screen == UiScreen::Mood || screen == UiScreen::SoundSource || screen == UiScreen::About;
+}
+
+std::string_view preferred_mood_preset(core::Mood mood) {
+  switch (mood) {
+  case core::Mood::Calm:
+    return "Mashup (13)";
+  case core::Mood::Flow:
+    return "Fractical dancer";
+  case core::Mood::Wild:
+    return "maggot filigree";
+  }
+  return "";
+}
+
+bool contains_ci(std::string_view haystack, std::string_view needle) {
+  if (needle.empty()) {
+    return false;
+  }
+  return std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(),
+                     [](char a, char b) {
+                       return std::tolower(static_cast<unsigned char>(a)) ==
+                              std::tolower(static_cast<unsigned char>(b));
+                     }) != haystack.end();
+}
+
+std::string mood_thumbnail_for(const app::Director& source, core::Mood mood) {
+  const std::string_view preferred = preferred_mood_preset(mood);
+  const bool skip_flashing = source.skip_flashing();
+  std::string fallback;
+  for (const core::PresetMetadata* preset :
+       source.catalog().eligible_for_tier(core::PresetTier::DesktopOnly)) {
+    if (core::mood_of(*preset) != mood) {
+      continue;
+    }
+    if (skip_flashing && core::is_flashing(*preset)) {
+      continue;
+    }
+    if (preset->thumbnail.empty()) {
+      continue;
+    }
+    if (contains_ci(preset->name, preferred)) {
+      return preset->thumbnail;
+    }
+    if (fallback.empty()) {
+      fallback = preset->thumbnail;
+    }
+  }
+  return fallback;
 }
 
 } // namespace
@@ -600,6 +688,9 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     }
     if (visuals()->set_pool(args.pool)) {
       settings_.pool = args.pool;
+      if (message_ == UiMessage::LikedPoolEmpty || message_ == UiMessage::MoodPoolEmpty) {
+        clear_message();
+      }
       request = to_milkdrop;
     } else {
       show_message(args.pool == core::PlaybackPool::Liked ? UiMessage::LikedPoolEmpty
@@ -709,6 +800,7 @@ void DesktopController::set_frame_stats(float fps, float internal_scale) {
 // The listed director changed: its ids mean nothing to the next one.
 void DesktopController::forget_visuals() {
   state_.visuals.clear();
+  state_.mood_thumbnails = {};
   state_.drawer_scroll_offset = 0.0F;
   if (message_ == UiMessage::Hidden) {
     clear_message();
@@ -766,9 +858,17 @@ void DesktopController::project_playback() {
   if (const app::Director* const source = visuals()) {
     state_.pool = source->pool();
     state_.hidden_count = source->hidden_count();
+    if (state_.screen == UiScreen::Mood) {
+      state_.mood_thumbnails = {
+          mood_thumbnail_for(*source, core::Mood::Calm),
+          mood_thumbnail_for(*source, core::Mood::Flow),
+          mood_thumbnail_for(*source, core::Mood::Wild),
+      };
+    }
   } else {
     state_.pool = settings_.pool;
     state_.hidden_count = 0;
+    state_.mood_thumbnails = {};
   }
   state_.interval_seconds = settings_.auto_advance_seconds;
 }

@@ -1,4 +1,5 @@
 #include "adapters/render_gl/image_buffer.hpp"
+#include "ui/i_image_provider.hpp"
 #include "ui/layout.hpp"
 #include "ui/layout_lint.hpp"
 #include "ui/scene_registry.hpp"
@@ -6,6 +7,7 @@
 #include "ui/ui_state.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -111,6 +113,73 @@ std::string format_rgba(ui::ColorRgba c) {
 ImageBuffer to_image_buffer(ui::RgbaImage img) {
   return ImageBuffer{img.width, img.height, std::move(img.rgba)};
 }
+
+ui::RgbaImage make_mood_thumb(int kind) {
+  constexpr std::uint32_t kW = 160;
+  constexpr std::uint32_t kH = 160;
+  ui::RgbaImage img = ui::make_solid_image(kW, kH, {0, 0, 0, 255});
+  for (std::uint32_t y = 0; y < kH; ++y) {
+    const float ny = (static_cast<float>(y) + 0.5F) / static_cast<float>(kH) - 0.5F;
+    for (std::uint32_t x = 0; x < kW; ++x) {
+      const float nx = (static_cast<float>(x) + 0.5F) / static_cast<float>(kW) - 0.5F;
+      const float r_dist = std::hypot(nx, ny);
+      const float angle = std::atan2(ny, nx);
+      float r = 0.0F;
+      float g = 0.0F;
+      float b = 0.0F;
+      if (kind == 0) {
+        const float wave = 0.5F + 0.5F * std::cos(r_dist * 18.0F);
+        r = 14.0F + 40.0F * wave;
+        g = 48.0F + 135.0F * wave;
+        b = 34.0F + 75.0F * wave;
+      } else if (kind == 1) {
+        const float spiral = 0.5F + 0.5F * std::sin(r_dist * 24.0F - angle * 3.0F);
+        r = 12.0F + 30.0F * spiral;
+        g = 64.0F + 165.0F * spiral;
+        b = 86.0F + 150.0F * spiral;
+      } else {
+        const float plasma = 0.5F + 0.5F * std::sin(nx * 14.0F + std::cos(ny * 12.0F));
+        const float glow = 0.5F + 0.5F * std::cos(ny * 16.0F - nx * 10.0F);
+        r = 95.0F + 155.0F * plasma;
+        g = 30.0F + 170.0F * glow;
+        b = 110.0F + 140.0F * (1.0F - plasma);
+      }
+      const auto clamp_u8 = [](float v) {
+        return static_cast<std::uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+      };
+      const std::size_t idx = (std::size_t{y} * kW + x) * 4U;
+      img.rgba[idx + 0] = clamp_u8(r);
+      img.rgba[idx + 1] = clamp_u8(g);
+      img.rgba[idx + 2] = clamp_u8(b);
+      img.rgba[idx + 3] = 255U;
+    }
+  }
+  return img;
+}
+
+class GalleryImages final : public ui::IImageProvider {
+public:
+  GalleryImages()
+      : calm_(make_mood_thumb(0)), flow_(make_mood_thumb(1)), wild_(make_mood_thumb(2)) {}
+
+  const ui::RgbaImage* find_image(std::string_view key) override {
+    if (key == "gallery:calm") {
+      return &calm_;
+    }
+    if (key == "gallery:flow") {
+      return &flow_;
+    }
+    if (key == "gallery:wild") {
+      return &wild_;
+    }
+    return nullptr;
+  }
+
+private:
+  ui::RgbaImage calm_;
+  ui::RgbaImage flow_;
+  ui::RgbaImage wild_;
+};
 
 ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
                                   const std::vector<ui::Viewport>& viewports,
@@ -369,6 +438,7 @@ int main(int argc, char** argv) {
 
     const std::vector<ui::SceneSpec> scenes = ui::default_scenes();
     const std::vector<ui::Viewport> viewports = ui::default_viewports();
+    GalleryImages images;
     std::vector<GalleryEntry> entries;
     entries.reserve(scenes.size() * viewports.size());
 
@@ -382,7 +452,7 @@ int main(int argc, char** argv) {
         total_violations += eval.lint.violations.size();
 
         const ui::RgbaImage frame =
-            ui::render_gallery_frame(eval.layout, ui::animation_values(scene.state));
+            ui::render_gallery_frame(eval.layout, ui::animation_values(scene.state), &images);
         const std::filesystem::path img_path = opts.out_dir / (scene.id + "__" + vp.name + ".png");
         if (!write_png_file(img_path, to_image_buffer(frame))) {
           throw std::runtime_error("failed to write gallery PNG: " + img_path.string());

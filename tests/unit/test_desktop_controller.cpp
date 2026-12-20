@@ -5,6 +5,7 @@
 #include "hosts/desktop/overlay_layer.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 #include "ports/i_clock.hpp"
+#include "ports/i_settings_store.hpp"
 #include "ui/layout.hpp"
 #include "ui/software_raster.hpp"
 
@@ -1666,4 +1667,243 @@ TEST_CASE("a preset pack next to the executable is found", "[desktop]") {
   std::ofstream(dir / "presets" / "manifest.json") << "{}";
   CHECK(hosts::desktop::bundled_manifest(dir) == dir / "presets" / "manifest.json");
   fs::remove_all(dir);
+}
+
+TEST_CASE("What plays next chooses thumbnails with fallback and applies every click at once",
+          "[desktop][mood]") {
+  std::vector<core::PresetMetadata> presets{
+      {.id = "calm1",
+       .name = "First Calm",
+       .path = "c1.milk",
+       .avg_motion = 0.01F,
+       .thumbnail = "thumbs/c1.jpg"},
+      {.id = "calm_mashup",
+       .name = "Mashup (13)",
+       .path = "cm.milk",
+       .avg_motion = 0.01F,
+       .thumbnail = "thumbs/mashup13.jpg"},
+      {.id = "flow1",
+       .name = "First Flow",
+       .path = "f1.milk",
+       .avg_motion = 0.03F,
+       .thumbnail = "thumbs/f1.jpg"},
+      {.id = "flow_dancer",
+       .name = "Fractical dancer (shattered mind)",
+       .path = "fd.milk",
+       .avg_motion = 0.03F,
+       .thumbnail = "thumbs/dancer.jpg"},
+      {.id = "wild1",
+       .name = "First Wild",
+       .path = "w1.milk",
+       .avg_motion = 0.06F,
+       .thumbnail = "thumbs/w1.jpg",
+       .flashes_per_second = 1.0F},
+      {.id = "wild_filigree",
+       .name = "this pain was saved for you - maggot filigree --- Isosceles edit",
+       .path = "wf.milk",
+       .avg_motion = 0.07F,
+       .thumbnail = "thumbs/filigree.jpg",
+       .flashes_per_second = 5.0F},
+  };
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  open(controller, UiScreen::Mood);
+  REQUIRE(state.mood_thumbnails == std::array<std::string, 3>{"thumbs/mashup13.jpg",
+                                                              "thumbs/dancer.jpg",
+                                                              "thumbs/filigree.jpg"});
+
+  // Click each mood card and pool button; the sheet stays open and applies immediately.
+  click(controller, "mood_calm");
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Calm);
+  CHECK(core::mood_of(*rig.director().current_preset()) == core::Mood::Calm);
+
+  click(controller, "mood_flow");
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Flow);
+  CHECK(core::mood_of(*rig.director().current_preset()) == core::Mood::Flow);
+
+  click(controller, "mood_wild");
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Wild);
+  CHECK(core::mood_of(*rig.director().current_preset()) == core::Mood::Wild);
+
+  click(controller, "pool_everything");
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Everything);
+
+  // Liked while empty changes nothing and shows the spec message; liking enables it.
+  click(controller, "pool_liked");
+  CHECK(state.screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Everything);
+  CHECK(state.message == UiMessage::LikedPoolEmpty);
+  CHECK(ui::message_text(state.message, controller.input_mode()) == "Like a few visuals first");
+
+  // Picking a non-empty pool clears the empty-pool message.
+  click(controller, "mood_calm");
+  CHECK(state.message == UiMessage::None);
+  CHECK(rig.director().pool() == core::PlaybackPool::Calm);
+
+  rig.director().set_favorite("flow1", true);
+  click(controller, "pool_liked");
+  CHECK(rig.director().pool() == core::PlaybackPool::Liked);
+  CHECK(rig.current_id() == "flow1");
+
+  // Click each pace segment and verify it updates the director and settings at once.
+  for (const auto& [id, seconds] : {std::pair{"pace_10", 10}, std::pair{"pace_20", 20},
+                                    std::pair{"pace_60", 60}, std::pair{"pace_300", 300}}) {
+    INFO(id);
+    click(controller, id);
+    CHECK(state.screen == UiScreen::Mood);
+    CHECK(rig.director().auto_advance_seconds() == static_cast<double>(seconds));
+    CHECK(controller.settings().auto_advance_seconds == seconds);
+    CHECK(state.interval_seconds == seconds);
+  }
+
+  // Excluding a fixed preset (hide or skip flashing) falls back to the first visual of that mood.
+  REQUIRE(rig.director().select_preset("calm_mashup"));
+  controller.dispatch(UiAction::HideVisual);
+  open(controller, UiScreen::Mood);
+  CHECK(state.mood_thumbnails[0] == "thumbs/c1.jpg");
+
+  rig.director().set_skip_flashing(true);
+  controller.tick(0.0);
+  CHECK(state.mood_thumbnails[2] == "thumbs/w1.jpg");
+
+  // Tapping outside the panel on the visual closes the sheet.
+  controller.handle_pointer_click(10.0F, 10.0F);
+  CHECK(state.screen == UiScreen::Controls);
+}
+
+TEST_CASE("What plays next empty mood changes nothing and shows No visuals in this mood",
+          "[desktop][mood]") {
+  std::vector<core::PresetMetadata> presets{
+      {.id = "calm1", .name = "Calm", .path = "c1.milk", .avg_motion = 0.01F},
+  };
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  open(controller, UiScreen::Mood);
+
+  click(controller, "mood_wild");
+  CHECK(controller.state().screen == UiScreen::Mood);
+  CHECK(rig.director().pool() == core::PlaybackPool::Everything);
+  CHECK(controller.settings().pool == core::PlaybackPool::Everything);
+  CHECK(controller.state().message == UiMessage::MoodPoolEmpty);
+  CHECK(ui::message_text(controller.state().message, controller.input_mode()) ==
+        "No visuals in this mood");
+}
+
+TEST_CASE("More menu rows hide with Undo, open Settings, and close", "[desktop][more]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  open(controller, UiScreen::More);
+  click(controller, "more_close");
+  CHECK(state.screen == UiScreen::Controls);
+
+  open(controller, UiScreen::More);
+  click(controller, "more_settings");
+  CHECK(state.screen == UiScreen::Settings);
+
+  // Opening Mood from Settings returns to Settings when closed by Close or clicking outside.
+  open(controller, UiScreen::Mood);
+  click(controller, "close");
+  CHECK(state.screen == UiScreen::Settings);
+  open(controller, UiScreen::Mood);
+  controller.handle_pointer_click(10.0F, 10.0F);
+  CHECK(state.screen == UiScreen::Settings);
+
+  // Never show this again closes More, advances, shows Controls with Hidden + Undo, and Undo
+  // restores the visual.
+  const std::string hidden = rig.current_id();
+  open(controller, UiScreen::More);
+  click(controller, "more_hide");
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(rig.current_id() != hidden);
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(rig.director().hidden_count() == 1U);
+  click(controller, "undo");
+  CHECK(rig.current_id() == hidden);
+  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(state.message == UiMessage::None);
+}
+
+TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
+  class MemoryStore final : public ports::ISettingsStore {
+  public:
+    explicit MemoryStore(core::UserSettings& backing) : backing_(backing) {}
+    core::UserSettings load() override {
+      return backing_;
+    }
+    bool save(const core::UserSettings& settings) override {
+      backing_ = settings;
+      return true;
+    }
+
+  private:
+    core::UserSettings& backing_;
+  };
+
+  core::UserSettings persisted;
+  std::vector<core::PresetMetadata> presets{
+      {.id = "calm1", .name = "Calm", .path = "c1.milk", .avg_motion = 0.01F},
+      {.id = "flow1", .name = "Flow", .path = "f1.milk", .avg_motion = 0.03F},
+  };
+
+  {
+    Rig first(presets);
+    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    first.controller.set_settings(keeper.settings());
+    open(first.controller, UiScreen::Mood);
+    click(first.controller, "mood_calm");
+    click(first.controller, "pace_60");
+    keeper.update(first.controller.settings());
+    REQUIRE(keeper.flush());
+  }
+
+  {
+    Rig restarted(presets);
+    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    hosts::desktop::apply_settings(restarted.director(), keeper.settings());
+    restarted.controller.set_settings(keeper.settings());
+    open(restarted.controller, UiScreen::Mood);
+    CHECK(restarted.director().pool() == core::PlaybackPool::Calm);
+    CHECK(restarted.director().auto_advance_seconds() == 60.0);
+    CHECK(restarted.controller.state().pool == core::PlaybackPool::Calm);
+    CHECK(restarted.controller.state().interval_seconds == 60);
+    const ui::LayoutResult layout =
+        ui::compute_layout(restarted.controller.state(), restarted.controller.viewport(),
+                           restarted.controller.input_mode());
+    const auto active = [&](std::string_view id) {
+      const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                   [id](const ui::WidgetBox& w) { return w.id == id; });
+      REQUIRE(it != layout.widgets.end());
+      return it->active;
+    };
+    CHECK(active("mood_calm"));
+    CHECK(active("pace_60"));
+  }
+
+  // A non-standard interval in settings survives restart and selects none of the four parts.
+  persisted.auto_advance_seconds = 45;
+  {
+    Rig custom(presets);
+    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    hosts::desktop::apply_settings(custom.director(), keeper.settings());
+    custom.controller.set_settings(keeper.settings());
+    open(custom.controller, UiScreen::Mood);
+    CHECK(custom.director().auto_advance_seconds() == 45.0);
+    CHECK(custom.controller.state().interval_seconds == 45);
+    const ui::LayoutResult layout = ui::compute_layout(
+        custom.controller.state(), custom.controller.viewport(), custom.controller.input_mode());
+    for (const std::string_view id : {"pace_10", "pace_20", "pace_60", "pace_300"}) {
+      const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                   [id](const ui::WidgetBox& w) { return w.id == id; });
+      REQUIRE(it != layout.widgets.end());
+      CHECK_FALSE(it->active);
+    }
+  }
 }

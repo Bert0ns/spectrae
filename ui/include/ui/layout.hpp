@@ -48,6 +48,9 @@ struct WidgetBox {
   std::string accessible_label{};
   std::optional<IconId> icon{}; // Centered, in `fg_rgba`.
   float icon_px = 0.0F;
+  std::optional<std::string> image_key{}; // Drawn inside `rect` with `corner_radius`.
+  ColorRgba border_rgba{0, 0, 0, 0};      // Drawn inside `rect`, `border_width` wide.
+  float border_width = 0.0F;
   ColorRgba outline_rgba{0, 0, 0, 0}; // Outline around the icon, `outline_px` wide.
   float outline_px = 0.0F;
   ColorRgba track_rgba{0, 0, 0, 0}; // Ring just inside the box, `ring_px` wide.

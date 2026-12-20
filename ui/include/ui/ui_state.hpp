@@ -3,6 +3,7 @@
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -194,6 +195,8 @@ struct UiState {
   float ring_progress = 0.0F;
 
   std::vector<VisualItem> visuals{}; // Filled while the library is open.
+  // Thumbnail keys for Calm, Flow, and Wild while What plays next is open.
+  std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;
 
   UiMessage message = UiMessage::None;

@@ -40,6 +40,9 @@ std::string tooltip_text(const WidgetBox& widget) {
                                : id == "mood"            ? "M"
                                : id == "fullscreen"      ? "F"
                                : id == "close"           ? "Esc"
+                               : id == "more_hide"       ? "B"
+                               : id == "more_settings"   ? "S"
+                               : id == "more_close"      ? "Esc"
                                : id == "undo"            ? "Z"
                                                          : "";
   std::string text = id == "mood"           ? "What plays next"
@@ -101,12 +104,12 @@ void layout_heart(Frame& f, float message_bottom) {
   f.add(std::move(heart));
 }
 
-void layout_message(Frame& f, float bottom, FocusRows& rows) {
+void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   const bool undo = f.state.message == UiMessage::Hidden;
   const std::string_view text = message_text(f.state.message, f.result.input_mode);
   const float pad = f.px(20.0F);
   const float height = message_height(f);
-  const float room = std::max(0.0F, f.safe.w - f.px(16.0F));
+  const float room = std::max(0.0F, area.w - f.px(16.0F));
   const float undo_w =
       undo ? std::max(f.px(64.0F),
                       std::ceil(measure_text(TextStyle::Label, "Undo", f.text)) + 2.0F * pad)
@@ -118,7 +121,8 @@ void layout_message(Frame& f, float bottom, FocusRows& rows) {
   const float text_w =
       std::min(text_room, std::ceil(measure_text(TextStyle::Label, text, density)));
   const float width = text_w + (undo ? pad + undo_w : 2.0F * pad);
-  const Rect pane{f.safe.x + (f.safe.w - width) * 0.5F, bottom - height, width, height};
+  const float clamped_bottom = std::max(area.y + height, bottom);
+  const Rect pane{area.x + (area.w - width) * 0.5F, clamped_bottom - height, width, height};
   f.add(fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel)));
   f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink,
                  TextStyle::Label, density));
