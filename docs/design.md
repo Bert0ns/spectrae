@@ -106,7 +106,7 @@ Hosts reach the overlay through three types, so its look can change without touc
 - **Stay:** the ring around the button fills with the time until the next visual; on, the button is white with a closed lock.
 - **Motion:** the controls come and go over 220 ms with an 18 dp slide and a fade, easing out both ways; turning back midway continues from where they are. The layout is computed once: the panel's commands carry `reveal` (see [Draw list](#draw-list)) and `UiState::panel_reveal` moves them. A leaving panel reacts to nothing. With `Viewport::reduced_motion` there is no motion.
 - **Pointer:** on desktop a resting pointer lightens a button and, after 500 ms, shows its name and key.
-- **Performance readout:** at the top left, only with `UserSettings::show_performance`, which has no switch on screen yet (#91).
+- **Performance readout:** at the top left, only with `UserSettings::show_performance`, which has no switch on screen yet (#92).
 
 No internals are drawn otherwise. Switching engines has no button until Settings; `E` still switches engines directly. Capture downgrades appear in the performance readout and Settings rather than an overlay `FALLBACK:` banner.
 

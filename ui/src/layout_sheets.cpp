@@ -153,11 +153,15 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
 
   const float track_x = x + width - track_w;
   const float track_y = y + (height - track_h) * 0.5F;
-  f.add(fill_box("skip_flashing_track", {track_x, track_y, track_w, track_h},
-                 on ? f.theme.accent : f.theme.raised, track_h * 0.5F));
+  WidgetBox track = fill_box("skip_flashing_track", {track_x, track_y, track_w, track_h},
+                             on ? f.theme.accent : f.theme.raised, track_h * 0.5F);
+  track.passive = true;
+  f.add(std::move(track));
   const float knob_x = on ? track_x + track_w - knob_pad - knob : track_x + knob_pad;
-  f.add(fill_box("skip_flashing_knob", {knob_x, track_y + knob_pad, knob, knob}, f.theme.ink,
-                 knob * 0.5F));
+  WidgetBox knob_box = fill_box("skip_flashing_knob", {knob_x, track_y + knob_pad, knob, knob},
+                                f.theme.ink, knob * 0.5F);
+  knob_box.passive = true;
+  f.add(std::move(knob_box));
 }
 
 WidgetBox action_button(std::string id, std::string_view label, Rect rect, ColorRgba fg,
@@ -1164,7 +1168,7 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
     return layout_no_sound(f);
   }
   const Rect area = sheet_area(f);
-  const bool tall = state.screen == UiScreen::Settings || state.screen == UiScreen::FirstRun;
+  const bool tall = state.screen == UiScreen::Settings;
   const TextStyle title_style = header_style(f);
   const float pad = f.px(16.0F);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));

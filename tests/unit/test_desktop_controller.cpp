@@ -2248,3 +2248,38 @@ TEST_CASE("Use microphone dismisses no-sound and leaves demo mode", "[desktop][n
   second.tick(20.0);
   CHECK(second.state().screen == UiScreen::None);
 }
+
+TEST_CASE("clicking the skip-flashing switch pill on first-run toggles the setting",
+          "[desktop][first_run]") {
+  DesktopController controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.show_first_run_if_needed();
+  REQUIRE(controller.state().screen == UiScreen::FirstRun);
+  REQUIRE_FALSE(controller.settings().skip_flashing);
+
+  const ui::LayoutResult before =
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
+  const ui::WidgetBox* knob = nullptr;
+  const ui::WidgetBox* track = nullptr;
+  for (const ui::WidgetBox& widget : before.widgets) {
+    if (widget.id == "skip_flashing_knob") {
+      knob = &widget;
+    } else if (widget.id == "skip_flashing_track") {
+      track = &widget;
+    }
+  }
+  REQUIRE(knob != nullptr);
+  REQUIRE(track != nullptr);
+  CHECK(knob->passive);
+  CHECK(track->passive);
+
+  // Tap directly on the knob to turn it on.
+  click(controller, "skip_flashing_knob");
+  CHECK(controller.settings().skip_flashing);
+  CHECK(controller.state().skip_flashing);
+
+  // Tap directly on the track to turn it back off.
+  click(controller, "skip_flashing_track");
+  CHECK_FALSE(controller.settings().skip_flashing);
+  CHECK_FALSE(controller.state().skip_flashing);
+}
