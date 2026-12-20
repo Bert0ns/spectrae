@@ -90,6 +90,9 @@ spectrae::core::VisualStyle engine_style(EngineKind kind) {
 // Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
 // destroys it only after this native thread has ended, so a loaded pointer stays valid.
 std::atomic<AndroidAudioSource*> g_audio{nullptr};
+// Permission updates from SpectraeActivity (UI thread), consumed on the render thread.
+std::atomic<bool> g_audio_permission_granted{true};
+std::atomic<std::uint64_t> g_audio_permission_seq{0};
 
 // The system's font size and animation settings, which the UI follows.
 struct DisplaySettings {
@@ -136,6 +139,18 @@ jobject call(JNIEnv* env, jobject object, const char* name, const char* signatur
   jmethodID method =
       unless_threw(env, env->GetMethodID(env->GetObjectClass(object), name, signature));
   return method != nullptr ? unless_threw(env, env->CallObjectMethod(object, method)) : nullptr;
+}
+
+// Calls a zero-argument void method on SpectraeActivity.
+void call_activity_void(const char* name) {
+  with_activity([name](JNIEnv* env, jobject activity) {
+    jmethodID method =
+        unless_threw(env, env->GetMethodID(env->GetObjectClass(activity), name, "()V"));
+    if (method != nullptr) {
+      env->CallVoidMethod(activity, method);
+      (void)threw(env);
+    }
+  });
 }
 
 // The system's font size and animation settings, which the UI follows. Both are changed outside the
@@ -266,6 +281,8 @@ struct App {
   SDL_GLContext gl = nullptr;
 
   SharedAudioSource audio;
+  desktop::DemoAudioSource demo_audio{&audio};
+  std::uint64_t seen_permission_seq = 0;
   desktop::DesktopController controller{true};
   android::TouchTracker touch;
 
@@ -446,10 +463,14 @@ bool start_native_pipeline(App& app) {
         std::make_unique<desktop::BuiltinPresetRepository>(desktop::native_builtin_presets());
     pipeline->engine = std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>();
     pipeline->session = std::make_unique<spectrae::app::Session>(
-        pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
-        nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
+        pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
+        nullptr, nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
     desktop::apply_settings(pipeline->session->director(), app.controller.settings());
-    if (!pipeline->session->start() || !pipeline->session->director().next_preset()) {
+    if (!pipeline->session->start()) {
+      return false;
+    }
+    if (app.controller.state().screen != spectrae::ui::UiScreen::FirstRun &&
+        !pipeline->session->director().next_preset()) {
       return false;
     }
     app.native = std::move(pipeline);
@@ -495,12 +516,15 @@ bool build_projectm_pipeline(App& app) {
     pipeline->engine =
         std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>(pm_config);
     pipeline->session = std::make_unique<spectrae::app::Session>(
-        pipeline->clock, &app.audio, pipeline->engine.get(), pipeline->repository.get(), nullptr,
-        nullptr, director_config(app, seed));
+        pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
+        nullptr, nullptr, director_config(app, seed));
     desktop::apply_settings(pipeline->session->director(), app.controller.settings());
     spectrae::app::Director& director = pipeline->session->director();
     // With every preset hidden or skipped the stack is fine: Spectrum bars stands in for it.
-    if (!pipeline->session->start() || (!director.next_preset() && !director.emptied_by_user())) {
+    // On first run, defer picking the first preset until the warning is accepted.
+    const bool first_run = app.controller.state().screen == spectrae::ui::UiScreen::FirstRun;
+    if (!pipeline->session->start() ||
+        (!first_run && !director.next_preset() && !director.emptied_by_user())) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                   "spectrae: ProjectMEngine could not load any preset from pack");
       return false;
@@ -625,6 +649,11 @@ bool from_system_edge(const App& app, android::TouchPoint at) {
 
 // Copies the capture mode into the overlay text: label, and a banner only after a downgrade.
 void refresh_audio_status(App& app) {
+  if (app.demo_audio.demo()) {
+    app.controller.set_audio_label("AUDIO: SYNTHETIC");
+    app.controller.set_audio_banner({});
+    return;
+  }
   AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
   if (source == nullptr) {
     app.controller.set_audio_label("AUDIO: STARTING");
@@ -633,6 +662,37 @@ void refresh_audio_status(App& app) {
   }
   app.controller.set_audio_label(std::string(source->audio_source_label()));
   app.controller.set_audio_banner(std::string(source->status_banner()));
+}
+
+void handle_host_request(App& app, desktop::HostRequest request) {
+  switch (request) {
+  case desktop::HostRequest::ToggleEngine:
+    app.pending_engine_toggle = true;
+    break;
+  case desktop::HostRequest::RequestAudioPermission:
+    call_activity_void("requestAudioPermission");
+    break;
+  case desktop::HostRequest::StartDemoBeat:
+    app.demo_audio.set_demo(true);
+    refresh_audio_status(app);
+    break;
+  case desktop::HostRequest::AllowAudioAccess:
+    call_activity_void("allowAudioAccess");
+    break;
+  case desktop::HostRequest::UseMicrophone:
+    app.demo_audio.set_demo(false);
+    call_activity_void("useMicrophone");
+    refresh_audio_status(app);
+    break;
+  case desktop::HostRequest::LeaveDemoBeat:
+    app.demo_audio.set_demo(false);
+    refresh_audio_status(app);
+    break;
+  case desktop::HostRequest::None:
+  case desktop::HostRequest::Quit:
+  case desktop::HostRequest::ApplyFullscreen:
+    break;
+  }
 }
 
 void log_stats(App& app) {
@@ -658,7 +718,9 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
   try {
     app.session().tick({target.framebuffer, app.width, app.height}, app.frame_cost_ms);
     // When the user's choices emptied it, the next frame shows Spectrum bars and keeps the stack.
+    // On first run no preset was picked yet, so nothing is wrong.
     if (app.active_engine == EngineKind::ProjectM &&
+        app.controller.state().screen != spectrae::ui::UiScreen::FirstRun &&
         app.session().director().current_preset() == nullptr &&
         !app.session().director().emptied_by_user()) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -811,6 +873,12 @@ SDL_AppResult render_frame(App& app) {
     // Two frames in the same tick would give a huge instantaneous rate; cap it.
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
+  if (const std::uint64_t seq = g_audio_permission_seq.load(std::memory_order_acquire);
+      seq != app.seen_permission_seq) {
+    app.seen_permission_seq = seq;
+    app.controller.set_audio_permission_granted(
+        g_audio_permission_granted.load(std::memory_order_acquire));
+  }
   android::touch_tick(app.controller, app.touch, now, app.density);
   app.controller.tick(dt);
   app.keeper->update(app.controller.settings());
@@ -877,6 +945,13 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioHandle(JNIEnv*, j
                 std::memory_order_release);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioPermission(JNIEnv*, jclass,
+                                                                          jboolean granted) {
+  g_audio_permission_granted.store(granted == JNI_TRUE, std::memory_order_release);
+  g_audio_permission_seq.fetch_add(1U, std::memory_order_release);
+}
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
   // Touches arrive as finger events only, in window-normalized coordinates.
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
@@ -926,6 +1001,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
     load_settings(*app);
+    if (!app->selftest) {
+      app->controller.set_no_sound_enabled(true);
+      app->controller.show_first_run_if_needed();
+      app->seen_permission_seq = g_audio_permission_seq.load(std::memory_order_acquire);
+      if (app->seen_permission_seq > 0U) {
+        app->controller.set_audio_permission_granted(
+            g_audio_permission_granted.load(std::memory_order_acquire));
+      }
+    }
     const std::string_view selftest_engine =
         app->selftest ? std::string_view(app->selftest->test().options().engine) : "auto";
     if (selftest_engine == "native") {
@@ -1040,9 +1124,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   default:
     break;
   }
-  if (request == desktop::HostRequest::ToggleEngine) {
-    app.pending_engine_toggle = true;
-  }
+  handle_host_request(app, request);
   return request == desktop::HostRequest::Quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 

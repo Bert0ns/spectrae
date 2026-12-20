@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import org.libsdl.app.SDLActivity
@@ -21,6 +23,7 @@ class SpectraeActivity : SDLActivity() {
 
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
+    private val permissionPrefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     override fun getLibraries(): Array<String> = arrayOf("SDL3", "projectM-4", "spectrae")
 
@@ -39,9 +42,11 @@ class SpectraeActivity : SDLActivity() {
         nativeSetAudioHandle(audio.handle)
 
         pendingSource = intent?.getStringExtra(EXTRA_AUDIO)
-        if (audio.hasRecordPermission()) {
+        val granted = audio.hasRecordPermission()
+        nativeSetAudioPermission(granted)
+        if (granted) {
             applyPendingSource()
-        } else {
+        } else if (SelftestIntent.arguments(intent, applicationInfo, filesDir).contains("--selftest")) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
         }
     }
@@ -57,7 +62,13 @@ class SpectraeActivity : SDLActivity() {
 
     override fun onResume() {
         super.onResume()
-        capture?.onResume()
+        val audio = capture ?: return
+        val granted = audio.hasRecordPermission()
+        nativeSetAudioPermission(granted)
+        if (granted && pendingSource != null) {
+            applyPendingSource()
+        }
+        audio.onResume()
     }
 
     override fun onPause() {
@@ -96,10 +107,72 @@ class SpectraeActivity : SDLActivity() {
         if (requestCode != REQUEST_RECORD_AUDIO) {
             return
         }
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        nativeSetAudioPermission(granted)
+        if (granted) {
             applyPendingSource() // onResume, which follows, starts the capture.
         } else {
             Log.w(TAG, "RECORD_AUDIO denied; the visualizer runs without audio")
+        }
+    }
+
+    /** Called over JNI when the user chooses Allow and start on the first-run screen. */
+    @Suppress("unused")
+    fun requestAudioPermission() {
+        runOnUiThread {
+            val audio = capture ?: return@runOnUiThread
+            if (audio.hasRecordPermission()) {
+                nativeSetAudioPermission(true)
+                applyPendingSource()
+                audio.onResume()
+                return@runOnUiThread
+            }
+            permissionPrefs.edit().putBoolean(KEY_ASKED_RECORD_AUDIO, true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
+        }
+    }
+
+    /**
+     * Called over JNI when the user chooses Allow access on the No sound yet sheet. Re-requests
+     * RECORD_AUDIO, or opens app settings once Android no longer shows the permission dialog.
+     */
+    @Suppress("unused")
+    fun allowAudioAccess() {
+        runOnUiThread {
+            val audio = capture ?: return@runOnUiThread
+            if (audio.hasRecordPermission()) {
+                nativeSetAudioPermission(true)
+                applyPendingSource()
+                audio.onResume()
+                return@runOnUiThread
+            }
+            val askedBefore = permissionPrefs.getBoolean(KEY_ASKED_RECORD_AUDIO, false)
+            if (askedBefore &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+            ) {
+                val settingsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null),
+                )
+                startActivity(settingsIntent)
+            } else {
+                permissionPrefs.edit().putBoolean(KEY_ASKED_RECORD_AUDIO, true).apply()
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
+            }
+        }
+    }
+
+    /** Called over JNI when the user chooses Use microphone on the No sound yet sheet. */
+    @Suppress("unused")
+    fun useMicrophone() {
+        runOnUiThread {
+            val audio = capture ?: return@runOnUiThread
+            pendingSource = SOURCE_MIC
+            if (audio.hasRecordPermission()) {
+                applyPendingSource()
+            } else {
+                allowAudioAccess()
+            }
         }
     }
 
@@ -146,7 +219,10 @@ class SpectraeActivity : SDLActivity() {
         const val SOURCE_MIC = "mic"
         private const val REQUEST_RECORD_AUDIO = 0x5350
         private const val REQUEST_MEDIA_PROJECTION = 0x5351
+        private const val PREFS_NAME = "spectrae_permissions"
+        private const val KEY_ASKED_RECORD_AUDIO = "asked_record_audio"
 
         @JvmStatic private external fun nativeSetAudioHandle(handle: Long)
+        @JvmStatic private external fun nativeSetAudioPermission(granted: Boolean)
     }
 }

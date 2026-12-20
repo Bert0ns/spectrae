@@ -158,11 +158,11 @@ std::string_view AndroidAudioSource::status_banner() const noexcept {
   switch (capture_mode()) {
   case AndroidCaptureMode::VisualizerSession0:
     if (impl_->visualizer_downgrade.load(std::memory_order_acquire)) {
-      return "FALLBACK: Visualizer API active";
+      return "Visualizer API active";
     }
     break;
   case AndroidCaptureMode::Microphone:
-    return "FALLBACK: Microphone capture active";
+    return "Microphone capture active";
   case AndroidCaptureMode::None:
   case AndroidCaptureMode::PlaybackCapture:
     break;

@@ -114,6 +114,12 @@ enum class UiAction : std::uint8_t {
   SetPace,          // UiActionArgs::seconds
   SetLibraryFilter, // UiActionArgs::filter
   ToggleEngine,
+  ToggleSkipFlashing,
+  AcceptFirstRun,
+  StartDemoBeat,
+  AllowAudioAccess,
+  UseMicrophone,
+  DismissNoSound,
 };
 
 struct UiActionArgs {
@@ -260,6 +266,8 @@ struct UiState {
 
   // The performance readout, a setting. It names the sound source from `audio_source_label`.
   bool show_performance = false;
+  // Android reports missing RECORD_AUDIO; switches the No sound yet sheet to Allow access.
+  bool audio_permission_missing = false;
 
   // The host's words for the capture in use and for a fallback. Only the readout shows the source.
   std::string audio_source_label{};

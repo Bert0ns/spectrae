@@ -59,6 +59,11 @@ enum class HostRequest : std::uint8_t {
   Quit,
   ApplyFullscreen, // Set the window mode to state().fullscreen.
   ToggleEngine,
+  RequestAudioPermission, // First-run Allow and start button.
+  StartDemoBeat,          // First-run Try it with a demo beat button.
+  AllowAudioAccess,       // No sound yet Allow access button (re-ask or open app settings).
+  UseMicrophone,          // No sound yet Use microphone button.
+  LeaveDemoBeat,          // User switched away from the in-memory demo beat.
 };
 
 // The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
@@ -66,6 +71,9 @@ enum class HostRequest : std::uint8_t {
 // Time only comes from tick().
 class DesktopController {
 public:
+  static constexpr double kNoSoundTimeoutSeconds = 10.0;
+  static constexpr float kSilenceRmsThreshold = 0.001F;
+
   explicit DesktopController(bool fullscreen = true);
 
   // The director that plays now, and the style it draws. Rebind after an engine switch. Pass null
@@ -84,6 +92,22 @@ public:
   [[nodiscard]] const core::UserSettings& settings() const {
     return settings_;
   }
+  // Shows the first-run screen if the photosensitivity warning has not been accepted yet.
+  // Hosts skip this in selftests and headless tools.
+  void show_first_run_if_needed();
+  // Enables the 10 s silence timer that opens No sound yet once. Hosts leave this off in
+  // selftests and headless tools.
+  void set_no_sound_enabled(bool enabled);
+  // Reports whether Android microphone permission is granted. If denied right after the user
+  // requested it, opens No sound yet with Allow access (unless suppressed).
+  void set_audio_permission_granted(bool granted);
+  // Switches the in-memory demo beat flag (never stored in UserSettings).
+  [[nodiscard]] bool demo_mode() const {
+    return demo_mode_;
+  }
+  void set_demo_mode(bool enabled);
+  // Leaves demo mode and returns HostRequest::LeaveDemoBeat when it was active.
+  HostRequest exit_demo_mode();
 
   // Arrows move the focus in a sheet, and with a remote (InputMode::DPad) in the controls too.
   // Anywhere else they act on the visual.
@@ -109,7 +133,7 @@ public:
   [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
   // True when nothing of the overlay is under `(x, y)`: no widget, and no opaque screen.
   [[nodiscard]] bool is_point_on_visual(float x, float y) const;
-  // While the first-run screen is open, only CloseScreen and ToggleFullscreen do anything.
+  // While the first-run screen is open, only its own actions and ToggleFullscreen do anything.
   HostRequest dispatch(ui::UiAction action, const ui::UiActionArgs& args = {});
 
   // Advances the message and auto-hide timers and refreshes the projected state.
@@ -162,6 +186,9 @@ private:
   void show_message(ui::UiMessage message);
   void clear_message();
   void hide_visual();
+  void apply_skip_flashing();
+  void finish_first_run(bool demo);
+  void open_no_sound();
   void move_focus(ui::DPadKey direction);
   void focus_next();
   void forget_visuals();
@@ -189,6 +216,11 @@ private:
   double panel_from_ = 0.0;   // panel_reveal_ when the running motion began.
   double panel_time_ = 0.0;   // How much of that motion has passed, 0 to 1.
   double hover_seconds_ = 0.0;
+  bool no_sound_enabled_ = false;
+  bool no_sound_shown_ = false;
+  bool awaiting_permission_ = false;
+  bool demo_mode_ = false;
+  double silence_seconds_ = 0.0;
 
   ui::UiState state_;
   ui::UiState last_synced_; // state_ as of the last revision bump (without visuals/cache).

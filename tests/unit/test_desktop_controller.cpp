@@ -2040,3 +2040,246 @@ TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
     }
   }
 }
+
+TEST_CASE("first-run shows once, covers rendering, and persists acceptance",
+          "[desktop][first_run]") {
+  ports::FixedClock clock(1.0 / 60.0);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repo(test_presets());
+  app::Session session(clock, nullptr, &engine, &repo);
+  session.start();
+
+  DesktopController controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.bind_director(&session.director());
+  controller.show_first_run_if_needed();
+
+  REQUIRE(controller.state().screen == UiScreen::FirstRun);
+  REQUIRE(controller.visual_covered());
+  // Covered ticks never render frames or pick a preset before the warning is accepted.
+  session.tick_covered();
+  session.tick_covered();
+  CHECK(engine.frames_rendered() == 0U);
+  CHECK(session.director().current_preset() == nullptr);
+
+  // Accepting sets photosensitivity_accepted and first_run_done and requests permission on touch.
+  CHECK(controller.dispatch(UiAction::AcceptFirstRun) == HostRequest::RequestAudioPermission);
+  CHECK(controller.settings().photosensitivity_accepted);
+  CHECK(controller.settings().first_run_done);
+  CHECK(controller.state().screen == UiScreen::None);
+  CHECK(controller.state().message == UiMessage::FirstRunHint);
+
+  // Calling show_first_run_if_needed again after acceptance does nothing.
+  controller.show_first_run_if_needed();
+  CHECK(controller.state().screen == UiScreen::None);
+
+  // On desktop, Start accepts without requesting microphone permission.
+  DesktopController desktop;
+  desktop.set_input_mode(ui::InputMode::Pointer);
+  desktop.set_viewport(ui::desktop_viewport());
+  desktop.show_first_run_if_needed();
+  REQUIRE(desktop.state().screen == UiScreen::FirstRun);
+  CHECK(desktop.dispatch(UiAction::AcceptFirstRun) == HostRequest::None);
+  CHECK(desktop.settings().photosensitivity_accepted);
+  CHECK(desktop.settings().first_run_done);
+  CHECK(desktop.state().message == UiMessage::FirstRunHint);
+}
+
+TEST_CASE("skip flashing switch on first-run affects the first visual picked",
+          "[desktop][first_run]") {
+  const std::vector<core::PresetMetadata> presets{
+      {.id = "flash", .name = "Flashing", .path = "flash.milk", .flashes_per_second = 6.0F},
+      {.id = "calm", .name = "Calm", .path = "calm.milk", .flashes_per_second = 1.0F},
+  };
+  ports::FixedClock clock(1.0 / 60.0);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repo(presets);
+  app::Session session(clock, nullptr, &engine, &repo);
+  session.start();
+
+  DesktopController controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.bind_director(&session.director());
+  controller.show_first_run_if_needed();
+
+  CHECK(controller.dispatch(UiAction::ToggleSkipFlashing) == HostRequest::None);
+  CHECK(controller.settings().skip_flashing);
+  CHECK(controller.state().skip_flashing);
+  CHECK(session.director().skip_flashing());
+
+  controller.dispatch(UiAction::AcceptFirstRun);
+  session.tick({0, 640, 360});
+  REQUIRE(session.director().current_preset() != nullptr);
+  CHECK(session.director().current_preset()->id == "calm");
+}
+
+TEST_CASE("demo beat starts without permission, is not stored, and can be exited",
+          "[desktop][first_run]") {
+  DesktopController controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_no_sound_enabled(true);
+  controller.show_first_run_if_needed();
+
+  CHECK(controller.dispatch(UiAction::StartDemoBeat) == HostRequest::StartDemoBeat);
+  CHECK(controller.settings().photosensitivity_accepted);
+  CHECK(controller.settings().first_run_done);
+  CHECK(controller.settings().audio_source == core::AudioInput::Device); // Demo is not stored.
+  CHECK(controller.demo_mode());
+  CHECK(controller.state().screen == UiScreen::None);
+  CHECK(controller.state().message == UiMessage::FirstRunHint);
+
+  // Silence timer does not open NoSound while in demo mode.
+  controller.tick(30.0);
+  CHECK(controller.state().screen == UiScreen::None);
+
+  // Leaving demo mode clears it without modifying stored settings.
+  CHECK(controller.exit_demo_mode() == HostRequest::LeaveDemoBeat);
+  CHECK_FALSE(controller.demo_mode());
+  CHECK(controller.settings().audio_source == core::AudioInput::Device);
+
+  // DemoAudioSource switches cleanly between a silent source and the synthetic 120 BPM clip.
+  core::WavData silent;
+  silent.sample_rate = 48000;
+  silent.channels = 2;
+  silent.samples.assign(4800, 0.0F);
+  ports::MemoryAudioSource live(silent, "silent");
+  hosts::desktop::DemoAudioSource mux(&live, 1.0);
+  std::array<float, 1920> buf{};
+  mux.read(buf);
+  CHECK(std::all_of(buf.begin(), buf.end(), [](float s) { return s == 0.0F; }));
+  mux.set_demo(true);
+  mux.read(buf);
+  CHECK(std::any_of(buf.begin(), buf.end(), [](float s) { return s != 0.0F; }));
+  mux.set_demo(false);
+  live.rewind();
+  mux.read(buf);
+  CHECK(std::all_of(buf.begin(), buf.end(), [](float s) { return s == 0.0F; }));
+}
+
+TEST_CASE("denied permission opens no-sound with Allow access, granting clears it",
+          "[desktop][no_sound]") {
+  DesktopController controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_no_sound_enabled(true);
+  controller.show_first_run_if_needed();
+
+  REQUIRE(controller.dispatch(UiAction::AcceptFirstRun) == HostRequest::RequestAudioPermission);
+  controller.set_audio_permission_granted(false);
+  CHECK(controller.state().screen == UiScreen::NoSound);
+  CHECK(controller.state().audio_permission_missing);
+
+  CHECK(controller.dispatch(UiAction::AllowAudioAccess) == HostRequest::AllowAudioAccess);
+  controller.set_audio_permission_granted(true);
+  CHECK_FALSE(controller.state().audio_permission_missing);
+}
+
+TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sound",
+          "[desktop][no_sound]") {
+  core::WavData clip;
+  clip.sample_rate = 48000;
+  clip.channels = 2;
+  clip.samples.assign(48000 * 2, 0.0F);
+  ports::MemoryAudioSource silence(clip, "silence");
+  ports::FixedClock clock(0.1);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repo(test_presets());
+  app::Session session(clock, &silence, &engine, &repo);
+  session.start();
+
+  DesktopController controller;
+  controller.bind_director(&session.director());
+  controller.set_no_sound_enabled(true);
+
+  // Does not open while another screen is open (use Library, since Controls auto-hides after 5 s).
+  open(controller, UiScreen::Library);
+  controller.tick(15.0);
+  CHECK(controller.state().screen == UiScreen::Library);
+
+  // Does not open with keep_screen_clean.
+  controller.handle_key(Key::Escape);
+  core::UserSettings clean;
+  clean.keep_screen_clean = true;
+  controller.set_settings(clean);
+  controller.tick(15.0);
+  CHECK(controller.state().screen == UiScreen::None);
+
+  // Opens once after 10 s of silence when unobstructed.
+  controller.set_settings({});
+  controller.tick(9.9);
+  CHECK(controller.state().screen == UiScreen::None);
+  controller.tick(0.2);
+  CHECK(controller.state().screen == UiScreen::NoSound);
+
+  // Sound arriving auto-closes the sheet.
+  const core::WavData loud = hosts::desktop::make_synthetic_audio(1.0);
+  ports::MemoryAudioSource music(loud, "music");
+  app::Session music_session(clock, &music, &engine, &repo);
+  music_session.start();
+  music_session.tick({0, 640, 360});
+  controller.bind_director(&music_session.director());
+  controller.tick(0.1);
+  CHECK(controller.state().screen == UiScreen::None);
+
+  // Does not open a second time after dismissing or auto-closing.
+  controller.bind_director(&session.director());
+  controller.tick(20.0);
+  CHECK(controller.state().screen == UiScreen::None);
+}
+
+TEST_CASE("Use microphone dismisses no-sound and leaves demo mode", "[desktop][no_sound]") {
+  DesktopController controller;
+  controller.set_no_sound_enabled(true);
+  controller.set_demo_mode(true);
+  open(controller, UiScreen::NoSound);
+  CHECK(controller.dispatch(UiAction::UseMicrophone) == HostRequest::UseMicrophone);
+  CHECK_FALSE(controller.demo_mode());
+  CHECK(controller.state().screen == UiScreen::None);
+
+  // Got it dismisses the sheet and prevents the silence timer from opening it again.
+  DesktopController second;
+  second.set_no_sound_enabled(true);
+  open(second, UiScreen::NoSound);
+  CHECK(second.dispatch(UiAction::DismissNoSound) == HostRequest::None);
+  CHECK(second.state().screen == UiScreen::None);
+  second.tick(20.0);
+  CHECK(second.state().screen == UiScreen::None);
+}
+
+TEST_CASE("clicking the skip-flashing switch pill on first-run toggles the setting",
+          "[desktop][first_run]") {
+  DesktopController controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.show_first_run_if_needed();
+  REQUIRE(controller.state().screen == UiScreen::FirstRun);
+  REQUIRE_FALSE(controller.settings().skip_flashing);
+
+  const ui::LayoutResult before =
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
+  const ui::WidgetBox* knob = nullptr;
+  const ui::WidgetBox* track = nullptr;
+  for (const ui::WidgetBox& widget : before.widgets) {
+    if (widget.id == "skip_flashing_knob") {
+      knob = &widget;
+    } else if (widget.id == "skip_flashing_track") {
+      track = &widget;
+    }
+  }
+  REQUIRE(knob != nullptr);
+  REQUIRE(track != nullptr);
+  CHECK(knob->passive);
+  CHECK(track->passive);
+
+  // Tap directly on the knob to turn it on.
+  click(controller, "skip_flashing_knob");
+  CHECK(controller.settings().skip_flashing);
+  CHECK(controller.state().skip_flashing);
+
+  // Tap directly on the track to turn it back off.
+  click(controller, "skip_flashing_track");
+  CHECK_FALSE(controller.settings().skip_flashing);
+  CHECK_FALSE(controller.state().skip_flashing);
+}

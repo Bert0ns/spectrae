@@ -118,15 +118,15 @@ TEST_CASE("capture mode drives the source label and fallback banner", "[audio][a
   source.set_capture_mode(AndroidCaptureMode::VisualizerSession0);
   REQUIRE(source.status_banner().empty());
 
-  // A downgrade from playback capture does show it.
+  // A downgrade from playback capture reports a status string without the old FALLBACK prefix.
   source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, "playback capture is silent");
   REQUIRE(source.audio_source_label() == "AUDIO: VISUALIZER(0)");
-  REQUIRE(source.status_banner() == "FALLBACK: Visualizer API active");
+  REQUIRE(source.status_banner() == "Visualizer API active");
   REQUIRE(source.mode_reason() == "playback capture is silent");
 
   source.set_capture_mode(AndroidCaptureMode::Microphone);
   REQUIRE(source.audio_source_label() == "AUDIO: MICROPHONE");
-  REQUIRE(source.status_banner() == "FALLBACK: Microphone capture active");
+  REQUIRE(source.status_banner() == "Microphone capture active");
   REQUIRE(source.mode_reason().empty());
 
   source.set_capture_mode(AndroidCaptureMode::PlaybackCapture);
