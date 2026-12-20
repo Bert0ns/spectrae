@@ -57,10 +57,10 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 | Tier | Models | Use for |
 |---|---|---|
 | Light | Haiku 5.5 high, Codex Luna high | Mechanical edits, formatting, build script tweaks, trivial fixes, quick lookups |
-| Workers | Sonnet 5.5 high, Gemini 4 Hydrogen high | Features, fixes, audio/preset adapters, UI scenes, tests, docs |
+| Workers | Sonnet 5.5 high, Gemini 4 Helium high | Features, fixes, audio/preset adapters, UI scenes, tests, docs |
 | Strong | Opus 5.5 medium/high, Gemini 4 Neon medium/high | Engine isolation, adaptive resolution, lock-free ring buffer, GL/GLES backend, JNI capture, design decisions, perf work, worker escalations |
 
-- Give simpler worker tasks to Gemini 4 Hydrogen high than Sonnet 5.5 high. Use Opus 5.5 medium for moderate logic and real-device debugging; use Opus 5.5 high or Gemini 4 Neon for the hardest work.
+- Give simpler worker tasks to Gemini 4 Helium high than Sonnet 5.5 high. Use Opus 5.5 medium for moderate logic and real-device debugging; use Opus 5.5 high or Gemini 4 Neon for the hardest work.
 - Run `code-review` with a different model (and provider when possible) at the tier matching the change. Updating `docs/design.md` alone takes a worker; new design decisions take a strong model; re-checking substantial review fixes takes a worker (skip delegated re-checks for small, test-covered fixes).
 
 ## Commits and pull requests
