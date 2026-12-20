@@ -213,6 +213,7 @@ FixtureMetrics run_fixture(HeadlessEglContext& ctx, OffscreenFramebuffer& fbo,
                            int bass_reaction_percent, std::vector<ImageBuffer>* filmstrip_frames) {
   ctx.make_current();
   const std::unique_ptr<spectrae::ports::IVisualizerEngine> engine = make_engine(preset_id);
+  engine->set_bass_reaction_percent(bass_reaction_percent);
   if (!engine->load_preset(preset_ref(preset_id), {})) {
     throw std::runtime_error("failed to load preset: " + std::string(preset_id));
   }

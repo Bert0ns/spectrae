@@ -105,7 +105,8 @@ public:
   void set_paused(bool paused);
   [[nodiscard]] bool is_paused() const;
 
-  // How strongly bass drives the visuals, see core::BassShelf.
+  // How strongly bass drives the visuals, see core::BassShelf and
+  // ports::IVisualizerEngine::set_bass_reaction_percent().
   void set_bass_reaction_percent(int percent);
   [[nodiscard]] int bass_reaction_percent() const;
 

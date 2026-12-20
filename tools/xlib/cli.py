@@ -77,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_react.add_argument(
         "--bass-reaction", type=_bass_percent, default=100, help="Percent, 0 to 200"
     )
+    p_react.add_argument(
+        "--presets", help="Comma-separated native:<name> or milk:<path> (default: the gate's three)"
+    )
     p_triage = sub.add_parser("triage", help="Render assets/presets.zip and write a tiered manifest")
     p_triage.add_argument("--preset", help="CMake preset name")
     p_triage.add_argument(

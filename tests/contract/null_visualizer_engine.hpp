@@ -46,6 +46,14 @@ public:
     mesh_updates_.emplace_back(width, height);
   }
 
+  void set_bass_reaction_percent(int percent) override {
+    bass_reaction_percent_ = percent;
+  }
+
+  [[nodiscard]] int bass_reaction_percent() const {
+    return bass_reaction_percent_;
+  }
+
   [[nodiscard]] std::uint64_t audio_submissions() const {
     return audio_submissions_;
   }
@@ -92,6 +100,7 @@ public:
 
 private:
   bool supports_mesh_size_ = true;
+  int bass_reaction_percent_ = 100;
   std::uint64_t audio_submissions_ = 0;
   std::uint64_t audio_samples_submitted_ = 0;
   std::vector<float> last_audio_;

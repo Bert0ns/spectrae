@@ -47,6 +47,11 @@ inline void run_visualizer_engine_contract(ports::IVisualizerEngine& engine,
     engine.set_mesh_size(48U, 36U);
   }
 
+  // The whole range of the bass reaction is accepted, and so are values outside it.
+  for (const int percent : {-1, 0, 200, 1000, 100}) {
+    engine.set_bass_reaction_percent(percent);
+  }
+
   // Sequential deterministic frame rendering succeeds.
   core::FixedStepClock clock(1.0 / 60.0);
   for (int frame = 0; frame < 5; ++frame) {

@@ -33,6 +33,8 @@ public:
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   // A fullscreen fragment shader has no mesh, so this is ignored.
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
+  // The submitted audio already carries the setting, so this is ignored.
+  void set_bass_reaction_percent(int percent) override;
 
 private:
   struct Impl;

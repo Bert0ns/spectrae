@@ -474,6 +474,7 @@ TEST_CASE("Director applies the bass reaction once, to both the analyzer and the
     CHECK(director.bass_reaction_percent() == 100);
     director.set_bass_reaction_percent(percent);
     CHECK(director.bass_reaction_percent() == percent);
+    CHECK(engine.bass_reaction_percent() == percent);
     for (std::uint64_t i = 0; i < 30; ++i) {
       director.step({static_cast<double>(i) / 60.0, 1.0 / 60.0, i}, {0U, 640U, 360U});
     }
