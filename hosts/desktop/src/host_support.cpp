@@ -156,6 +156,32 @@ core::WavData make_synthetic_audio(double duration_seconds) {
   return clicks;
 }
 
+DemoAudioSource::DemoAudioSource(ports::IAudioSource* live, double clip_seconds)
+    : live_(live), clip_(std::make_unique<ports::MemoryAudioSource>(
+                       make_synthetic_audio(clip_seconds), "synthetic")) {}
+
+void DemoAudioSource::set_live(ports::IAudioSource* live) {
+  live_ = live;
+}
+
+void DemoAudioSource::set_demo(bool enabled) {
+  demo_ = enabled;
+}
+
+ports::AudioSourceInfo DemoAudioSource::info() const {
+  if (demo_ || live_ == nullptr) {
+    return clip_.info();
+  }
+  return live_->info();
+}
+
+std::size_t DemoAudioSource::read(std::span<float> out) {
+  if (demo_) {
+    return clip_.read(out);
+  }
+  return live_ != nullptr ? live_->read(out) : 0U;
+}
+
 SteadyClock::SteadyClock() : SteadyClock(std::chrono::steady_clock::now()) {}
 
 SteadyClock::SteadyClock(TimePoint start) : last_tick_(start) {}

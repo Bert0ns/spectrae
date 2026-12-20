@@ -79,6 +79,330 @@ TextStyle header_style(const Frame& f) {
                                                                      : TextStyle::SheetTitle;
 }
 
+// Greedily wraps `text` on spaces into lines fitting `max_width` pixels.
+std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, float max_width,
+                                    float density) {
+  std::vector<std::string> lines;
+  if (text.empty() || max_width <= 0.0F) {
+    return lines;
+  }
+  std::string current;
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    while (pos < text.size() && text[pos] == ' ') {
+      ++pos;
+    }
+    if (pos >= text.size()) {
+      break;
+    }
+    const std::size_t end = text.find(' ', pos);
+    const std::string_view word =
+        end == std::string_view::npos ? text.substr(pos) : text.substr(pos, end - pos);
+    const std::string candidate =
+        current.empty() ? std::string(word) : current + " " + std::string(word);
+    if (current.empty() || measure_text(style, candidate, density) <= max_width) {
+      current = candidate;
+    } else {
+      lines.push_back(std::move(current));
+      current = std::string(word);
+    }
+    pos = end == std::string_view::npos ? text.size() : end + 1U;
+  }
+  if (!current.empty()) {
+    lines.push_back(std::move(current));
+  }
+  return lines;
+}
+
+void add_wrapped(Frame& f, std::string_view id_prefix, const std::vector<std::string>& lines,
+                 float x, float& y, float width, float line_h, ColorRgba color, TextStyle style,
+                 float density) {
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    f.add(text_box(std::string(id_prefix) + "_" + std::to_string(i), lines[i],
+                   {x, y, width, line_h}, color, style, density));
+    y += line_h;
+  }
+}
+
+void layout_first_run_switch(Frame& f, float x, float y, float width, float height) {
+  const bool on = f.state.skip_flashing;
+  const float track_w = f.px(52.0F);
+  const float track_h = f.px(30.0F);
+  const float knob = f.px(24.0F);
+  const float knob_pad = (track_h - knob) * 0.5F;
+  const float gap = f.px(12.0F);
+  const float text_w = std::max(0.0F, width - track_w - gap);
+  const std::string_view label = "Skip flashing visuals";
+  const std::string_view desc = "Leaves out most fast, strobing ones";
+  const float label_density =
+      fit_density(TextStyle::Body, label, text_w, f.text, std::min(f.dp, f.text));
+  const float desc_density =
+      fit_density(TextStyle::Secondary, desc, text_w, f.text, std::min(f.dp, f.text) * 0.85F);
+  const float label_h = line_height(TextStyle::Body, label_density);
+  const float desc_h = line_height(TextStyle::Secondary, desc_density);
+  const float text_top = y + (height - (label_h + desc_h)) * 0.5F;
+
+  WidgetBox target =
+      button_box("skip_flashing", on ? "Skip flashing visuals, on" : "Skip flashing visuals, off",
+                 {x, y, width, height}, f.theme.ink, f.px(f.theme.radius_card));
+  f.add(std::move(target));
+  f.add(text_box("skip_flashing_label", label, {x, text_top, text_w, label_h}, f.theme.ink,
+                 TextStyle::Body, label_density));
+  f.add(text_box("skip_flashing_desc", desc, {x, text_top + label_h, text_w, desc_h},
+                 f.theme.ink_secondary, TextStyle::Secondary, desc_density));
+
+  const float track_x = x + width - track_w;
+  const float track_y = y + (height - track_h) * 0.5F;
+  f.add(fill_box("skip_flashing_track", {track_x, track_y, track_w, track_h},
+                 on ? f.theme.accent : f.theme.raised, track_h * 0.5F));
+  const float knob_x = on ? track_x + track_w - knob_pad - knob : track_x + knob_pad;
+  f.add(fill_box("skip_flashing_knob", {knob_x, track_y + knob_pad, knob, knob}, f.theme.ink,
+                 knob * 0.5F));
+}
+
+WidgetBox action_button(std::string id, std::string_view label, Rect rect, ColorRgba fg,
+                        ColorRgba bg, TextStyle style, float density) {
+  WidgetBox box = text_box(std::move(id), label, rect, fg, style, density, true);
+  box.accessible_label = std::string(label);
+  box.bg_rgba = bg;
+  box.corner_radius = rect.h * 0.5F;
+  box.passive = false;
+  box.focusable = true;
+  box.touch_target = true;
+  return box;
+}
+
+Rect layout_first_run(Frame& f) {
+  f.result.library_scroll = {};
+  // Explicit backdrop widget so layout_lint sees theme.solid behind all text and buttons.
+  f.add(fill_box("first_run_backdrop", f.safe, f.theme.solid, 0.0F));
+  const bool desktop = f.pointer();
+  const bool tv = f.form == FormFactor::Tv;
+  const float safe_h_dp = f.safe.h / f.dp;
+  const bool two_col = !tv && f.width_dp >= 600.0F && safe_h_dp < 520.0F;
+
+  const std::string_view title_text = "Let the visuals hear your music";
+  const std::string_view body_text =
+      "Your device will ask for microphone access. Spectrae needs it to follow what's playing. "
+      "Sound stays on this device.";
+  const std::string_view warning_text =
+      "Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.";
+  const std::string_view primary_text = desktop ? "Start" : "Allow and start";
+  const std::string_view secondary_text = "Try it with a demo beat";
+
+  const float pad = f.px(f.width_dp < 380.0F ? 16.0F : 24.0F);
+  const float max_card_w = two_col ? std::min(f.safe.w, f.px(820.0F))
+                           : tv    ? std::min(f.safe.w, f.px(640.0F))
+                                   : std::min(f.safe.w, f.px(460.0F));
+  const float card_x = f.safe.x + (f.safe.w - max_card_w) * 0.5F;
+  const float inner_w = std::max(0.0F, max_card_w - 2.0F * pad);
+  const float col_gap = f.px(28.0F);
+  const float left_w = two_col ? (inner_w - col_gap) * 0.53F : inner_w;
+  const float right_w = two_col ? inner_w - col_gap - left_w : inner_w;
+
+  const TextStyle title_style = TextStyle::Title;
+  const TextStyle body_style = TextStyle::Paragraph;
+  const TextStyle warn_style = TextStyle::Body;
+  const float logo_size = f.px(two_col ? 40.0F : f.width_dp < 380.0F ? 44.0F : 56.0F);
+  const float default_gap = f.px(two_col ? 10.0F : 16.0F);
+  const float min_gap = f.px(6.0F);
+  const float left_gaps_n = desktop ? 1.0F : 3.0F;
+  const float right_gaps_n = desktop ? 1.0F : 2.0F;
+  const float avail_h = std::max(0.0F, f.safe.h - 2.0F * pad);
+
+  // Shrink text slightly only when the screen is too short for the wrapped copy at full text scale
+  // (e.g. phone landscape at text scale 1.3).
+  float text_d = f.text;
+  std::vector<std::string> title_lines;
+  std::vector<std::string> body_lines;
+  std::vector<std::string> warn_lines;
+  float title_lh = 0.0F;
+  float body_lh = 0.0F;
+  float warn_lh = 0.0F;
+  float left_raw = 0.0F;
+  float switch_h = 0.0F;
+  float primary_h = 0.0F;
+  float secondary_h = 0.0F;
+  float controls_h = 0.0F;
+  const float min_d = std::min(f.dp, f.text) * (two_col ? 0.85F : 1.0F);
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    title_lh = line_height(title_style, text_d);
+    body_lh = line_height(body_style, text_d);
+    warn_lh = line_height(warn_style, text_d);
+    title_lines =
+        desktop ? std::vector<std::string>{} : wrap_lines(title_style, title_text, left_w, text_d);
+    body_lines =
+        desktop ? std::vector<std::string>{} : wrap_lines(body_style, body_text, left_w, text_d);
+    warn_lines = wrap_lines(warn_style, warning_text, left_w, text_d);
+    const float title_h = static_cast<float>(title_lines.size()) * title_lh;
+    const float body_h = static_cast<float>(body_lines.size()) * body_lh;
+    const float warn_h = static_cast<float>(warn_lines.size()) * warn_lh;
+    left_raw = logo_size + title_h + body_h + warn_h;
+    switch_h = std::max(f.px(52.0F), line_height(TextStyle::Body, text_d) +
+                                         line_height(TextStyle::Secondary, text_d) + f.px(8.0F));
+    primary_h = std::max(f.px(52.0F), line_height(TextStyle::Label, text_d) + f.px(16.0F));
+    secondary_h = std::max(f.px(48.0F), line_height(TextStyle::Label, text_d) + f.px(12.0F));
+    controls_h = switch_h + (desktop ? primary_h : primary_h + secondary_h);
+    const float needed_h =
+        two_col ? std::max(left_raw + left_gaps_n * min_gap, controls_h + right_gaps_n * min_gap)
+                : left_raw + controls_h + (left_gaps_n + right_gaps_n + 1.0F) * min_gap;
+    if (needed_h <= avail_h || text_d <= min_d) {
+      break;
+    }
+    text_d = std::max(min_d, text_d * 0.92F);
+  }
+
+  const float gap =
+      two_col ? std::clamp(std::min((avail_h - left_raw) / left_gaps_n,
+                                    (avail_h - controls_h) / right_gaps_n),
+                           min_gap, default_gap)
+              : std::clamp((avail_h - left_raw - controls_h) / (left_gaps_n + right_gaps_n + 1.0F),
+                           min_gap, default_gap);
+  const float left_h = left_raw + left_gaps_n * gap;
+  const float right_h = controls_h + right_gaps_n * gap;
+  const float content_h = two_col ? std::max(left_h, right_h) : left_h + gap + right_h;
+  const float start_y = f.safe.y + std::max(pad, (f.safe.h - content_h) * 0.5F);
+
+  const float left_x = card_x + pad;
+  float ly = two_col ? start_y + (content_h - left_h) * 0.5F : start_y;
+  f.add(icon_box("first_run_logo", IconId::Logo, {left_x, ly, logo_size, logo_size}, f.theme.ink,
+                 logo_size));
+  ly += logo_size + gap;
+  if (!desktop) {
+    add_wrapped(f, "first_run_title", title_lines, left_x, ly, left_w, title_lh, f.theme.ink,
+                title_style, text_d);
+    ly += gap;
+    add_wrapped(f, "first_run_body", body_lines, left_x, ly, left_w, body_lh, f.theme.ink_secondary,
+                body_style, text_d);
+    ly += gap;
+  }
+  add_wrapped(f, "first_run_warning", warn_lines, left_x, ly, left_w, warn_lh, f.theme.ink,
+              warn_style, text_d);
+
+  const float right_x = two_col ? left_x + left_w + col_gap : left_x;
+  float ry = two_col ? start_y + (content_h - right_h) * 0.5F : ly + gap;
+  layout_first_run_switch(f, right_x, ry, right_w, switch_h);
+  ry += switch_h + gap;
+
+  const float primary_d = fit_density(TextStyle::Label, primary_text, right_w - f.px(24.0F), text_d,
+                                      std::min(f.dp, text_d));
+  f.add(action_button("allow_and_start", primary_text, {right_x, ry, right_w, primary_h},
+                      f.theme.ink_on_accent, f.theme.accent, TextStyle::Label, primary_d));
+  ry += primary_h + gap;
+
+  std::vector<FocusLink>& links = f.result.focus_links;
+  if (desktop) {
+    links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
+    links.push_back(FocusLink{.from = "allow_and_start", .up = "skip_flashing"});
+  } else {
+    const float secondary_d = fit_density(TextStyle::Label, secondary_text, right_w - f.px(24.0F),
+                                          text_d, std::min(f.dp, text_d));
+    f.add(action_button("demo_beat", secondary_text, {right_x, ry, right_w, secondary_h},
+                        f.theme.ink, {0, 0, 0, 0}, TextStyle::Label, secondary_d));
+    links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
+    links.push_back(
+        FocusLink{.from = "allow_and_start", .up = "skip_flashing", .down = "demo_beat"});
+    links.push_back(FocusLink{.from = "demo_beat", .up = "allow_and_start"});
+  }
+  f.result.initial_focus_id = "allow_and_start";
+  return f.safe;
+}
+
+Rect layout_no_sound(Frame& f) {
+  f.result.library_scroll = {};
+  const bool tv = f.form == FormFactor::Tv;
+  const bool missing = f.state.audio_permission_missing;
+  const bool has_alt_button = missing || !tv;
+
+  const std::string_view title_text = "No sound yet";
+  const std::string_view body_text =
+      missing ? "Spectrae needs microphone access to hear your music."
+              : "Play something in any music app. The visuals join in by themselves.";
+  const std::string_view alt_text = missing ? "Allow access" : "Use microphone";
+  const std::string_view ok_text = "Got it";
+
+  Rect area = sheet_area(f);
+  if (f.form == FormFactor::Dock) {
+    const float margin = f.px(f.width_dp < 380.0F ? 8.0F : 16.0F);
+    const float bottom = f.px(20.0F);
+    area = {f.safe.x + margin, f.safe.y + margin, std::max(0.0F, f.safe.w - 2.0F * margin),
+            std::max(0.0F, f.safe.h - margin - bottom)};
+  }
+
+  const float pad = f.px(20.0F);
+  const float gap = f.px(14.0F);
+  const float btn_gap = f.px(10.0F);
+  const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
+  const float icon_size = f.px(24.0F);
+  const float icon_gap = f.px(10.0F);
+  const float title_w = std::max(0.0F, inner_w - icon_size - icon_gap);
+  const float title_d =
+      fit_density(TextStyle::Prompt, title_text, title_w, f.text, std::min(f.dp, f.text));
+  const float header_h = std::max(icon_size, line_height(TextStyle::Prompt, title_d));
+  const float body_lh = line_height(TextStyle::Paragraph, f.text);
+  const std::vector<std::string> body_lines =
+      wrap_lines(TextStyle::Paragraph, body_text, inner_w, f.text);
+  const float body_h = static_cast<float>(body_lines.size()) * body_lh;
+
+  const float btn_h = std::max(f.px(48.0F), line_height(TextStyle::Label, f.text) + f.px(16.0F));
+  const float btn_pad = f.px(24.0F);
+  const float alt_needed = measure_text(TextStyle::Label, alt_text, f.text) + btn_pad;
+  const float ok_needed = measure_text(TextStyle::Label, ok_text, f.text) + btn_pad;
+  const bool side_by_side = has_alt_button && (alt_needed + btn_gap + ok_needed <= inner_w);
+  const float buttons_h = !has_alt_button || side_by_side ? btn_h : 2.0F * btn_h + btn_gap;
+
+  const float height = std::min(area.h, 2.0F * pad + header_h + gap + body_h + gap + buttons_h);
+  const Rect card{area.x, area.y + area.h - height, area.w, height};
+  f.add(fill_box("sheet_panel", card, f.theme.solid, f.px(f.theme.radius_panel)));
+
+  const float x = card.x + pad;
+  float y = card.y + pad;
+  f.add(icon_box("no_sound_icon", IconId::Mute,
+                 {x, y + (header_h - icon_size) * 0.5F, icon_size, icon_size}, f.theme.ink,
+                 icon_size));
+  f.add(text_box("sheet_header", title_text, {x + icon_size + icon_gap, y, title_w, header_h},
+                 f.theme.ink, TextStyle::Prompt, title_d));
+  y += header_h + gap;
+  add_wrapped(f, "no_sound_body", body_lines, x, y, inner_w, body_lh, f.theme.ink_secondary,
+              TextStyle::Paragraph, f.text);
+  y += gap;
+
+  std::vector<FocusLink>& links = f.result.focus_links;
+  const std::string alt_id = missing ? "allow_access" : "use_microphone";
+  const ColorRgba alt_bg = missing ? f.theme.accent : f.theme.raised;
+  const ColorRgba alt_fg = missing ? f.theme.ink_on_accent : f.theme.ink;
+  if (!has_alt_button) {
+    const float ok_d = fit_density(TextStyle::Label, ok_text, inner_w - f.px(16.0F), f.text,
+                                   std::min(f.dp, f.text));
+    f.add(action_button("got_it", ok_text, {x, y, inner_w, btn_h}, f.theme.ink_on_light,
+                        f.theme.ink, TextStyle::Label, ok_d));
+    links.push_back(FocusLink{.from = "got_it"});
+  } else if (side_by_side) {
+    const float half_w = (inner_w - btn_gap) * 0.5F;
+    const float alt_w = std::max(half_w, std::min(alt_needed, inner_w - btn_gap - ok_needed));
+    const float ok_w = inner_w - btn_gap - alt_w;
+    f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
+                        f.text));
+    f.add(action_button("got_it", ok_text, {x + alt_w + btn_gap, y, ok_w, btn_h},
+                        f.theme.ink_on_light, f.theme.ink, TextStyle::Label, f.text));
+    links.push_back(FocusLink{.from = alt_id, .left = "got_it", .right = "got_it"});
+    links.push_back(FocusLink{.from = "got_it", .left = alt_id, .right = alt_id});
+  } else {
+    const float alt_d = fit_density(TextStyle::Label, alt_text, inner_w - f.px(16.0F), f.text,
+                                    std::min(f.dp, f.text));
+    const float ok_d = fit_density(TextStyle::Label, ok_text, inner_w - f.px(16.0F), f.text,
+                                   std::min(f.dp, f.text));
+    f.add(action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
+                        alt_d));
+    f.add(action_button("got_it", ok_text, {x, y + btn_h + btn_gap, inner_w, btn_h},
+                        f.theme.ink_on_light, f.theme.ink, TextStyle::Label, ok_d));
+    links.push_back(FocusLink{.from = alt_id, .down = "got_it"});
+    links.push_back(FocusLink{.from = "got_it", .up = alt_id});
+  }
+  f.result.initial_focus_id = missing ? "allow_access" : "got_it";
+  return card;
+}
+
 std::string_view empty_library_text(LibraryFilter filter, bool tv) {
   if (filter == LibraryFilter::Liked) {
     return tv ? "Press Up while a visual plays and it shows up here."
@@ -820,7 +1144,8 @@ Rect layout_library(Frame& f) {
 
 } // namespace
 
-// The library, mood, and more sheets; the remaining sheets have no content yet (#91, #92).
+// The library, mood, more, first-run, and no-sound sheets; the remaining sheets have no content
+// yet.
 Rect layout_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   if (state.screen == UiScreen::Library) {
@@ -831,6 +1156,12 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
   }
   if (state.screen == UiScreen::More) {
     return layout_more_sheet(f, rows);
+  }
+  if (state.screen == UiScreen::FirstRun) {
+    return layout_first_run(f);
+  }
+  if (state.screen == UiScreen::NoSound) {
+    return layout_no_sound(f);
   }
   const Rect area = sheet_area(f);
   const bool tall = state.screen == UiScreen::Settings || state.screen == UiScreen::FirstRun;

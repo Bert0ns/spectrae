@@ -54,6 +54,10 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   case UiScreen::None:
   case UiScreen::Controls:
     return true;
+  case UiScreen::FirstRun:
+    return a.skip_flashing == b.skip_flashing;
+  case UiScreen::NoSound:
+    return a.audio_permission_missing == b.audio_permission_missing;
   case UiScreen::Library:
     return a.visual_id == b.visual_id && visuals_same && a.skip_flashing == b.skip_flashing &&
            a.library_filter == b.library_filter &&
@@ -170,6 +174,24 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "undo") {
     return ui_action(UiAction::Undo);
+  }
+  if (id == "skip_flashing") {
+    return ui_action(UiAction::ToggleSkipFlashing);
+  }
+  if (id == "allow_and_start") {
+    return ui_action(UiAction::AcceptFirstRun);
+  }
+  if (id == "demo_beat") {
+    return ui_action(UiAction::StartDemoBeat);
+  }
+  if (id == "allow_access") {
+    return ui_action(UiAction::AllowAudioAccess);
+  }
+  if (id == "use_microphone") {
+    return ui_action(UiAction::UseMicrophone);
+  }
+  if (id == "got_it") {
+    return ui_action(UiAction::DismissNoSound);
   }
   return std::nullopt;
 }
@@ -326,6 +348,44 @@ void DesktopController::set_milkdrop_director(app::Director* director) {
 void DesktopController::set_settings(core::UserSettings settings) {
   settings_ = std::move(settings);
   sync();
+}
+
+void DesktopController::show_first_run_if_needed() {
+  if (!settings_.photosensitivity_accepted && state_.screen == UiScreen::None) {
+    set_screen(UiScreen::FirstRun);
+    sync();
+  }
+}
+
+void DesktopController::set_no_sound_enabled(bool enabled) {
+  no_sound_enabled_ = enabled;
+}
+
+void DesktopController::set_audio_permission_granted(bool granted) {
+  const bool was_awaiting = std::exchange(awaiting_permission_, false);
+  state_.audio_permission_missing = !granted;
+  if (!granted && was_awaiting && no_sound_enabled_ && !demo_mode_ &&
+      !settings_.keep_screen_clean && state_.screen == UiScreen::None) {
+    open_no_sound();
+  }
+  sync();
+}
+
+void DesktopController::set_demo_mode(bool enabled) {
+  demo_mode_ = enabled;
+  if (enabled) {
+    silence_seconds_ = 0.0;
+  }
+}
+
+HostRequest DesktopController::exit_demo_mode() {
+  if (!demo_mode_) {
+    return HostRequest::None;
+  }
+  demo_mode_ = false;
+  silence_seconds_ = 0.0;
+  sync();
+  return HostRequest::LeaveDemoBeat;
 }
 
 HostRequest DesktopController::handle_key(Key key) {
@@ -493,15 +553,43 @@ void DesktopController::open_screen(UiScreen screen) {
 
 void DesktopController::close_screen() {
   if (state_.screen == UiScreen::FirstRun) {
-    set_screen(UiScreen::None);
-    if (!viewport_.is_tv) {
-      show_message(UiMessage::FirstRunHint);
-    }
+    finish_first_run(false);
   } else if (ui::is_sheet(state_.screen)) {
+    if (state_.screen == UiScreen::NoSound) {
+      no_sound_shown_ = true;
+    }
     set_screen(std::exchange(return_to_, UiScreen::Controls));
   } else {
     set_screen(UiScreen::None);
   }
+}
+
+void DesktopController::apply_skip_flashing() {
+  for (app::Director* director : {director_, milkdrop_}) {
+    if (director != nullptr) {
+      director->set_skip_flashing(settings_.skip_flashing);
+    }
+  }
+}
+
+void DesktopController::finish_first_run(bool demo) {
+  settings_.photosensitivity_accepted = true;
+  settings_.first_run_done = true;
+  if (demo) {
+    demo_mode_ = true;
+    silence_seconds_ = 0.0;
+  }
+  apply_skip_flashing();
+  set_screen(UiScreen::None);
+  if (!viewport_.is_tv) {
+    show_message(UiMessage::FirstRunHint);
+  }
+}
+
+void DesktopController::open_no_sound() {
+  no_sound_shown_ = true;
+  return_to_ = UiScreen::None;
+  set_screen(UiScreen::NoSound);
 }
 
 void DesktopController::set_screen(UiScreen screen) {
@@ -687,7 +775,8 @@ void DesktopController::focus_next() {
 
 HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs& args) {
   if (state_.screen == UiScreen::FirstRun && action != UiAction::CloseScreen &&
-      action != UiAction::ToggleFullscreen) {
+      action != UiAction::ToggleFullscreen && action != UiAction::ToggleSkipFlashing &&
+      action != UiAction::AcceptFirstRun && action != UiAction::StartDemoBeat) {
     return HostRequest::None;
   }
   // Picking a visual while Spectrum bars play switches back to MilkDrop.
@@ -800,6 +889,40 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::ToggleEngine:
     request = HostRequest::ToggleEngine;
     break;
+  case UiAction::ToggleSkipFlashing:
+    settings_.skip_flashing = !settings_.skip_flashing;
+    apply_skip_flashing();
+    break;
+  case UiAction::AcceptFirstRun:
+    finish_first_run(false);
+    if (input_mode_ != ui::InputMode::Pointer) {
+      awaiting_permission_ = true;
+      request = HostRequest::RequestAudioPermission;
+    }
+    break;
+  case UiAction::StartDemoBeat:
+    finish_first_run(true);
+    request = HostRequest::StartDemoBeat;
+    break;
+  case UiAction::AllowAudioAccess:
+    awaiting_permission_ = true;
+    request = HostRequest::AllowAudioAccess;
+    break;
+  case UiAction::UseMicrophone:
+    demo_mode_ = false;
+    no_sound_shown_ = true;
+    silence_seconds_ = 0.0;
+    if (state_.screen == UiScreen::NoSound) {
+      set_screen(UiScreen::None);
+    }
+    request = HostRequest::UseMicrophone;
+    break;
+  case UiAction::DismissNoSound:
+    no_sound_shown_ = true;
+    if (state_.screen == UiScreen::NoSound) {
+      set_screen(UiScreen::None);
+    }
+    break;
   }
   auto_hide_.restart();
   sync();
@@ -838,6 +961,20 @@ void DesktopController::tick(double dt_seconds) {
     const double heart_left = heart_left_;
     clear_message();
     heart_left_ = heart_left;
+  }
+  const bool has_sound =
+      director_ != nullptr && director_->latest_spectrum().rms >= kSilenceRmsThreshold;
+  if (has_sound) {
+    silence_seconds_ = 0.0;
+    if (state_.screen == UiScreen::NoSound) {
+      set_screen(UiScreen::None);
+    }
+  } else if (no_sound_enabled_ && !no_sound_shown_ && !demo_mode_ && !settings_.keep_screen_clean &&
+             state_.screen == UiScreen::None) {
+    silence_seconds_ += dt;
+    if (silence_seconds_ >= kNoSoundTimeoutSeconds) {
+      open_no_sound();
+    }
   }
   sync();
 }

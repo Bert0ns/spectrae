@@ -115,6 +115,27 @@ private:
 // A deterministic 120 BPM click track over a 55 Hz bass line, so beats and low bands both move.
 [[nodiscard]] core::WavData make_synthetic_audio(double duration_seconds);
 
+// Switches between a live audio source and a looping 120 BPM demo beat without rebuilding sessions
+// or modifying stored settings. Render-thread only.
+class DemoAudioSource final : public ports::IAudioSource {
+public:
+  explicit DemoAudioSource(ports::IAudioSource* live, double clip_seconds = 8.0);
+
+  void set_live(ports::IAudioSource* live);
+  void set_demo(bool enabled);
+  [[nodiscard]] bool demo() const noexcept {
+    return demo_;
+  }
+
+  [[nodiscard]] ports::AudioSourceInfo info() const override;
+  std::size_t read(std::span<float> out) override;
+
+private:
+  ports::IAudioSource* live_ = nullptr;
+  bool demo_ = false;
+  LoopingAudioSource clip_;
+};
+
 // Real frame time for the interactive window. Deltas are clamped to [0, 0.25] s so a stalled
 // frame (window drag, breakpoint) produces a single clamped step instead of a catch-up burst.
 class SteadyClock final : public ports::IClock {

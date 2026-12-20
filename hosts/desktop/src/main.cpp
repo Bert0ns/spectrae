@@ -214,6 +214,11 @@ public:
       case HostRequest::ToggleEngine:
         toggle_engine = true;
         break;
+      case HostRequest::StartDemoBeat:
+      case HostRequest::UseMicrophone:
+      case HostRequest::LeaveDemoBeat:
+      case HostRequest::RequestAudioPermission:
+      case HostRequest::AllowAudioAccess:
       case HostRequest::None:
         break;
       }
@@ -412,6 +417,10 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
+    if (!options.selftest && !options.frames_given) {
+      controller.show_first_run_if_needed();
+      controller.set_no_sound_enabled(true);
+    }
     WindowLoop loop(window, options, controller, keeper);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
@@ -602,6 +611,10 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
     controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
+    if (!options.selftest && !options.frames_given) {
+      controller.show_first_run_if_needed();
+      controller.set_no_sound_enabled(true);
+    }
     WindowLoop loop(window, options, controller, keeper);
     std::unique_ptr<Pipeline> pipeline = make_pipeline(
         EngineKind::None, options, clock, audio.source.get(), random_seed(), controller.settings());

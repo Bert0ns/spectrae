@@ -224,6 +224,30 @@ std::vector<SceneSpec> default_scenes() {
           .state = UiState{.screen = UiScreen::More, .focused_id = "more_hide"},
           .dpad_sequence = {},
       },
+      SceneSpec{
+          .id = "first_run",
+          .description = "First-run warning, flashing switch off, and start actions",
+          .state = UiState{.screen = UiScreen::FirstRun},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "first_run_skip_flashing",
+          .description = "First-run screen with Skip flashing visuals enabled",
+          .state = UiState{.screen = UiScreen::FirstRun, .skip_flashing = true},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "no_sound",
+          .description = "No sound yet sheet shown after 10 seconds of silence",
+          .state = UiState{.screen = UiScreen::NoSound},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "no_sound_permission",
+          .description = "No sound yet sheet when microphone permission is missing",
+          .state = UiState{.screen = UiScreen::NoSound, .audio_permission_missing = true},
+          .dpad_sequence = {},
+      },
       scene("tv_dpad_focused", "Scripted D-pad key sequence Left, Right, Ok moving focus",
             [](UiState&) {}),
       SceneSpec{

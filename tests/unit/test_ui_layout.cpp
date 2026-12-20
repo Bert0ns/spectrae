@@ -85,7 +85,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 19);
+  REQUIRE(scenes.size() == 23);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -446,10 +446,78 @@ TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint
         return std::any_of(layout.widgets.begin(), layout.widgets.end(),
                            [id](const WidgetBox& w) { return w.id == id; });
       };
-      CHECK(has("close"));
+      if (screen == UiScreen::FirstRun) {
+        CHECK(has("allow_and_start"));
+        CHECK(has("skip_flashing"));
+        CHECK_FALSE(has("close"));
+      } else if (screen == UiScreen::NoSound) {
+        CHECK(has("got_it"));
+        CHECK_FALSE(has("close"));
+      } else {
+        CHECK(has("close"));
+      }
       CHECK_FALSE(has("transport_dock"));
       CHECK_FALSE(has("next"));
     }
+  }
+}
+
+TEST_CASE("first-run and no-sound screens match platform controls and copy", "[ui][layout][lint]") {
+  const auto has_widget = [](const LayoutResult& layout, std::string_view id) {
+    return std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                       [id](const WidgetBox& w) { return w.id == id; });
+  };
+  const auto widget_label = [](const LayoutResult& layout, std::string_view id) {
+    const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                 [id](const WidgetBox& w) { return w.id == id; });
+    return it == layout.widgets.end() ? std::string{} : it->label;
+  };
+
+  // Desktop first run: warning, switch, and Start only.
+  const LayoutResult desktop_fr = ui::compute_layout(UiState{.screen = UiScreen::FirstRun},
+                                                     ui::desktop_viewport(), InputMode::Pointer);
+  CHECK(ui::lint_layout(desktop_fr).passed());
+  CHECK(widget_label(desktop_fr, "allow_and_start") == "Start");
+  CHECK_FALSE(has_widget(desktop_fr, "demo_beat"));
+  CHECK(has_widget(desktop_fr, "skip_flashing"));
+  CHECK(desktop_fr.initial_focus_id == "allow_and_start");
+
+  // Phone and TV first run: Allow and start (initial focus) and Try it with a demo beat.
+  for (const Viewport& vp : {ui::mobile_viewport(), ui::tv_viewport()}) {
+    const LayoutResult fr =
+        ui::compute_layout(UiState{.screen = UiScreen::FirstRun}, vp, ui::default_input_mode(vp));
+    INFO("viewport=" << vp.name);
+    CHECK(ui::lint_layout(fr).passed());
+    CHECK(widget_label(fr, "allow_and_start") == "Allow and start");
+    CHECK(widget_label(fr, "demo_beat") == "Try it with a demo beat");
+    CHECK(fr.initial_focus_id == "allow_and_start");
+  }
+
+  // No sound yet: Use microphone omitted on TV, replaced by Allow access when permission is
+  // missing.
+  const LayoutResult phone_ns = ui::compute_layout(UiState{.screen = UiScreen::NoSound},
+                                                   ui::mobile_viewport(), InputMode::Touch);
+  CHECK(ui::lint_layout(phone_ns).passed());
+  CHECK(has_widget(phone_ns, "use_microphone"));
+  CHECK(has_widget(phone_ns, "got_it"));
+  CHECK_FALSE(has_widget(phone_ns, "allow_access"));
+
+  const LayoutResult tv_ns =
+      ui::compute_layout(UiState{.screen = UiScreen::NoSound}, ui::tv_viewport(), InputMode::DPad);
+  CHECK(ui::lint_layout(tv_ns).passed());
+  CHECK_FALSE(has_widget(tv_ns, "use_microphone"));
+  CHECK(has_widget(tv_ns, "got_it"));
+
+  for (const Viewport& vp : {ui::mobile_viewport(), ui::tv_viewport()}) {
+    const LayoutResult missing =
+        ui::compute_layout(UiState{.screen = UiScreen::NoSound, .audio_permission_missing = true},
+                           vp, ui::default_input_mode(vp));
+    INFO("viewport=" << vp.name);
+    CHECK(ui::lint_layout(missing).passed());
+    CHECK(has_widget(missing, "allow_access"));
+    CHECK(has_widget(missing, "got_it"));
+    CHECK_FALSE(has_widget(missing, "use_microphone"));
+    CHECK(missing.initial_focus_id == "allow_access");
   }
 }
 
