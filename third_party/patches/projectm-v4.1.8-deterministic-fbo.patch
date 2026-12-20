@@ -1,8 +1,8 @@
 diff --git a/src/api/include/projectM-4/parameters.h b/src/api/include/projectM-4/parameters.h
-index 2d9c70c89..7891eaf63 100644
+index 2d9c70c89..0a4717b08 100644
 --- a/src/api/include/projectM-4/parameters.h
 +++ b/src/api/include/projectM-4/parameters.h
-@@ -187,6 +187,23 @@ PROJECTM_EXPORT void projectm_get_mesh_size(projectm_handle instance, size_t* wi
+@@ -187,6 +187,32 @@ PROJECTM_EXPORT void projectm_get_mesh_size(projectm_handle instance, size_t* wi
   */
  PROJECTM_EXPORT void projectm_set_fps(projectm_handle instance, int32_t fps);
  
@@ -22,6 +22,15 @@ index 2d9c70c89..7891eaf63 100644
 + * @return The last frame time in seconds.
 + */
 +PROJECTM_EXPORT double projectm_get_last_frame_time(projectm_handle instance);
++
++/**
++ * @brief Scales how far the bass and bass_att values swing around their neutral value of 1.0.
++ * Applied after projectM's loudness averaging, so the effect does not fade. The vol and vol_att
++ * values follow. Negative results are clamped to 0.
++ * @param instance The projectM instance handle.
++ * @param scale 0.0 keeps bass at 1.0, 1.0 (default) leaves it unchanged, 2.0 doubles the swing.
++ */
++PROJECTM_EXPORT void projectm_set_bass_scale(projectm_handle instance, float scale);
 +
  /**
   * @brief Returns the current/average frames per second.
@@ -45,6 +54,71 @@ index 0a061f765..cae6d49e5 100644
  #ifdef __cplusplus
  } // extern "C"
  #endif
+diff --git a/src/libprojectM/Audio/PCM.cpp b/src/libprojectM/Audio/PCM.cpp
+index 56a7cc65d..14a1c283f 100755
+--- a/src/libprojectM/Audio/PCM.cpp
++++ b/src/libprojectM/Audio/PCM.cpp
+@@ -1,5 +1,7 @@
+ #include "PCM.hpp"
+ 
++#include <algorithm>
++
+ namespace libprojectM {
+ namespace Audio {
+ 
+@@ -84,12 +86,25 @@ auto PCM::GetFrameAudioData() const -> FrameAudioData
+     data.midAtt = m_middles.AverageRelative();
+     data.trebAtt = m_treble.AverageRelative();
+ 
++    // Skipped at 1.0, where rounding would still change the values. Loudness is never negative, so
++    // presets must not see negative values here either.
++    if (m_bassScale != 1.0f)
++    {
++        data.bass = std::max(0.0f, 1.0f + (data.bass - 1.0f) * m_bassScale);
++        data.bassAtt = std::max(0.0f, 1.0f + (data.bassAtt - 1.0f) * m_bassScale);
++    }
++
+     data.vol = (data.bass + data.mid + data.treb) * 0.333f;
+     data.volAtt = (data.bassAtt + data.midAtt + data.trebAtt) * 0.333f;
+ 
+     return data;
+ }
+ 
++void PCM::SetBassScale(float scale)
++{
++    m_bassScale = scale;
++}
++
+ void PCM::UpdateSpectrum(const WaveformBuffer& waveformData, SpectrumBuffer& spectrumData)
+ {
+     std::vector<float> waveformSamples(AudioBufferSamples);
+diff --git a/src/libprojectM/Audio/PCM.hpp b/src/libprojectM/Audio/PCM.hpp
+index 602e2490f..3e51e6515 100755
+--- a/src/libprojectM/Audio/PCM.hpp
++++ b/src/libprojectM/Audio/PCM.hpp
+@@ -72,6 +72,13 @@ public:
+      */
+     PROJECTM_EXPORT auto GetFrameAudioData() const -> FrameAudioData;
+ 
++    /**
++     * @brief Sets how far the bass values swing around their neutral value of 1.0.
++     * Applied after the loudness averaging, so the averages never adapt to it.
++     * @param scale 0.0 keeps bass at 1.0, 1.0 leaves it unchanged, 2.0 doubles the swing.
++     */
++    PROJECTM_EXPORT void SetBassScale(float scale);
++
+ private:
+     template<
+         int signalAmplitude,
+@@ -112,6 +119,8 @@ private:
+     Loudness m_bass{Loudness::Band::Bass};       //!< Beat detection/volume for the "bass" band.
+     Loudness m_middles{Loudness::Band::Middles}; //!< Beat detection/volume for the "middles" band.
+     Loudness m_treble{Loudness::Band::Treble};   //!< Beat detection/volume for the "treble" band.
++
++    float m_bassScale{1.0f}; //!< Swing of the bass values around 1.0, see SetBassScale().
+ };
+ 
+ } // namespace Audio
 diff --git a/src/libprojectM/MilkdropPreset/BlurTexture.cpp b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
 index daa1033d2..453aa5c8c 100644
 --- a/src/libprojectM/MilkdropPreset/BlurTexture.cpp
@@ -212,7 +286,7 @@ index b84e29335..76770ed11 100644
      void SetBeatSensitivity(float sensitivity);
  
 diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWrapper.cpp
-index d58f1231e..00a67970e 100644
+index d58f1231e..f80cecfd5 100644
 --- a/src/libprojectM/ProjectMCWrapper.cpp
 +++ b/src/libprojectM/ProjectMCWrapper.cpp
 @@ -7,6 +7,11 @@
@@ -243,7 +317,7 @@ index d58f1231e..00a67970e 100644
          auto projectMInstance = new libprojectM::projectMWrapper();
          return reinterpret_cast<projectm_handle>(projectMInstance);
      }
-@@ -171,6 +185,24 @@ void projectm_opengl_render_frame(projectm_handle instance)
+@@ -171,6 +185,30 @@ void projectm_opengl_render_frame(projectm_handle instance)
      projectMInstance->RenderFrame();
  }
  
@@ -263,6 +337,12 @@ index d58f1231e..00a67970e 100644
 +{
 +    auto projectMInstance = handle_to_instance(instance);
 +    return projectMInstance->GetFrameTime();
++}
++
++void projectm_set_bass_scale(projectm_handle instance, float scale)
++{
++    auto projectMInstance = handle_to_instance(instance);
++    projectMInstance->PCM().SetBassScale(scale);
 +}
 +
  void projectm_set_beat_sensitivity(projectm_handle instance, float sensitivity)

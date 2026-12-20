@@ -303,4 +303,6 @@ void NativeShaderEngine::render_frame(const core::FrameTime& time,
 
 void NativeShaderEngine::set_mesh_size(std::uint32_t /*width*/, std::uint32_t /*height*/) {}
 
+void NativeShaderEngine::set_bass_reaction_percent(int /*percent*/) {}
+
 } // namespace spectrae::adapters::engine_native

@@ -14,6 +14,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -39,6 +41,7 @@ constexpr std::size_t kFrames = 60;
 
 const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pulse.milk";
 const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
+const std::string kBassBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_border.milk";
 const std::string kFpsBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_fps_border.milk";
 
 // Makes the shared GL context current. Skips the test on Windows machines without OpenGL 3.3, such
@@ -78,10 +81,13 @@ struct Run {
 
 // Feeds `wav` one video frame at a time into a fresh engine and reads back every frame.
 Run render_run(const core::WavData& wav, const std::string& preset_path = kBassPulse,
-               ProjectMConfig config = {}) {
+               ProjectMConfig config = {}, std::optional<int> bass_reaction = std::nullopt) {
   require_gl();
   OffscreenFramebuffer fbo(kWidth, kHeight);
   ProjectMEngine engine(std::move(config));
+  if (bass_reaction) {
+    engine.set_bass_reaction_percent(*bass_reaction);
+  }
   REQUIRE(engine.load_preset(preset(preset_path), {}));
   core::FixedStepClock clock;
   const std::span<const float> pcm(wav.samples);
@@ -305,6 +311,88 @@ TEST_CASE("ProjectMEngine clamps the FPS derived from delta_seconds", "[projectm
   CHECK(run(1e6).rgba == run(1.0).rgba);
   // The two clamp ends render differently, so the checks above are not vacuous.
   CHECK(run(1e-3).rgba != run(1.0).rgba);
+}
+
+// The fixture's border color is a quarter of bass (red), bass_att (green), and mid (blue).
+TEST_CASE("ProjectMEngine scales bass and bass_att around 1", "[projectm]") {
+  struct Levels {
+    double bass, bass_att, mid;
+  };
+  const auto levels = [](const ImageBuffer& image) {
+    const auto level = [&](std::size_t channel) { return image.rgba.at(channel) * 4.0 / 255.0; };
+    return Levels{level(0), level(1), level(2)};
+  };
+  // Loud, then quiet, so the levels pass 1 in both directions. Two octaves apart, one in each band.
+  core::WavData tone = core::generate_sine({kRate, 2, 1.0}, 1000.0);
+  const core::WavData mid_tone = core::generate_sine({kRate, 2, 1.0}, 6000.0);
+  for (std::size_t i = 0; i < tone.samples.size(); ++i) {
+    const bool loud = i / (kSamplesPerFrame * 10) % 2 == 0;
+    tone.samples[i] = (loud ? 0.4F : 0.1F) * (tone.samples[i] + mid_tone.samples[i]);
+  }
+  const Run plain = render_run(tone, kBassBorder);
+  const Run none = render_run(tone, kBassBorder, {}, 0);
+  const Run twice = render_run(tone, kBassBorder, {}, 200);
+  const Run beyond = render_run(tone, kBassBorder, {}, 1000);
+
+  constexpr double kTolerance = 0.05; // Three steps of an 8-bit color.
+  double lowest = 1.0;
+  double highest = 1.0;
+  for (std::size_t i = 0; i < kFrames; ++i) {
+    INFO("frame " << i);
+    const Levels at_100 = levels(plain.frames[i]);
+    const Levels at_0 = levels(none.frames[i]);
+    const Levels at_200 = levels(twice.frames[i]);
+    lowest = std::min(lowest, at_100.bass);
+    highest = std::max(highest, at_100.bass);
+    const auto doubled = [](double level) { return std::clamp(2.0 * level - 1.0, 0.0, 4.0); };
+    CHECK(std::abs(at_0.bass - 1.0) < kTolerance);
+    CHECK(std::abs(at_0.bass_att - 1.0) < kTolerance);
+    CHECK(std::abs(at_200.bass - doubled(at_100.bass)) < kTolerance);
+    CHECK(std::abs(at_200.bass_att - doubled(at_100.bass_att)) < kTolerance);
+    CHECK(at_0.mid == at_100.mid);
+    CHECK(at_200.mid == at_100.mid);
+    CHECK(beyond.frames[i].rgba == twice.frames[i].rgba);
+  }
+  // Below 0.5 the doubled level is negative before the clamp.
+  CHECK(lowest < 0.5);
+  CHECK(highest > 1.3);
+}
+
+TEST_CASE("ProjectMEngine changes the bass reaction while a preset plays", "[projectm]") {
+  require_gl();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  // `percent` applies to the first half only; the second half is back at 100%.
+  const auto run = [&](std::optional<int> percent) {
+    ProjectMEngine engine;
+    REQUIRE(engine.load_preset(preset(kBassBorder), {}));
+    core::FixedStepClock clock;
+    std::vector<ImageBuffer> frames;
+    for (std::size_t i = 0; i < kFrames; ++i) {
+      if (percent && (i == 0 || i == kFrames / 2)) {
+        engine.set_bass_reaction_percent(i == 0 ? *percent : 100);
+      }
+      engine.submit_audio(
+          {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+      engine.render_frame(clock.advance(), fbo.target());
+      frames.push_back(fbo.read_pixels());
+    }
+    return frames;
+  };
+  const std::vector<ImageBuffer> untouched = run(std::nullopt);
+  const std::vector<ImageBuffer> explicit_100 = run(100);
+  const std::vector<ImageBuffer> flat_first = run(0);
+  bool first_half_differs = false;
+  for (std::size_t i = 0; i < kFrames; ++i) {
+    INFO("frame " << i);
+    CHECK(explicit_100[i].rgba == untouched[i].rgba); // 100% is the default, to the bit.
+    if (i < kFrames / 2) {
+      first_half_differs = first_half_differs || flat_first[i].rgba != untouched[i].rgba;
+    } else { // Nothing of the old setting lingers in the averages.
+      CHECK(flat_first[i].rgba == untouched[i].rgba);
+    }
+  }
+  CHECK(first_half_differs);
 }
 
 TEST_CASE("ProjectMEngine treats non-finite PCM as silence", "[projectm]") {

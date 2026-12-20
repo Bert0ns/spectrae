@@ -26,14 +26,14 @@ struct ProjectMConfig {
 };
 
 // Renders MilkDrop .milk presets through libprojectM v4 (patched for FBO targets, injected frame
-// time, and seedable randomness; see third_party/patches). projectM's own preset rotation is
-// locked: presets change only through load_preset().
+// time, seedable randomness, and bass scaling; see third_party/patches). projectM's own preset
+// rotation is locked: presets change only through load_preset().
 //
 // libprojectM is created on the first load_preset() or render_frame(), so the render thread's
-// GLES 3.0 context must be current for every call except capabilities(), submit_audio(), and
-// set_mesh_size(), and for destruction. Output depends only on the submitted PCM, the FrameTime
-// sequence, the presets, the seed, and the target size. Unlike NativeShaderEngine, every
-// render_frame() advances the preset's feedback buffers.
+// GLES 3.0 context must be current for every call except capabilities(), submit_audio(),
+// set_mesh_size(), and set_bass_reaction_percent(), and for destruction. Output depends only on the
+// submitted PCM, the FrameTime sequence, the presets, the seed, the target size, and the bass
+// reaction. Unlike NativeShaderEngine, every render_frame() advances the preset's feedback buffers.
 //
 // libprojectM draws its randomness from the C library rand(), so this engine calls std::srand().
 // Do not drive two engines on interleaved threads.
@@ -57,6 +57,9 @@ public:
   // Throws std::runtime_error if libprojectM cannot be created or a GL call fails.
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
+  // Scales how far the bass and bass_att values that presets read swing around 1: not at all at 0%,
+  // twice as far at 200%. Clamped to the range of UserSettings::bass_reaction_percent.
+  void set_bass_reaction_percent(int percent) override;
 
 private:
   struct Impl;

@@ -47,6 +47,11 @@ public:
 
   // Per-vertex mesh resolution, lowered by the adaptive resolution governor on weak GPUs.
   virtual void set_mesh_size(std::uint32_t width, std::uint32_t height) = 0;
+
+  // The "Reaction to bass" setting, UserSettings::bass_reaction_percent; 100 is the default. The
+  // submitted audio already went through core::BassShelf, so only an engine that cancels the shelf,
+  // as projectM does by normalizing its bass level, has to act on it.
+  virtual void set_bass_reaction_percent(int percent) = 0;
 };
 
 } // namespace spectrae::ports

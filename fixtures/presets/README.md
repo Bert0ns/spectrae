@@ -5,4 +5,5 @@ Small `.milk` presets written for Spectrae tests (no third-party content):
 - `spectrae_bass_pulse.milk`: MilkDrop 1 style, per-frame and per-pixel equations, waveform, no shaders.
 - `spectrae_shader_glow.milk`: MilkDrop 2 style with HLSL warp and composite shaders, a blur sampler, and a custom shape, to exercise projectM's HLSL to GLSL translation and the blur pass.
 - `spectrae_beat_flash.milk`: built for `./x react`. A shape scaled by `bass + mid + treb` flashes on each click, the waveform moves with any non-silent input, a constant border keeps every frame non-black, and `fDecay=0.5` fades each flash within a few frames. Silence renders a still frame.
+- `spectrae_bass_border.milk`: an outer border whose red, green, and blue are a quarter of `bass`, `bass_att`, and `mid`, so tests can read the levels presets get.
 - `spectrae_fps_border.milk`: an outer border whose color follows the per-frame `fps` variable (red at 1000 FPS or more, green at exactly 1 FPS), so tests can see the FPS `ProjectMEngine` passes to projectM.

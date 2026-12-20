@@ -281,6 +281,9 @@ bool Director::is_paused() const {
 
 void Director::set_bass_reaction_percent(int percent) {
   bass_shelf_.set_percent(percent);
+  if (engine_ != nullptr) {
+    engine_->set_bass_reaction_percent(bass_shelf_.percent());
+  }
 }
 
 int Director::bass_reaction_percent() const {
