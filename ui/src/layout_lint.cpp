@@ -135,9 +135,11 @@ LintReport lint_layout(const LayoutResult& layout) {
       });
     }
 
+    const Rect shown = visible_rect(w);
+    const bool clipped_away = w.clip_rect.has_value() && (shown.w <= 0.0F || shown.h <= 0.0F);
+
     // 2. TV overscan safe area (5%)
-    if (layout.viewport.is_tv) {
-      const Rect shown = visible_rect(w);
+    if (layout.viewport.is_tv && !clipped_away) {
       const float x1 = shown.x;
       const float y1 = shown.y;
       const float x2 = shown.x + shown.w;
@@ -169,7 +171,7 @@ LintReport lint_layout(const LayoutResult& layout) {
     }
 
     // 5. WCAG 2.1 contrast >= 4.5:1 over a white visual
-    if (!w.label.empty() || w.focusable || w.touch_target) {
+    if (!clipped_away && (!w.label.empty() || w.focusable || w.touch_target)) {
       const float ratio = contrast_ratio(w.fg_rgba, backdrop_over_white(layout, index));
       if (ratio < kMinContrastRatio) {
         report.contrast_ratio_ok = false;

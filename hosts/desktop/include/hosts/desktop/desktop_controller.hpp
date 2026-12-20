@@ -94,11 +94,18 @@ public:
   // visible controls on screen and never reveals hidden ones. The button under it is hovered, and
   // gets its tooltip after half a second.
   void handle_pointer_motion(float x, float y);
-  // Scrolls the open library vertically by `delta_y` viewport pixels (positive scrolls down to
-  // later visuals), clamping to the valid range and bumping `revision()` if the offset changes.
-  void scroll_drawer(float delta_y);
+  // Scrolls the open library grid vertically by `delta_y` viewport pixels (positive scrolls down
+  // to later visuals), clamping to the valid range and bumping `revision()` if the offset changes.
+  // Returns true if the scroll offset actually changed.
+  bool scroll_library(float delta_y);
+  // Scrolls the open library filter chip strip horizontally by `delta_x` viewport pixels
+  // (positive scrolls right to later chips), clamping to the valid range. Returns true if the
+  // scroll offset actually changed.
+  bool scroll_library_chips(float delta_x);
   // True when the library is open and `(x, y)` lies inside its panel.
-  [[nodiscard]] bool is_point_in_drawer(float x, float y) const;
+  [[nodiscard]] bool is_point_in_library(float x, float y) const;
+  // True when the library is open and `(x, y)` lies inside its filter chip strip.
+  [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
   // True when nothing of the overlay is under `(x, y)`: no widget, and no opaque screen.
   [[nodiscard]] bool is_point_on_visual(float x, float y) const;
   // While the first-run screen is open, only CloseScreen and ToggleFullscreen do anything.
@@ -157,6 +164,8 @@ private:
   void move_focus(ui::DPadKey direction);
   void focus_next();
   void forget_visuals();
+  void scroll_library_to_current();
+  void reveal_library_chip(ui::LibraryFilter filter);
   void hover(std::string id);
   void advance_panel(double dt_seconds);
   void sync();

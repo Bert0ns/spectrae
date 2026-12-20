@@ -73,7 +73,8 @@ void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t ti
   ++fingers_down_;
   if (fingers_down_ != 1) {
     cancelled_ = true;
-    dragging_drawer_ = false;
+    drag_mode_ = DragMode::None;
+    reset_samples();
     release_held_tap();
     return;
   }
@@ -81,15 +82,21 @@ void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t ti
   start_ = point;
   last_ = point;
   start_ns_ = timestamp_ns;
+  last_sample_ns_ = timestamp_ns;
   target_ = target;
   cancelled_ = false;
   from_system_edge_ = from_system_edge;
   second_tap_ = false;
-  dragging_drawer_ = false;
+  drag_mode_ = DragMode::None;
+  reset_samples();
+  momentum_vx_ = 0.0F;
+  momentum_vy_ = 0.0F;
+  last_momentum_ns_.reset();
   if (!held_) {
     return;
   }
-  if (target == TouchTarget::Panel || target == TouchTarget::Drawer) {
+  if (target == TouchTarget::Panel || target == TouchTarget::Library ||
+      target == TouchTarget::LibraryChips) {
     // The held tap was beside these controls and would hide them before this press lands.
     held_.reset();
   } else if (target == TouchTarget::Visual &&
@@ -102,40 +109,131 @@ void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t ti
   }
 }
 
-float TouchTracker::motion(std::uint64_t finger, TouchPoint point, float density,
-                           const GestureThresholds& thresholds) {
-  if (cancelled_ || finger_ != finger || target_ != TouchTarget::Drawer) {
+void TouchTracker::reset_samples() {
+  sample_count_ = 0;
+  sample_write_ = 0;
+}
+
+void TouchTracker::record_sample(std::uint64_t to_ns, float delta_px) {
+  samples_[sample_write_] = VelocitySample{
+      .from_ns = last_sample_ns_,
+      .to_ns = to_ns,
+      .delta_px = delta_px,
+  };
+  sample_write_ = (sample_write_ + 1U) % kMaxVelocitySamples;
+  sample_count_ = std::min(sample_count_ + 1U, kMaxVelocitySamples);
+  if (to_ns >= last_sample_ns_) {
+    last_sample_ns_ = to_ns;
+  }
+}
+
+float TouchTracker::compute_velocity(std::uint64_t up_ns, float density,
+                                     const GestureThresholds& thresholds) const {
+  if (sample_count_ == 0U) {
     return 0.0F;
+  }
+  float total_delta = 0.0F;
+  std::uint64_t earliest_from = up_ns;
+  bool any = false;
+  for (std::size_t i = 0; i < sample_count_; ++i) {
+    const VelocitySample& s = samples_[i];
+    if (s.to_ns > up_ns || seconds_between(s.to_ns, up_ns) > thresholds.fling_window_seconds) {
+      continue;
+    }
+    total_delta += s.delta_px;
+    earliest_from = any ? std::min(earliest_from, s.from_ns) : s.from_ns;
+    any = true;
+  }
+  if (!any) {
+    return 0.0F;
+  }
+  const double dt = std::max(seconds_between(earliest_from, up_ns), 0.004);
+  const float scale = density_or_one(density);
+  const float velocity = static_cast<float>(total_delta / dt);
+  if (std::abs(velocity) < thresholds.fling_min_velocity_dp * scale) {
+    return 0.0F;
+  }
+  const float limit = thresholds.fling_max_velocity_dp * scale;
+  return std::clamp(velocity, -limit, limit);
+}
+
+ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
+                                 float density, const GestureThresholds& thresholds) {
+  if (cancelled_ || finger_ != finger ||
+      (target_ != TouchTarget::Library && target_ != TouchTarget::LibraryChips)) {
+    return {};
   }
   if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
-    return 0.0F;
+    return {};
   }
   const float scale = density_or_one(density);
-  if (!dragging_drawer_) {
+  if (drag_mode_ == DragMode::None) {
     const float total_dx = point.x - start_.x;
     const float total_dy = point.y - start_.y;
-    const float slop_px = thresholds.drawer_drag_slop_dp * scale;
-    if (std::abs(total_dy) < slop_px || std::abs(total_dy) < std::abs(total_dx)) {
-      return 0.0F;
+    const float slop_px = thresholds.library_drag_slop_dp * scale;
+    if (target_ == TouchTarget::LibraryChips) {
+      if (std::abs(total_dx) >= slop_px && std::abs(total_dx) > std::abs(total_dy)) {
+        drag_mode_ = DragMode::Chips;
+        last_ = point;
+        record_sample(timestamp_ns, -total_dx);
+        return {.dx = -total_dx, .dy = 0.0F};
+      }
+      if (std::abs(total_dy) >= slop_px && std::abs(total_dy) >= std::abs(total_dx)) {
+        drag_mode_ = DragMode::Library;
+        last_ = point;
+        record_sample(timestamp_ns, -total_dy);
+        return {.dx = 0.0F, .dy = -total_dy};
+      }
+      return {};
     }
-    dragging_drawer_ = true;
+    if (std::abs(total_dy) < slop_px || std::abs(total_dy) < std::abs(total_dx)) {
+      return {};
+    }
+    drag_mode_ = DragMode::Library;
     last_ = point;
-    return -total_dy;
+    record_sample(timestamp_ns, -total_dy);
+    return {.dx = 0.0F, .dy = -total_dy};
   }
+  const float dx = point.x - last_.x;
   const float dy = point.y - last_.y;
   last_ = point;
-  return -dy;
+  if (drag_mode_ == DragMode::Chips) {
+    if (dx != 0.0F) {
+      record_sample(timestamp_ns, -dx);
+    }
+    return {.dx = -dx, .dy = 0.0F};
+  }
+  if (dy != 0.0F) {
+    record_sample(timestamp_ns, -dy);
+  }
+  return {.dx = 0.0F, .dy = -dy};
 }
 
 std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
-                                        std::uint64_t timestamp_ns, float density) {
+                                        std::uint64_t timestamp_ns, float density,
+                                        const GestureThresholds& thresholds) {
   fingers_down_ = std::max(0, fingers_down_ - 1);
   if (finger_ != finger) {
     return std::nullopt;
   }
-  const bool scrolled_or_cancelled = cancelled_ || dragging_drawer_;
+  const DragMode finished_drag = drag_mode_;
+  const bool scrolled_or_cancelled = cancelled_ || finished_drag != DragMode::None;
   finger_.reset();
-  dragging_drawer_ = false;
+  drag_mode_ = DragMode::None;
+  if (!cancelled_ && finished_drag != DragMode::None) {
+    const float v = compute_velocity(timestamp_ns, density, thresholds);
+    if (v != 0.0F) {
+      if (finished_drag == DragMode::Chips) {
+        momentum_vx_ = v;
+        momentum_vy_ = 0.0F;
+      } else {
+        momentum_vx_ = 0.0F;
+        momentum_vy_ = v;
+      }
+      last_momentum_ns_ = timestamp_ns;
+    }
+  }
+  reset_samples();
   const Gesture gesture =
       scrolled_or_cancelled
           ? Gesture::None
@@ -153,11 +251,61 @@ std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
   }
   const bool swipe = gesture == Gesture::SwipeLeft || gesture == Gesture::SwipeRight ||
                      gesture == Gesture::SwipeUp;
-  if (swipe &&
-      (from_system_edge_ || target_ == TouchTarget::Panel || target_ == TouchTarget::Drawer)) {
+  if (swipe && (from_system_edge_ || target_ == TouchTarget::Panel ||
+                target_ == TouchTarget::Library || target_ == TouchTarget::LibraryChips)) {
     return Gesture::None;
   }
   return gesture;
+}
+
+ScrollDelta TouchTracker::take_momentum_scroll(std::uint64_t now_ns, float density,
+                                               const GestureThresholds& thresholds) {
+  if (momentum_vx_ == 0.0F && momentum_vy_ == 0.0F) {
+    return {};
+  }
+  const double dt = last_momentum_ns_.has_value()
+                        ? std::clamp(seconds_between(*last_momentum_ns_, now_ns), 0.0, 0.1)
+                        : 0.0;
+  last_momentum_ns_ = now_ns;
+  if (dt <= 0.0 || !(thresholds.fling_friction > 0.0F)) {
+    return {};
+  }
+  const float scale = density_or_one(density);
+  const float decay = std::exp(-thresholds.fling_friction * static_cast<float>(dt));
+  const float factor = (1.0F - decay) / thresholds.fling_friction;
+  const float stop_v = thresholds.fling_stop_velocity_dp * scale;
+
+  const auto step_axis = [decay, factor, stop_v](float& v) {
+    if (v == 0.0F) {
+      return 0.0F;
+    }
+    const float d = v * factor;
+    v *= decay;
+    if (std::abs(v) < stop_v) {
+      v = 0.0F;
+    }
+    return d;
+  };
+  const float dx = step_axis(momentum_vx_);
+  const float dy = step_axis(momentum_vy_);
+  if (momentum_vx_ == 0.0F && momentum_vy_ == 0.0F) {
+    last_momentum_ns_.reset();
+  }
+  return {.dx = dx, .dy = dy};
+}
+
+void TouchTracker::stop_momentum_x() {
+  momentum_vx_ = 0.0F;
+  if (momentum_vy_ == 0.0F) {
+    last_momentum_ns_.reset();
+  }
+}
+
+void TouchTracker::stop_momentum_y() {
+  momentum_vy_ = 0.0F;
+  if (momentum_vx_ == 0.0F) {
+    last_momentum_ns_.reset();
+  }
 }
 
 bool TouchTracker::take_single_tap(std::uint64_t now_ns, const GestureThresholds& thresholds) {
@@ -182,7 +330,11 @@ void TouchTracker::cancel() {
   fingers_down_ = 0;
   cancelled_ = false;
   second_tap_ = false;
-  dragging_drawer_ = false;
+  drag_mode_ = DragMode::None;
+  reset_samples();
+  momentum_vx_ = 0.0F;
+  momentum_vy_ = 0.0F;
+  last_momentum_ns_.reset();
 }
 
 desktop::HostRequest apply_gesture(desktop::DesktopController& controller, Gesture gesture,
@@ -205,8 +357,11 @@ desktop::HostRequest apply_gesture(desktop::DesktopController& controller, Gestu
 }
 
 TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoint at) {
-  if (controller.is_point_in_drawer(at.x, at.y)) {
-    return TouchTarget::Drawer;
+  if (controller.is_point_in_library_chips(at.x, at.y)) {
+    return TouchTarget::LibraryChips;
+  }
+  if (controller.is_point_in_library(at.x, at.y)) {
+    return TouchTarget::Library;
   }
   if (!controller.is_point_on_visual(at.x, at.y)) {
     return TouchTarget::Panel;
@@ -218,21 +373,29 @@ void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, s
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge) {
   controller.handle_pointer_motion(at.x, at.y); // Controls do not hide under a finger.
   tracker.down(finger, at, timestamp_ns, touch_target(controller, at), density, from_system_edge);
-  touch_tick(controller, tracker, timestamp_ns);
+  touch_tick(controller, tracker, timestamp_ns, density);
 }
 
 desktop::HostRequest touch_up(desktop::DesktopController& controller, TouchTracker& tracker,
                               std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
                               float density) {
   const std::optional<Gesture> gesture = tracker.up(finger, at, timestamp_ns, density);
-  touch_tick(controller, tracker, timestamp_ns); // An earlier tap comes before this stroke.
+  touch_tick(controller, tracker, timestamp_ns,
+             density); // An earlier tap comes before this stroke.
   return gesture ? apply_gesture(controller, *gesture, at) : desktop::HostRequest::None;
 }
 
-void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker,
-                std::uint64_t now_ns) {
+void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t now_ns,
+                float density) {
   if (tracker.take_single_tap(now_ns)) {
     toggle_controls(controller);
+  }
+  const ScrollDelta momentum = tracker.take_momentum_scroll(now_ns, density);
+  if (momentum.dx != 0.0F && !controller.scroll_library_chips(momentum.dx)) {
+    tracker.stop_momentum_x();
+  }
+  if (momentum.dy != 0.0F && !controller.scroll_library(momentum.dy)) {
+    tracker.stop_momentum_y();
   }
 }
 

@@ -13,6 +13,13 @@
 namespace spectrae::ui::detail {
 namespace {
 
+constexpr std::array<LibraryFilter, 5> kLibraryFilters{
+    LibraryFilter::All,  LibraryFilter::Liked, LibraryFilter::Calm,
+    LibraryFilter::Flow, LibraryFilter::Wild,
+};
+
+constexpr std::size_t kGridColumns = 2;
+
 std::string_view sheet_title(UiScreen screen) {
   switch (screen) {
   case UiScreen::None:
@@ -72,13 +79,74 @@ TextStyle header_style(const Frame& f) {
                                                                      : TextStyle::SheetTitle;
 }
 
-void add_sheet_chrome(Frame& f, Rect sheet, float pad, float header_h, float gap,
-                      TextStyle title_style) {
-  const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
-  f.add(fill_box("preset_drawer", sheet, f.theme.solid,
-                 full_screen ? 0.0F : f.px(f.theme.radius_panel)));
-  const float pad_y = std::min(pad, std::max(0.0F, (sheet.h - header_h) * 0.5F));
-  const float row_h = std::min(header_h, std::max(0.0F, sheet.h - 2.0F * pad_y));
+std::string_view empty_library_text(LibraryFilter filter, bool tv) {
+  if (filter == LibraryFilter::Liked) {
+    return tv ? "Press Up while a visual plays and it shows up here."
+              : "Nothing liked yet. Double-tap a visual while it plays and it shows up here.";
+  }
+  if (filter == LibraryFilter::All) {
+    return "No visuals available.";
+  }
+  return "No visuals in this mood.";
+}
+
+std::vector<std::string> wrap_text(TextStyle style, std::string_view text, float max_width,
+                                   float density) {
+  std::vector<std::string> lines;
+  if (text.empty()) {
+    return lines;
+  }
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    while (pos < text.size() && text[pos] == ' ') {
+      ++pos;
+    }
+    if (pos >= text.size()) {
+      break;
+    }
+    std::string line;
+    while (pos < text.size()) {
+      const std::size_t word_end = text.find(' ', pos);
+      const std::string_view word =
+          word_end == std::string_view::npos ? text.substr(pos) : text.substr(pos, word_end - pos);
+      const std::string candidate =
+          line.empty() ? std::string(word) : line + " " + std::string(word);
+      if (!line.empty() && measure_text(style, candidate, density) > max_width) {
+        break;
+      }
+      line = candidate;
+      pos = word_end == std::string_view::npos ? text.size() : word_end + 1U;
+      if (max_width <= 0.0F) {
+        break;
+      }
+    }
+    lines.push_back(std::move(line));
+  }
+  return lines;
+}
+
+std::string card_accessible_label(const VisualItem& item, bool current, bool show_flashes) {
+  std::string label = item.title;
+  if (!item.author.empty()) {
+    label += ", " + item.author;
+  }
+  if (current) {
+    label += ", playing";
+  }
+  if (item.liked) {
+    label += ", liked";
+  }
+  if (show_flashes) {
+    label += ", flashes";
+  }
+  return label;
+}
+
+void add_sheet_header(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
+                      TextStyle title_style, std::string_view header_id) {
+  const float height = sheet.h;
+  const float pad_y = std::min(pad, std::max(0.0F, (height - header_h) * 0.5F));
+  const float row_h = std::min(header_h, std::max(0.0F, height - 2.0F * pad_y));
   if (row_h <= 0.0F) {
     return;
   }
@@ -87,22 +155,30 @@ void add_sheet_chrome(Frame& f, Rect sheet, float pad, float header_h, float gap
   const Rect title_rect{sheet.x + pad, sheet.y + pad_y,
                         std::max(0.0F, close_x - gap - sheet.x - pad), row_h};
   // A fixed title is never cut: larger text grows it only as far as it fits.
-  WidgetBox title =
-      text_box("drawer_header", sheet_title(f.state.screen), title_rect, f.theme.ink, title_style,
-               fit_density(title_style, sheet_title(f.state.screen), title_rect.w, f.text,
-                           std::min(f.dp, f.text)));
-  title.passive = false; // Rows scrolled under it must not take its click.
+  WidgetBox title = text_box(std::string(header_id), sheet_title(f.state.screen), title_rect,
+                             f.theme.ink, title_style,
+                             fit_density(title_style, sheet_title(f.state.screen), title_rect.w,
+                                         f.text, std::min(f.dp, f.text)));
+  title.passive = false; // Cards scrolled under it must not take its click.
   WidgetBox button = button_box("close", "Close", {close_x, sheet.y + pad_y, close, row_h},
                                 f.theme.ink, close * 0.5F);
   button.bg_rgba = f.theme.raised;
   button.icon = IconId::Close;
   button.icon_px = f.px(24.0F);
-  if (sheet.h < 2.0F * pad + header_h) {
+  if (height < 2.0F * pad + header_h) {
     title.clip_rect = sheet;
     button.clip_rect = sheet;
   }
   f.add(std::move(title));
   f.add(std::move(button));
+}
+
+void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
+                      TextStyle title_style) {
+  const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
+  f.add(fill_box("sheet_panel", sheet, f.theme.solid,
+                 full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+  add_sheet_header(f, sheet, pad, header_h, gap, title_style, "sheet_header");
 }
 
 // A full-width button centered on one line of text.
@@ -152,7 +228,6 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const float height = std::min(area.h, fixed_h + card_h);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
 
-  f.result.drawer_scroll = DrawerScrollInfo{.open = true, .drawer_rect = sheet};
   add_sheet_chrome(f, sheet, pad, header_h, card_gap, title_style);
 
   const float item_x = sheet.x + pad;
@@ -185,6 +260,10 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     WidgetBox card = button_box(std::string(spec.id), std::string(spec.label), card_rect,
                                 f.theme.ink, radius_card);
     card.image_key = state.mood_thumbnails[i];
+    card.image_placeholder_rgba = f.theme.raised;
+    if (card.image_key.empty()) {
+      card.bg_rgba = f.theme.raised;
+    }
     if (selected) {
       card.border_rgba = f.theme.accent;
       card.border_width = f.px(3.0F);
@@ -323,7 +402,6 @@ Rect layout_more_sheet(Frame& f, FocusRows& rows) {
 
   const float height = std::min(area.h, 2.0F * pad + header_h + row_gap + rows_total_h);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
-  f.result.drawer_scroll = DrawerScrollInfo{.open = true, .drawer_rect = sheet};
   add_sheet_chrome(f, sheet, pad, header_h, row_gap, title_style);
 
   const float item_x = sheet.x + pad;
@@ -354,123 +432,400 @@ Rect layout_more_sheet(Frame& f, FocusRows& rows) {
   return sheet;
 }
 
+Rect layout_library(Frame& f) {
+  const UiState& state = f.state;
+  const bool tv = f.form == FormFactor::Tv;
+  const Rect sheet = sheet_area(f);
+  const bool full_screen = covers_visual(state.screen, f.result.viewport);
+
+  const TextStyle title_style = header_style(f);
+  const TextStyle name_style = tv ? TextStyle::TvCardName : TextStyle::Label;
+  const TextStyle author_style = TextStyle::Caption;
+  const TextStyle chip_style = TextStyle::Label;
+  const float pad = f.px(16.0F);
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const float section_gap = f.px(12.0F);
+  const float grid_top_gap = f.px(16.0F);
+  const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
+  const float content_x = sheet.x + pad;
+
+  const LibraryCounts counts = count_library_visuals(state.visuals);
+  const std::size_t filtered_count = counts.count_for(state.library_filter);
+
+  // Chip strip metrics.
+  const float chip_h = std::max(f.px(48.0F), f.line(chip_style) + f.px(12.0F));
+  const float chip_pad_x = f.px(14.0F);
+  const float chip_gap = f.px(8.0F);
+  std::array<std::string, 5> chip_labels;
+  std::array<float, 5> chip_widths{};
+  float chips_content_w = 0.0F;
+  for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
+    const LibraryFilter filter = kLibraryFilters[i];
+    chip_labels[i] =
+        std::string(library_filter_label(filter)) + " " + std::to_string(counts.count_for(filter));
+    const float text_w = std::ceil(measure_text(chip_style, chip_labels[i], f.text));
+    chip_widths[i] = std::max(f.px(48.0F), text_w + 2.0F * chip_pad_x);
+    chips_content_w += chip_widths[i] + (i > 0U ? chip_gap : 0.0F);
+  }
+  const float chips_y = sheet.y + pad + header_h + section_gap;
+  const bool show_chips = sheet.y + sheet.h >= chips_y + chip_h;
+  const Rect chips_rect{content_x, chips_y, inner_w, show_chips ? chip_h : 0.0F};
+  const float chips_max_scroll = show_chips ? std::max(0.0F, chips_content_w - inner_w) : 0.0F;
+  const float raw_chip_scroll =
+      std::isfinite(state.library_chip_scroll_offset) ? state.library_chip_scroll_offset : 0.0F;
+  const float chip_scroll = std::clamp(raw_chip_scroll, 0.0F, chips_max_scroll);
+
+  // 2-column 16:9 card metrics.
+  const float col_gap = f.px(12.0F);
+  const float row_gap = f.px(16.0F);
+  const float card_w = std::max(0.0F, (inner_w - col_gap) / static_cast<float>(kGridColumns));
+  const float thumb_h = card_w * 9.0F / 16.0F;
+  const float text_gap = f.px(6.0F);
+  const float name_h = f.line(name_style);
+  const float author_h = f.line(author_style);
+  const float card_h = thumb_h + text_gap + name_h + author_h;
+  const float row_stride = card_h + row_gap;
+
+  const float grid_y =
+      show_chips ? chips_y + chip_h + grid_top_gap : sheet.y + pad + header_h + section_gap;
+  const float grid_h = std::max(0.0F, sheet.y + sheet.h - grid_y);
+  const Rect grid_rect{content_x, grid_y, inner_w, grid_h};
+
+  const std::size_t row_count = (filtered_count + kGridColumns - 1U) / kGridColumns;
+  const float content_h =
+      row_count > 0U ? static_cast<float>(row_count) * row_stride - row_gap + pad : 0.0F;
+  const float max_scroll = std::max(0.0F, content_h - grid_h);
+  const float raw_scroll =
+      std::isfinite(state.library_scroll_offset) ? state.library_scroll_offset : 0.0F;
+  const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
+
+  // Panel background and header (drawn before scrolled items for contrast checks and z-order).
+  if (sheet.h > 0.0F) {
+    f.add(fill_box("library_panel", sheet, f.theme.solid,
+                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    add_sheet_header(f, sheet, pad, header_h, f.px(10.0F), title_style, "library_header");
+  }
+
+  // Filter chips strip.
+  std::vector<std::string> chip_ids;
+  if (show_chips) {
+    chip_ids.reserve(kLibraryFilters.size());
+    float cx = content_x - chip_scroll;
+    for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
+      const LibraryFilter filter = kLibraryFilters[i];
+      const bool selected = filter == state.library_filter;
+      std::string id = library_chip_id(filter);
+      const float cw = chip_widths[i];
+      WidgetBox chip = button_box(id,
+                                  std::string(library_filter_label(filter)) + ", " +
+                                      std::to_string(counts.count_for(filter)) + " visuals",
+                                  {cx, chips_y, cw, chip_h},
+                                  selected ? f.theme.ink_on_light : f.theme.ink, chip_h * 0.5F);
+      chip.bg_rgba = selected ? f.theme.ink : f.theme.raised;
+      chip.active = selected;
+      chip.text_style = chip_style;
+      chip.text_density = f.text;
+      chip.center_text = true;
+      chip.text_width_px = measure_text(chip_style, chip_labels[i], f.text);
+      chip.available_text_width_px = std::max(chip.text_width_px, cw - 2.0F * chip_pad_x);
+      chip.label = chip_labels[i];
+      chip.clip_rect = chips_rect;
+      f.add(std::move(chip));
+      chip_ids.push_back(std::move(id));
+      cx += cw + chip_gap;
+    }
+  }
+
+  // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
+  std::vector<std::pair<std::size_t, std::string>> laid_out_cards;
+  std::string first_visible_card;
+  if (filtered_count > 0U && grid_h > 0.0F && row_stride > 0.0F && card_w > 0.0F) {
+    const auto first_visible_row =
+        static_cast<std::size_t>(std::max(0.0F, std::floor(scroll / row_stride)));
+    const auto last_visible_row =
+        static_cast<std::size_t>(std::max(0.0F, std::floor((scroll + grid_h) / row_stride)));
+    const std::size_t first_row = first_visible_row > 0U ? first_visible_row - 1U : 0U;
+    const std::size_t end_row = std::min(row_count, last_visible_row + 2U);
+    const std::size_t first_idx = first_row * kGridColumns;
+    const std::size_t end_idx = std::min(filtered_count, end_row * kGridColumns);
+    const std::size_t visible_idx = first_visible_row * kGridColumns;
+    if (visible_idx < filtered_count) {
+      first_visible_card = library_card_id(visible_idx);
+    }
+
+    const float radius_card = f.px(f.theme.radius_card);
+    const float border_w = f.px(3.0F);
+    const float badge_inset = f.px(6.0F);
+    const float heart_side = f.px(28.0F);
+    const float heart_icon = f.px(16.0F);
+    const float flash_h = std::max(f.px(22.0F), f.line(TextStyle::Caption) + f.px(4.0F));
+    const float flash_pad_x = f.px(8.0F);
+    const float placeholder_pad_x = f.px(10.0F);
+
+    const auto emit_card = [&](std::size_t filtered_idx, const VisualItem& item) {
+      const std::size_t row = filtered_idx / kGridColumns;
+      const std::size_t col = filtered_idx % kGridColumns;
+      const float card_x = content_x + static_cast<float>(col) * (card_w + col_gap);
+      const float card_y = grid_y + static_cast<float>(row) * row_stride - scroll;
+      const bool current = !state.visual_id.empty() && item.id == state.visual_id;
+      const bool show_flashes = state.skip_flashing && item.flashing;
+      std::string id = library_card_id(filtered_idx);
+
+      // Interactive card target (covers thumbnail + title + author).
+      WidgetBox card = button_box(id, card_accessible_label(item, current, show_flashes),
+                                  {card_x, card_y, card_w, card_h}, f.theme.ink, radius_card);
+      card.active = current;
+      card.clip_rect = grid_rect;
+      f.add(std::move(card));
+
+      const Rect thumb_rect{card_x, card_y, card_w, thumb_h};
+
+      // Placeholder fill and centered title (covered completely when the thumbnail image loads).
+      WidgetBox thumb_bg = fill_box("library_thumb_bg_" + std::to_string(filtered_idx), thumb_rect,
+                                    f.theme.raised, radius_card);
+      thumb_bg.passive = true;
+      thumb_bg.clip_rect = grid_rect;
+      f.add(std::move(thumb_bg));
+
+      WidgetBox placeholder =
+          text_box("library_thumb_name_" + std::to_string(filtered_idx), item.title,
+                   {thumb_rect.x + placeholder_pad_x, thumb_rect.y,
+                    std::max(0.0F, thumb_rect.w - 2.0F * placeholder_pad_x), thumb_rect.h},
+                   f.theme.ink, TextStyle::Caption, f.text, true);
+      placeholder.clip_rect = grid_rect;
+      f.add(std::move(placeholder));
+
+      // Thumbnail image (transparent placeholder when missing so the name above remains visible)
+      // and optional 3 dp orange outline on the playing visual.
+      if (!item.thumbnail.empty() || current) {
+        WidgetBox thumb = fill_box("library_thumb_" + std::to_string(filtered_idx), thumb_rect,
+                                   {0, 0, 0, 0}, radius_card);
+        thumb.image_key = item.thumbnail;
+        if (current) {
+          thumb.border_rgba = f.theme.accent;
+          thumb.border_width = border_w;
+        }
+        thumb.passive = true;
+        thumb.clip_rect = grid_rect;
+        f.add(std::move(thumb));
+      }
+
+      // Optional Flashes badge (top-left, on `pane`).
+      if (show_flashes) {
+        constexpr std::string_view kFlashes = "Flashes";
+        const float max_pill_w = std::max(0.0F, thumb_rect.w - 2.0F * badge_inset -
+                                                    (item.liked ? heart_side + f.px(4.0F) : 0.0F));
+        const float max_text_w = std::max(0.0F, max_pill_w - 2.0F * flash_pad_x);
+        const float flash_density =
+            fit_density(TextStyle::Caption, kFlashes, max_text_w, f.text, std::min(f.dp, f.text));
+        const float text_w = std::ceil(measure_text(TextStyle::Caption, kFlashes, flash_density));
+        const float pill_w = std::min(max_pill_w, text_w + 2.0F * flash_pad_x);
+        if (pill_w > 0.0F) {
+          WidgetBox badge =
+              text_box("library_flashes_" + std::to_string(filtered_idx), kFlashes,
+                       {thumb_rect.x + badge_inset, thumb_rect.y + badge_inset, pill_w, flash_h},
+                       f.theme.ink, TextStyle::Caption, flash_density, true);
+          badge.available_text_width_px =
+              std::max(badge.text_width_px, pill_w - 2.0F * flash_pad_x);
+          badge.bg_rgba = f.theme.pane;
+          badge.corner_radius = std::min(flash_h * 0.5F, f.px(10.0F));
+          badge.clip_rect = grid_rect;
+          f.add(std::move(badge));
+        }
+      }
+
+      // Optional Heart badge (top-right, on `pane`).
+      if (item.liked) {
+        const Rect badge_rect{thumb_rect.x + thumb_rect.w - badge_inset - heart_side,
+                              thumb_rect.y + badge_inset, heart_side, heart_side};
+        WidgetBox badge = icon_box("library_heart_" + std::to_string(filtered_idx),
+                                   IconId::HeartFilled, badge_rect, f.theme.ink, heart_icon);
+        badge.bg_rgba = f.theme.pane;
+        badge.corner_radius = heart_side * 0.5F;
+        badge.clip_rect = grid_rect;
+        f.add(std::move(badge));
+      }
+
+      // Name and author below the thumbnail.
+      const float name_y = thumb_rect.y + thumb_rect.h + text_gap;
+      WidgetBox name = text_box("library_name_" + std::to_string(filtered_idx), item.title,
+                                {card_x, name_y, card_w, name_h}, f.theme.ink, name_style, f.text);
+      name.clip_rect = grid_rect;
+      f.add(std::move(name));
+
+      if (!item.author.empty()) {
+        WidgetBox author = text_box("library_author_" + std::to_string(filtered_idx), item.author,
+                                    {card_x, name_y + name_h, card_w, author_h},
+                                    f.theme.ink_secondary, author_style, f.text);
+        author.clip_rect = grid_rect;
+        f.add(std::move(author));
+      }
+
+      laid_out_cards.emplace_back(filtered_idx, std::move(id));
+    };
+
+    laid_out_cards.reserve(end_idx - first_idx);
+    if (state.library_filter == LibraryFilter::All) {
+      for (std::size_t i = first_idx; i < end_idx; ++i) {
+        emit_card(i, state.visuals[i]);
+      }
+    } else {
+      std::size_t match = 0;
+      for (const VisualItem& item : state.visuals) {
+        if (!matches_library_filter(item, state.library_filter)) {
+          continue;
+        }
+        if (match >= end_idx) {
+          break;
+        }
+        if (match >= first_idx) {
+          emit_card(match, item);
+        }
+        ++match;
+      }
+    }
+  } else if (filtered_count == 0U && grid_h > 0.0F) {
+    const std::string_view message = empty_library_text(state.library_filter, tv);
+    const float max_text_w = std::max(0.0F, inner_w - 2.0F * pad);
+    const std::vector<std::string> lines = wrap_text(TextStyle::Body, message, max_text_w, f.text);
+    const float line_h = f.line(TextStyle::Body);
+    const float total_h = static_cast<float>(lines.size()) * line_h;
+    float ly = grid_y + std::max(0.0F, (grid_h - total_h) * 0.5F);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+      WidgetBox line = text_box(i == 0U ? "library_empty" : "library_empty_" + std::to_string(i),
+                                lines[i], {content_x + pad, ly, max_text_w, line_h},
+                                f.theme.ink_secondary, TextStyle::Body, f.text, true);
+      line.clip_rect = grid_rect;
+      f.add(std::move(line));
+      ly += line_h;
+    }
+  }
+
+  f.result.library_scroll = LibraryScrollInfo{
+      .open = true,
+      .panel_rect = sheet,
+      .grid_rect = grid_rect,
+      .chips_rect = chips_rect,
+      .content_height = content_h,
+      .scroll_offset = scroll,
+      .max_scroll = max_scroll,
+      .row_height = card_h,
+      .row_stride = row_stride,
+      .chips_content_width = chips_content_w,
+      .chips_scroll_offset = chip_scroll,
+      .chips_max_scroll = chips_max_scroll,
+      .filtered_count = filtered_count,
+      .laid_out_cards = laid_out_cards.size(),
+  };
+
+  // Focus links: close -> chips -> 2-column cards.
+  std::vector<FocusLink>& links = f.result.focus_links;
+  const std::string first_chip = chip_ids.empty() ? "" : library_chip_id(state.library_filter);
+  const std::string first_card = laid_out_cards.empty() ? "" : laid_out_cards.front().second;
+
+  links.push_back(
+      FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : first_card});
+
+  const auto card_center_x = [&](std::size_t col) {
+    return content_x + static_cast<float>(col) * (card_w + col_gap) + card_w * 0.5F;
+  };
+  const auto chip_center_x = [&](std::size_t i) {
+    float cx = content_x - chip_scroll;
+    for (std::size_t j = 0; j < i; ++j) {
+      cx += chip_widths[j] + chip_gap;
+    }
+    return cx + chip_widths[i] * 0.5F;
+  };
+  const auto nearest_chip = [&](float x) -> std::string {
+    if (chip_ids.empty()) {
+      return "close";
+    }
+    std::size_t best = 0;
+    float best_dist = std::abs(chip_center_x(0) - x);
+    for (std::size_t i = 1; i < chip_ids.size(); ++i) {
+      const float dist = std::abs(chip_center_x(i) - x);
+      if (dist < best_dist) {
+        best_dist = dist;
+        best = i;
+      }
+    }
+    return chip_ids[best];
+  };
+
+  for (std::size_t i = 0; i < chip_ids.size(); ++i) {
+    std::string down = first_card;
+    if (laid_out_cards.size() >= 2U) {
+      const float cx = chip_center_x(i);
+      down = std::abs(card_center_x(0) - cx) <= std::abs(card_center_x(1) - cx)
+                 ? laid_out_cards[0].second
+                 : laid_out_cards[1].second;
+    }
+    links.push_back(FocusLink{
+        .from = chip_ids[i],
+        .up = "close",
+        .down = std::move(down),
+        .left = chip_ids[(i + chip_ids.size() - 1U) % chip_ids.size()],
+        .right = chip_ids[(i + 1U) % chip_ids.size()],
+    });
+  }
+
+  for (std::size_t i = 0; i < laid_out_cards.size(); ++i) {
+    const std::size_t idx = laid_out_cards[i].first;
+    const std::size_t col = idx % kGridColumns;
+    FocusLink link{.from = laid_out_cards[i].second};
+    if (i < kGridColumns) {
+      link.up = nearest_chip(card_center_x(col));
+    } else {
+      link.up = laid_out_cards[i - kGridColumns].second;
+    }
+    if (i + kGridColumns < laid_out_cards.size()) {
+      link.down = laid_out_cards[i + kGridColumns].second;
+    } else if (col == 1U && i + 1U < laid_out_cards.size()) {
+      link.down = laid_out_cards[i + 1U].second;
+    }
+    if (col == 0U && i + 1U < laid_out_cards.size() && laid_out_cards[i + 1U].first == idx + 1U) {
+      link.right = laid_out_cards[i + 1U].second;
+    } else if (col == 1U && i > 0U && laid_out_cards[i - 1U].first + 1U == idx) {
+      link.left = laid_out_cards[i - 1U].second;
+    }
+    links.push_back(std::move(link));
+  }
+
+  f.result.initial_focus_id = !first_visible_card.empty() ? first_visible_card
+                              : !first_card.empty()       ? first_card
+                              : !first_chip.empty()       ? first_chip
+                                                          : "close";
+  return sheet;
+}
+
 } // namespace
 
 // The library, mood, and more sheets; the remaining sheets have no content yet (#91, #92).
 Rect layout_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
+  if (state.screen == UiScreen::Library) {
+    return layout_library(f);
+  }
   if (state.screen == UiScreen::Mood) {
     return layout_mood_sheet(f, rows);
   }
   if (state.screen == UiScreen::More) {
     return layout_more_sheet(f, rows);
   }
-  const bool tv = f.form == FormFactor::Tv;
-  const std::vector<VisualItem> no_items;
-  const std::vector<VisualItem>& items =
-      state.screen == UiScreen::Library ? state.visuals : no_items;
   const Rect area = sheet_area(f);
-  const bool tall = state.screen == UiScreen::Library || state.screen == UiScreen::Settings ||
-                    state.screen == UiScreen::FirstRun;
-
+  const bool tall = state.screen == UiScreen::Settings || state.screen == UiScreen::FirstRun;
   const TextStyle title_style = header_style(f);
-  const TextStyle item_style = tv ? TextStyle::TvCardName : TextStyle::Label;
   const float pad = f.px(16.0F);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const float item_h = std::max(f.px(52.0F), f.line(item_style));
-  const float item_gap = f.px(10.0F);
-  const float stride = item_h + item_gap;
-
-  const std::size_t total_items = items.size();
-  const float content_h =
-      total_items > 0 ? static_cast<float>(total_items) * stride - item_gap : 0.0F;
-  const float max_list_h = std::max(0.0F, area.h - 2.0F * pad - header_h - item_gap);
-  const float list_h = std::min(content_h, max_list_h);
-  const bool overflows = content_h > max_list_h;
-  const bool show_scrollbar = overflows && list_h > 0.0F;
-  const float fitted = 2.0F * pad + header_h + (total_items > 0 ? item_gap + list_h : 0.0F);
-  const float height = tall || overflows ? area.h : std::min(area.h, fitted);
+  const float fitted = 2.0F * pad + header_h;
+  const float height = tall ? area.h : std::min(area.h, fitted);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
-  const float max_scroll = show_scrollbar ? std::max(0.0F, content_h - list_h) : 0.0F;
-  const float raw_scroll =
-      std::isfinite(state.drawer_scroll_offset) ? state.drawer_scroll_offset : 0.0F;
-  const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
-
-  const float bar_w = f.px(4.0F);
-  const float bar_gap = f.px(6.0F);
-  const float item_x = sheet.x + pad;
-  const float item_w =
-      std::max(0.0F, sheet.w - 2.0F * pad - (show_scrollbar ? bar_w + bar_gap : 0.0F));
-  const float list_y = list_h > 0.0F ? sheet.y + pad + header_h + item_gap : sheet.y + sheet.h;
-  const Rect list{item_x, list_y, item_w, list_h};
-
-  f.result.drawer_scroll = DrawerScrollInfo{
-      .open = true,
-      .drawer_rect = sheet,
-      .list_rect = list,
-      .content_height = content_h,
-      .scroll_offset = scroll,
-      .max_scroll = max_scroll,
-      .item_stride = stride,
-  };
 
   if (height > 0.0F) {
-    add_sheet_chrome(f, sheet, pad, header_h, item_gap, title_style);
+    add_sheet_chrome(f, sheet, pad, header_h, f.px(10.0F), title_style);
   }
-
-  std::vector<std::string> ids;
-  if (total_items > 0 && list_h > 0.0F && stride > 0.0F) {
-    const auto first = static_cast<std::size_t>(std::max(0.0F, std::floor(scroll / stride)));
-    for (std::size_t i = first; i < total_items; ++i) {
-      const float item_y = list_y + static_cast<float>(i) * stride - scroll;
-      if (item_y >= list_y + list_h) {
-        break;
-      }
-      if (item_y + item_h <= list_y) {
-        continue;
-      }
-      std::string id = "drawer_item_" + std::to_string(i);
-      const bool current = items[i].id == state.visual_id;
-      WidgetBox row = text_box(id, items[i].title, {item_x, item_y, item_w, item_h},
-                               current ? f.theme.ink_on_accent : f.theme.ink, item_style, f.text);
-      const float text_pad = f.px(12.0F);
-      row.available_text_width_px = std::max(0.0F, item_w - 2.0F * text_pad);
-      row.label = ellipsize(item_style, items[i].title, row.available_text_width_px, f.text);
-      row.text_width_px = measure_text(item_style, row.label, f.text);
-      row.bg_rgba = current ? f.theme.accent : f.theme.raised;
-      row.corner_radius = f.px(f.theme.radius_card);
-      row.passive = false;
-      row.focusable = true;
-      row.touch_target = true;
-      row.active = current;
-      row.clip_rect = list;
-      f.add(std::move(row));
-      ids.push_back(std::move(id));
-    }
-  }
-
-  if (show_scrollbar) {
-    const float x = sheet.x + sheet.w - pad - bar_w;
-    f.add(fill_box("drawer_scrollbar_track", {x, list_y, bar_w, list_h}, f.theme.raised,
-                   bar_w * 0.5F));
-    const float ratio = std::clamp(list_h / content_h, 0.0F, 1.0F);
-    const float thumb_h = std::clamp(list_h * ratio, std::min(list_h, f.px(24.0F)), list_h);
-    const float travel = max_scroll > 0.0F ? std::clamp(scroll / max_scroll, 0.0F, 1.0F) : 0.0F;
-    f.add(fill_box("drawer_scrollbar_thumb",
-                   {x, list_y + (list_h - thumb_h) * travel, bar_w, thumb_h}, f.theme.ink,
-                   bar_w * 0.5F));
-  }
-
-  std::vector<FocusLink>& links = f.result.focus_links;
-  for (std::size_t i = 0; i < ids.size(); ++i) {
-    links.push_back(FocusLink{.from = ids[i],
-                              .up = i > 0 ? ids[i - 1U] : "close",
-                              .down = i + 1U < ids.size() ? ids[i + 1U] : "",
-                              .left = "close"});
-  }
-  const std::string first_row = ids.empty() ? "" : ids.front();
-  links.push_back(FocusLink{.from = "close", .down = first_row});
-  f.result.initial_focus_id = first_row.empty() ? "close" : first_row;
+  f.result.focus_links.push_back(FocusLink{.from = "close"});
+  f.result.initial_focus_id = "close";
   return sheet;
 }
 

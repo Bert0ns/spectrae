@@ -14,6 +14,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -156,30 +157,6 @@ ui::RgbaImage make_mood_thumb(int kind) {
   }
   return img;
 }
-
-class GalleryImages final : public ui::IImageProvider {
-public:
-  GalleryImages()
-      : calm_(make_mood_thumb(0)), flow_(make_mood_thumb(1)), wild_(make_mood_thumb(2)) {}
-
-  const ui::RgbaImage* find_image(std::string_view key) override {
-    if (key == "gallery:calm") {
-      return &calm_;
-    }
-    if (key == "gallery:flow") {
-      return &flow_;
-    }
-    if (key == "gallery:wild") {
-      return &wild_;
-    }
-    return nullptr;
-  }
-
-private:
-  ui::RgbaImage calm_;
-  ui::RgbaImage flow_;
-  ui::RgbaImage wild_;
-};
 
 ui::RgbaImage build_contact_sheet(const std::vector<ui::SceneSpec>& scenes,
                                   const std::vector<ui::Viewport>& viewports,
@@ -425,6 +402,63 @@ std::string format_manifest_json(const std::vector<ui::SceneSpec>& scenes,
   return os.str();
 }
 
+class GalleryImageProvider final : public ui::IImageProvider {
+public:
+  GalleryImageProvider() {
+    images_.emplace("gallery:calm", make_mood_thumb(0));
+    images_.emplace("gallery:flow", make_mood_thumb(1));
+    images_.emplace("gallery:wild", make_mood_thumb(2));
+    constexpr std::uint32_t kWidth = 160;
+    constexpr std::uint32_t kHeight = 90;
+    for (std::uint32_t i = 0; i < 32U; ++i) {
+      images_.emplace("gallery_thumb_" + std::to_string(i), make_thumb(kWidth, kHeight, i));
+    }
+  }
+
+  [[nodiscard]] const ui::RgbaImage* find_image(std::string_view key) override {
+    const auto it = images_.find(key);
+    return it != images_.end() ? &it->second : nullptr;
+  }
+
+private:
+  static ui::RgbaImage make_thumb(std::uint32_t width, std::uint32_t height, std::uint32_t seed) {
+    ui::RgbaImage img;
+    img.width = width;
+    img.height = height;
+    img.rgba.resize(std::size_t{width} * height * 4U);
+    const float phase = static_cast<float>(seed) * 0.75F;
+    const float cx = 0.25F + 0.5F * std::fmod(static_cast<float>(seed) * 0.37F, 1.0F);
+    const float cy = 0.25F + 0.5F * std::fmod(static_cast<float>(seed) * 0.61F, 1.0F);
+    for (std::uint32_t y = 0; y < height; ++y) {
+      const float ny = static_cast<float>(y) / static_cast<float>(height);
+      for (std::uint32_t x = 0; x < width; ++x) {
+        const float nx = static_cast<float>(x) / static_cast<float>(width);
+        const float dx = nx - cx;
+        const float dy = (ny - cy) * 0.5625F;
+        const float dist = std::sqrt(dx * dx + dy * dy);
+        const float wave = 0.5F + 0.5F * std::sin(dist * 24.0F - phase);
+        const float swirl = 0.5F + 0.5F * std::cos((nx * 6.0F + ny * 4.0F) + phase * 1.3F);
+        const float glow = std::exp(-dist * 3.2F);
+        const float r = std::clamp(
+            20.0F + 210.0F * wave * (0.35F + 0.65F * glow) + 40.0F * std::sin(phase), 0.0F, 255.0F);
+        const float g = std::clamp(18.0F + 190.0F * swirl * (0.4F + 0.6F * wave), 0.0F, 255.0F);
+        const float b =
+            std::clamp(30.0F + 220.0F * (1.0F - wave * 0.5F) *
+                                   (0.35F + 0.65F * std::cos(phase * 0.7F) * 0.5F + 0.3F),
+                       0.0F, 255.0F);
+        const std::size_t idx = (std::size_t{y} * width + x) * 4U;
+        img.rgba[idx + 0] = static_cast<std::uint8_t>(r);
+        img.rgba[idx + 1] = static_cast<std::uint8_t>(g);
+        img.rgba[idx + 2] = static_cast<std::uint8_t>(b);
+        img.rgba[idx + 3] = 255U;
+      }
+    }
+    return img;
+  }
+
+  std::map<std::string, ui::RgbaImage, std::less<>> images_;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -438,7 +472,7 @@ int main(int argc, char** argv) {
 
     const std::vector<ui::SceneSpec> scenes = ui::default_scenes();
     const std::vector<ui::Viewport> viewports = ui::default_viewports();
-    GalleryImages images;
+    GalleryImageProvider gallery_images;
     std::vector<GalleryEntry> entries;
     entries.reserve(scenes.size() * viewports.size());
 
@@ -451,8 +485,8 @@ int main(int argc, char** argv) {
         ui::SceneEvaluation eval = ui::evaluate_scene(scene, vp);
         total_violations += eval.lint.violations.size();
 
-        const ui::RgbaImage frame =
-            ui::render_gallery_frame(eval.layout, ui::animation_values(scene.state), &images);
+        const ui::RgbaImage frame = ui::render_gallery_frame(
+            eval.layout, ui::animation_values(scene.state), &gallery_images);
         const std::filesystem::path img_path = opts.out_dir / (scene.id + "__" + vp.name + ".png");
         if (!write_png_file(img_path, to_image_buffer(frame))) {
           throw std::runtime_error("failed to write gallery PNG: " + img_path.string());

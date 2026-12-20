@@ -811,7 +811,7 @@ SDL_AppResult render_frame(App& app) {
     // Two frames in the same tick would give a huge instantaneous rate; cap it.
     app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
   }
-  android::touch_tick(app.controller, app.touch, now);
+  android::touch_tick(app.controller, app.touch, now, app.density);
   app.controller.tick(dt);
   app.keeper->update(app.controller.settings());
   app.keeper->tick(dt);
@@ -1009,9 +1009,13 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   case SDL_EVENT_FINGER_MOTION: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
                                  event->tfinger.y * static_cast<float>(app.height)};
-    const float scroll_dy = app.touch.motion(event->tfinger.fingerID, at, app.density);
-    if (scroll_dy != 0.0F) {
-      app.controller.scroll_drawer(scroll_dy);
+    const android::ScrollDelta delta =
+        app.touch.motion(event->tfinger.fingerID, at, event->tfinger.timestamp, app.density);
+    if (delta.dx != 0.0F) {
+      app.controller.scroll_library_chips(delta.dx);
+    }
+    if (delta.dy != 0.0F) {
+      app.controller.scroll_library(delta.dy);
     }
     break;
   }

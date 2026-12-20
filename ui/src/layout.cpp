@@ -215,13 +215,14 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
           .corner_radius = w.corner_radius,
       });
     }
-    if (w.image_key.has_value()) {
+    if (!w.image_key.empty()) {
       dl.commands.push_back(DrawImageCmd{
-          .key = *w.image_key,
+          .key = w.image_key,
           .rect = w.rect,
           .clip_rect = w.clip_rect,
           .corner_radius = w.corner_radius,
-          .placeholder_rgba = theme.raised,
+          .placeholder_rgba = w.image_placeholder_rgba,
+          .opacity = 1.0F,
       });
     }
     if (w.border_rgba.a > 0U && w.border_width > 0.0F) {
@@ -265,8 +266,8 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
         float y0 = ring_clip->y - expand;
         float x1 = ring_clip->x + ring_clip->w + expand;
         float y1 = ring_clip->y + ring_clip->h + expand;
-        if (layout.drawer_scroll.open) {
-          const Rect& bounds = layout.drawer_scroll.drawer_rect;
+        if (layout.library_scroll.open) {
+          const Rect& bounds = layout.library_scroll.panel_rect;
           x0 = std::max(x0, bounds.x);
           y0 = std::max(y0, bounds.y);
           x1 = std::min(x1, bounds.x + bounds.w);
@@ -445,8 +446,8 @@ std::string apply_dpad_sequence(const LayoutResult& layout, std::string initial_
       next_id = {};
       break;
     case DPadKey::Back:
-      if (!link->left.empty() && current.rfind("drawer_item_", 0) == 0) {
-        next_id = link->left;
+      if (library_card_index(current).has_value() || library_filter_for_chip(current).has_value()) {
+        next_id = "close";
       }
       break;
     }

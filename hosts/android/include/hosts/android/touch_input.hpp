@@ -2,6 +2,8 @@
 
 #include "hosts/desktop/desktop_controller.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -19,10 +21,17 @@ enum class Gesture : std::uint8_t {
 
 // What lies under a finger when it touches down.
 enum class TouchTarget : std::uint8_t {
-  Visual,      // The bare visual: a tap waits for a second one.
-  BesideSheet, // The visual next to an open panel: taps act at once.
-  Panel,       // A button, a panel, or an opaque screen: taps act at once, no swipes.
-  Drawer,      // The open library: drags scroll it, no swipes.
+  Visual,       // The bare visual: a tap waits for a second one.
+  BesideSheet,  // The visual next to an open panel: taps act at once.
+  Panel,        // A button, a panel, or an opaque screen: taps act at once, no swipes.
+  Library,      // The open library grid: vertical drags scroll it, no swipes.
+  LibraryChips, // The library filter chip strip: horizontal drags scroll chips, vertical scroll
+                // grid.
+};
+
+struct ScrollDelta {
+  float dx = 0.0F; // Positive scrolls right to later chips.
+  float dy = 0.0F; // Positive scrolls down to later cards.
 };
 
 struct TouchPoint {
@@ -47,8 +56,8 @@ struct EdgeInsets {
 // Stroke thresholds in dp, scaled by the viewport density.
 struct GestureThresholds {
   float tap_slop_dp = 24.0F;
-  // Vertical movement inside an open preset drawer past this threshold enters drag-scrolling.
-  float drawer_drag_slop_dp = 10.0F;
+  // Movement inside an open library past this threshold enters drag-scrolling.
+  float library_drag_slop_dp = 10.0F;
   float swipe_min_dp = 64.0F;
   // The movement along a swipe must exceed the movement across it by this factor.
   float swipe_axis_ratio = 1.5F;
@@ -59,6 +68,12 @@ struct GestureThresholds {
   double swipe_max_seconds = 1.0;
   // From the first tap's release to the second tap's touch.
   double double_tap_seconds = 0.26;
+  // Deterministic momentum parameters, driven strictly by event and frame timestamps.
+  double fling_window_seconds = 0.1;
+  float fling_min_velocity_dp = 50.0F;
+  float fling_max_velocity_dp = 4000.0F;
+  float fling_stop_velocity_dp = 10.0F;
+  float fling_friction = 4.0F;
 };
 
 // Classifies one stroke on its own: never DoubleTap.
@@ -77,47 +92,83 @@ public:
   // A stroke from a system edge is never a swipe: Android's Home and Back gestures start there.
   void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns, TouchTarget target,
             float density, bool from_system_edge = false, const GestureThresholds& thresholds = {});
-  // Tracks finger movement. When the stroke began inside an open preset drawer and moves
-  // vertically past `drawer_drag_slop_dp * density`, transitions into drawer-scrolling mode and
-  // returns the vertical scroll delta in viewport pixels (positive scrolls down the list).
-  // Otherwise returns 0.0F.
-  float motion(std::uint64_t finger, TouchPoint point, float density,
-               const GestureThresholds& thresholds = {});
+  // Tracks finger movement. Inside the library grid, vertical motion past
+  // `library_drag_slop_dp * density` enters grid scrolling; inside the chip strip, horizontal
+  // motion scrolls chips (and vertical falls back to scrolling the grid). Returns scroll deltas in
+  // viewport pixels.
+  ScrollDelta motion(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
+                     float density, const GestureThresholds& thresholds = {});
   // Returns the gesture when `finger` ends the tracked stroke, otherwise nullopt. A stroke that
-  // transitioned into drawer-scrolling always returns Gesture::None so scrolling never triggers a
-  // tap-to-select.
+  // transitioned into library scrolling always returns Gesture::None so scrolling never triggers a
+  // tap-to-select, and starts deterministic momentum from recent event timestamps.
   std::optional<Gesture> up(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
-                            float density);
+                            float density, const GestureThresholds& thresholds = {});
   // True once, when a held tap turns out to be a single tap: its window has passed, or a later
   // stroke ruled out the double tap. Ask after down() and up(), before acting on what up()
   // returned, and on every frame.
   [[nodiscard]] bool take_single_tap(std::uint64_t now_ns,
                                      const GestureThresholds& thresholds = {});
+  // Advances deterministic scroll momentum from frame timestamps (never wall clock).
+  ScrollDelta take_momentum_scroll(std::uint64_t now_ns, float density,
+                                   const GestureThresholds& thresholds = {});
+  void stop_momentum_x();
+  void stop_momentum_y();
   void cancel();
 
-  [[nodiscard]] bool is_dragging_drawer() const {
-    return dragging_drawer_;
+  [[nodiscard]] bool is_dragging_library() const {
+    return drag_mode_ == DragMode::Library;
+  }
+  [[nodiscard]] bool is_dragging_chips() const {
+    return drag_mode_ == DragMode::Chips;
+  }
+  [[nodiscard]] bool has_momentum() const {
+    return momentum_vx_ != 0.0F || momentum_vy_ != 0.0F;
   }
 
 private:
+  enum class DragMode : std::uint8_t {
+    None,
+    Library,
+    Chips,
+  };
   struct HeldTap {
     TouchPoint at;
     std::uint64_t up_ns = 0;
     bool due = false; // Ruled out as the first half of a double tap.
   };
+  struct VelocitySample {
+    std::uint64_t from_ns = 0;
+    std::uint64_t to_ns = 0;
+    float delta_px = 0.0F;
+  };
+  static constexpr std::size_t kMaxVelocitySamples = 8;
+
   void release_held_tap();
+  void reset_samples();
+  void record_sample(std::uint64_t to_ns, float delta_px);
+  [[nodiscard]] float compute_velocity(std::uint64_t up_ns, float density,
+                                       const GestureThresholds& thresholds) const;
 
   std::optional<std::uint64_t> finger_;
   std::optional<HeldTap> held_;
   TouchPoint start_{};
   TouchPoint last_{};
   std::uint64_t start_ns_ = 0;
+  std::uint64_t last_sample_ns_ = 0;
   TouchTarget target_ = TouchTarget::Visual;
   bool cancelled_ = false;
   bool from_system_edge_ = false;
   bool second_tap_ = false; // This stroke may complete a double tap.
-  bool dragging_drawer_ = false;
+  DragMode drag_mode_ = DragMode::None;
   int fingers_down_ = 0;
+
+  std::array<VelocitySample, kMaxVelocitySamples> samples_{};
+  std::size_t sample_count_ = 0;
+  std::size_t sample_write_ = 0;
+
+  float momentum_vx_ = 0.0F;
+  float momentum_vy_ = 0.0F;
+  std::optional<std::uint64_t> last_momentum_ns_;
 };
 
 // Applies a gesture to the overlay controller: a tap goes through the pointer hit test (show,
@@ -134,7 +185,7 @@ void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, s
 desktop::HostRequest touch_up(desktop::DesktopController& controller, TouchTracker& tracker,
                               std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
                               float density);
-void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker,
-                std::uint64_t now_ns);
+void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t now_ns,
+                float density = 1.0F);
 
 } // namespace spectrae::hosts::android
