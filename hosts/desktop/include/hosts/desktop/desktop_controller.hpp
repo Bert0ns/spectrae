@@ -6,6 +6,7 @@
 #include "ui/ui_state.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -166,6 +167,8 @@ private:
   void forget_visuals();
   void scroll_library_to_current();
   void reveal_library_chip(ui::LibraryFilter filter);
+  void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
+  void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
   void advance_panel(double dt_seconds);
   void sync();
@@ -188,7 +191,12 @@ private:
   double hover_seconds_ = 0.0;
 
   ui::UiState state_;
-  ui::UiState last_synced_; // state_ as of the last revision bump.
+  ui::UiState last_synced_; // state_ as of the last revision bump (without visuals/cache).
+  std::uint64_t visuals_revision_ = 0;
+  std::uint64_t last_synced_visuals_revision_ = 0;
+  const core::PresetCatalog* visuals_catalog_ = nullptr;
+  std::uint64_t visuals_catalog_revision_ = 0;
+  bool visuals_dirty_ = true;
   ui::Viewport viewport_ = ui::desktop_viewport();
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;

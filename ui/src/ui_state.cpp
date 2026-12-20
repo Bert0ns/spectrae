@@ -148,6 +148,48 @@ LibraryCounts count_library_visuals(std::span<const VisualItem> visuals) noexcep
   return counts;
 }
 
+std::shared_ptr<const LibraryFilterCache>
+build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
+                    std::optional<LibraryCounts> known_counts) {
+  auto cache = std::make_shared<LibraryFilterCache>();
+  cache->filter = filter;
+  if (known_counts.has_value() && known_counts->all == visuals.size()) {
+    cache->counts = *known_counts;
+    if (filter != LibraryFilter::All) {
+      cache->filtered_indices.reserve(cache->counts.count_for(filter));
+      for (std::size_t i = 0; i < visuals.size(); ++i) {
+        if (matches_library_filter(visuals[i], filter)) {
+          cache->filtered_indices.push_back(i);
+        }
+      }
+    }
+    return cache;
+  }
+
+  cache->counts.all = visuals.size();
+  for (std::size_t i = 0; i < visuals.size(); ++i) {
+    const VisualItem& item = visuals[i];
+    if (item.liked) {
+      ++cache->counts.liked;
+    }
+    switch (item.mood) {
+    case core::Mood::Calm:
+      ++cache->counts.calm;
+      break;
+    case core::Mood::Flow:
+      ++cache->counts.flow;
+      break;
+    case core::Mood::Wild:
+      ++cache->counts.wild;
+      break;
+    }
+    if (filter != LibraryFilter::All && matches_library_filter(item, filter)) {
+      cache->filtered_indices.push_back(i);
+    }
+  }
+  return cache;
+}
+
 std::optional<std::size_t> find_filtered_visual_index(std::span<const VisualItem> visuals,
                                                       LibraryFilter filter,
                                                       std::size_t filtered_index) noexcept {

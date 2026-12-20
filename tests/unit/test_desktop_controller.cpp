@@ -970,6 +970,97 @@ TEST_CASE("the library scrolls within its range, opens at current, and filters w
   CHECK(state.library_scroll_offset == 0.0F);
 }
 
+TEST_CASE("scrolling a 10,000-entry filtered library reuses its cache without rebuilding",
+          "[desktop][library]") {
+  std::vector<core::PresetMetadata> presets = numbered_presets(10000);
+  for (std::size_t i = 0; i < presets.size(); ++i) {
+    presets[i].avg_motion = (i % 4U == 0U) ? 0.01F : (i % 4U == 1U) ? 0.08F : 0.03F;
+    presets[i].favorite = (i % 2U == 0U);
+  }
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  controller.handle_key(Key::D);
+  REQUIRE(state.visuals.size() == 10000U);
+  REQUIRE(state.library_cache != nullptr);
+  const auto all_cache = state.library_cache;
+  CHECK(all_cache->counts.all == 10000U);
+  CHECK(all_cache->counts.calm == 2500U);
+  CHECK(all_cache->counts.liked == 5000U);
+
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Calm});
+  REQUIRE(state.library_cache != nullptr);
+  REQUIRE(state.library_cache != all_cache);
+  const auto calm_cache = state.library_cache;
+  CHECK(calm_cache->filter == ui::LibraryFilter::Calm);
+  CHECK(calm_cache->filtered_indices.size() == 2500U);
+
+  const std::uint64_t before_scroll = controller.revision();
+  REQUIRE(controller.scroll_library(5000.0F));
+  CHECK(state.library_scroll_offset == Catch::Approx(5000.0F));
+  CHECK(controller.revision() > before_scroll);
+  CHECK(state.library_cache == calm_cache);
+
+  const ui::LayoutResult layout =
+      ui::compute_layout(state, controller.viewport(), controller.input_mode());
+  CHECK(layout.library_scroll.filtered_count == 2500U);
+  CHECK(layout.library_scroll.laid_out_cards < 40U);
+
+  // Ticking without catalog changes keeps the exact cache and revision.
+  const std::uint64_t after_scroll = controller.revision();
+  controller.tick(1.0 / 60.0);
+  CHECK(controller.revision() == after_scroll);
+  CHECK(state.library_cache == calm_cache);
+
+  // Direct catalog mutation via Director refreshes visuals and cache.
+  rig.director().set_favorite("p1", true);
+  controller.tick(0.0);
+  CHECK(state.library_cache != calm_cache);
+  CHECK(state.library_cache->counts.liked == 5001U);
+  CHECK(controller.revision() > after_scroll);
+
+  // Closing and reopening resets filter to All and refreshes the cache filter.
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::All);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->filter == ui::LibraryFilter::All);
+  CHECK(state.library_cache->counts.liked == 5001U);
+}
+
+TEST_CASE("Tab keeps a newly focused library chip or card scrolled into view", "[desktop][focus]") {
+  Rig rig(numbered_presets(35));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  REQUIRE(rig.director().select_preset("p34"));
+  controller.handle_key(Key::D);
+  REQUIRE(state.library_scroll_offset > 0.0F);
+
+  // Tabbing cycles through visible focusable widgets and keeps chips/cards in view.
+  controller.set_viewport(ui::narrow_phone_viewport());
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::All});
+  controller.scroll_library_chips(1000.0F);
+  REQUIRE(state.library_chip_scroll_offset > 0.0F);
+  controller.handle_key(Key::Tab);
+  // Keep pressing Tab until a chip receives focus and verify it is scrolled back into view.
+  bool saw_chip = false;
+  for (int i = 0; i < 40; ++i) {
+    if (ui::library_filter_for_chip(state.focused_id).has_value()) {
+      saw_chip = true;
+      const ui::LayoutResult layout =
+          ui::compute_layout(state, controller.viewport(), controller.input_mode());
+      const ui::Rect chip = widget_rect(controller, state.focused_id);
+      const ui::Rect& strip = layout.library_scroll.chips_rect;
+      CHECK(chip.x >= strip.x - 0.5F);
+      CHECK(chip.x + chip.w <= strip.x + strip.w + 0.5F);
+      break;
+    }
+    controller.handle_key(Key::Tab);
+  }
+  CHECK(saw_chip);
+}
+
 TEST_CASE("the revision changes only with what is drawn", "[desktop]") {
   Rig rig(test_presets(), 0.25);
   DesktopController& controller = rig.controller;

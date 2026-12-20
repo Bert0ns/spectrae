@@ -237,7 +237,8 @@ std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
   const Gesture gesture =
       scrolled_or_cancelled
           ? Gesture::None
-          : classify_stroke(start_, point, seconds_between(start_ns_, timestamp_ns), density);
+          : classify_stroke(start_, point, seconds_between(start_ns_, timestamp_ns), density,
+                            thresholds);
   if (std::exchange(second_tap_, false)) {
     if (gesture == Gesture::Tap) {
       held_.reset();

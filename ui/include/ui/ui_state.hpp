@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -192,8 +193,18 @@ struct LibraryCounts {
   [[nodiscard]] std::size_t count_for(LibraryFilter filter) const noexcept;
 };
 
+struct LibraryFilterCache {
+  LibraryCounts counts{};
+  LibraryFilter filter = LibraryFilter::All;
+  // Indices into UiState::visuals matching `filter` when `filter != LibraryFilter::All`.
+  std::vector<std::size_t> filtered_indices{};
+};
+
 [[nodiscard]] bool matches_library_filter(const VisualItem& item, LibraryFilter filter) noexcept;
 [[nodiscard]] LibraryCounts count_library_visuals(std::span<const VisualItem> visuals) noexcept;
+[[nodiscard]] std::shared_ptr<const LibraryFilterCache>
+build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
+                    std::optional<LibraryCounts> known_counts = std::nullopt);
 [[nodiscard]] std::optional<std::size_t>
 find_filtered_visual_index(std::span<const VisualItem> visuals, LibraryFilter filter,
                            std::size_t filtered_index) noexcept;
@@ -232,6 +243,9 @@ struct UiState {
   float ring_progress = 0.0F;
 
   std::vector<VisualItem> visuals{}; // Filled while the library is open.
+  // Optional cache populated by controllers so layout_library() stays O(visible rows) for every
+  // filter. Leave null when constructing UiState directly to fall back to scanning `visuals`.
+  std::shared_ptr<const LibraryFilterCache> library_cache{};
   // Thumbnail keys for Calm, Flow, and Wild while What plays next is open.
   std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;

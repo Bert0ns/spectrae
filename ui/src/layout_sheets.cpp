@@ -449,7 +449,14 @@ Rect layout_library(Frame& f) {
   const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
   const float content_x = sheet.x + pad;
 
-  const LibraryCounts counts = count_library_visuals(state.visuals);
+  const bool cache_valid = state.library_cache != nullptr &&
+                           state.library_cache->counts.all == state.visuals.size() &&
+                           state.library_cache->filter == state.library_filter &&
+                           (state.library_filter == LibraryFilter::All ||
+                            state.library_cache->filtered_indices.size() ==
+                                state.library_cache->counts.count_for(state.library_filter));
+  const LibraryCounts counts =
+      cache_valid ? state.library_cache->counts : count_library_visuals(state.visuals);
   const std::size_t filtered_count = counts.count_for(state.library_filter);
 
   // Chip strip metrics.
@@ -539,6 +546,7 @@ Rect layout_library(Frame& f) {
   // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
   std::vector<std::pair<std::size_t, std::string>> laid_out_cards;
   std::string first_visible_card;
+  std::size_t visible_row_offset = 0;
   if (filtered_count > 0U && grid_h > 0.0F && row_stride > 0.0F && card_w > 0.0F) {
     const auto first_visible_row =
         static_cast<std::size_t>(std::max(0.0F, std::floor(scroll / row_stride)));
@@ -669,6 +677,11 @@ Rect layout_library(Frame& f) {
       for (std::size_t i = first_idx; i < end_idx; ++i) {
         emit_card(i, state.visuals[i]);
       }
+    } else if (cache_valid) {
+      const std::vector<std::size_t>& indices = state.library_cache->filtered_indices;
+      for (std::size_t i = first_idx; i < end_idx; ++i) {
+        emit_card(i, state.visuals[indices[i]]);
+      }
     } else {
       std::size_t match = 0;
       for (const VisualItem& item : state.visuals) {
@@ -683,6 +696,9 @@ Rect layout_library(Frame& f) {
         }
         ++match;
       }
+    }
+    if (visible_idx >= first_idx && (visible_idx - first_idx) < laid_out_cards.size()) {
+      visible_row_offset = visible_idx - first_idx;
     }
   } else if (filtered_count == 0U && grid_h > 0.0F) {
     const std::string_view message = empty_library_text(state.library_filter, tv);
@@ -718,13 +734,15 @@ Rect layout_library(Frame& f) {
       .laid_out_cards = laid_out_cards.size(),
   };
 
-  // Focus links: close -> chips -> 2-column cards.
+  // Focus links: close -> chips -> first visible 2-column row of cards.
   std::vector<FocusLink>& links = f.result.focus_links;
   const std::string first_chip = chip_ids.empty() ? "" : library_chip_id(state.library_filter);
   const std::string first_card = laid_out_cards.empty() ? "" : laid_out_cards.front().second;
+  const std::string chip_down_fallback =
+      !first_visible_card.empty() ? first_visible_card : first_card;
 
   links.push_back(
-      FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : first_card});
+      FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : chip_down_fallback});
 
   const auto card_center_x = [&](std::size_t col) {
     return content_x + static_cast<float>(col) * (card_w + col_gap) + card_w * 0.5F;
@@ -753,12 +771,14 @@ Rect layout_library(Frame& f) {
   };
 
   for (std::size_t i = 0; i < chip_ids.size(); ++i) {
-    std::string down = first_card;
-    if (laid_out_cards.size() >= 2U) {
+    std::string down = chip_down_fallback;
+    if (visible_row_offset + 1U < laid_out_cards.size()) {
       const float cx = chip_center_x(i);
       down = std::abs(card_center_x(0) - cx) <= std::abs(card_center_x(1) - cx)
-                 ? laid_out_cards[0].second
-                 : laid_out_cards[1].second;
+                 ? laid_out_cards[visible_row_offset].second
+                 : laid_out_cards[visible_row_offset + 1U].second;
+    } else if (visible_row_offset < laid_out_cards.size()) {
+      down = laid_out_cards[visible_row_offset].second;
     }
     links.push_back(FocusLink{
         .from = chip_ids[i],

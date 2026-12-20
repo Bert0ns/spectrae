@@ -84,10 +84,16 @@ public:
     return presets_.size();
   }
 
+  // Monotonic counter incremented when the catalog's contents or flags actually change.
+  [[nodiscard]] std::uint64_t revision() const noexcept {
+    return revision_;
+  }
+
 private:
   PresetMetadata* find_mutable(std::string_view id);
 
   std::vector<PresetMetadata> presets_;
+  std::uint64_t revision_ = 0;
 };
 
 } // namespace spectrae::core

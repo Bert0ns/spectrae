@@ -247,7 +247,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   CHECK(has_rule(report, LintRule::ContrastRatio));
 }
 
-TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
+TEST_CASE("Portrait mobile DPad layout connects the dock rows and library cards",
           "[ui][dpad][lint]") {
   const LayoutResult closed = make_valid_layout(ui::mobile_viewport(), InputMode::DPad);
   const LintReport closed_report = ui::lint_layout(closed);
@@ -288,7 +288,7 @@ TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
   CHECK(has_rule(broken_report, LintRule::FocusReachability));
 }
 
-TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items", "[ui][dpad]") {
+TEST_CASE("Scripted D-pad sequence moves focus across controls and library cards", "[ui][dpad]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const auto it = std::find_if(scenes.begin(), scenes.end(),
                                [](const SceneSpec& s) { return s.id == "tv_dpad_focused"; });
@@ -715,6 +715,65 @@ TEST_CASE("Library virtualizes 10,000 entries to only visible rows plus one abov
   CHECK(find_widget(mid, "library_card_" + std::to_string((first_visible - 2U) * 2U)) == nullptr);
   CHECK(find_widget(mid, "library_card_" + std::to_string((last_visible + 1U) * 2U)) != nullptr);
   CHECK(find_widget(mid, "library_card_" + std::to_string((last_visible + 2U) * 2U)) == nullptr);
+
+  // Chip Down targets the first visible row, not the off-screen buffer row above.
+  const std::array<DPadKey, 1> down_key{DPadKey::Down};
+  CHECK(ui::apply_dpad_sequence(mid, "library_chip_all", down_key) ==
+        "library_card_" + std::to_string(first_visible * 2U));
+  CHECK(ui::lint_layout(mid).focus_reachability_ok);
+}
+
+TEST_CASE("Library uses cached counts and filtered indices for 10,000 entries",
+          "[ui][layout][library]") {
+  std::vector<ui::VisualItem> huge = numbered_visuals(10000, "Visual ");
+  for (std::size_t i = 0; i < huge.size(); ++i) {
+    huge[i].mood = (i % 4U == 0U)   ? core::Mood::Calm
+                   : (i % 4U == 1U) ? core::Mood::Wild
+                                    : core::Mood::Flow;
+    huge[i].liked = (i % 2U == 0U);
+  }
+  UiState state = library_state(huge);
+  state.library_filter = ui::LibraryFilter::Calm;
+  state.library_cache = ui::build_library_cache(state.visuals, state.library_filter);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->counts.all == 10000U);
+  CHECK(state.library_cache->counts.liked == 5000U);
+  CHECK(state.library_cache->counts.calm == 2500U);
+  CHECK(state.library_cache->counts.flow == 5000U);
+  CHECK(state.library_cache->counts.wild == 2500U);
+  CHECK(state.library_cache->filtered_indices.size() == 2500U);
+
+  const Viewport vp = ui::desktop_viewport();
+  const LayoutResult first = ui::compute_layout(state, vp, InputMode::Pointer);
+  REQUIRE(first.library_scroll.open);
+  CHECK(first.library_scroll.filtered_count == 2500U);
+
+  const float stride = first.library_scroll.row_stride;
+  const float grid_h = first.library_scroll.grid_rect.h;
+  state.library_scroll_offset = 600.0F * stride;
+  const LayoutResult mid = ui::compute_layout(state, vp, InputMode::Pointer);
+  CHECK(mid.library_scroll.scroll_offset == Catch::Approx(600.0F * stride));
+
+  const std::size_t first_visible =
+      static_cast<std::size_t>(std::floor(mid.library_scroll.scroll_offset / stride));
+  const std::size_t last_visible =
+      static_cast<std::size_t>(std::floor((mid.library_scroll.scroll_offset + grid_h) / stride));
+  const std::size_t expected_cards = ((last_visible + 2U) - (first_visible - 1U)) * 2U;
+  CHECK(mid.library_scroll.laid_out_cards == expected_cards);
+
+  const std::string expected_first_name = "Visual " + std::to_string(first_visible * 2U * 4U);
+  const auto find_widget = [](const LayoutResult& l, std::string_view id) -> const WidgetBox* {
+    for (const WidgetBox& w : l.widgets) {
+      if (w.id == id) {
+        return &w;
+      }
+    }
+    return nullptr;
+  };
+  const WidgetBox* card_name =
+      find_widget(mid, "library_name_" + std::to_string(first_visible * 2U));
+  REQUIRE(card_name != nullptr);
+  CHECK(card_name->label == expected_first_name);
 }
 
 TEST_CASE("Library empty Liked text matches the UI spec on mobile and TV",

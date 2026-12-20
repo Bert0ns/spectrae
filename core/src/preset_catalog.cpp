@@ -67,6 +67,7 @@ bool PresetCatalog::add(PresetMetadata preset) {
     return false;
   }
   presets_.push_back(std::move(preset));
+  ++revision_;
   return true;
 }
 
@@ -85,7 +86,10 @@ bool PresetCatalog::set_favorite(std::string_view id, bool favorite) {
   if (preset == nullptr) {
     return false;
   }
-  preset->favorite = favorite;
+  if (preset->favorite != favorite) {
+    preset->favorite = favorite;
+    ++revision_;
+  }
   return true;
 }
 
@@ -94,7 +98,10 @@ bool PresetCatalog::set_banned(std::string_view id, bool banned) {
   if (preset == nullptr) {
     return false;
   }
-  preset->banned = banned;
+  if (preset->banned != banned) {
+    preset->banned = banned;
+    ++revision_;
+  }
   return true;
 }
 
@@ -103,7 +110,10 @@ bool PresetCatalog::set_broken(std::string_view id, bool broken) {
   if (preset == nullptr) {
     return false;
   }
-  preset->broken = broken;
+  if (preset->broken != broken) {
+    preset->broken = broken;
+    ++revision_;
+  }
   return true;
 }
 

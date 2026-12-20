@@ -178,11 +178,14 @@ public:
           const ui::LayoutResult layout = ui::compute_layout(
               controller_.state(), controller_.viewport(), controller_.input_mode());
           const float density = window_size(window_).density;
+          const float mx = event.wheel.mouse_x * density;
+          const float my = event.wheel.mouse_y * density;
+          const ui::Rect& chips = layout.library_scroll.chips_rect;
+          const bool in_chips =
+              mx >= chips.x && my >= chips.y && mx < chips.x + chips.w && my < chips.y + chips.h;
           if (event.wheel.x != 0.0F) {
             controller_.scroll_library_chips(event.wheel.x * 64.0F * density);
-          } else if (event.wheel.y != 0.0F &&
-                     controller_.is_point_in_library_chips(event.wheel.mouse_x * density,
-                                                           event.wheel.mouse_y * density)) {
+          } else if (event.wheel.y != 0.0F && in_chips) {
             controller_.scroll_library_chips(-event.wheel.y * 64.0F * density);
           } else if (event.wheel.y != 0.0F) {
             const float fallback_step = 120.0F * density;
