@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -84,7 +85,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 16);
+  REQUIRE(scenes.size() == 19);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -246,7 +247,7 @@ TEST_CASE("Lint computes exact WCAG 2.1 contrast and flags ratios below 4.5:1", 
   CHECK(has_rule(report, LintRule::ContrastRatio));
 }
 
-TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
+TEST_CASE("Portrait mobile DPad layout connects the dock rows and library cards",
           "[ui][dpad][lint]") {
   const LayoutResult closed = make_valid_layout(ui::mobile_viewport(), InputMode::DPad);
   const LintReport closed_report = ui::lint_layout(closed);
@@ -256,18 +257,19 @@ TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
   const std::array<DPadKey, 3> grid_seq{DPadKey::Down, DPadKey::Right, DPadKey::Up};
   CHECK(ui::apply_dpad_sequence(closed, "prev", grid_seq) == "play_pause_lock");
 
-  const UiState drawer_state = library_state(numbered_visuals(2, "Preset "));
-  const LayoutResult open =
-      ui::compute_layout(drawer_state, ui::mobile_viewport(), InputMode::DPad);
+  const UiState library = library_state(numbered_visuals(4, "Preset "));
+  const LayoutResult open = ui::compute_layout(library, ui::mobile_viewport(), InputMode::DPad);
   const LintReport open_report = ui::lint_layout(open);
   CHECK(open_report.focus_reachability_ok);
   CHECK(open_report.passed());
 
   const std::array<DPadKey, 1> up_key{DPadKey::Up};
-  CHECK(open.focused_id == "drawer_item_0");
-  CHECK(ui::apply_dpad_sequence(open, "drawer_item_1", up_key) == "drawer_item_0");
-  const std::array<DPadKey, 2> up_back{DPadKey::Up, DPadKey::Back};
-  CHECK(ui::apply_dpad_sequence(open, "drawer_item_1", up_back) == "close");
+  const std::array<DPadKey, 1> right_key{DPadKey::Right};
+  CHECK(open.focused_id == "library_card_0");
+  CHECK(ui::apply_dpad_sequence(open, "library_card_0", right_key) == "library_card_1");
+  CHECK(ui::apply_dpad_sequence(open, "library_card_2", up_key) == "library_card_0");
+  const std::array<DPadKey, 1> back_key{DPadKey::Back};
+  CHECK(ui::apply_dpad_sequence(open, "library_card_1", back_key) == "close");
 
   LayoutResult broken = closed;
   broken.widgets.push_back(WidgetBox{
@@ -286,7 +288,7 @@ TEST_CASE("Portrait mobile DPad layout connects the dock rows and drawer items",
   CHECK(has_rule(broken_report, LintRule::FocusReachability));
 }
 
-TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items", "[ui][dpad]") {
+TEST_CASE("Scripted D-pad sequence moves focus across controls and library cards", "[ui][dpad]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const auto it = std::find_if(scenes.begin(), scenes.end(),
                                [](const SceneSpec& s) { return s.id == "tv_dpad_focused"; });
@@ -304,21 +306,24 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and drawer items"
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
   CHECK(ui::apply_dpad_sequence(eval.layout, "favorite", left_key) == "more");
 
-  // In the library, Down walks the rows, and Back or Up from the first one reaches the close
-  // button.
-  const auto drawer_it = std::find_if(scenes.begin(), scenes.end(), [](const SceneSpec& s) {
-    return s.id == "preset_drawer_open";
+  // In the library, Down walks from close -> chip -> cards, Right moves across columns, and Back
+  // returns to close.
+  const auto library_it = std::find_if(scenes.begin(), scenes.end(), [](const SceneSpec& s) {
+    return s.id == "library_first_page";
   });
-  REQUIRE(drawer_it != scenes.end());
-  const LayoutResult drawer_layout =
-      ui::compute_layout(drawer_it->state, ui::tv_viewport(), InputMode::DPad);
+  REQUIRE(library_it != scenes.end());
+  const LayoutResult library_layout =
+      ui::compute_layout(library_it->state, ui::tv_viewport(), InputMode::DPad);
   const std::array<DPadKey, 1> down{DPadKey::Down};
   const std::array<DPadKey, 1> up{DPadKey::Up};
+  const std::array<DPadKey, 1> right{DPadKey::Right};
   const std::array<DPadKey, 1> back{DPadKey::Back};
-  CHECK(ui::apply_dpad_sequence(drawer_layout, "close", down) == "drawer_item_0");
-  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_0", down) == "drawer_item_1");
-  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_0", up) == "close");
-  CHECK(ui::apply_dpad_sequence(drawer_layout, "drawer_item_1", back) == "close");
+  CHECK(ui::apply_dpad_sequence(library_layout, "close", down) == "library_chip_all");
+  CHECK(ui::apply_dpad_sequence(library_layout, "library_chip_all", right) == "library_chip_liked");
+  CHECK(ui::apply_dpad_sequence(library_layout, "library_chip_all", up) == "close");
+  CHECK(ui::apply_dpad_sequence(library_layout, "library_chip_all", down) == "library_card_0");
+  CHECK(ui::apply_dpad_sequence(library_layout, "library_card_0", right) == "library_card_1");
+  CHECK(ui::apply_dpad_sequence(library_layout, "library_card_1", back) == "close");
 }
 
 TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][raster]") {
@@ -586,20 +591,28 @@ TEST_CASE("Software rasterizer preserves premultiplied Porter-Duff alpha on tran
   }
 }
 
-TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips cleanly",
+TEST_CASE("Library virtualizes 2-column grid, shows counts, badges, and clips cleanly",
           "[ui][layout][raster][lint]") {
-  const std::vector<ui::VisualItem> presets = numbered_visuals(36, "Preset Row ");
+  std::vector<ui::VisualItem> presets = numbered_visuals(36, "Preset Card ");
+  presets[0].liked = true;
+  presets[0].mood = core::Mood::Calm;
+  presets[1].mood = core::Mood::Wild;
+  presets[1].flashing = true;
+  presets[2].author = "Some Author";
 
   for (const Viewport& vp : ui::default_viewports()) {
     UiState state = library_state(presets);
+    state.visual_id = "0";
+    state.skip_flashing = true;
 
     const InputMode mode = ui::default_input_mode(vp);
     const LayoutResult top = ui::compute_layout(state, vp, mode);
     INFO("viewport=" << vp.name);
     CHECK(ui::lint_layout(top).passed());
-    REQUIRE(top.drawer_scroll.open);
-    REQUIRE(top.drawer_scroll.max_scroll > 0.0F);
-    CHECK(top.drawer_scroll.scroll_offset == 0.0F);
+    REQUIRE(top.library_scroll.open);
+    CHECK(top.library_scroll.filtered_count == 36U);
+    CHECK(top.library_scroll.scroll_offset == 0.0F);
+    CHECK(top.library_scroll.laid_out_cards < 36U);
 
     const auto find_widget = [](const LayoutResult& l, std::string_view id) -> const WidgetBox* {
       for (const WidgetBox& w : l.widgets) {
@@ -609,31 +622,28 @@ TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips 
       }
       return nullptr;
     };
-    const WidgetBox* track_top = find_widget(top, "drawer_scrollbar_track");
-    const WidgetBox* thumb_top = find_widget(top, "drawer_scrollbar_thumb");
-    REQUIRE(track_top != nullptr);
-    REQUIRE(thumb_top != nullptr);
-    CHECK(thumb_top->rect.y == Catch::Approx(track_top->rect.y));
-    CHECK(find_widget(top, "drawer_item_0") != nullptr);
-    CHECK(find_widget(top, "drawer_item_35") == nullptr);
+    CHECK(find_widget(top, "drawer_scrollbar_track") == nullptr);
+    CHECK(find_widget(top, "drawer_scrollbar_thumb") == nullptr);
+    CHECK(find_widget(top, "library_chip_all")->label == "All 36");
+    CHECK(find_widget(top, "library_chip_liked")->label == "Liked 1");
+    CHECK(find_widget(top, "library_chip_calm")->label == "Calm 1");
+    CHECK(find_widget(top, "library_chip_wild")->label == "Wild 1");
+    CHECK(find_widget(top, "library_heart_0") != nullptr);
+    CHECK(find_widget(top, "library_flashes_1") != nullptr);
+    CHECK(find_widget(top, "library_thumb_0")->border_width ==
+          Catch::Approx(3.0F * vp.density_scale));
+    CHECK(find_widget(top, "library_card_0") != nullptr);
+    CHECK(find_widget(top, "library_card_35") == nullptr);
 
-    // Scroll all the way past the bottom: clamps to max_scroll and reaches the 36th preset.
-    state.drawer_scroll_offset = top.drawer_scroll.max_scroll + 5000.0F;
+    // Scroll all the way past the bottom: clamps to max_scroll and reaches the 36th card.
+    state.library_scroll_offset = top.library_scroll.max_scroll + 5000.0F;
     const LayoutResult bottom = ui::compute_layout(state, vp, mode);
     CHECK(ui::lint_layout(bottom).passed());
-    CHECK(bottom.drawer_scroll.scroll_offset == Catch::Approx(top.drawer_scroll.max_scroll));
-    const WidgetBox* last_row = find_widget(bottom, "drawer_item_35");
-    REQUIRE(last_row != nullptr);
-    CHECK(last_row->label == "Preset Row 35");
-    CHECK(find_widget(bottom, "drawer_item_0") == nullptr);
-
-    const WidgetBox* track_bot = find_widget(bottom, "drawer_scrollbar_track");
-    const WidgetBox* thumb_bot = find_widget(bottom, "drawer_scrollbar_thumb");
-    REQUIRE(track_bot != nullptr);
-    REQUIRE(thumb_bot != nullptr);
-    CHECK(thumb_bot->rect.y + thumb_bot->rect.h ==
-          Catch::Approx(track_bot->rect.y + track_bot->rect.h));
-    CHECK(thumb_bot->rect.y > thumb_top->rect.y);
+    CHECK(bottom.library_scroll.scroll_offset == Catch::Approx(top.library_scroll.max_scroll));
+    const WidgetBox* last_name = find_widget(bottom, "library_name_35");
+    REQUIRE(last_name != nullptr);
+    CHECK(last_name->label == "Preset Card 35");
+    CHECK(find_widget(bottom, "library_card_0") == nullptr);
   }
 
   // Verify draw_rect_cmd and draw_text_cmd strictly honor clip_rect.
@@ -668,6 +678,128 @@ TEST_CASE("Scrollable preset drawer exposes all 32+ items, scrollbar, and clips 
   }
 }
 
+TEST_CASE("Library virtualizes 10,000 entries to only visible rows plus one above and below",
+          "[ui][layout][library]") {
+  const std::vector<ui::VisualItem> huge = numbered_visuals(10000, "Visual ");
+  UiState state = library_state(huge);
+  const Viewport vp = ui::mobile_viewport();
+  const LayoutResult first = ui::compute_layout(state, vp, InputMode::Touch);
+  REQUIRE(first.library_scroll.open);
+  CHECK(first.library_scroll.filtered_count == 10000U);
+
+  const float stride = first.library_scroll.row_stride;
+  const float grid_h = first.library_scroll.grid_rect.h;
+  const std::size_t expected_visible_rows =
+      static_cast<std::size_t>(std::floor(grid_h / stride)) + 1U;
+  // Row 0 has no buffer row above, only 1 below.
+  CHECK(first.library_scroll.laid_out_cards <= (expected_visible_rows + 2U) * 2U);
+
+  // Scroll to row 2500 (middle of 5000 rows).
+  state.library_scroll_offset = 2500.0F * stride;
+  const LayoutResult mid = ui::compute_layout(state, vp, InputMode::Touch);
+  const std::size_t first_visible =
+      static_cast<std::size_t>(std::floor(mid.library_scroll.scroll_offset / stride));
+  const std::size_t last_visible =
+      static_cast<std::size_t>(std::floor((mid.library_scroll.scroll_offset + grid_h) / stride));
+  const std::size_t expected_cards = ((last_visible + 2U) - (first_visible - 1U)) * 2U;
+  const auto find_widget = [](const LayoutResult& l, std::string_view id) -> const WidgetBox* {
+    for (const WidgetBox& w : l.widgets) {
+      if (w.id == id) {
+        return &w;
+      }
+    }
+    return nullptr;
+  };
+  CHECK(mid.library_scroll.laid_out_cards == expected_cards);
+  CHECK(find_widget(mid, "library_card_" + std::to_string((first_visible - 1U) * 2U)) != nullptr);
+  CHECK(find_widget(mid, "library_card_" + std::to_string((first_visible - 2U) * 2U)) == nullptr);
+  CHECK(find_widget(mid, "library_card_" + std::to_string((last_visible + 1U) * 2U)) != nullptr);
+  CHECK(find_widget(mid, "library_card_" + std::to_string((last_visible + 2U) * 2U)) == nullptr);
+
+  // Chip Down targets the first visible row, not the off-screen buffer row above.
+  const std::array<DPadKey, 1> down_key{DPadKey::Down};
+  CHECK(ui::apply_dpad_sequence(mid, "library_chip_all", down_key) ==
+        "library_card_" + std::to_string(first_visible * 2U));
+  CHECK(ui::lint_layout(mid).focus_reachability_ok);
+}
+
+TEST_CASE("Library uses cached counts and filtered indices for 10,000 entries",
+          "[ui][layout][library]") {
+  std::vector<ui::VisualItem> huge = numbered_visuals(10000, "Visual ");
+  for (std::size_t i = 0; i < huge.size(); ++i) {
+    huge[i].mood = (i % 4U == 0U)   ? core::Mood::Calm
+                   : (i % 4U == 1U) ? core::Mood::Wild
+                                    : core::Mood::Flow;
+    huge[i].liked = (i % 2U == 0U);
+  }
+  UiState state = library_state(huge);
+  state.library_filter = ui::LibraryFilter::Calm;
+  state.library_cache = ui::build_library_cache(state.visuals, state.library_filter);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->counts.all == 10000U);
+  CHECK(state.library_cache->counts.liked == 5000U);
+  CHECK(state.library_cache->counts.calm == 2500U);
+  CHECK(state.library_cache->counts.flow == 5000U);
+  CHECK(state.library_cache->counts.wild == 2500U);
+  CHECK(state.library_cache->filtered_indices.size() == 2500U);
+
+  const Viewport vp = ui::desktop_viewport();
+  const LayoutResult first = ui::compute_layout(state, vp, InputMode::Pointer);
+  REQUIRE(first.library_scroll.open);
+  CHECK(first.library_scroll.filtered_count == 2500U);
+
+  const float stride = first.library_scroll.row_stride;
+  const float grid_h = first.library_scroll.grid_rect.h;
+  state.library_scroll_offset = 600.0F * stride;
+  const LayoutResult mid = ui::compute_layout(state, vp, InputMode::Pointer);
+  CHECK(mid.library_scroll.scroll_offset == Catch::Approx(600.0F * stride));
+
+  const std::size_t first_visible =
+      static_cast<std::size_t>(std::floor(mid.library_scroll.scroll_offset / stride));
+  const std::size_t last_visible =
+      static_cast<std::size_t>(std::floor((mid.library_scroll.scroll_offset + grid_h) / stride));
+  const std::size_t expected_cards = ((last_visible + 2U) - (first_visible - 1U)) * 2U;
+  CHECK(mid.library_scroll.laid_out_cards == expected_cards);
+
+  const std::string expected_first_name = "Visual " + std::to_string(first_visible * 2U * 4U);
+  const auto find_widget = [](const LayoutResult& l, std::string_view id) -> const WidgetBox* {
+    for (const WidgetBox& w : l.widgets) {
+      if (w.id == id) {
+        return &w;
+      }
+    }
+    return nullptr;
+  };
+  const WidgetBox* card_name =
+      find_widget(mid, "library_name_" + std::to_string(first_visible * 2U));
+  REQUIRE(card_name != nullptr);
+  CHECK(card_name->label == expected_first_name);
+}
+
+TEST_CASE("Library empty Liked text matches the UI spec on mobile and TV",
+          "[ui][layout][library]") {
+  const std::vector<ui::VisualItem> items = numbered_visuals(4, "Preset ");
+  UiState state = library_state(items);
+  state.library_filter = ui::LibraryFilter::Liked;
+
+  const auto collect_empty_text = [](const LayoutResult& layout) {
+    std::string combined;
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.id.rfind("library_empty", 0) == 0) {
+        if (!combined.empty()) {
+          combined += ' ';
+        }
+        combined += w.label;
+      }
+    }
+    return combined;
+  };
+  CHECK(collect_empty_text(ui::compute_layout(state, ui::mobile_viewport(), InputMode::Touch)) ==
+        "Nothing liked yet. Double-tap a visual while it plays and it shows up here.");
+  CHECK(collect_empty_text(ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad)) ==
+        "Press Up while a visual plays and it shows up here.");
+}
+
 TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][layout]") {
   const std::vector<ui::VisualItem> presets = numbered_visuals(32, "Preset ");
 
@@ -677,14 +809,14 @@ TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][lay
        {Viewport{"short", 640, 220, 1.0F, false}, Viewport{"ultra_short", 640, 110, 1.0F, false}}) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
-    const ui::Rect& panel = layout.drawer_scroll.drawer_rect;
-    CHECK(layout.drawer_scroll.open);
+    const ui::Rect& panel = layout.library_scroll.panel_rect;
+    CHECK(layout.library_scroll.open);
     CHECK(panel.y >= 0.0F);
     CHECK(panel.y + panel.h <= static_cast<float>(vp.height));
 
-    bool rows = false;
+    bool cards = false;
     for (const WidgetBox& w : layout.widgets) {
-      rows = rows || w.id.rfind("drawer_item_", 0) == 0;
+      cards = cards || w.id.rfind("library_card_", 0) == 0;
       const float top = w.clip_rect ? std::max(w.rect.y, w.clip_rect->y) : w.rect.y;
       const float bottom = w.clip_rect
                                ? std::min(w.rect.y + w.rect.h, w.clip_rect->y + w.clip_rect->h)
@@ -692,17 +824,17 @@ TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][lay
       CHECK(top >= panel.y - 0.01F);
       CHECK(bottom <= panel.y + panel.h + 0.01F);
     }
-    CHECK(rows == (vp.name == "short")); // No room for the list: only the header stays.
+    CHECK(cards == (vp.name == "short" || vp.name == "ultra_short"));
   }
 }
 
-TEST_CASE("Drawer focus ring expands vertically without clipping first or last visible row",
+TEST_CASE("Library focus ring stays clipped to the panel for scrolled cards",
           "[ui][layout][dpad]") {
   const std::vector<ui::VisualItem> presets = numbered_visuals(20, "Preset ");
 
   const Viewport vp = ui::tv_viewport();
   UiState state = library_state(presets);
-  state.focused_id = "drawer_item_0";
+  state.focused_id = "library_card_0";
 
   const LayoutResult top_layout = ui::compute_layout(state, vp, InputMode::DPad);
   const auto find_focus_ring = [](const LayoutResult& l) -> std::optional<ui::DrawRectCmd> {
@@ -716,15 +848,14 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
   const std::optional<ui::DrawRectCmd> first_ring = find_focus_ring(top_layout);
   REQUIRE(first_ring.has_value());
   REQUIRE(first_ring->clip_rect.has_value());
-  // Top of focus ring on first visible row is inside ring_clip and clamped to drawer_rect.
   CHECK(first_ring->clip_rect->y <= first_ring->rect.y + 0.01F);
-  CHECK(first_ring->clip_rect->y >= top_layout.drawer_scroll.drawer_rect.y - 0.01F);
+  CHECK(first_ring->clip_rect->y >= top_layout.library_scroll.panel_rect.y - 0.01F);
   CHECK(first_ring->clip_rect->y + first_ring->clip_rect->h <=
-        top_layout.drawer_scroll.drawer_rect.y + top_layout.drawer_scroll.drawer_rect.h + 0.01F);
+        top_layout.library_scroll.panel_rect.y + top_layout.library_scroll.panel_rect.h + 0.01F);
 
-  // Scroll to bottom and focus the last visible row.
-  state.drawer_scroll_offset = top_layout.drawer_scroll.max_scroll;
-  state.focused_id = "drawer_item_19";
+  // Scroll to bottom and focus the last visible card.
+  state.library_scroll_offset = top_layout.library_scroll.max_scroll;
+  state.focused_id = "library_card_19";
   const LayoutResult bot_layout = ui::compute_layout(state, vp, InputMode::DPad);
   const std::optional<ui::DrawRectCmd> last_ring = find_focus_ring(bot_layout);
   REQUIRE(last_ring.has_value());
@@ -732,7 +863,7 @@ TEST_CASE("Drawer focus ring expands vertically without clipping first or last v
   CHECK(last_ring->clip_rect->y + last_ring->clip_rect->h >=
         last_ring->rect.y + last_ring->rect.h - 0.01F);
   CHECK(last_ring->clip_rect->y + last_ring->clip_rect->h <=
-        bot_layout.drawer_scroll.drawer_rect.y + bot_layout.drawer_scroll.drawer_rect.h + 0.01F);
+        bot_layout.library_scroll.panel_rect.y + bot_layout.library_scroll.panel_rect.h + 0.01F);
 }
 
 TEST_CASE("Names too long for their box are cut with an ellipsis on every screen",
@@ -1131,14 +1262,20 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
       INFO(failures);
       CHECK(eval.lint.passed());
       for (const WidgetBox& w : eval.layout.widgets) {
+        const float left = w.clip_rect ? std::max(w.rect.x, w.clip_rect->x) : w.rect.x;
+        const float right = w.clip_rect
+                                ? std::min(w.rect.x + w.rect.w, w.clip_rect->x + w.clip_rect->w)
+                                : w.rect.x + w.rect.w;
         const float top = w.clip_rect ? std::max(w.rect.y, w.clip_rect->y) : w.rect.y;
         const float bottom = w.clip_rect
                                  ? std::min(w.rect.y + w.rect.h, w.clip_rect->y + w.clip_rect->h)
                                  : w.rect.y + w.rect.h;
-        CHECK(w.rect.x >= vp.insets.left - 0.1F);
-        CHECK(w.rect.x + w.rect.w <= static_cast<float>(vp.width) - vp.insets.right + 0.1F);
-        CHECK(top >= vp.insets.top - 0.1F);
-        CHECK(bottom <= static_cast<float>(vp.height) - vp.insets.bottom + 0.1F);
+        if (right > left && bottom > top) {
+          CHECK(left >= vp.insets.left - 0.1F);
+          CHECK(right <= static_cast<float>(vp.width) - vp.insets.right + 0.1F);
+          CHECK(top >= vp.insets.top - 0.1F);
+          CHECK(bottom <= static_cast<float>(vp.height) - vp.insets.bottom + 0.1F);
+        }
       }
     }
   }
@@ -1212,8 +1349,9 @@ TEST_CASE("larger text never cuts the title of a sheet", "[ui][layout]") {
       INFO("viewport=" << vp.name << " screen=" << static_cast<int>(screen));
       Viewport large = vp;
       large.text_scale = 1.3F;
-      CHECK_FALSE(
-          widget(controls_on(large, state), "drawer_header")->label.ends_with("\xE2\x80\xA6"));
+      const std::string_view header_id =
+          screen == ui::UiScreen::Library ? "library_header" : "sheet_header";
+      CHECK_FALSE(widget(controls_on(large, state), header_id)->label.ends_with("\xE2\x80\xA6"));
     }
   }
 }
@@ -1235,12 +1373,12 @@ TEST_CASE("folding keeps the open screen and moves it to the new shape", "[ui][l
   const UiState state = library_state(numbered_visuals(30, "Visual "));
   const LayoutResult open = controls_on(ui::foldable_viewport(), state);
   const LayoutResult closed = controls_on(ui::mobile_viewport(), state);
-  CHECK(open.drawer_scroll.open);
-  CHECK(closed.drawer_scroll.open);
+  CHECK(open.library_scroll.open);
+  CHECK(closed.library_scroll.open);
   CHECK_FALSE(open.visual_covered);
   CHECK(closed.visual_covered);
-  CHECK(open.drawer_scroll.drawer_rect.w == Catch::Approx(1968.0F / 2.0F)); // Half beats 400 dp.
-  CHECK(closed.drawer_scroll.drawer_rect.w == Catch::Approx(1080.0F));
+  CHECK(open.library_scroll.panel_rect.w == Catch::Approx(1968.0F / 2.0F)); // Half beats 400 dp.
+  CHECK(closed.library_scroll.panel_rect.w == Catch::Approx(1080.0F));
 }
 
 TEST_CASE("every button says what it does, and internals stay off the screen", "[ui][layout]") {
@@ -1334,7 +1472,7 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
   };
 
   const LayoutResult phone = controls_on(ui::mobile_viewport(), state);
-  const ui::Rect phone_panel = widget(phone, "preset_drawer")->rect;
+  const ui::Rect phone_panel = widget(phone, "sheet_panel")->rect;
   CHECK(phone_panel.x == Catch::Approx(0.0F));
   CHECK(phone_panel.w == Catch::Approx(static_cast<float>(ui::mobile_viewport().width)));
   CHECK(phone_panel.y > 0.0F);
@@ -1345,13 +1483,13 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
        {ui::desktop_viewport(), ui::foldable_viewport(), ui::landscape_phone_viewport()}) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = controls_on(vp, state);
-    const ui::Rect panel = widget(layout, "preset_drawer")->rect;
+    const ui::Rect panel = widget(layout, "sheet_panel")->rect;
     CHECK(panel.x > 0.0F);
     CHECK(panel.w <= static_cast<float>(vp.width) * 0.5F + 0.1F);
     CHECK(panel.y + panel.h < static_cast<float>(vp.height));
   }
 
-  CHECK(widget(phone, "drawer_header")->label == "What plays next");
+  CHECK(widget(phone, "sheet_header")->label == "What plays next");
   CHECK(widget(phone, "pace_label")->label == "Change visual every");
   const WidgetBox calm = *widget(phone, "mood_calm");
   const WidgetBox flow = *widget(phone, "mood_flow");
@@ -1398,7 +1536,7 @@ TEST_CASE("empty pool messages stay clear of What plays next", "[ui][layout][moo
       INFO("viewport=" << vp.name << " msg=" << static_cast<int>(msg));
       const LayoutResult layout = controls_on(vp, state);
       CHECK(ui::lint_layout(layout).passed());
-      const ui::Rect sheet = widget(layout, "preset_drawer")->rect;
+      const ui::Rect sheet = widget(layout, "sheet_panel")->rect;
       const ui::Rect pill = widget(layout, "message")->rect;
       const bool separated_x = pill.x + pill.w <= sheet.x || sheet.x + sheet.w <= pill.x;
       const bool separated_y = pill.y + pill.h <= sheet.y || sheet.y + sheet.h <= pill.y;
@@ -1414,7 +1552,7 @@ TEST_CASE("More menu has three rows at least 64 dp high with icons and disables 
     INFO("viewport=" << vp.name);
     const LayoutResult layout = controls_on(vp, milkdrop);
     CHECK(ui::lint_layout(layout).passed());
-    CHECK(widget(layout, "drawer_header")->label == "More");
+    CHECK(widget(layout, "sheet_header")->label == "More");
     for (const std::string_view id : {"more_hide", "more_settings", "more_close"}) {
       const WidgetBox row = *widget(layout, id);
       CHECK(row.rect.h / vp.density_scale >= 64.0F - 0.01F);

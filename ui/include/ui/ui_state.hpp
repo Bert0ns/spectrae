@@ -6,7 +6,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,6 +84,15 @@ enum class UiScreen : std::uint8_t {
 // True if the screen is opaque and fills the viewport, so the host can skip the visual's frame.
 [[nodiscard]] bool covers_visual(UiScreen screen, const Viewport& viewport);
 
+// Filter chips in the library. They filter the grid without changing PlaybackPool.
+enum class LibraryFilter : std::uint8_t {
+  All,
+  Liked,
+  Calm,
+  Flow,
+  Wild,
+};
+
 // User intents a host maps its input events to. Some take a value from UiActionArgs.
 enum class UiAction : std::uint8_t {
   ToggleOverlay,
@@ -99,8 +110,9 @@ enum class UiAction : std::uint8_t {
   HideVisual, // Never show this again. Offers Undo.
   Undo,
   UnhideAll,
-  SetPool, // UiActionArgs::pool
-  SetPace, // UiActionArgs::seconds
+  SetPool,          // UiActionArgs::pool
+  SetPace,          // UiActionArgs::seconds
+  SetLibraryFilter, // UiActionArgs::filter
   ToggleEngine,
 };
 
@@ -108,6 +120,7 @@ struct UiActionArgs {
   UiScreen screen = UiScreen::Controls;
   std::string visual_id{};
   core::PlaybackPool pool = core::PlaybackPool::Everything;
+  LibraryFilter filter = LibraryFilter::All;
   int seconds = 0;
 };
 
@@ -164,10 +177,45 @@ struct VisualItem {
   std::string author{};
   core::Mood mood = core::Mood::Flow;
   bool liked = false;
+  bool flashing = false;
   std::string thumbnail{}; // Image key, empty if there is none.
 
   bool operator==(const VisualItem&) const = default;
 };
+
+struct LibraryCounts {
+  std::size_t all = 0;
+  std::size_t liked = 0;
+  std::size_t calm = 0;
+  std::size_t flow = 0;
+  std::size_t wild = 0;
+
+  [[nodiscard]] std::size_t count_for(LibraryFilter filter) const noexcept;
+};
+
+struct LibraryFilterCache {
+  LibraryCounts counts{};
+  LibraryFilter filter = LibraryFilter::All;
+  // Indices into UiState::visuals matching `filter` when `filter != LibraryFilter::All`.
+  std::vector<std::size_t> filtered_indices{};
+};
+
+[[nodiscard]] bool matches_library_filter(const VisualItem& item, LibraryFilter filter) noexcept;
+[[nodiscard]] LibraryCounts count_library_visuals(std::span<const VisualItem> visuals) noexcept;
+[[nodiscard]] std::shared_ptr<const LibraryFilterCache>
+build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
+                    std::optional<LibraryCounts> known_counts = std::nullopt);
+[[nodiscard]] std::optional<std::size_t>
+find_filtered_visual_index(std::span<const VisualItem> visuals, LibraryFilter filter,
+                           std::size_t filtered_index) noexcept;
+[[nodiscard]] std::optional<std::size_t>
+find_filtered_position(std::span<const VisualItem> visuals, LibraryFilter filter,
+                       std::string_view visual_id) noexcept;
+[[nodiscard]] std::string_view library_filter_label(LibraryFilter filter) noexcept;
+[[nodiscard]] std::string library_chip_id(LibraryFilter filter);
+[[nodiscard]] std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexcept;
+[[nodiscard]] std::string library_card_id(std::size_t filtered_index);
+[[nodiscard]] std::optional<std::size_t> library_card_index(std::string_view id) noexcept;
 
 // What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
 // full screen with nothing on top.
@@ -195,9 +243,14 @@ struct UiState {
   float ring_progress = 0.0F;
 
   std::vector<VisualItem> visuals{}; // Filled while the library is open.
+  // Optional cache populated by controllers so layout_library() stays O(visible rows) for every
+  // filter. Leave null when constructing UiState directly to fall back to scanning `visuals`.
+  std::shared_ptr<const LibraryFilterCache> library_cache{};
   // Thumbnail keys for Calm, Flow, and Wild while What plays next is open.
   std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;
+  bool skip_flashing = false;
+  LibraryFilter library_filter = LibraryFilter::All;
 
   UiMessage message = UiMessage::None;
   bool heart = false; // The large heart after a like.
@@ -212,8 +265,10 @@ struct UiState {
   std::string audio_source_label{};
   std::string audio_status_banner{};
 
-  // Vertical scroll offset of the library list in viewport pixels (clamped to [0, max]).
-  float drawer_scroll_offset = 0.0F;
+  // Scroll offsets of the library grid (vertical) and chip strip (horizontal) in viewport pixels,
+  // clamped to [0, max].
+  float library_scroll_offset = 0.0F;
+  float library_chip_scroll_offset = 0.0F;
   std::string focused_id{};
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;

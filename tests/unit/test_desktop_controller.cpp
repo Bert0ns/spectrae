@@ -684,12 +684,15 @@ TEST_CASE("the library lists the playable visuals in stable catalog order", "[de
 
   controller.handle_key(Key::D);
   REQUIRE(state.visuals.size() == 3U);
+  // Note: test_presets() have no flashes_per_second, so core::is_flashing() is true.
   CHECK(state.visuals[0].title == "ALPHA");
   CHECK(state.visuals[0].mood == core::Mood::Flow);
+  CHECK(state.visuals[0].flashing);
   CHECK(state.visuals[1] == ui::VisualItem{.id = "b",
                                            .title = "BRAVO",
                                            .author = "Someone",
                                            .mood = core::Mood::Wild,
+                                           .flashing = true,
                                            .thumbnail = "thumbs/b.webp"});
   CHECK(state.visuals[2].id == "c");
   const std::uint64_t opened = controller.revision();
@@ -736,7 +739,7 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
   const std::size_t target = state.visuals[0].id == state.visual_id ? 1U : 0U;
   const std::string target_id = state.visuals[target].id;
   const std::string before = rig.current_id();
-  click(controller, "drawer_item_" + std::to_string(target));
+  click(controller, "library_card_" + std::to_string(target));
   CHECK(rig.current_id() == target_id);
   CHECK(rig.engine.loaded_presets().back() == target_id);
   CHECK(state.screen == UiScreen::Controls);
@@ -745,7 +748,7 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
 
   // The panel keeps the library open; the close button and the visual beside it close it.
   click(controller, "presets_drawer");
-  click(controller, "drawer_header");
+  click(controller, "library_header");
   CHECK(state.screen == UiScreen::Library);
   click(controller, "close");
   CHECK(state.screen == UiScreen::Controls);
@@ -811,31 +814,40 @@ TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
   const std::string playing = rig.current_id();
   controller.handle_key(Key::Down);
   REQUIRE(state.screen == UiScreen::Library);
+  // Opening scrolls to the current visual; first Down activates focus visibility on it.
   controller.handle_key(Key::Down);
-  CHECK(state.focused_id == "drawer_item_0");
-  for (int i = 0; i < 50; ++i) {
-    controller.handle_key(Key::Down);
-  }
-  CHECK(state.focused_id == "drawer_item_34");
-  CHECK(rig.current_id() == playing);
-  const auto fully_visible = [&](std::string_view id) {
-    const ui::Rect list = ui::compute_layout(state, controller.viewport(), controller.input_mode())
-                              .drawer_scroll.list_rect;
-    const ui::Rect row = widget_rect(controller, id);
-    return row.y >= list.y - 0.1F && row.y + row.h <= list.y + list.h + 0.1F;
-  };
-  CHECK(fully_visible("drawer_item_34"));
-  for (int i = 0; i < 20; ++i) {
+  REQUIRE(state.focus_visible);
+  // Move up to the chips and back down to row 0.
+  while (state.focused_id.rfind("library_card_", 0) == 0) {
     controller.handle_key(Key::Up);
   }
-  CHECK(state.focused_id == "drawer_item_14");
-  CHECK(fully_visible("drawer_item_14"));
+  CHECK(state.focused_id.rfind("library_chip_", 0) == 0);
+  controller.handle_key(Key::Down);
+  CHECK(state.focused_id == "library_card_0");
+  // Move down across 2-column rows to the last card.
+  for (int i = 0; i < 25; ++i) {
+    controller.handle_key(Key::Down);
+  }
+  CHECK(state.focused_id == "library_card_34");
+  CHECK(rig.current_id() == playing);
+  const auto fully_visible = [&](std::string_view id) {
+    const ui::Rect grid = ui::compute_layout(state, controller.viewport(), controller.input_mode())
+                              .library_scroll.grid_rect;
+    const ui::Rect card = widget_rect(controller, id);
+    return card.y >= grid.y - 0.1F && card.y + card.h <= grid.y + grid.h + 0.1F;
+  };
+  CHECK(fully_visible("library_card_34"));
+  for (int i = 0; i < 10; ++i) {
+    controller.handle_key(Key::Up);
+  }
+  CHECK(state.focused_id == "library_card_14");
+  CHECK(fully_visible("library_card_14"));
   controller.handle_key(Key::Enter);
   CHECK(rig.current_id() == "p14");
   CHECK(state.screen == UiScreen::Controls);
 
   open(controller, UiScreen::Library);
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 30; ++i) {
     controller.handle_key(Key::Up);
   }
   CHECK(state.focused_id == "close");
@@ -877,35 +889,65 @@ TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo"
   CHECK(state.screen == UiScreen::None);
 }
 
-TEST_CASE("the library scrolls within its range and picks scrolled rows", "[desktop][library]") {
-  Rig rig(numbered_presets(35));
+TEST_CASE("the library scrolls within its range, opens at current, and filters without changing "
+          "pool",
+          "[desktop][library]") {
+  std::vector<core::PresetMetadata> presets = numbered_presets(35);
+  for (std::size_t i = 0; i < presets.size(); ++i) {
+    presets[i].avg_motion = (i % 3U == 0U) ? 0.01F : (i % 3U == 1U) ? 0.03F : 0.08F;
+  }
+  presets[2].favorite = true;
+  presets[5].favorite = true;
+  Rig rig(presets);
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   // Scrolling a closed library is a no-op.
   const std::uint64_t closed = controller.revision();
-  controller.scroll_drawer(100.0F);
+  CHECK_FALSE(controller.scroll_library(100.0F));
   CHECK(controller.revision() == closed);
-  CHECK(state.drawer_scroll_offset == 0.0F);
+  CHECK(state.library_scroll_offset == 0.0F);
 
+  // Select a visual far down the catalog and confirm opening scrolls to it.
+  REQUIRE(rig.session.director().select_preset("p30"));
   controller.handle_key(Key::D);
   REQUIRE(state.visuals.size() == 35U);
-  const ui::DrawerScrollInfo scroll =
-      ui::compute_layout(state, controller.viewport(), ui::InputMode::Pointer).drawer_scroll;
-  REQUIRE(scroll.max_scroll > 0.0F);
-  CHECK(controller.is_point_in_drawer(scroll.drawer_rect.x + 10.0F, scroll.drawer_rect.y + 10.0F));
-  CHECK_FALSE(controller.is_point_in_drawer(10.0F, 360.0F));
+  const ui::LibraryScrollInfo opened_scroll =
+      ui::compute_layout(state, controller.viewport(), ui::InputMode::Pointer).library_scroll;
+  REQUIRE(opened_scroll.max_scroll > 0.0F);
+  CHECK(state.library_scroll_offset > 0.0F);
+  CHECK(controller.is_point_in_library(opened_scroll.panel_rect.x + 10.0F,
+                                       opened_scroll.panel_rect.y + 10.0F));
+  CHECK_FALSE(controller.is_point_in_library(10.0F, 360.0F));
 
-  // Negative scroll clamps to 0 without a new revision; NaN is ignored.
+  // Filter chips filter the grid without changing what plays next.
+  REQUIRE(rig.session.director().pool() == core::PlaybackPool::Everything);
+  click(controller, "library_chip_liked");
+  CHECK(state.library_filter == ui::LibraryFilter::Liked);
+  CHECK(rig.session.director().pool() == core::PlaybackPool::Everything);
+  CHECK(state.library_scroll_offset == 0.0F);
+  click(controller, "library_card_1"); // Second liked visual is p5.
+  CHECK(rig.current_id() == "p5");
+  CHECK(state.screen == UiScreen::Controls);
+
+  // Reopen, reset to top, and verify clamping and shape changes.
+  controller.handle_key(Key::D);
+  controller.scroll_library(-opened_scroll.max_scroll);
   const std::uint64_t top = controller.revision();
-  controller.scroll_drawer(-50.0F);
-  controller.scroll_drawer(std::numeric_limits<float>::quiet_NaN());
-  CHECK(state.drawer_scroll_offset == 0.0F);
+  CHECK_FALSE(controller.scroll_library(-50.0F));
+  CHECK_FALSE(controller.scroll_library(std::numeric_limits<float>::quiet_NaN()));
+  CHECK(state.library_scroll_offset == 0.0F);
   CHECK(controller.revision() == top);
 
-  controller.scroll_drawer(620.0F);
-  CHECK(state.drawer_scroll_offset == Catch::Approx(620.0F));
+  CHECK(controller.scroll_library(420.0F));
+  CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
   CHECK(controller.revision() > top);
+
+  // Changing viewport shape preserves the scroll position (clamped to new bounds).
+  controller.set_viewport(ui::foldable_viewport());
+  CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
+  controller.set_viewport(ui::desktop_viewport());
+  CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
 
   // Changing the visual, or waiting, keeps the order and the position.
   const std::vector<ui::VisualItem> order = state.visuals;
@@ -914,18 +956,109 @@ TEST_CASE("the library scrolls within its range and picks scrolled rows", "[desk
   rig.run(40);
   CHECK(rig.current_id() == playing);
   CHECK(state.visuals == order);
-  CHECK(state.drawer_scroll_offset == Catch::Approx(620.0F));
+  CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
 
-  // A row half under the header does not take the header's click.
-  click(controller, "drawer_header");
+  // A card half under the header does not take the header's click.
+  click(controller, "library_header");
   CHECK(rig.current_id() == playing);
   CHECK(state.screen == UiScreen::Library);
 
-  controller.scroll_drawer(scroll.max_scroll + 1000.0F);
-  CHECK(state.drawer_scroll_offset == Catch::Approx(scroll.max_scroll));
-  click(controller, "drawer_item_34");
+  CHECK(controller.scroll_library(opened_scroll.max_scroll + 1000.0F));
+  CHECK(state.library_scroll_offset == Catch::Approx(opened_scroll.max_scroll));
+  click(controller, "library_card_34");
   CHECK(rig.current_id() == "p34");
-  CHECK(state.drawer_scroll_offset == 0.0F);
+  CHECK(state.library_scroll_offset == 0.0F);
+}
+
+TEST_CASE("scrolling a 10,000-entry filtered library reuses its cache without rebuilding",
+          "[desktop][library]") {
+  std::vector<core::PresetMetadata> presets = numbered_presets(10000);
+  for (std::size_t i = 0; i < presets.size(); ++i) {
+    presets[i].avg_motion = (i % 4U == 0U) ? 0.01F : (i % 4U == 1U) ? 0.08F : 0.03F;
+    presets[i].favorite = (i % 2U == 0U);
+  }
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  controller.handle_key(Key::D);
+  REQUIRE(state.visuals.size() == 10000U);
+  REQUIRE(state.library_cache != nullptr);
+  const auto all_cache = state.library_cache;
+  CHECK(all_cache->counts.all == 10000U);
+  CHECK(all_cache->counts.calm == 2500U);
+  CHECK(all_cache->counts.liked == 5000U);
+
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Calm});
+  REQUIRE(state.library_cache != nullptr);
+  REQUIRE(state.library_cache != all_cache);
+  const auto calm_cache = state.library_cache;
+  CHECK(calm_cache->filter == ui::LibraryFilter::Calm);
+  CHECK(calm_cache->filtered_indices.size() == 2500U);
+
+  const std::uint64_t before_scroll = controller.revision();
+  REQUIRE(controller.scroll_library(5000.0F));
+  CHECK(state.library_scroll_offset == Catch::Approx(5000.0F));
+  CHECK(controller.revision() > before_scroll);
+  CHECK(state.library_cache == calm_cache);
+
+  const ui::LayoutResult layout =
+      ui::compute_layout(state, controller.viewport(), controller.input_mode());
+  CHECK(layout.library_scroll.filtered_count == 2500U);
+  CHECK(layout.library_scroll.laid_out_cards < 40U);
+
+  // Ticking without catalog changes keeps the exact cache and revision.
+  const std::uint64_t after_scroll = controller.revision();
+  controller.tick(1.0 / 60.0);
+  CHECK(controller.revision() == after_scroll);
+  CHECK(state.library_cache == calm_cache);
+
+  // Direct catalog mutation via Director refreshes visuals and cache.
+  rig.director().set_favorite("p1", true);
+  controller.tick(0.0);
+  CHECK(state.library_cache != calm_cache);
+  CHECK(state.library_cache->counts.liked == 5001U);
+  CHECK(controller.revision() > after_scroll);
+
+  // Closing and reopening resets filter to All and refreshes the cache filter.
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::All);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->filter == ui::LibraryFilter::All);
+  CHECK(state.library_cache->counts.liked == 5001U);
+}
+
+TEST_CASE("Tab keeps a newly focused library chip or card scrolled into view", "[desktop][focus]") {
+  Rig rig(numbered_presets(35));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  REQUIRE(rig.director().select_preset("p34"));
+  controller.handle_key(Key::D);
+  REQUIRE(state.library_scroll_offset > 0.0F);
+
+  // Tabbing cycles through visible focusable widgets and keeps chips/cards in view.
+  controller.set_viewport(ui::narrow_phone_viewport());
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::All});
+  controller.scroll_library_chips(1000.0F);
+  REQUIRE(state.library_chip_scroll_offset > 0.0F);
+  controller.handle_key(Key::Tab);
+  // Keep pressing Tab until a chip receives focus and verify it is scrolled back into view.
+  bool saw_chip = false;
+  for (int i = 0; i < 40; ++i) {
+    if (ui::library_filter_for_chip(state.focused_id).has_value()) {
+      saw_chip = true;
+      const ui::LayoutResult layout =
+          ui::compute_layout(state, controller.viewport(), controller.input_mode());
+      const ui::Rect chip = widget_rect(controller, state.focused_id);
+      const ui::Rect& strip = layout.library_scroll.chips_rect;
+      CHECK(chip.x >= strip.x - 0.5F);
+      CHECK(chip.x + chip.w <= strip.x + strip.w + 0.5F);
+      break;
+    }
+    controller.handle_key(Key::Tab);
+  }
+  CHECK(saw_chip);
 }
 
 TEST_CASE("the revision changes only with what is drawn", "[desktop]") {

@@ -232,7 +232,8 @@ TEST_CASE("swipes change presets without revealing the overlay", "[android]") {
   CHECK(rig.current_id() == first);
 }
 
-TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset tap-to-select",
+TEST_CASE("TouchTracker disambiguates library drag-scroll from card tap-to-select and adds "
+          "deterministic momentum",
           "[android]") {
   std::vector<core::PresetMetadata> many;
   many.reserve(32);
@@ -261,71 +262,109 @@ TEST_CASE("TouchTracker disambiguates vertical drawer drag-scroll from preset ta
   REQUIRE(controller.state().screen == ui::UiScreen::Library);
   REQUIRE(controller.state().visuals.size() == 32);
 
+  // Scroll back to top if opening centered on a later preset.
+  controller.scroll_library(-100000.0F);
   const std::string initial_preset = session.director().current_preset()->name;
-  const TouchPoint start = widget_center(controller, "drawer_item_2");
-  REQUIRE(controller.is_point_in_drawer(start.x, start.y));
+  const TouchPoint start = widget_center(controller, "library_card_2");
+  REQUIRE(controller.is_point_in_library(start.x, start.y));
 
-  // 1. Vertical drag inside the drawer past threshold (10dp * 3.0 = 30px) enters drag-scroll,
-  // emits continuous scroll deltas, and suppresses tap-to-select on finger up.
+  // 1. Vertical drag inside the library past threshold (10dp * 3.0 = 30px) enters drag-scroll,
+  // emits continuous scroll deltas, suppresses tap-to-select, and starts momentum on lift.
   TouchTracker tracker;
-  REQUIRE(touch_target(controller, start) == TouchTarget::Drawer);
-  tracker.down(1, start, 0, TouchTarget::Drawer, kDensity);
+  REQUIRE(touch_target(controller, start) == TouchTarget::Library);
+  tracker.down(1, start, 0, TouchTarget::Library, kDensity);
   // Small initial jitter (12px < 30px) does not start scrolling yet.
-  CHECK(tracker.motion(1, {start.x, start.y - 12.0F}, kDensity) == 0.0F);
-  CHECK_FALSE(tracker.is_dragging_drawer());
+  CHECK(tracker.motion(1, {start.x, start.y - 12.0F}, 16 * kMs, kDensity).dy == 0.0F);
+  CHECK_FALSE(tracker.is_dragging_library());
 
-  // Dragging upward by 400px scrolls down the preset list.
-  const float delta1 = tracker.motion(1, {start.x, start.y - 400.0F}, kDensity);
-  CHECK(delta1 == 400.0F);
-  CHECK(tracker.is_dragging_drawer());
-  controller.scroll_drawer(delta1);
-  CHECK(controller.state().drawer_scroll_offset == 400.0F);
+  // Dragging upward by 200px scrolls down the grid.
+  const float delta1 = tracker.motion(1, {start.x, start.y - 200.0F}, 32 * kMs, kDensity).dy;
+  CHECK(delta1 == 200.0F);
+  CHECK(tracker.is_dragging_library());
+  controller.scroll_library(delta1);
+  CHECK(controller.state().library_scroll_offset == 200.0F);
 
-  // Continuing drag by another 600px accumulates scroll offset smoothly.
-  const float delta2 = tracker.motion(1, {start.x, start.y - 1000.0F}, kDensity);
-  CHECK(delta2 == 600.0F);
-  controller.scroll_drawer(delta2);
-  CHECK(controller.state().drawer_scroll_offset == 1000.0F);
+  // Continuing drag by another 300px accumulates scroll offset smoothly.
+  const float delta2 = tracker.motion(1, {start.x, start.y - 500.0F}, 48 * kMs, kDensity).dy;
+  CHECK(delta2 == 300.0F);
+  controller.scroll_library(delta2);
+  CHECK(controller.state().library_scroll_offset == 500.0F);
 
-  // Even if finger drags back near start before lifting, tap-to-select stays suppressed.
+  // Lift immediately: tap-to-select stays suppressed and momentum begins.
   const std::optional<Gesture> drag_up =
-      tracker.up(1, {start.x, start.y - 1000.0F}, 250 * kMs, kDensity);
+      tracker.up(1, {start.x, start.y - 500.0F}, 48 * kMs, kDensity);
   REQUIRE(drag_up.has_value());
   CHECK(*drag_up == Gesture::None);
-  CHECK_FALSE(tracker.is_dragging_drawer());
-  apply_gesture(controller, *drag_up, {start.x, start.y - 1000.0F});
+  CHECK_FALSE(tracker.is_dragging_library());
+  CHECK(tracker.has_momentum());
+  apply_gesture(controller, *drag_up, {start.x, start.y - 500.0F});
   CHECK(session.director().current_preset()->name == initial_preset);
 
-  // 2. A short tap (below drag threshold) inside the scrolled drawer selects the exact scrolled
-  // row cleanly.
-  // Pick a visible scrolled row well past index 0 (e.g. drawer_item_8).
-  const TouchPoint tap_target = widget_center(controller, "drawer_item_8");
+  // Momentum runs deterministically from frame timestamps.
+  const float m1 = tracker.take_momentum_scroll(64 * kMs, kDensity).dy;
+  const float m2 = tracker.take_momentum_scroll(80 * kMs, kDensity).dy;
+  CHECK(m1 > 0.0F);
+  CHECK(m2 > 0.0F);
+  CHECK(m2 < m1); // Decelerates.
+  controller.scroll_library(m1 + m2);
+  CHECK(controller.state().library_scroll_offset > 500.0F);
+
+  // Replaying the exact same event timestamps yields bit-identical momentum deltas.
+  TouchTracker replay;
+  replay.down(1, start, 0, TouchTarget::Library, kDensity);
+  (void)replay.motion(1, {start.x, start.y - 12.0F}, 16 * kMs, kDensity);
+  (void)replay.motion(1, {start.x, start.y - 200.0F}, 32 * kMs, kDensity);
+  (void)replay.motion(1, {start.x, start.y - 500.0F}, 48 * kMs, kDensity);
+  (void)replay.up(1, {start.x, start.y - 500.0F}, 48 * kMs, kDensity);
+  CHECK(replay.take_momentum_scroll(64 * kMs, kDensity).dy == m1);
+  CHECK(replay.take_momentum_scroll(80 * kMs, kDensity).dy == m2);
+
+  // Holding still past the velocity window before lifting yields zero momentum.
+  TouchTracker paused_drag;
+  paused_drag.down(1, start, 0, TouchTarget::Library, kDensity);
+  (void)paused_drag.motion(1, {start.x, start.y - 200.0F}, 32 * kMs, kDensity);
+  (void)paused_drag.up(1, {start.x, start.y - 200.0F}, 250 * kMs, kDensity);
+  CHECK_FALSE(paused_drag.has_momentum());
+
+  // 2. A short tap (below drag threshold) inside the scrolled library selects the exact card.
+  const TouchPoint tap_target = widget_center(controller, "library_card_8");
   const std::string expected_name = controller.state().visuals[8].title;
-  tracker.down(2, tap_target, 0, touch_target(controller, tap_target), kDensity);
-  CHECK(tracker.motion(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, kDensity) == 0.0F);
-  CHECK_FALSE(tracker.is_dragging_drawer());
+  tracker.down(2, tap_target, 300 * kMs, touch_target(controller, tap_target), kDensity);
+  CHECK(tracker.motion(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, 350 * kMs, kDensity).dy ==
+        0.0F);
+  CHECK_FALSE(tracker.is_dragging_library());
   const std::optional<Gesture> tap_up =
-      tracker.up(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, 120 * kMs, kDensity);
+      tracker.up(2, {tap_target.x + 4.0F, tap_target.y + 10.0F}, 420 * kMs, kDensity);
   REQUIRE(tap_up.has_value());
   CHECK(*tap_up == Gesture::Tap);
   apply_gesture(controller, *tap_up, {tap_target.x + 4.0F, tap_target.y + 10.0F});
   CHECK(session.director().current_preset()->name == expected_name);
 
-  // 3. Motion starting outside the drawer never emits scroll deltas.
+  // 3. Motion starting outside the library never emits scroll deltas.
   tracker.down(3, {540.0F, 100.0F}, 0, TouchTarget::BesideSheet, kDensity);
-  CHECK(tracker.motion(3, {540.0F, 500.0F}, kDensity) == 0.0F);
-  CHECK_FALSE(tracker.is_dragging_drawer());
+  CHECK(tracker.motion(3, {540.0F, 500.0F}, 50 * kMs, kDensity).dy == 0.0F);
+  CHECK_FALSE(tracker.is_dragging_library());
   CHECK(tracker.up(3, {540.0F, 500.0F}, 200 * kMs, kDensity) == Gesture::None);
 
-  // 4. Second finger cancels an active drawer drag cleanly.
-  tracker.down(4, start, 0, TouchTarget::Drawer, kDensity);
-  CHECK(tracker.motion(4, {start.x, start.y - 100.0F}, kDensity) == 100.0F);
-  CHECK(tracker.is_dragging_drawer());
-  tracker.down(5, {start.x + 50.0F, start.y}, 50 * kMs, TouchTarget::Drawer, kDensity);
-  CHECK_FALSE(tracker.is_dragging_drawer());
-  CHECK(tracker.motion(4, {start.x, start.y - 200.0F}, kDensity) == 0.0F);
+  // 4. Second finger cancels an active library drag cleanly.
+  tracker.down(4, start, 0, TouchTarget::Library, kDensity);
+  CHECK(tracker.motion(4, {start.x, start.y - 100.0F}, 20 * kMs, kDensity).dy == 100.0F);
+  CHECK(tracker.is_dragging_library());
+  tracker.down(5, {start.x + 50.0F, start.y}, 50 * kMs, TouchTarget::Library, kDensity);
+  CHECK_FALSE(tracker.is_dragging_library());
+  CHECK(tracker.motion(4, {start.x, start.y - 200.0F}, 70 * kMs, kDensity).dy == 0.0F);
   CHECK_FALSE(tracker.up(5, {start.x + 50.0F, start.y}, 80 * kMs, kDensity).has_value());
   CHECK(tracker.up(4, {start.x, start.y - 200.0F}, 90 * kMs, kDensity) == Gesture::None);
+  CHECK_FALSE(tracker.has_momentum());
+
+  // 5. Horizontal drag on the chip strip scrolls chips horizontally.
+  TouchTracker chip_tracker;
+  chip_tracker.down(6, {200.0F, 260.0F}, 0, TouchTarget::LibraryChips, kDensity);
+  const hosts::android::ScrollDelta chip_delta =
+      chip_tracker.motion(6, {80.0F, 262.0F}, 32 * kMs, kDensity);
+  CHECK(chip_delta.dx == 120.0F);
+  CHECK(chip_delta.dy == 0.0F);
+  CHECK(chip_tracker.is_dragging_chips());
 }
 
 TEST_CASE("a tap on the visual acts after the double tap window", "[android]") {

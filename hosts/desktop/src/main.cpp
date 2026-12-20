@@ -174,14 +174,26 @@ public:
         controller_.handle_pointer_motion(-1.0F, -1.0F);
         break;
       case SDL_EVENT_MOUSE_WHEEL:
-        if (controller_.state().screen == ui::UiScreen::Library && event.wheel.y != 0.0F) {
+        if (controller_.state().screen == ui::UiScreen::Library) {
           const ui::LayoutResult layout = ui::compute_layout(
               controller_.state(), controller_.viewport(), controller_.input_mode());
-          const float fallback_step = 62.0F * window_size(window_).density;
-          const float step = layout.drawer_scroll.item_stride > 0.0F
-                                 ? layout.drawer_scroll.item_stride
-                                 : fallback_step;
-          controller_.scroll_drawer(-event.wheel.y * step);
+          const float density = window_size(window_).density;
+          const float mx = event.wheel.mouse_x * density;
+          const float my = event.wheel.mouse_y * density;
+          const ui::Rect& chips = layout.library_scroll.chips_rect;
+          const bool in_chips =
+              mx >= chips.x && my >= chips.y && mx < chips.x + chips.w && my < chips.y + chips.h;
+          if (event.wheel.x != 0.0F) {
+            controller_.scroll_library_chips(event.wheel.x * 64.0F * density);
+          } else if (event.wheel.y != 0.0F && in_chips) {
+            controller_.scroll_library_chips(-event.wheel.y * 64.0F * density);
+          } else if (event.wheel.y != 0.0F) {
+            const float fallback_step = 120.0F * density;
+            const float step = layout.library_scroll.row_stride > 0.0F
+                                   ? layout.library_scroll.row_stride * 0.5F
+                                   : fallback_step;
+            controller_.scroll_library(-event.wheel.y * step);
+          }
         }
         break;
       case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:

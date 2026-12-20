@@ -29,8 +29,9 @@ constexpr double kTooltipSeconds = 0.5;
 constexpr double kPanelFloor = 0.05;
 
 // Compares what the layout of the open screen draws. `ring_progress` and `panel_reveal` are left
-// out: renderers read them when they draw.
-bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
+// out: renderers read them when they draw. `visuals_same` tracks changes to `state_.visuals`
+// without deep-comparing or copying the vector.
+bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
   if (a.screen != b.screen || a.message != b.message || a.heart != b.heart ||
       a.focused_id != b.focused_id || a.focus_visible != b.focus_visible ||
       a.hovered_id != b.hovered_id || a.tooltip != b.tooltip ||
@@ -54,8 +55,10 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
   case UiScreen::Controls:
     return true;
   case UiScreen::Library:
-    return a.visual_id == b.visual_id && a.visuals == b.visuals &&
-           a.drawer_scroll_offset == b.drawer_scroll_offset;
+    return a.visual_id == b.visual_id && visuals_same && a.skip_flashing == b.skip_flashing &&
+           a.library_filter == b.library_filter &&
+           a.library_scroll_offset == b.library_scroll_offset &&
+           a.library_chip_scroll_offset == b.library_chip_scroll_offset;
   case UiScreen::Mood:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
            a.can_switch_style == b.can_switch_style && a.mood_thumbnails == b.mood_thumbnails;
@@ -65,23 +68,18 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b) {
   }
 }
 
-bool contains(const ui::Rect& rect, float x, float y) {
-  return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
+void copy_without_library_data(ui::UiState& dst, ui::UiState& src) {
+  auto visuals = std::move(src.visuals);
+  auto cache = std::move(src.library_cache);
+  dst = src;
+  src.visuals = std::move(visuals);
+  src.library_cache = std::move(cache);
+  dst.visuals.clear();
+  dst.library_cache.reset();
 }
 
-bool same_visuals(const core::PresetCatalog& catalog, const std::vector<ui::VisualItem>& visuals) {
-  std::size_t idx = 0;
-  for (const core::PresetMetadata& preset : catalog.presets()) {
-    if (!core::is_eligible(preset, core::PresetTier::DesktopOnly)) {
-      continue;
-    }
-    if (idx >= visuals.size() || visuals[idx].id != preset.id ||
-        visuals[idx].liked != preset.favorite) {
-      return false;
-    }
-    ++idx;
-  }
-  return idx == visuals.size();
+bool contains(const ui::Rect& rect, float x, float y) {
+  return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
 }
 
 const std::string& title_of(const core::PresetMetadata& preset) {
@@ -96,28 +94,6 @@ bool hit_widget(const ui::WidgetBox& widget, float x, float y) {
     return false;
   }
   return true;
-}
-
-std::optional<std::size_t> drawer_item_index(std::string_view id) {
-  constexpr std::string_view kPrefix = "drawer_item_";
-  if (!id.starts_with(kPrefix)) {
-    return std::nullopt;
-  }
-  const std::string_view suffix = id.substr(kPrefix.size());
-  if (suffix.empty()) {
-    return std::nullopt;
-  }
-  std::size_t index = 0;
-  const char* end = suffix.data() + suffix.size();
-  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return index;
-}
-
-std::string drawer_item_id(std::size_t index) {
-  return "drawer_item_" + std::to_string(index);
 }
 
 KeyBinding ui_action(UiAction action, ui::UiActionArgs args = {}) {
@@ -390,9 +366,21 @@ HostRequest DesktopController::go_back() {
 }
 
 HostRequest DesktopController::press(std::string_view widget_id) {
-  if (const std::optional<std::size_t> index = drawer_item_index(widget_id);
-      index && *index < state_.visuals.size()) {
-    return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*index].id});
+  if (const std::optional<std::size_t> filtered = ui::library_card_index(widget_id)) {
+    const std::optional<std::size_t> actual =
+        (state_.library_filter != ui::LibraryFilter::All && state_.library_cache != nullptr &&
+         state_.library_cache->counts.all == state_.visuals.size() &&
+         state_.library_cache->filter == state_.library_filter &&
+         *filtered < state_.library_cache->filtered_indices.size())
+            ? std::optional<std::size_t>(state_.library_cache->filtered_indices[*filtered])
+            : ui::find_filtered_visual_index(state_.visuals, state_.library_filter, *filtered);
+    if (actual && *actual < state_.visuals.size()) {
+      return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*actual].id});
+    }
+    return dispatch(UiAction::ShowOverlay);
+  }
+  if (const std::optional<ui::LibraryFilter> filter = ui::library_filter_for_chip(widget_id)) {
+    return dispatch(UiAction::SetLibraryFilter, {.filter = *filter});
   }
   if (const std::optional<KeyBinding> action = action_for_widget(widget_id)) {
     return dispatch(action->action, action->args);
@@ -454,17 +442,37 @@ ui::LayoutResult DesktopController::layout() const {
   return ui::compute_layout(state_, viewport_, input_mode_);
 }
 
-void DesktopController::scroll_drawer(float delta_y) {
-  if (state_.screen != UiScreen::Library || !std::isfinite(delta_y)) {
-    return;
+bool DesktopController::scroll_library(float delta_y) {
+  if (state_.screen != UiScreen::Library || !std::isfinite(delta_y) || delta_y == 0.0F) {
+    return false;
   }
-  const ui::DrawerScrollInfo scroll = layout().drawer_scroll;
-  state_.drawer_scroll_offset = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
+  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
+  const bool moved = std::abs(next - state_.library_scroll_offset) > 1e-4F;
+  state_.library_scroll_offset = next;
   sync();
+  return moved;
 }
 
-bool DesktopController::is_point_in_drawer(float x, float y) const {
-  return state_.screen == UiScreen::Library && contains(layout().drawer_scroll.drawer_rect, x, y);
+bool DesktopController::scroll_library_chips(float delta_x) {
+  if (state_.screen != UiScreen::Library || !std::isfinite(delta_x) || delta_x == 0.0F) {
+    return false;
+  }
+  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  const float next =
+      std::clamp(scroll.chips_scroll_offset + delta_x, 0.0F, scroll.chips_max_scroll);
+  const bool moved = std::abs(next - state_.library_chip_scroll_offset) > 1e-4F;
+  state_.library_chip_scroll_offset = next;
+  sync();
+  return moved;
+}
+
+bool DesktopController::is_point_in_library(float x, float y) const {
+  return state_.screen == UiScreen::Library && contains(layout().library_scroll.panel_rect, x, y);
+}
+
+bool DesktopController::is_point_in_library_chips(float x, float y) const {
+  return state_.screen == UiScreen::Library && contains(layout().library_scroll.chips_rect, x, y);
 }
 
 bool DesktopController::is_point_on_visual(float x, float y) const {
@@ -512,9 +520,19 @@ void DesktopController::set_screen(UiScreen screen) {
   panel_time_ = 0.0;
   hover({});
   state_.screen = screen;
-  state_.drawer_scroll_offset = 0.0F;
+  state_.library_scroll_offset = 0.0F;
+  state_.library_chip_scroll_offset = 0.0F;
   state_.focused_id.clear();
   state_.focus_visible = state_.focus_visible && screen != UiScreen::None;
+  if (screen == UiScreen::Library) {
+    state_.library_filter = ui::LibraryFilter::All;
+    project_playback();
+    refresh_visuals();
+    if (state_.library_cache != nullptr && state_.library_cache->filter != ui::LibraryFilter::All) {
+      rebuild_library_cache(state_.library_cache->counts);
+    }
+    scroll_library_to_current();
+  }
   if (ui::is_sheet(screen)) {
     clear_message();
   }
@@ -557,30 +575,91 @@ void DesktopController::hide_visual() {
   }
 }
 
+void DesktopController::scroll_library_to_current() {
+  if (state_.screen != UiScreen::Library) {
+    return;
+  }
+  const std::optional<std::size_t> pos =
+      ui::find_filtered_position(state_.visuals, state_.library_filter, state_.visual_id);
+  if (!pos.has_value()) {
+    state_.library_scroll_offset = 0.0F;
+    return;
+  }
+  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  if (scroll.max_scroll <= 0.0F || scroll.row_stride <= 0.0F) {
+    state_.library_scroll_offset = 0.0F;
+    return;
+  }
+  const std::size_t row = *pos / 2U;
+  const float row_top = static_cast<float>(row) * scroll.row_stride;
+  const float target = row_top - (scroll.grid_rect.h - scroll.row_height) * 0.5F;
+  state_.library_scroll_offset = std::clamp(target, 0.0F, scroll.max_scroll);
+}
+
+void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
+  if (state_.screen != UiScreen::Library) {
+    return;
+  }
+  const std::string target_id = ui::library_chip_id(filter);
+  const ui::LayoutResult current = layout();
+  const ui::LibraryScrollInfo& scroll = current.library_scroll;
+  if (scroll.chips_max_scroll <= 0.0F) {
+    state_.library_chip_scroll_offset = 0.0F;
+    return;
+  }
+  for (const ui::WidgetBox& w : current.widgets) {
+    if (w.id != target_id) {
+      continue;
+    }
+    const float left = scroll.chips_rect.x;
+    const float right = scroll.chips_rect.x + scroll.chips_rect.w;
+    float next = scroll.chips_scroll_offset;
+    if (w.rect.x < left) {
+      next -= left - w.rect.x;
+    } else if (w.rect.x + w.rect.w > right) {
+      next += w.rect.x + w.rect.w - right;
+    }
+    state_.library_chip_scroll_offset = std::clamp(next, 0.0F, scroll.chips_max_scroll);
+    break;
+  }
+}
+
+void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll) {
+  if (const std::optional<std::size_t> target = ui::library_card_index(state_.focused_id)) {
+    const float top = static_cast<float>(*target / 2U) * scroll.row_stride;
+    const float min_offset = std::max(top + scroll.row_height - scroll.grid_rect.h, 0.0F);
+    state_.library_scroll_offset = std::clamp(scroll.scroll_offset, std::min(min_offset, top),
+                                              std::min(top, scroll.max_scroll));
+  } else if (const std::optional<ui::LibraryFilter> chip =
+                 ui::library_filter_for_chip(state_.focused_id)) {
+    reveal_library_chip(*chip);
+  }
+}
+
+void DesktopController::rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts) {
+  state_.library_cache =
+      ui::build_library_cache(state_.visuals, state_.library_filter, known_counts);
+}
+
 void DesktopController::move_focus(ui::DPadKey direction) {
   auto_hide_.restart();
   const ui::LayoutResult current = layout();
-  const std::optional<std::size_t> row = drawer_item_index(current.focused_id);
+  const std::optional<std::size_t> card = ui::library_card_index(current.focused_id);
+  const std::size_t count = current.library_scroll.filtered_count;
   if (!current.focus_visible) {
     state_.focus_visible = true;
     state_.focused_id = current.focused_id;
-  } else if (row && direction == ui::DPadKey::Down && *row + 1 < state_.visuals.size()) {
-    state_.focused_id = drawer_item_id(*row + 1);
-  } else if (row && direction == ui::DPadKey::Up && *row > 0) {
-    state_.focused_id = drawer_item_id(*row - 1);
+  } else if (card && direction == ui::DPadKey::Down && *card + 2U < count) {
+    state_.focused_id = ui::library_card_id(*card + 2U);
+  } else if (card && direction == ui::DPadKey::Down && (*card % 2U) == 1U && *card + 1U < count) {
+    state_.focused_id = ui::library_card_id(*card + 1U);
+  } else if (card && direction == ui::DPadKey::Up && *card >= 2U) {
+    state_.focused_id = ui::library_card_id(*card - 2U);
   } else {
     const ui::DPadKey keys[1]{direction};
     state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
   }
-  // The layout only has the rows in view, so bring the focused one there.
-  if (const std::optional<std::size_t> target = drawer_item_index(state_.focused_id)) {
-    const ui::DrawerScrollInfo& scroll = current.drawer_scroll;
-    const float top = static_cast<float>(*target) * scroll.item_stride;
-    const float row_h =
-        scroll.content_height - static_cast<float>(state_.visuals.size() - 1U) * scroll.item_stride;
-    state_.drawer_scroll_offset = std::clamp(
-        scroll.scroll_offset, std::min(std::max(top + row_h - scroll.list_rect.h, 0.0F), top), top);
-  }
+  reveal_library_focus(current.library_scroll);
   sync();
 }
 
@@ -602,6 +681,7 @@ void DesktopController::focus_next() {
   }
   state_.focused_id = it != ids.end() ? *it : ids.front();
   state_.focus_visible = true;
+  reveal_library_focus(current.library_scroll);
   sync();
 }
 
@@ -706,6 +786,17 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
       }
     }
     break;
+  case UiAction::SetLibraryFilter:
+    if (state_.library_filter != args.filter) {
+      state_.library_filter = args.filter;
+      const std::optional<ui::LibraryCounts> known_counts =
+          state_.library_cache != nullptr ? std::optional(state_.library_cache->counts)
+                                          : std::nullopt;
+      rebuild_library_cache(known_counts);
+    }
+    state_.library_scroll_offset = 0.0F;
+    reveal_library_chip(args.filter);
+    break;
   case UiAction::ToggleEngine:
     request = HostRequest::ToggleEngine;
     break;
@@ -762,8 +853,10 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
   }
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
-  if (changed && state_.drawer_scroll_offset > 0.0F) {
-    state_.drawer_scroll_offset = layout().drawer_scroll.scroll_offset;
+  if (changed && state_.screen == UiScreen::Library) {
+    const ui::LibraryScrollInfo scroll = layout().library_scroll;
+    state_.library_scroll_offset = scroll.scroll_offset;
+    state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
     sync();
   }
 }
@@ -799,9 +892,18 @@ void DesktopController::set_frame_stats(float fps, float internal_scale) {
 
 // The listed director changed: its ids mean nothing to the next one.
 void DesktopController::forget_visuals() {
+  const bool had_visuals = !state_.visuals.empty() || state_.library_cache != nullptr;
   state_.visuals.clear();
+  state_.library_cache.reset();
   state_.mood_thumbnails = {};
-  state_.drawer_scroll_offset = 0.0F;
+  state_.library_scroll_offset = 0.0F;
+  state_.library_chip_scroll_offset = 0.0F;
+  visuals_catalog_ = nullptr;
+  visuals_catalog_revision_ = 0;
+  visuals_dirty_ = true;
+  if (had_visuals) {
+    ++visuals_revision_;
+  }
   if (message_ == UiMessage::Hidden) {
     clear_message();
   }
@@ -811,21 +913,34 @@ void DesktopController::refresh_visuals() {
   // All playable visuals in stable catalog order, so switching between them never reorders rows or
   // resets the user's scroll position.
   const app::Director* const source = visuals();
-  if (source == nullptr || same_visuals(source->catalog(), state_.visuals)) {
+  if (source == nullptr) {
     return;
   }
+  const core::PresetCatalog& catalog = source->catalog();
+  if (!visuals_dirty_ && visuals_catalog_ == &catalog &&
+      visuals_catalog_revision_ == catalog.revision()) {
+    return;
+  }
+  visuals_catalog_ = &catalog;
+  visuals_catalog_revision_ = catalog.revision();
+  visuals_dirty_ = false;
   state_.visuals.clear();
   for (const core::PresetMetadata* preset :
-       source->catalog().eligible_for_tier(core::PresetTier::DesktopOnly)) {
+       catalog.eligible_for_tier(core::PresetTier::DesktopOnly)) {
     state_.visuals.push_back({.id = preset->id,
                               .title = title_of(*preset),
                               .author = preset->author,
                               .mood = core::mood_of(*preset),
                               .liked = preset->favorite,
+                              .flashing = core::is_flashing(*preset),
                               .thumbnail = preset->thumbnail});
   }
-  if (state_.drawer_scroll_offset > 0.0F) {
-    state_.drawer_scroll_offset = layout().drawer_scroll.scroll_offset;
+  ++visuals_revision_;
+  rebuild_library_cache();
+  if (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F) {
+    const ui::LibraryScrollInfo scroll = layout().library_scroll;
+    state_.library_scroll_offset = scroll.scroll_offset;
+    state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
   }
 }
 
@@ -877,6 +992,7 @@ void DesktopController::sync() {
   // Never quite 0 while open, so the first frame already draws something.
   state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;
+  state_.skip_flashing = settings_.skip_flashing;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
   state_.heart = !keep_clean && heart_left_ > 0.0;
@@ -889,9 +1005,11 @@ void DesktopController::sync() {
       refresh_visuals();
     }
   }
-  if (!same_overlay_content(last_synced_, state_)) {
+  if (!same_overlay_content(last_synced_, state_,
+                            last_synced_visuals_revision_ == visuals_revision_)) {
     ++revision_;
-    last_synced_ = state_;
+    last_synced_visuals_revision_ = visuals_revision_;
+    copy_without_library_data(last_synced_, state_);
   }
 }
 

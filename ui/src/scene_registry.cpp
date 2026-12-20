@@ -5,19 +5,47 @@
 namespace spectrae::ui {
 
 std::vector<SceneSpec> default_scenes() {
-  const std::vector<std::string> sample_titles{
-      "Geiss - Cosmic Plasma",  "Rovastar - Solar Flare", "Flexi - Bass Mandala",
-      "Unchained - Neon Pulse", "Aderrasi - Starfield",
+  struct SampleMeta {
+    const char* title;
+    const char* author;
+    core::Mood mood;
+    bool liked;
+    bool flashing;
+  };
+  const std::vector<SampleMeta> samples{
+      {"molten glass wrap", "shifter, Geiss", core::Mood::Flow, true, false},
+      {"Fractual dancer", "Shifter, EoS, Phat", core::Mood::Wild, true, true},
+      {"Mash-Up Sphere Xibit", "AdamFX, Geiss", core::Mood::Calm, false, false},
+      {"Mashup (13)", "Royal", core::Mood::Flow, false, false},
+      {"Cerebral Demons", "Krash, Rovastar", core::Mood::Wild, false, true},
+      {"Surface Turbulence", "Martin, QBikal", core::Mood::Calm, false, false},
+      {"submarine", "fiShbRaiN", core::Mood::Calm, true, false},
+      {"starburst 05 phasing", "EoS", core::Mood::Flow, true, false},
   };
 
   std::vector<VisualItem> many_visuals;
   many_visuals.reserve(32);
   for (std::size_t i = 0; i < 32; ++i) {
-    many_visuals.push_back(
-        {.id = std::to_string(i),
-         .title = sample_titles[i % sample_titles.size()] + " " + std::to_string(i + 1)});
+    const SampleMeta& s = samples[i % samples.size()];
+    many_visuals.push_back({
+        .id = std::to_string(i),
+        .title = i < samples.size() ? std::string(s.title)
+                                    : std::string(s.title) + " " + std::to_string(i + 1),
+        .author = s.author,
+        .mood = s.mood,
+        .liked = s.liked,
+        .flashing = s.flashing,
+        .thumbnail = "gallery_thumb_" + std::to_string(i),
+    });
   }
-  const std::vector<VisualItem> few_visuals(many_visuals.begin(), many_visuals.begin() + 5);
+  std::vector<VisualItem> unliked_visuals = many_visuals;
+  for (VisualItem& item : unliked_visuals) {
+    item.liked = false;
+  }
+  std::vector<VisualItem> missing_thumb_visuals = many_visuals;
+  for (std::size_t i = 0; i < missing_thumb_visuals.size(); ++i) {
+    missing_thumb_visuals[i].thumbnail = (i % 2U == 0U) ? "" : "missing_thumb_" + std::to_string(i);
+  }
 
   // The controls with a visual playing; each scene changes what it shows.
   const UiState playing{
@@ -95,30 +123,78 @@ std::vector<SceneSpec> default_scenes() {
               s.tooltip = true;
             }),
       SceneSpec{
-          .id = "preset_drawer_open",
-          .description = "Preset list open with selectable items",
+          .id = "library_first_page",
+          .description = "Thumbnail library first page with chips, playing outline, and Flashes",
           .state =
               UiState{
                   .screen = UiScreen::Library,
-                  .visual_id = "4",
-                  .title = "Unchained - Neon Pulse",
+                  .visual_id = "0",
+                  .title = many_visuals[0].title,
+                  .author = many_visuals[0].author,
                   .liked = true,
-                  .visuals = few_visuals,
-                  .focused_id = "drawer_item_0",
+                  .visuals = many_visuals,
+                  .skip_flashing = true,
+                  .library_filter = LibraryFilter::All,
+                  .focused_id = "library_card_0",
               },
           .dpad_sequence = {},
       },
       SceneSpec{
-          .id = "preset_drawer_scrolled",
-          .description = "32 presets scrolled mid-list with the scrollbar",
+          .id = "library_scrolled",
+          .description = "Thumbnail library scrolled mid-list",
           .state =
               UiState{
                   .screen = UiScreen::Library,
-                  .visual_id = "4",
-                  .title = many_visuals[4].title,
+                  .visual_id = "8",
+                  .title = many_visuals[8].title,
+                  .author = many_visuals[8].author,
                   .visuals = many_visuals,
-                  .drawer_scroll_offset = 180.0F,
-                  .focused_id = "drawer_item_4",
+                  .library_filter = LibraryFilter::All,
+                  .library_scroll_offset = 400.0F,
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "library_liked",
+          .description = "Thumbnail library filtered to Liked visuals",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "0",
+                  .title = many_visuals[0].title,
+                  .author = many_visuals[0].author,
+                  .liked = true,
+                  .visuals = many_visuals,
+                  .library_filter = LibraryFilter::Liked,
+                  .focused_id = "library_chip_liked",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "library_empty_liked",
+          .description = "Thumbnail library Liked filter when nothing is liked yet",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "0",
+                  .title = unliked_visuals[0].title,
+                  .visuals = unliked_visuals,
+                  .library_filter = LibraryFilter::Liked,
+                  .focused_id = "library_chip_liked",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "library_missing_thumbnails",
+          .description = "Thumbnail library with missing thumbnails showing name placeholders",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "0",
+                  .title = missing_thumb_visuals[0].title,
+                  .visuals = missing_thumb_visuals,
+                  .library_filter = LibraryFilter::All,
+                  .focused_id = "library_card_0",
               },
           .dpad_sequence = {},
       },
@@ -167,7 +243,13 @@ std::vector<SceneSpec> default_scenes() {
 
 SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport) {
   const InputMode mode = default_input_mode(viewport);
-  LayoutResult layout = compute_layout(scene.state, viewport, mode);
+  UiState effective_state = scene.state;
+  LayoutResult layout = compute_layout(effective_state, viewport, mode);
+  if (scene.id == "library_scrolled" && layout.library_scroll.max_scroll > 0.0F) {
+    effective_state.library_scroll_offset =
+        std::min(layout.library_scroll.max_scroll, layout.library_scroll.row_stride * 3.0F);
+    layout = compute_layout(effective_state, viewport, mode);
+  }
 
   std::vector<std::string> focus_chain;
   if (!layout.focused_id.empty()) {
@@ -183,7 +265,7 @@ SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport)
         focus_chain.push_back(cur);
       }
     }
-    UiState final_state = scene.state;
+    UiState final_state = effective_state;
     final_state.focused_id = cur;
     layout = compute_layout(final_state, viewport, mode);
   }

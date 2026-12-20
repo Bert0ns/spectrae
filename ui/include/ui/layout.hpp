@@ -48,8 +48,9 @@ struct WidgetBox {
   std::string accessible_label{};
   std::optional<IconId> icon{}; // Centered, in `fg_rgba`.
   float icon_px = 0.0F;
-  std::optional<std::string> image_key{}; // Drawn inside `rect` with `corner_radius`.
-  ColorRgba border_rgba{0, 0, 0, 0};      // Drawn inside `rect`, `border_width` wide.
+  std::string image_key{}; // Drawn over `bg_rgba` when non-empty.
+  ColorRgba image_placeholder_rgba{0, 0, 0, 0};
+  ColorRgba border_rgba{0, 0, 0, 0}; // Inner border around `rect`, `border_width` wide.
   float border_width = 0.0F;
   ColorRgba outline_rgba{0, 0, 0, 0}; // Outline around the icon, `outline_px` wide.
   float outline_px = 0.0F;
@@ -68,14 +69,21 @@ struct FocusLink {
   std::string right{};
 };
 
-struct DrawerScrollInfo {
+struct LibraryScrollInfo {
   bool open = false;
-  Rect drawer_rect{};
-  Rect list_rect{};
+  Rect panel_rect{};
+  Rect grid_rect{};
+  Rect chips_rect{};
   float content_height = 0.0F;
   float scroll_offset = 0.0F;
   float max_scroll = 0.0F;
-  float item_stride = 0.0F;
+  float row_height = 0.0F;
+  float row_stride = 0.0F;
+  float chips_content_width = 0.0F;
+  float chips_scroll_offset = 0.0F;
+  float chips_max_scroll = 0.0F;
+  std::size_t filtered_count = 0;
+  std::size_t laid_out_cards = 0;
 };
 
 struct LayoutResult {
@@ -86,7 +94,7 @@ struct LayoutResult {
   bool focus_visible = false;  // Draw the ring around focused_id.
   std::string initial_focus_id;
   std::string focused_id;
-  DrawerScrollInfo drawer_scroll{};
+  LibraryScrollInfo library_scroll{};
   std::vector<WidgetBox> widgets;
   std::vector<FocusLink> focus_links;
   DrawList draw_list;

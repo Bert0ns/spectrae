@@ -1,7 +1,9 @@
 #include "ui/ui_state.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <system_error>
 
 namespace spectrae::ui {
 
@@ -90,6 +92,213 @@ bool OverlayAutoHide::tick(double dt_seconds, bool paused) {
     idle_seconds_ += dt_seconds;
   }
   return !paused && idle_seconds_ >= timeout_seconds_;
+}
+
+std::size_t LibraryCounts::count_for(LibraryFilter filter) const noexcept {
+  switch (filter) {
+  case LibraryFilter::All:
+    return all;
+  case LibraryFilter::Liked:
+    return liked;
+  case LibraryFilter::Calm:
+    return calm;
+  case LibraryFilter::Flow:
+    return flow;
+  case LibraryFilter::Wild:
+    return wild;
+  }
+  return all;
+}
+
+bool matches_library_filter(const VisualItem& item, LibraryFilter filter) noexcept {
+  switch (filter) {
+  case LibraryFilter::All:
+    return true;
+  case LibraryFilter::Liked:
+    return item.liked;
+  case LibraryFilter::Calm:
+    return item.mood == core::Mood::Calm;
+  case LibraryFilter::Flow:
+    return item.mood == core::Mood::Flow;
+  case LibraryFilter::Wild:
+    return item.mood == core::Mood::Wild;
+  }
+  return false;
+}
+
+LibraryCounts count_library_visuals(std::span<const VisualItem> visuals) noexcept {
+  LibraryCounts counts;
+  counts.all = visuals.size();
+  for (const VisualItem& item : visuals) {
+    if (item.liked) {
+      ++counts.liked;
+    }
+    switch (item.mood) {
+    case core::Mood::Calm:
+      ++counts.calm;
+      break;
+    case core::Mood::Flow:
+      ++counts.flow;
+      break;
+    case core::Mood::Wild:
+      ++counts.wild;
+      break;
+    }
+  }
+  return counts;
+}
+
+std::shared_ptr<const LibraryFilterCache>
+build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
+                    std::optional<LibraryCounts> known_counts) {
+  auto cache = std::make_shared<LibraryFilterCache>();
+  cache->filter = filter;
+  if (known_counts.has_value() && known_counts->all == visuals.size()) {
+    cache->counts = *known_counts;
+    if (filter != LibraryFilter::All) {
+      cache->filtered_indices.reserve(cache->counts.count_for(filter));
+      for (std::size_t i = 0; i < visuals.size(); ++i) {
+        if (matches_library_filter(visuals[i], filter)) {
+          cache->filtered_indices.push_back(i);
+        }
+      }
+    }
+    return cache;
+  }
+
+  cache->counts.all = visuals.size();
+  for (std::size_t i = 0; i < visuals.size(); ++i) {
+    const VisualItem& item = visuals[i];
+    if (item.liked) {
+      ++cache->counts.liked;
+    }
+    switch (item.mood) {
+    case core::Mood::Calm:
+      ++cache->counts.calm;
+      break;
+    case core::Mood::Flow:
+      ++cache->counts.flow;
+      break;
+    case core::Mood::Wild:
+      ++cache->counts.wild;
+      break;
+    }
+    if (filter != LibraryFilter::All && matches_library_filter(item, filter)) {
+      cache->filtered_indices.push_back(i);
+    }
+  }
+  return cache;
+}
+
+std::optional<std::size_t> find_filtered_visual_index(std::span<const VisualItem> visuals,
+                                                      LibraryFilter filter,
+                                                      std::size_t filtered_index) noexcept {
+  if (filter == LibraryFilter::All) {
+    return filtered_index < visuals.size() ? std::optional<std::size_t>(filtered_index)
+                                           : std::nullopt;
+  }
+  std::size_t match = 0;
+  for (std::size_t i = 0; i < visuals.size(); ++i) {
+    if (matches_library_filter(visuals[i], filter)) {
+      if (match == filtered_index) {
+        return i;
+      }
+      ++match;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::size_t> find_filtered_position(std::span<const VisualItem> visuals,
+                                                  LibraryFilter filter,
+                                                  std::string_view visual_id) noexcept {
+  if (visual_id.empty()) {
+    return std::nullopt;
+  }
+  std::size_t match = 0;
+  for (const VisualItem& item : visuals) {
+    if (!matches_library_filter(item, filter)) {
+      continue;
+    }
+    if (item.id == visual_id) {
+      return match;
+    }
+    ++match;
+  }
+  return std::nullopt;
+}
+
+std::string_view library_filter_label(LibraryFilter filter) noexcept {
+  switch (filter) {
+  case LibraryFilter::All:
+    return "All";
+  case LibraryFilter::Liked:
+    return "Liked";
+  case LibraryFilter::Calm:
+    return "Calm";
+  case LibraryFilter::Flow:
+    return "Flow";
+  case LibraryFilter::Wild:
+    return "Wild";
+  }
+  return "All";
+}
+
+std::string library_chip_id(LibraryFilter filter) {
+  switch (filter) {
+  case LibraryFilter::All:
+    return "library_chip_all";
+  case LibraryFilter::Liked:
+    return "library_chip_liked";
+  case LibraryFilter::Calm:
+    return "library_chip_calm";
+  case LibraryFilter::Flow:
+    return "library_chip_flow";
+  case LibraryFilter::Wild:
+    return "library_chip_wild";
+  }
+  return "library_chip_all";
+}
+
+std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexcept {
+  if (id == "library_chip_all") {
+    return LibraryFilter::All;
+  }
+  if (id == "library_chip_liked") {
+    return LibraryFilter::Liked;
+  }
+  if (id == "library_chip_calm") {
+    return LibraryFilter::Calm;
+  }
+  if (id == "library_chip_flow") {
+    return LibraryFilter::Flow;
+  }
+  if (id == "library_chip_wild") {
+    return LibraryFilter::Wild;
+  }
+  return std::nullopt;
+}
+
+std::string library_card_id(std::size_t filtered_index) {
+  return "library_card_" + std::to_string(filtered_index);
+}
+
+std::optional<std::size_t> library_card_index(std::string_view id) noexcept {
+  constexpr std::string_view kPrefix = "library_card_";
+  if (!id.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view suffix = id.substr(kPrefix.size());
+  if (suffix.empty()) {
+    return std::nullopt;
+  }
+  std::size_t index = 0;
+  const char* end = suffix.data() + suffix.size();
+  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return index;
 }
 
 Viewport desktop_viewport() {
