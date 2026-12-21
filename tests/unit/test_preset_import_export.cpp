@@ -108,6 +108,32 @@ void mark_first_entry_as_symlink(std::vector<std::uint8_t>& zip_bytes) {
   FAIL("Central directory signature not found");
 }
 
+// Patches the first Local File Header and Central Directory Header to forge a small
+// uncompressed size, testing that streaming extraction catches zip bombs with lying headers.
+void forge_first_entry_uncomp_size(std::vector<std::uint8_t>& zip_bytes, std::uint32_t forged) {
+  auto write_le32 = [&](std::size_t pos) {
+    zip_bytes[pos] = static_cast<std::uint8_t>(forged & 0xFFU);
+    zip_bytes[pos + 1] = static_cast<std::uint8_t>((forged >> 8U) & 0xFFU);
+    zip_bytes[pos + 2] = static_cast<std::uint8_t>((forged >> 16U) & 0xFFU);
+    zip_bytes[pos + 3] = static_cast<std::uint8_t>((forged >> 24U) & 0xFFU);
+  };
+  bool patched_lfh = false;
+  bool patched_cdh = false;
+  for (std::size_t i = 0; i + 46 <= zip_bytes.size(); ++i) {
+    if (!patched_lfh && zip_bytes[i] == 0x50 && zip_bytes[i + 1] == 0x4b &&
+        zip_bytes[i + 2] == 0x03 && zip_bytes[i + 3] == 0x04) {
+      write_le32(i + 22); // Local File Header: uncompressed size
+      patched_lfh = true;
+    } else if (!patched_cdh && zip_bytes[i] == 0x50 && zip_bytes[i + 1] == 0x4b &&
+               zip_bytes[i + 2] == 0x01 && zip_bytes[i + 3] == 0x02) {
+      write_le32(i + 24); // Central Directory Header: uncompressed size
+      patched_cdh = true;
+    }
+  }
+  REQUIRE(patched_lfh);
+  REQUIRE(patched_cdh);
+}
+
 constexpr std::string_view kSampleMilkA =
     "MILKDROP_PRESET_VERSION=201\n[preset00]\nfRating=3.0\nwarp_1=`shader_body { ret = "
     "tex2D(sampler_clouds, uv).xyz; }\n";
@@ -211,6 +237,19 @@ TEST_CASE("preset import: rejects hostile zip bomb, path traversal, symlink, and
     const std::string bomb_payload(65536U, 'A');
     const std::vector<std::uint8_t> zip_bytes = make_zip({{"bomb.milk", bomb_payload}});
     const ImportResult res = import_preset_bytes(imported_dir, "bomb.zip", zip_bytes, tight);
+    CHECK(res.added == 0U);
+    CHECK(res.failed == 1U);
+    CHECK(load_imported_presets(imported_dir).empty());
+  }
+
+  SECTION("zip bomb with forged small m_uncomp_size header") {
+    ImportLimits tight;
+    tight.max_file_bytes = 4096U;
+    tight.max_total_bytes = 8192U;
+    const std::string bomb_payload(65536U, 'A');
+    std::vector<std::uint8_t> zip_bytes = make_zip({{"forged.milk", bomb_payload}});
+    forge_first_entry_uncomp_size(zip_bytes, 16U);
+    const ImportResult res = import_preset_bytes(imported_dir, "forged.zip", zip_bytes, tight);
     CHECK(res.added == 0U);
     CHECK(res.failed == 1U);
     CHECK(load_imported_presets(imported_dir).empty());
@@ -328,8 +367,94 @@ TEST_CASE("preset export liked then re-import without loss", "[import][export]")
   REQUIRE(reimported.size() == 1U);
   CHECK(reimported[0].name == "Cosmic Swirl");
   CHECK(reimported[0].author == "Geiss & Rovastar");
+  CHECK(reimported[0].favorite);
+  REQUIRE(imp.favorite_ids.size() == 1U);
+  CHECK(imp.favorite_ids[0] == reimported[0].id);
   CHECK(fs::is_regular_file(dest_imported / "textures" / "clouds.jpg"));
   CHECK(!fs::exists(dest_imported / "textures" / "unused.png"));
+
+  // Re-importing the same export ZIP against a catalog that already has the bundled preset
+  // deduplicates by content hash without creating a duplicate imported card, and returns the
+  // existing bundled preset ID in favorite_ids.
+  const fs::path dedup_imported = tmp.path / "dedup_imported";
+  const ImportResult dedup =
+      import_preset_paths(dedup_imported, std::span<const fs::path>(&export_zip, 1), {}, catalog);
+  CHECK(dedup.added == 0U);
+  CHECK(dedup.duplicates == 1U);
+  CHECK(dedup.failed == 0U);
+  REQUIRE(dedup.favorite_ids.size() == 1U);
+  CHECK(dedup.favorite_ids[0] == "presets/a");
+  CHECK(load_imported_presets(dedup_imported).empty());
+}
+
+TEST_CASE("preset export enforces ImportLimits and reports skipped presets", "[import][export]") {
+  TempDir tmp;
+  const fs::path ok_file = tmp.path / "ok.milk";
+  const fs::path big_file = tmp.path / "big.milk";
+  const fs::path missing_file = tmp.path / "missing.milk";
+  write_bytes(ok_file, kSampleMilkB);
+  write_bytes(big_file, std::string(8192U, 'X'));
+
+  std::vector<core::PresetMetadata> catalog{
+      core::PresetMetadata{.id = "p/ok",
+                           .name = "Ok",
+                           .path = ok_file.string(),
+                           .tier = core::PresetTier::TvSafe,
+                           .favorite = true},
+      core::PresetMetadata{.id = "p/big",
+                           .name = "Too Big",
+                           .path = big_file.string(),
+                           .tier = core::PresetTier::TvSafe,
+                           .favorite = true},
+      core::PresetMetadata{.id = "p/missing",
+                           .name = "Missing",
+                           .path = missing_file.string(),
+                           .tier = core::PresetTier::TvSafe,
+                           .favorite = true},
+  };
+
+  ImportLimits tight;
+  tight.max_file_bytes = 2048U;
+  std::vector<std::uint8_t> zip_bytes;
+  const ExportResult exp = export_liked_to_bytes(catalog, {}, zip_bytes, tight);
+  REQUIRE(exp.ok);
+  CHECK(exp.presets_exported == 1U);
+  CHECK(exp.presets_skipped == 2U);
+  CHECK(format_export_message(exp) == "Exported 1 visual. 2 skipped");
+
+  // The exported archive must re-import cleanly under the same limits.
+  const fs::path reimport_dir = tmp.path / "reimport";
+  const ImportResult imp = import_preset_bytes(reimport_dir, "liked.zip", zip_bytes, tight);
+  CHECK(imp.added == 1U);
+  CHECK(imp.failed == 0U);
+}
+
+TEST_CASE("imported manifest rejects unsafe thumbnail paths", "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  write_bytes(imported_dir / "presets" / "good.milk", kSampleMilkB);
+  write_bytes(imported_dir / "manifest.json", R"({
+    "version": 1,
+    "generated_by": "spectrae_import",
+    "presets": [
+      {
+        "id": "imported/good",
+        "name": "Good",
+        "author": "",
+        "path": "presets/good.milk",
+        "tier": "tv-safe",
+        "thumbnail": "../../etc/passwd"
+      }
+    ]
+  })");
+  const auto loaded = load_imported_presets(imported_dir);
+  REQUIRE(loaded.size() == 1U);
+  CHECK(loaded[0].thumbnail.empty());
+  CHECK(!save_imported_thumbnail(imported_dir, "imported/good", "../escape.jpg"));
+  CHECK(save_imported_thumbnail(imported_dir, "imported/good", "thumbnails/good.jpg"));
+  const auto after = load_imported_presets(imported_dir);
+  REQUIRE(after.size() == 1U);
+  CHECK(after[0].thumbnail == "thumbnails/good.jpg");
 }
 
 TEST_CASE("broken imported preset is reported, not deleted", "[import]") {

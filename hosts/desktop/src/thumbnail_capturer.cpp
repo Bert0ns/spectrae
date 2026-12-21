@@ -216,16 +216,23 @@ struct ThumbnailCapturer::Impl {
     if (src_w == 0U || src_h == 0U || !ensure_gl()) {
       return;
     }
+    while (glGetError() != GL_NO_ERROR) {
+    }
     GLint prev_read_fbo = 0;
     GLint prev_draw_fbo = 0;
-    glGetIntegerv(GL_READ_FRAMEBUFFER, &prev_read_fbo);
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER, &prev_draw_fbo);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw_fbo);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, src_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
     glBlitFramebuffer(0, 0, static_cast<GLint>(src_w), static_cast<GLint>(src_h), 0, 0,
                       static_cast<GLint>(kWidth), static_cast<GLint>(kHeight), GL_COLOR_BUFFER_BIT,
                       GL_LINEAR);
+    if (glGetError() != GL_NO_ERROR) {
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw_fbo));
+      return;
+    }
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -237,6 +244,10 @@ struct ThumbnailCapturer::Impl {
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw_fbo));
+
+    if (glGetError() != GL_NO_ERROR) {
+      return;
+    }
 
     pbo_in_flight = true;
     pbo_frames_waited = 0;

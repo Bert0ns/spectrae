@@ -299,6 +299,7 @@ struct ImportedRecord {
   std::string path; // Relative to imported_dir, forward slashes.
   std::string sha256;
   std::string thumbnail;
+  bool favorite = false;
 };
 
 std::vector<ImportedRecord> read_imported_manifest(const fs::path& imported_dir) {
@@ -356,7 +357,14 @@ std::vector<ImportedRecord> read_imported_manifest(const fs::path& imported_dir)
     }
     if (const JsonValue* thumb_val = find_field(obj, "thumbnail");
         thumb_val != nullptr && thumb_val->is_string()) {
-      rec.thumbnail = std::get<std::string>(thumb_val->data);
+      const std::string& candidate = std::get<std::string>(thumb_val->data);
+      if (!candidate.empty() && is_safe_relative_manifest_path(fs::path(candidate))) {
+        rec.thumbnail = candidate;
+      }
+    }
+    if (const JsonValue* fav_val = find_field(obj, "favorite");
+        fav_val != nullptr && fav_val->is_bool()) {
+      rec.favorite = std::get<bool>(fav_val->data);
     }
     if (rec.sha256.empty()) {
       std::string read_err;
@@ -387,7 +395,8 @@ bool write_imported_manifest(const fs::path& imported_dir,
       out += std::format("      \"path\": \"{}\",\n", json_escape(r.path));
       out += "      \"tier\": \"tv-safe\",\n";
       out += std::format("      \"sha256\": \"{}\",\n", json_escape(r.sha256));
-      out += std::format("      \"thumbnail\": \"{}\"\n", json_escape(r.thumbnail));
+      out += std::format("      \"thumbnail\": \"{}\",\n", json_escape(r.thumbnail));
+      out += std::format("      \"favorite\": {}\n", r.favorite ? "true" : "false");
       out += (i + 1U < records.size()) ? "    },\n" : "    }\n";
     }
     out += "  ";
@@ -405,6 +414,7 @@ bool write_imported_manifest(const fs::path& imported_dir,
 struct ZipManifestMeta {
   std::string name;
   std::string author;
+  bool favorite = false;
 };
 
 std::map<std::string, ZipManifestMeta, std::less<>>
@@ -416,6 +426,11 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
     return map;
   }
   const auto& root_obj = std::get<JsonObject>(root->data);
+  bool from_spectrae_export = false;
+  if (const JsonValue* gen = find_field(root_obj, "generated_by");
+      gen != nullptr && gen->is_string()) {
+    from_spectrae_export = (std::get<std::string>(gen->data) == "spectrae_export");
+  }
   const JsonValue* presets_val = find_field(root_obj, "presets");
   if (presets_val == nullptr || !presets_val->is_array()) {
     return map;
@@ -432,6 +447,7 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
     std::string path = std::get<std::string>(path_val->data);
     std::replace(path.begin(), path.end(), '\\', '/');
     ZipManifestMeta meta;
+    meta.favorite = from_spectrae_export;
     if (const JsonValue* name_val = find_field(obj, "name");
         name_val != nullptr && name_val->is_string()) {
       meta.name = std::get<std::string>(name_val->data);
@@ -439,6 +455,10 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
     if (const JsonValue* author_val = find_field(obj, "author");
         author_val != nullptr && author_val->is_string()) {
       meta.author = std::get<std::string>(author_val->data);
+    }
+    if (const JsonValue* fav_val = find_field(obj, "favorite");
+        fav_val != nullptr && fav_val->is_bool()) {
+      meta.favorite = std::get<bool>(fav_val->data);
     }
     if (!path.empty()) {
       map[std::move(path)] = std::move(meta);
@@ -449,14 +469,25 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
 
 class ImportSession {
 public:
-  ImportSession(const fs::path& imported_dir, const ImportLimits& limits)
+  ImportSession(const fs::path& imported_dir, const ImportLimits& limits,
+                std::span<const core::PresetMetadata> existing_presets = {})
       : imported_dir_(imported_dir), limits_(limits),
         records_(read_imported_manifest(imported_dir)) {
     for (const ImportedRecord& r : records_) {
       if (!r.sha256.empty()) {
-        seen_hashes_.insert(r.sha256);
+        seen_hashes_.emplace(r.sha256, r.id);
       }
       seen_ids_.insert(r.id);
+    }
+    for (const core::PresetMetadata& preset : existing_presets) {
+      if (preset.imported || preset.path.empty()) {
+        continue;
+      }
+      std::string err;
+      if (const auto bytes =
+              read_file_bounded(fs::path(preset.path), limits_.max_file_bytes, err)) {
+        seen_hashes_.try_emplace(sha256_hex(*bytes), preset.id);
+      }
     }
   }
 
@@ -473,8 +504,11 @@ public:
       return;
     }
     const std::string hash = sha256_hex(bytes);
-    if (seen_hashes_.contains(hash)) {
+    if (const auto it = seen_hashes_.find(hash); it != seen_hashes_.end()) {
       ++result.duplicates;
+      if (manifest_meta != nullptr && manifest_meta->favorite) {
+        result.favorite_ids.push_back(it->second);
+      }
       return;
     }
 
@@ -507,6 +541,7 @@ public:
       author = std::move(parsed.author);
     }
 
+    const bool favorite = manifest_meta != nullptr && manifest_meta->favorite;
     records_.push_back(ImportedRecord{
         .id = id,
         .name = std::move(title),
@@ -514,9 +549,13 @@ public:
         .path = rel_path,
         .sha256 = hash,
         .thumbnail = {},
+        .favorite = favorite,
     });
-    seen_hashes_.insert(hash);
+    seen_hashes_.emplace(hash, id);
     seen_ids_.insert(id);
+    if (favorite) {
+      result.favorite_ids.push_back(id);
+    }
     dirty_ = true;
     ++result.added;
   }
@@ -742,7 +781,7 @@ private:
   fs::path imported_dir_;
   ImportLimits limits_;
   std::vector<ImportedRecord> records_;
-  std::set<std::string, std::less<>> seen_hashes_;
+  std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
   std::size_t total_bytes_ = 0;
   bool dirty_ = false;
@@ -876,7 +915,8 @@ std::vector<std::string> extract_texture_references(std::string_view milk_text) 
 }
 
 ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const fs::path> paths,
-                                 const ImportLimits& limits) {
+                                 const ImportLimits& limits,
+                                 std::span<const core::PresetMetadata> existing_presets) {
   ImportResult result;
   if (paths.empty()) {
     return result;
@@ -887,7 +927,7 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
     return result;
   }
 
-  ImportSession session(imported_dir, limits);
+  ImportSession session(imported_dir, limits, existing_presets);
   for (const fs::path& path : paths) {
     const std::string display = path.filename().string();
     const std::string ext = to_lower_ascii(path.extension().string());
@@ -908,9 +948,10 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
 }
 
 ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view display_name,
-                                 std::span<const std::uint8_t> bytes, const ImportLimits& limits) {
+                                 std::span<const std::uint8_t> bytes, const ImportLimits& limits,
+                                 std::span<const core::PresetMetadata> existing_presets) {
   ImportResult result;
-  ImportSession session(imported_dir, limits);
+  ImportSession session(imported_dir, limits, existing_presets);
   session.import_bytes(display_name, bytes, result);
   if (!session.commit()) {
     result.errors.push_back("failed to write imported manifest");
@@ -920,7 +961,8 @@ ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view 
 
 #if !defined(_WIN32)
 ImportResult import_preset_fd(const fs::path& imported_dir, int fd, std::string_view display_name,
-                              const ImportLimits& limits) {
+                              const ImportLimits& limits,
+                              std::span<const core::PresetMetadata> existing_presets) {
   struct FdCloser {
     int fd = -1;
     ~FdCloser() {
@@ -961,13 +1003,13 @@ ImportResult import_preset_fd(const fs::path& imported_dir, int fd, std::string_
     }
     bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + n);
   }
-  return import_preset_bytes(imported_dir, display_name, bytes, limits);
+  return import_preset_bytes(imported_dir, display_name, bytes, limits, existing_presets);
 }
 #endif
 
 ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets,
                                    std::span<const fs::path> texture_search_dirs,
-                                   std::vector<std::uint8_t>& out_zip) {
+                                   std::vector<std::uint8_t>& out_zip, const ImportLimits& limits) {
   ExportResult result;
   out_zip.clear();
 
@@ -1007,11 +1049,24 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
   std::vector<ManifestEntry> manifest_entries;
   std::set<std::string> used_preset_paths;
   std::set<std::string> referenced_textures;
+  std::size_t entries_added = 0;
+  std::size_t total_uncompressed = 0;
+  // Reserve 1 entry for manifest.json so total ZIP entries never exceed limits.max_entries.
+  const std::size_t max_content_entries = limits.max_entries > 1U ? limits.max_entries - 1U : 0U;
 
   for (const core::PresetMetadata* preset : liked) {
+    if (entries_added >= max_content_entries) {
+      ++result.presets_skipped;
+      continue;
+    }
     std::string read_err;
-    const auto bytes = read_file_bounded(fs::path(preset->path), 16U * 1024U * 1024U, read_err);
+    const auto bytes = read_file_bounded(fs::path(preset->path), limits.max_file_bytes, read_err);
     if (!bytes) {
+      ++result.presets_skipped;
+      continue;
+    }
+    if (bytes->size() > limits.max_total_bytes - total_uncompressed) {
+      ++result.presets_skipped;
       continue;
     }
 
@@ -1021,6 +1076,10 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
     for (int n = 2; used_preset_paths.contains(zip_rel); ++n) {
       zip_rel = "presets/" + base_stem + "_" + std::to_string(n) + ".milk";
     }
+    if (zip_rel.size() > limits.max_filename_len) {
+      ++result.presets_skipped;
+      continue;
+    }
     used_preset_paths.insert(zip_rel);
 
     if (!mz_zip_writer_add_mem(&guard.zip, zip_rel.c_str(), bytes->data(), bytes->size(),
@@ -1028,6 +1087,8 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
       result.error = "failed to write preset to ZIP";
       return result;
     }
+    ++entries_added;
+    total_uncompressed += bytes->size();
 
     const std::string_view milk_text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     for (const std::string& ref : extract_texture_references(milk_text)) {
@@ -1048,8 +1109,33 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
     return result;
   }
 
-  // Locate and bundle referenced textures from the search directories.
-  if (!referenced_textures.empty()) {
+  // Build manifest.json first so its uncompressed size is accounted for against limits.
+  std::string manifest = "{\n";
+  manifest += "  \"version\": 1,\n";
+  manifest += "  \"generated_by\": \"spectrae_export\",\n";
+  manifest += "  \"presets\": [\n";
+  for (std::size_t i = 0; i < manifest_entries.size(); ++i) {
+    const ManifestEntry& e = manifest_entries[i];
+    manifest += "    {\n";
+    manifest += std::format("      \"id\": \"{}\",\n", json_escape(e.id));
+    manifest += std::format("      \"name\": \"{}\",\n", json_escape(e.name));
+    manifest += std::format("      \"author\": \"{}\",\n", json_escape(e.author));
+    manifest += std::format("      \"path\": \"{}\",\n", json_escape(e.path));
+    manifest += "      \"tier\": \"tv-safe\",\n";
+    manifest += "      \"favorite\": true\n";
+    manifest += (i + 1U < manifest_entries.size()) ? "    },\n" : "    }\n";
+  }
+  manifest += "  ]\n}\n";
+
+  if (manifest.size() > limits.max_file_bytes ||
+      manifest.size() > limits.max_total_bytes - total_uncompressed) {
+    result.error = "export exceeds archive size limit";
+    return result;
+  }
+  total_uncompressed += manifest.size();
+
+  // Locate and bundle referenced textures from the search directories within ImportLimits.
+  if (!referenced_textures.empty() && entries_added < max_content_entries) {
     std::map<std::string, fs::path, std::less<>> available_textures;
     for (const fs::path& dir : texture_search_dirs) {
       std::error_code ec;
@@ -1074,19 +1160,22 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
 
     std::set<std::string> added_tex_paths;
     for (const std::string& ref : referenced_textures) {
+      if (entries_added >= max_content_entries) {
+        break;
+      }
       const auto it = available_textures.find(ref);
       if (it == available_textures.end()) {
         continue;
       }
       std::string read_err;
-      const auto tex_bytes = read_file_bounded(it->second, 16U * 1024U * 1024U, read_err);
-      if (!tex_bytes) {
+      const auto tex_bytes = read_file_bounded(it->second, limits.max_file_bytes, read_err);
+      if (!tex_bytes || tex_bytes->size() > limits.max_total_bytes - total_uncompressed) {
         continue;
       }
       const std::string ext = to_lower_ascii(it->second.extension().string());
       const std::string tex_name = sanitize_ascii_stem(it->second.stem().string(), 64U) + ext;
       const std::string zip_rel = "textures/" + tex_name;
-      if (!added_tex_paths.insert(zip_rel).second) {
+      if (zip_rel.size() > limits.max_filename_len || !added_tex_paths.insert(zip_rel).second) {
         continue;
       }
       if (!mz_zip_writer_add_mem(&guard.zip, zip_rel.c_str(), tex_bytes->data(), tex_bytes->size(),
@@ -1094,26 +1183,11 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
         result.error = "failed to write texture to ZIP";
         return result;
       }
+      ++entries_added;
+      total_uncompressed += tex_bytes->size();
       ++result.textures_exported;
     }
   }
-
-  // Write manifest.json with names and authors so re-import is lossless.
-  std::string manifest = "{\n";
-  manifest += "  \"version\": 1,\n";
-  manifest += "  \"generated_by\": \"spectrae_export\",\n";
-  manifest += "  \"presets\": [\n";
-  for (std::size_t i = 0; i < manifest_entries.size(); ++i) {
-    const ManifestEntry& e = manifest_entries[i];
-    manifest += "    {\n";
-    manifest += std::format("      \"id\": \"{}\",\n", json_escape(e.id));
-    manifest += std::format("      \"name\": \"{}\",\n", json_escape(e.name));
-    manifest += std::format("      \"author\": \"{}\",\n", json_escape(e.author));
-    manifest += std::format("      \"path\": \"{}\",\n", json_escape(e.path));
-    manifest += "      \"tier\": \"tv-safe\"\n";
-    manifest += (i + 1U < manifest_entries.size()) ? "    },\n" : "    }\n";
-  }
-  manifest += "  ]\n}\n";
 
   if (!mz_zip_writer_add_mem(&guard.zip, "manifest.json", manifest.data(), manifest.size(),
                              MZ_DEFAULT_COMPRESSION)) {
@@ -1127,6 +1201,11 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
     result.error = "failed to finalize ZIP archive";
     return result;
   }
+  if (heap_size > limits.max_zip_bytes) {
+    mz_free(heap_buf);
+    result.error = "export exceeds archive size limit";
+    return result;
+  }
   out_zip.assign(static_cast<const std::uint8_t*>(heap_buf),
                  static_cast<const std::uint8_t*>(heap_buf) + heap_size);
   mz_free(heap_buf);
@@ -1136,9 +1215,9 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
 
 ExportResult export_liked_to_file(std::span<const core::PresetMetadata> presets,
                                   std::span<const fs::path> texture_search_dirs,
-                                  const fs::path& output_zip_path) {
+                                  const fs::path& output_zip_path, const ImportLimits& limits) {
   std::vector<std::uint8_t> zip_bytes;
-  ExportResult result = export_liked_to_bytes(presets, texture_search_dirs, zip_bytes);
+  ExportResult result = export_liked_to_bytes(presets, texture_search_dirs, zip_bytes, limits);
   if (!result.ok) {
     return result;
   }
@@ -1151,7 +1230,8 @@ ExportResult export_liked_to_file(std::span<const core::PresetMetadata> presets,
 
 #if !defined(_WIN32)
 ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
-                                std::span<const fs::path> texture_search_dirs, int fd) {
+                                std::span<const fs::path> texture_search_dirs, int fd,
+                                const ImportLimits& limits) {
   struct FdCloser {
     int fd = -1;
     ~FdCloser() {
@@ -1167,7 +1247,7 @@ ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
     return result;
   }
   std::vector<std::uint8_t> zip_bytes;
-  result = export_liked_to_bytes(presets, texture_search_dirs, zip_bytes);
+  result = export_liked_to_bytes(presets, texture_search_dirs, zip_bytes, limits);
   if (!result.ok) {
     return result;
   }
@@ -1190,7 +1270,8 @@ ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
 
 bool save_imported_thumbnail(const fs::path& imported_dir, std::string_view preset_id,
                              std::string_view thumbnail_rel_path) {
-  if (preset_id.empty() || thumbnail_rel_path.empty()) {
+  if (preset_id.empty() || thumbnail_rel_path.empty() ||
+      !is_safe_relative_manifest_path(fs::path(thumbnail_rel_path))) {
     return false;
   }
   std::vector<ImportedRecord> records = read_imported_manifest(imported_dir);
@@ -1217,6 +1298,7 @@ std::vector<core::PresetMetadata> load_imported_presets(const fs::path& imported
     meta.path = (imported_dir / fs::path(rec.path)).string();
     meta.tier = core::PresetTier::TvSafe;
     // Imports have no avg_motion (so mood_of() returns Flow) and no flashes_per_second.
+    meta.favorite = rec.favorite;
     meta.thumbnail = rec.thumbnail;
     meta.imported = true;
     out.push_back(std::move(meta));
@@ -1256,8 +1338,12 @@ std::string format_export_message(const ExportResult& result) {
   if (!result.ok) {
     return result.error.empty() ? "Could not export visuals" : result.error;
   }
-  return "Exported " + std::to_string(result.presets_exported) +
-         (result.presets_exported == 1U ? " visual" : " visuals");
+  std::string msg = "Exported " + std::to_string(result.presets_exported) +
+                    (result.presets_exported == 1U ? " visual" : " visuals");
+  if (result.presets_skipped > 0U) {
+    msg += ". " + std::to_string(result.presets_skipped) + " skipped";
+  }
+  return msg;
 }
 
 } // namespace spectrae::adapters::preset_manifest

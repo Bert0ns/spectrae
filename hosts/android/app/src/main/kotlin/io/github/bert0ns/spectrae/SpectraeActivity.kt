@@ -289,9 +289,10 @@ class SpectraeActivity : SDLActivity() {
                 val names = mutableListOf<String>()
                 for (uri in uris) {
                     try {
+                        val name = queryDisplayName(uri)
                         val pfd = contentResolver.openFileDescriptor(uri, "r") ?: continue
                         fds.add(pfd.detachFd())
-                        names.add(queryDisplayName(uri))
+                        names.add(name)
                     } catch (e: Exception) {
                         Log.w(TAG, "could not open selected file: ${e.message}")
                     }
@@ -303,7 +304,7 @@ class SpectraeActivity : SDLActivity() {
             REQUEST_EXPORT_LIKED -> {
                 if (resultCode != RESULT_OK || data?.data == null) return
                 try {
-                    val pfd = contentResolver.openFileDescriptor(data.data!!, "w") ?: return
+                    val pfd = contentResolver.openFileDescriptor(data.data!!, "wt") ?: return
                     nativeOnExportFile(pfd.detachFd())
                 } catch (e: Exception) {
                     Log.w(TAG, "could not open export file: ${e.message}")

@@ -625,9 +625,18 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       const WindowSize next_size = loop.begin_frame();
       if (const std::vector<std::filesystem::path> imports = loop.take_pending_imports();
           !imports.empty() && !imported_dir.empty()) {
-        const auto res = adapters::preset_manifest::import_preset_paths(imported_dir, imports);
+        std::span<const core::PresetMetadata> existing;
         if (const std::unique_ptr<Pipeline>& pm = pipelines[slot(EngineKind::ProjectM)]) {
-          pm->session->director().reload_presets();
+          existing = pm->session->director().catalog().presets();
+        }
+        const auto res =
+            adapters::preset_manifest::import_preset_paths(imported_dir, imports, {}, existing);
+        if (const std::unique_ptr<Pipeline>& pm = pipelines[slot(EngineKind::ProjectM)]) {
+          app::Director& dir = pm->session->director();
+          dir.reload_presets();
+          for (const std::string& fav_id : res.favorite_ids) {
+            dir.set_favorite(fav_id, true);
+          }
         }
         controller.show_status_message(adapters::preset_manifest::format_import_message(res));
       }

@@ -115,6 +115,44 @@ std::mutex g_transfer_mutex;
 std::vector<PendingImportFd> g_pending_imports;
 int g_pending_export_fd = -1;
 
+void drain_pending_transfer_fds() {
+  std::vector<PendingImportFd> imports;
+  int export_fd = -1;
+  {
+    const std::lock_guard lock(g_transfer_mutex);
+    imports.swap(g_pending_imports);
+    export_fd = std::exchange(g_pending_export_fd, -1);
+  }
+  for (const PendingImportFd& item : imports) {
+    if (item.fd >= 0) {
+      ::close(item.fd);
+    }
+  }
+  if (export_fd >= 0) {
+    ::close(export_fd);
+  }
+}
+
+void close_jni_fd_array(JNIEnv* env, jintArray fds_arr, jsize count) {
+  if (fds_arr == nullptr || count <= 0) {
+    return;
+  }
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  }
+  for (jsize i = 0; i < count; ++i) {
+    jint fd = -1;
+    env->GetIntArrayRegion(fds_arr, i, 1, &fd);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      break;
+    }
+    if (fd >= 0) {
+      ::close(static_cast<int>(fd));
+    }
+  }
+}
+
 // The system's font size and animation settings, which the UI follows.
 struct DisplaySettings {
   float text_scale = 1.0F;
@@ -1006,21 +1044,39 @@ SDL_AppResult render_frame(App& app) {
       pending_imports.swap(g_pending_imports);
       pending_export = std::exchange(g_pending_export_fd, -1);
     }
-    if (!pending_imports.empty() && !app.imported_dir.empty()) {
-      spectrae::adapters::preset_manifest::ImportResult total;
-      for (const PendingImportFd& item : pending_imports) {
-        const auto part = spectrae::adapters::preset_manifest::import_preset_fd(app.imported_dir,
-                                                                                item.fd, item.name);
-        total.added += part.added;
-        total.duplicates += part.duplicates;
-        total.failed += part.failed;
-        total.textures_added += part.textures_added;
+    if (!pending_imports.empty()) {
+      if (app.imported_dir.empty()) {
+        for (const PendingImportFd& item : pending_imports) {
+          if (item.fd >= 0) {
+            ::close(item.fd);
+          }
+        }
+      } else {
+        std::span<const spectrae::core::PresetMetadata> existing;
+        if (app.projectm) {
+          existing = app.projectm->session->director().catalog().presets();
+        }
+        spectrae::adapters::preset_manifest::ImportResult total;
+        for (const PendingImportFd& item : pending_imports) {
+          const auto part = spectrae::adapters::preset_manifest::import_preset_fd(
+              app.imported_dir, item.fd, item.name, {}, existing);
+          total.added += part.added;
+          total.duplicates += part.duplicates;
+          total.failed += part.failed;
+          total.textures_added += part.textures_added;
+          total.favorite_ids.insert(total.favorite_ids.end(), part.favorite_ids.begin(),
+                                    part.favorite_ids.end());
+        }
+        if (app.projectm) {
+          spectrae::app::Director& dir = app.projectm->session->director();
+          dir.reload_presets();
+          for (const std::string& fav_id : total.favorite_ids) {
+            dir.set_favorite(fav_id, true);
+          }
+        }
+        app.controller.show_status_message(
+            spectrae::adapters::preset_manifest::format_import_message(total));
       }
-      if (app.projectm) {
-        app.projectm->session->director().reload_presets();
-      }
-      app.controller.show_status_message(
-          spectrae::adapters::preset_manifest::format_import_message(total));
     }
     if (pending_export >= 0) {
       std::vector<std::filesystem::path> tex_dirs;
@@ -1188,27 +1244,33 @@ extern "C" JNIEXPORT void JNICALL
 Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env, jclass,
                                                                      jintArray fds_arr,
                                                                      jobjectArray names_arr) {
-  if (fds_arr == nullptr || names_arr == nullptr) {
+  if (fds_arr == nullptr) {
     return;
   }
   const jsize count = env->GetArrayLength(fds_arr);
-  const jsize name_count = env->GetArrayLength(names_arr);
-  if (count <= 0 || count != name_count) {
+  if (count <= 0) {
+    return;
+  }
+  if (names_arr == nullptr || env->GetArrayLength(names_arr) != count) {
+    close_jni_fd_array(env, fds_arr, count);
     return;
   }
   jint* fds = env->GetIntArrayElements(fds_arr, nullptr);
   if (fds == nullptr) {
+    close_jni_fd_array(env, fds_arr, count);
     return;
   }
   std::vector<PendingImportFd> batch;
   batch.reserve(static_cast<std::size_t>(count));
   for (jsize i = 0; i < count; ++i) {
-    auto jname = static_cast<jstring>(env->GetObjectArrayElement(names_arr, i));
+    auto jname = unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names_arr, i)));
     std::string name = "preset.milk";
     if (jname != nullptr) {
       if (const char* utf = env->GetStringUTFChars(jname, nullptr)) {
         name = utf;
         env->ReleaseStringUTFChars(jname, utf);
+      } else {
+        (void)threw(env);
       }
       env->DeleteLocalRef(jname);
     }
@@ -1435,6 +1497,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 }
 
 void SDL_AppQuit(void* appstate, SDL_AppResult result) {
+  drain_pending_transfer_fds();
   auto* app = static_cast<App*>(appstate);
   if (app == nullptr) {
     return;
