@@ -96,7 +96,8 @@ void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t ti
     return;
   }
   if (target == TouchTarget::Panel || target == TouchTarget::Library ||
-      target == TouchTarget::LibraryChips) {
+      target == TouchTarget::LibraryChips || target == TouchTarget::Settings ||
+      target == TouchTarget::SettingsSlider) {
     // The held tap was beside these controls and would hide them before this press lands.
     held_.reset();
   } else if (target == TouchTarget::Visual &&
@@ -160,13 +161,35 @@ float TouchTracker::compute_velocity(std::uint64_t up_ns, float density,
 ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
                                  float density, const GestureThresholds& thresholds) {
   if (cancelled_ || finger_ != finger ||
-      (target_ != TouchTarget::Library && target_ != TouchTarget::LibraryChips)) {
+      (target_ != TouchTarget::Library && target_ != TouchTarget::LibraryChips &&
+       target_ != TouchTarget::Settings && target_ != TouchTarget::SettingsSlider)) {
     return {};
   }
   if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
     return {};
   }
   const float scale = density_or_one(density);
+  if (target_ == TouchTarget::SettingsSlider) {
+    if (drag_mode_ == DragMode::None) {
+      const float total_dx = point.x - start_.x;
+      const float total_dy = point.y - start_.y;
+      const float slop_px = thresholds.library_drag_slop_dp * scale;
+      if (std::abs(total_dy) >= slop_px && std::abs(total_dy) > std::abs(total_dx) * 1.5F) {
+        drag_mode_ = DragMode::Settings;
+        last_ = point;
+        record_sample(timestamp_ns, -total_dy);
+        return {.dx = 0.0F, .dy = -total_dy};
+      }
+      if (std::abs(total_dx) < slop_px * 0.5F) {
+        return {};
+      }
+      drag_mode_ = DragMode::Slider;
+    }
+    if (drag_mode_ == DragMode::Slider) {
+      last_ = point;
+      return {.slider_x = point.x};
+    }
+  }
   if (drag_mode_ == DragMode::None) {
     const float total_dx = point.x - start_.x;
     const float total_dy = point.y - start_.y;
@@ -189,7 +212,7 @@ ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::ui
     if (std::abs(total_dy) < slop_px || std::abs(total_dy) < std::abs(total_dx)) {
       return {};
     }
-    drag_mode_ = DragMode::Library;
+    drag_mode_ = target_ == TouchTarget::Settings ? DragMode::Settings : DragMode::Library;
     last_ = point;
     record_sample(timestamp_ns, -total_dy);
     return {.dx = 0.0F, .dy = -total_dy};
@@ -220,7 +243,7 @@ std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
   const bool scrolled_or_cancelled = cancelled_ || finished_drag != DragMode::None;
   finger_.reset();
   drag_mode_ = DragMode::None;
-  if (!cancelled_ && finished_drag != DragMode::None) {
+  if (!cancelled_ && finished_drag != DragMode::None && finished_drag != DragMode::Slider) {
     const float v = compute_velocity(timestamp_ns, density, thresholds);
     if (v != 0.0F) {
       if (finished_drag == DragMode::Chips) {
@@ -253,7 +276,8 @@ std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
   const bool swipe = gesture == Gesture::SwipeLeft || gesture == Gesture::SwipeRight ||
                      gesture == Gesture::SwipeUp;
   if (swipe && (from_system_edge_ || target_ == TouchTarget::Panel ||
-                target_ == TouchTarget::Library || target_ == TouchTarget::LibraryChips)) {
+                target_ == TouchTarget::Library || target_ == TouchTarget::LibraryChips ||
+                target_ == TouchTarget::Settings || target_ == TouchTarget::SettingsSlider)) {
     return Gesture::None;
   }
   return gesture;
@@ -364,6 +388,12 @@ TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoin
   if (controller.is_point_in_library(at.x, at.y)) {
     return TouchTarget::Library;
   }
+  if (controller.is_point_in_settings_slider(at.x, at.y)) {
+    return TouchTarget::SettingsSlider;
+  }
+  if (controller.is_point_in_settings(at.x, at.y)) {
+    return TouchTarget::Settings;
+  }
   if (!controller.is_point_on_visual(at.x, at.y)) {
     return TouchTarget::Panel;
   }
@@ -395,8 +425,13 @@ void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, s
   if (momentum.dx != 0.0F && !controller.scroll_library_chips(momentum.dx)) {
     tracker.stop_momentum_x();
   }
-  if (momentum.dy != 0.0F && !controller.scroll_library(momentum.dy)) {
-    tracker.stop_momentum_y();
+  if (momentum.dy != 0.0F) {
+    const bool moved = controller.state().screen == ui::UiScreen::Settings
+                           ? controller.scroll_settings(momentum.dy)
+                           : controller.scroll_library(momentum.dy);
+    if (!moved) {
+      tracker.stop_momentum_y();
+    }
   }
 }
 

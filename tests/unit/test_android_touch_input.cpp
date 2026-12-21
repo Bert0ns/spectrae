@@ -25,6 +25,7 @@ using hosts::android::EdgeInsets;
 using hosts::android::Gesture;
 using hosts::android::in_system_gesture_area;
 using hosts::android::layout_insets;
+using hosts::android::ScrollDelta;
 using hosts::android::touch_down;
 using hosts::android::touch_target;
 using hosts::android::touch_tick;
@@ -658,4 +659,80 @@ TEST_CASE("the system gesture area is the insets, at least 24 dp", "[android]") 
   // Nothing reported: 24 dp (72 px) from every edge all the same.
   CHECK(area({540.0F, 2329.0F}, {}));
   CHECK_FALSE(area({540.0F, 2327.0F}, {}));
+}
+
+TEST_CASE("vertical drag scrolls Settings and horizontal drag adjusts bass slider", "[android]") {
+  Fingers f;
+  f.rig.controller.set_viewport(ui::landscape_phone_viewport());
+  f.rig.controller.set_input_mode(ui::InputMode::Touch);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  REQUIRE(f.screen() == ui::UiScreen::Settings);
+
+  const std::string first = f.rig.current_id();
+  // Drag vertically on empty area of Settings panel to scroll.
+  const ui::LayoutResult layout = ui::compute_layout(
+      f.rig.controller.state(), f.rig.controller.viewport(), ui::InputMode::Touch);
+  const ui::Rect content = layout.settings_scroll.content_rect;
+  const TouchPoint start{content.x + content.w * 0.5F, content.y + content.h * 0.7F};
+  touch_down(f.rig.controller, f.tracker, 1, start, f.now_ms * kMs, kDensity, false);
+  const ScrollDelta scroll =
+      f.tracker.motion(1, {start.x, start.y - 300.0F}, (f.now_ms + 50) * kMs, kDensity);
+  CHECK(scroll.dy > 0.0F);
+  f.rig.controller.scroll_settings(scroll.dy);
+  CHECK(f.rig.controller.state().settings_scroll_offset > 0.0F);
+  f.tracker.up(1, {start.x, start.y - 300.0F}, (f.now_ms + 100) * kMs, kDensity);
+  CHECK(f.rig.current_id() == first);
+
+  // Scroll back to top and drag horizontally across the bass slider.
+  f.rig.controller.scroll_settings(-10000.0F);
+  const ui::LayoutResult top = ui::compute_layout(
+      f.rig.controller.state(), f.rig.controller.viewport(), ui::InputMode::Touch);
+  const ui::Rect slider = top.settings_scroll.bass_slider_rect;
+  const TouchPoint s_start{slider.x + slider.w * 0.5F, slider.y + slider.h * 0.5F};
+  const TouchPoint s_end{slider.x + slider.w * 0.9F, slider.y + slider.h * 0.5F};
+  touch_down(f.rig.controller, f.tracker, 2, s_start, (f.now_ms + 200) * kMs, kDensity, false);
+  const ScrollDelta drag = f.tracker.motion(2, s_end, (f.now_ms + 250) * kMs, kDensity);
+  REQUIRE(drag.slider_x.has_value());
+  f.rig.controller.set_bass_slider_at(*drag.slider_x);
+  CHECK(f.rig.controller.settings().bass_reaction_percent >= 170);
+  const auto up = f.tracker.up(2, s_end, (f.now_ms + 300) * kMs, kDensity);
+  CHECK(up == Gesture::None);
+  CHECK_FALSE(f.tracker.has_momentum());
+  CHECK(f.rig.current_id() == first);
+}
+
+TEST_CASE("slanted drag on bass slider switches to scrolling Settings", "[android]") {
+  Fingers f;
+  f.rig.controller.set_viewport(ui::landscape_phone_viewport());
+  f.rig.controller.set_input_mode(ui::InputMode::Touch);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  REQUIRE(f.screen() == ui::UiScreen::Settings);
+
+  const int initial_bass = f.rig.controller.settings().bass_reaction_percent;
+  const ui::LayoutResult top = ui::compute_layout(
+      f.rig.controller.state(), f.rig.controller.viewport(), ui::InputMode::Touch);
+  const ui::Rect slider = top.settings_scroll.bass_slider_rect;
+  const TouchPoint start{slider.x + slider.w * 0.5F, slider.y + slider.h * 0.5F};
+  REQUIRE(touch_target(f.rig.controller, start) == TouchTarget::SettingsSlider);
+
+  // Move vertically more than 1.5x horizontal past slop (10 dp * 3.0 = 30 px).
+  const TouchPoint mid{start.x + 20.0F, start.y - 60.0F};
+  const TouchPoint end{start.x + 25.0F, start.y - 120.0F};
+  touch_down(f.rig.controller, f.tracker, 1, start, f.now_ms * kMs, kDensity, false);
+  const ScrollDelta first_step = f.tracker.motion(1, mid, (f.now_ms + 32) * kMs, kDensity);
+  CHECK_FALSE(first_step.slider_x.has_value());
+  CHECK(first_step.dy == 60.0F);
+  f.rig.controller.scroll_settings(first_step.dy);
+  CHECK(f.rig.controller.state().settings_scroll_offset == 60.0F);
+
+  // Continued motion keeps scrolling Settings rather than dragging the slider.
+  const ScrollDelta second_step = f.tracker.motion(1, end, (f.now_ms + 64) * kMs, kDensity);
+  CHECK_FALSE(second_step.slider_x.has_value());
+  CHECK(second_step.dy == 60.0F);
+  f.rig.controller.scroll_settings(second_step.dy);
+  CHECK(f.rig.controller.state().settings_scroll_offset == 120.0F);
+  CHECK(f.rig.controller.settings().bass_reaction_percent == initial_bass);
+
+  const auto up = f.tracker.up(1, end, (f.now_ms + 80) * kMs, kDensity);
+  CHECK(up == Gesture::None);
 }

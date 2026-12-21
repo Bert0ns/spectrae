@@ -266,8 +266,9 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
         float y0 = ring_clip->y - expand;
         float x1 = ring_clip->x + ring_clip->w + expand;
         float y1 = ring_clip->y + ring_clip->h + expand;
-        if (layout.library_scroll.open) {
-          const Rect& bounds = layout.library_scroll.panel_rect;
+        if (layout.library_scroll.open || layout.settings_scroll.open) {
+          const Rect& bounds = layout.library_scroll.open ? layout.library_scroll.panel_rect
+                                                          : layout.settings_scroll.panel_rect;
           x0 = std::max(x0, bounds.x);
           y0 = std::max(y0, bounds.y);
           x1 = std::min(x1, bounds.x + bounds.w);

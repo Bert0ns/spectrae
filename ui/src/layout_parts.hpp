@@ -62,6 +62,8 @@ float layout_controls(Frame& frame, FocusRows& rows);
 Rect layout_sheet(Frame& frame, FocusRows& rows);
 
 // What floats over the screens.
+[[nodiscard]] std::string_view sound_source_name(std::string_view label);
+[[nodiscard]] std::string format_performance_line(const UiState& state);
 void layout_performance(Frame& frame);
 void layout_heart(Frame& frame, float message_bottom);
 // One message centered in `area` above `bottom`, with its Undo button.

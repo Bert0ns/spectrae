@@ -1146,10 +1146,571 @@ Rect layout_library(Frame& f) {
   return sheet;
 }
 
+std::string_view pool_label(core::PlaybackPool pool) {
+  switch (pool) {
+  case core::PlaybackPool::Everything:
+    return "Everything";
+  case core::PlaybackPool::Liked:
+    return "Liked";
+  case core::PlaybackPool::Calm:
+    return "Calm";
+  case core::PlaybackPool::Flow:
+    return "Flow";
+  case core::PlaybackPool::Wild:
+    return "Wild";
+  }
+  return "Everything";
+}
+
+std::string listening_to_subtitle(const UiState& state, bool pointer) {
+  if (state.audio_permission_missing) {
+    return "No microphone access";
+  }
+  std::string chosen;
+  if (state.demo_mode) {
+    chosen = "Demo beat";
+  } else if (state.audio_source == core::AudioInput::Microphone) {
+    chosen = "Microphone";
+  } else if (pointer) {
+    chosen = "System default";
+    if (!state.output_device.empty()) {
+      for (const AudioDeviceOption& opt : state.audio_output_devices) {
+        if (opt.id == state.output_device) {
+          chosen = opt.label;
+          break;
+        }
+      }
+    }
+  } else {
+    chosen = "This device";
+  }
+  const std::string_view active = sound_source_name(state.audio_source_label);
+  if (active == "no sound") {
+    return chosen;
+  }
+  if (state.demo_mode) {
+    if (active != "demo beat") {
+      return chosen + " (using " + std::string(active) + ")";
+    }
+  } else if (state.audio_source == core::AudioInput::Microphone) {
+    if (active != "microphone") {
+      return chosen + " (using " + std::string(active) + ")";
+    }
+  } else {
+    if (active == "microphone" || active == "demo beat" || active == "audio file") {
+      return chosen + " (using " + std::string(active) + ")";
+    }
+    if (!state.audio_status_banner.empty()) {
+      return chosen + " (" + state.audio_status_banner + ")";
+    }
+  }
+  return chosen;
+}
+
+std::string pace_label(int seconds) {
+  if (seconds >= 60 && seconds % 60 == 0) {
+    return std::to_string(seconds / 60) + " min";
+  }
+  return countdown_text(seconds);
+}
+
+std::string hidden_visuals_subtitle(std::size_t count) {
+  if (count == 0U) {
+    return "None hidden";
+  }
+  return std::to_string(count) + " hidden";
+}
+
+Rect layout_settings(Frame& f, FocusRows& rows) {
+  const UiState& state = f.state;
+  const bool tv = f.form == FormFactor::Tv;
+  const Rect sheet = sheet_area(f);
+  const bool full_screen = covers_visual(state.screen, f.result.viewport);
+  const TextStyle title_style = header_style(f);
+  const TextStyle section_style = tv ? TextStyle::TvRowTitle : TextStyle::Section;
+  const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
+  const TextStyle btn_style = tv ? TextStyle::TvButton : TextStyle::Label;
+
+  const float pad = f.px(f.width_dp < 380.0F ? 14.0F : 16.0F);
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const float header_gap = f.px(8.0F);
+  const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
+  const float content_x = sheet.x + pad;
+  const float content_y = sheet.y + pad + header_h + header_gap;
+  const float content_h = std::max(0.0F, sheet.y + sheet.h - content_y);
+  const Rect content_rect{sheet.x, content_y, sheet.w, content_h};
+
+  const float min_d = std::min(f.dp, f.text) * 0.72F;
+  const float row_title_lh = f.line(row_title_style);
+  const float row_sub_lh = f.line(row_sub_style);
+  const float section_lh = f.line(section_style);
+  const float section_top_gap = f.px(20.0F);
+  const float first_section_top_gap = f.px(6.0F);
+  const float section_bottom_gap = f.px(8.0F);
+  const float row_pad_y = f.px(10.0F);
+  const float divider_h = std::max(1.0F, f.px(1.0F));
+  const float btn_h = std::max(f.px(48.0F), f.line(btn_style) + f.px(14.0F));
+  const float btn_pad_x = f.px(16.0F);
+  const float control_gap = f.px(12.0F);
+  const float switch_w = f.px(52.0F);
+  const float switch_h = f.px(30.0F);
+  const float switch_knob = f.px(24.0F);
+  const float slider_track_h = f.px(6.0F);
+  const float slider_knob_d = f.px(20.0F);
+  const float slider_hit_h = f.px(48.0F);
+
+  const std::string listening_sub = listening_to_subtitle(state, f.pointer());
+  const std::string listening_btn = state.audio_permission_missing ? "Allow" : "Change";
+  const std::string mood_sub =
+      std::string(pool_label(state.pool)) + ", every " + pace_label(state.interval_seconds);
+  const std::string style_sub =
+      state.style == core::VisualStyle::Spectrum ? "Spectrum bars" : "MilkDrop";
+  const std::string hidden_sub = hidden_visuals_subtitle(state.hidden_count);
+  const std::string perf_sub = format_performance_line(state);
+  const int bass_pct = std::clamp(state.bass_reaction_percent, core::kMinBassReactionPercent,
+                                  core::kMaxBassReactionPercent);
+  const std::string bass_value = std::to_string(bass_pct) + "%";
+
+  enum class ItemKind : std::uint8_t {
+    Section,
+    ButtonRow,
+    SwitchRow,
+    BassSlider,
+    Divider,
+  };
+  struct Item {
+    ItemKind kind = ItemKind::Divider;
+    std::string_view id{};
+    std::string_view title{};
+    std::string subtitle{};
+    std::string_view button_label{};
+    bool toggled = false;
+    bool accent_button = false;
+    bool enabled = true;
+    float height = 0.0F;
+    float button_w = 0.0F;
+    float btn_density = 1.0F;
+    float label_density = 1.0F;
+    float sub_density = 1.0F;
+  };
+
+  std::vector<Item> items;
+  items.reserve(16);
+  const auto push_section = [&](std::string_view id, std::string_view title, bool first) {
+    Item item{.kind = ItemKind::Section, .id = id, .title = title};
+    item.label_density = fit_density(section_style, title, inner_w, f.text, min_d);
+    item.height = (first ? first_section_top_gap : section_top_gap) +
+                  line_height(section_style, item.label_density) + section_bottom_gap;
+    items.push_back(std::move(item));
+  };
+  const auto push_divider = [&]() {
+    items.push_back(Item{.kind = ItemKind::Divider, .height = divider_h});
+  };
+  const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
+                                   std::string_view btn, bool accent, bool enabled) {
+    Item item{.kind = ItemKind::ButtonRow,
+              .id = id,
+              .title = title,
+              .subtitle = std::move(sub),
+              .button_label = btn,
+              .accent_button = accent,
+              .enabled = enabled};
+    const float max_btn_w = std::min(inner_w * 0.48F, f.px(160.0F));
+    item.btn_density =
+        fit_density(btn_style, btn, std::max(0.0F, max_btn_w - 2.0F * btn_pad_x), f.text, min_d);
+    const float natural_btn_w =
+        std::ceil(measure_text(btn_style, btn, item.btn_density)) + 2.0F * btn_pad_x;
+    item.button_w = std::clamp(natural_btn_w, f.px(48.0F), std::max(f.px(48.0F), max_btn_w));
+    const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
+    item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
+    item.sub_density = f.text;
+    const float text_h = line_height(row_title_style, item.label_density) +
+                         (item.subtitle.empty() ? 0.0F : row_sub_lh);
+    item.height = std::max({f.px(56.0F), btn_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
+    items.push_back(std::move(item));
+  };
+  const auto push_switch_row = [&](std::string_view id, std::string_view title, std::string sub,
+                                   bool on, bool fit_subtitle = false) {
+    Item item{.kind = ItemKind::SwitchRow,
+              .id = id,
+              .title = title,
+              .subtitle = std::move(sub),
+              .toggled = on};
+    const float text_w = std::max(0.0F, inner_w - switch_w - control_gap);
+    item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
+    item.sub_density = fit_subtitle && !item.subtitle.empty()
+                           ? fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d)
+                           : f.text;
+    const float text_h =
+        line_height(row_title_style, item.label_density) +
+        (item.subtitle.empty() ? 0.0F : line_height(row_sub_style, item.sub_density));
+    item.height = std::max({f.px(56.0F), switch_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
+    items.push_back(std::move(item));
+  };
+  const auto push_bass_slider = [&]() {
+    Item item{.kind = ItemKind::BassSlider,
+              .id = "settings_bass_slider",
+              .title = "Reaction to bass",
+              .subtitle = bass_value};
+    const float val_w = std::ceil(measure_text(row_sub_style, bass_value, f.text));
+    const float title_w = std::max(0.0F, inner_w - val_w - control_gap);
+    item.label_density = fit_density(row_title_style, item.title, title_w, f.text, min_d);
+    const float top_h = std::max(line_height(row_title_style, item.label_density), row_sub_lh);
+    item.height = row_pad_y + top_h + slider_hit_h;
+    items.push_back(std::move(item));
+  };
+
+  push_section("settings_section_sound", "Sound", true);
+  push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
+                  state.audio_permission_missing, true);
+  push_divider();
+  push_bass_slider();
+
+  push_section("settings_section_playback", "Playback", false);
+  push_button_row("settings_mood", "What plays next", mood_sub, "Change", false, true);
+  push_divider();
+  push_switch_row("settings_skip_flashing", "Skip flashing visuals",
+                  "Leaves out most fast, strobing ones", state.skip_flashing);
+  push_divider();
+  push_switch_row("settings_keep_clean", "Keep the screen clean",
+                  "No messages while controls are hidden", state.keep_screen_clean);
+  push_divider();
+  push_button_row("settings_style", "Style", style_sub, "Change", false, state.can_switch_style);
+
+  push_section("settings_section_visuals", "Your visuals", false);
+  push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub, "Restore all", false,
+                  state.hidden_count > 0U);
+
+  push_section("settings_section_advanced", "Advanced", false);
+  push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
+                  true);
+
+  float total_h = pad;
+  for (const Item& item : items) {
+    total_h += item.height;
+  }
+  const float max_scroll = std::max(0.0F, total_h - content_h);
+  const float raw_scroll =
+      std::isfinite(state.settings_scroll_offset) ? state.settings_scroll_offset : 0.0F;
+  const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
+
+  if (sheet.h > 0.0F) {
+    f.add(fill_box("settings_panel", sheet, f.theme.solid,
+                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    add_sheet_header(f, sheet, pad, header_h, f.px(10.0F), title_style, "sheet_header");
+  }
+
+  rows.push_back({"close"});
+  Rect bass_slider_rect{};
+  float y = content_y - scroll;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const Item& item = items[i];
+    if (item.kind == ItemKind::Divider) {
+      WidgetBox div = fill_box("settings_divider_" + std::to_string(i),
+                               {content_x, y, inner_w, item.height}, f.theme.line, 0.0F);
+      div.passive = true;
+      div.clip_rect = content_rect;
+      f.add(std::move(div));
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::Section) {
+      const float top_gap = (i == 0U) ? first_section_top_gap : section_top_gap;
+      const float text_h = line_height(section_style, item.label_density);
+      WidgetBox hdr =
+          text_box(std::string(item.id), item.title, {content_x, y + top_gap, inner_w, text_h},
+                   f.theme.ink, section_style, item.label_density);
+      hdr.clip_rect = content_rect;
+      f.add(std::move(hdr));
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::ButtonRow) {
+      const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
+      const float title_h = line_height(row_title_style, item.label_density);
+      const float text_h = title_h + (item.subtitle.empty() ? 0.0F : row_sub_lh);
+      const float text_y = y + (item.height - text_h) * 0.5F;
+      WidgetBox title = text_box(std::string(item.id) + "_title", item.title,
+                                 {content_x, text_y, text_w, title_h}, f.theme.ink, row_title_style,
+                                 item.label_density);
+      title.clip_rect = content_rect;
+      f.add(std::move(title));
+      if (!item.subtitle.empty()) {
+        WidgetBox sub = text_box(std::string(item.id) + "_subtitle", item.subtitle,
+                                 {content_x, text_y + title_h, text_w, row_sub_lh},
+                                 f.theme.ink_secondary, row_sub_style, item.sub_density);
+        sub.clip_rect = content_rect;
+        f.add(std::move(sub));
+      }
+
+      const Rect btn_rect{content_x + inner_w - item.button_w, y + (item.height - btn_h) * 0.5F,
+                          item.button_w, btn_h};
+      const ColorRgba bg = item.accent_button ? f.theme.accent : f.theme.raised;
+      const ColorRgba fg = item.accent_button ? f.theme.ink_on_accent
+                           : item.enabled     ? f.theme.ink
+                                              : f.theme.ink_secondary;
+      WidgetBox btn = text_box(std::string(item.id), item.button_label, btn_rect, fg, btn_style,
+                               item.btn_density, true);
+      btn.accessible_label = std::string(item.title) + ", " + std::string(item.button_label);
+      btn.bg_rgba = bg;
+      btn.corner_radius = btn_h * 0.5F;
+      btn.passive = false;
+      btn.focusable = true;
+      btn.touch_target = true;
+      btn.clip_rect = content_rect;
+      f.add(std::move(btn));
+      rows.push_back({std::string(item.id)});
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::SwitchRow) {
+      const float text_w = std::max(0.0F, inner_w - switch_w - control_gap);
+      const float title_h = line_height(row_title_style, item.label_density);
+      const float sub_h = line_height(row_sub_style, item.sub_density);
+      const float text_h = title_h + (item.subtitle.empty() ? 0.0F : sub_h);
+      const float text_y = y + (item.height - text_h) * 0.5F;
+      WidgetBox target = button_box(
+          std::string(item.id), std::string(item.title) + (item.toggled ? ", on" : ", off"),
+          {content_x, y, inner_w, item.height}, f.theme.ink, f.px(f.theme.radius_card));
+      target.active = item.toggled;
+      target.clip_rect = content_rect;
+      f.add(std::move(target));
+
+      WidgetBox title = text_box(std::string(item.id) + "_title", item.title,
+                                 {content_x, text_y, text_w, title_h}, f.theme.ink, row_title_style,
+                                 item.label_density);
+      title.clip_rect = content_rect;
+      f.add(std::move(title));
+      if (!item.subtitle.empty()) {
+        WidgetBox sub = text_box(std::string(item.id) + "_subtitle", item.subtitle,
+                                 {content_x, text_y + title_h, text_w, sub_h},
+                                 f.theme.ink_secondary, row_sub_style, item.sub_density);
+        sub.clip_rect = content_rect;
+        f.add(std::move(sub));
+      }
+
+      const float track_x = content_x + inner_w - switch_w;
+      const float track_y = y + (item.height - switch_h) * 0.5F;
+      WidgetBox track =
+          fill_box(std::string(item.id) + "_track", {track_x, track_y, switch_w, switch_h},
+                   item.toggled ? f.theme.accent : f.theme.raised, switch_h * 0.5F);
+      track.passive = true;
+      track.clip_rect = content_rect;
+      f.add(std::move(track));
+      const float knob_pad = (switch_h - switch_knob) * 0.5F;
+      const float knob_x =
+          item.toggled ? track_x + switch_w - knob_pad - switch_knob : track_x + knob_pad;
+      WidgetBox knob = fill_box(std::string(item.id) + "_knob",
+                                {knob_x, track_y + knob_pad, switch_knob, switch_knob}, f.theme.ink,
+                                switch_knob * 0.5F);
+      knob.passive = true;
+      knob.clip_rect = content_rect;
+      f.add(std::move(knob));
+      rows.push_back({std::string(item.id)});
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::BassSlider) {
+      const float val_w = std::ceil(measure_text(row_sub_style, item.subtitle, f.text));
+      const float title_w = std::max(0.0F, inner_w - val_w - control_gap);
+      const float title_h = line_height(row_title_style, item.label_density);
+      const float top_h = std::max(title_h, row_sub_lh);
+      WidgetBox title =
+          text_box("settings_bass_title", item.title, {content_x, y + row_pad_y, title_w, top_h},
+                   f.theme.ink, row_title_style, item.label_density);
+      title.clip_rect = content_rect;
+      f.add(std::move(title));
+      WidgetBox val = text_box("settings_bass_value", item.subtitle,
+                               {content_x + inner_w - val_w, y + row_pad_y, val_w, top_h},
+                               f.theme.ink_secondary, row_sub_style, f.text, true);
+      val.clip_rect = content_rect;
+      f.add(std::move(val));
+
+      bass_slider_rect = {content_x, y + row_pad_y + top_h, inner_w, slider_hit_h};
+      WidgetBox slider = button_box("settings_bass_slider",
+                                    "Reaction to bass, " + std::to_string(bass_pct) + " percent",
+                                    bass_slider_rect, f.theme.ink, f.px(f.theme.radius_card));
+      slider.clip_rect = content_rect;
+      f.add(std::move(slider));
+
+      const float frac =
+          static_cast<float>(bass_pct - core::kMinBassReactionPercent) /
+          static_cast<float>(core::kMaxBassReactionPercent - core::kMinBassReactionPercent);
+      const float track_pad_x = slider_knob_d * 0.5F;
+      const float track_x = bass_slider_rect.x + track_pad_x;
+      const float track_w = std::max(0.0F, bass_slider_rect.w - 2.0F * track_pad_x);
+      const float track_y = bass_slider_rect.y + (bass_slider_rect.h - slider_track_h) * 0.5F;
+      WidgetBox track = fill_box("settings_bass_track", {track_x, track_y, track_w, slider_track_h},
+                                 f.theme.raised, slider_track_h * 0.5F);
+      track.passive = true;
+      track.clip_rect = content_rect;
+      f.add(std::move(track));
+      const float fill_w = std::clamp(frac, 0.0F, 1.0F) * track_w;
+      if (fill_w > 0.0F) {
+        WidgetBox fill = fill_box("settings_bass_fill", {track_x, track_y, fill_w, slider_track_h},
+                                  f.theme.accent, slider_track_h * 0.5F);
+        fill.passive = true;
+        fill.clip_rect = content_rect;
+        f.add(std::move(fill));
+      }
+      const float knob_x = track_x + fill_w - slider_knob_d * 0.5F;
+      const float knob_y = bass_slider_rect.y + (bass_slider_rect.h - slider_knob_d) * 0.5F;
+      WidgetBox knob =
+          fill_box("settings_bass_knob", {knob_x, knob_y, slider_knob_d, slider_knob_d},
+                   f.theme.ink, slider_knob_d * 0.5F);
+      knob.passive = true;
+      knob.clip_rect = content_rect;
+      f.add(std::move(knob));
+      rows.push_back({"settings_bass_slider"});
+      y += item.height;
+    }
+  }
+
+  f.result.settings_scroll = SettingsScrollInfo{
+      .open = true,
+      .panel_rect = sheet,
+      .content_rect = content_rect,
+      .bass_slider_rect = bass_slider_rect,
+      .content_height = total_h,
+      .scroll_offset = scroll,
+      .max_scroll = max_scroll,
+      .item_stride = row_title_lh + row_sub_lh + 2.0F * row_pad_y,
+  };
+  f.result.initial_focus_id = "settings_listening";
+  (void)section_lh;
+  return sheet;
+}
+
+Rect layout_sound_source(Frame& f, FocusRows& rows) {
+  const UiState& state = f.state;
+  const bool tv = f.form == FormFactor::Tv;
+  const bool pointer = f.pointer();
+  const Rect area = sheet_area(f);
+  const float pad = f.px(16.0F);
+  const float row_gap = f.px(10.0F);
+  const TextStyle title_style = header_style(f);
+  const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
+  const float row_pad_x = f.px(16.0F);
+  const float row_pad_y = f.px(10.0F);
+  const float text_w = std::max(0.0F, inner_w - 2.0F * row_pad_x);
+  const float min_d = std::min(f.dp, f.text) * 0.72F;
+
+  struct Option {
+    std::string id;
+    std::string title;
+    std::string subtitle;
+    bool selected = false;
+  };
+  std::vector<Option> options;
+  if (pointer) {
+    options.push_back({
+        .id = "sound_device_0",
+        .title = "System default",
+        .subtitle = "Current output device",
+        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device &&
+                    state.output_device.empty(),
+    });
+    for (std::size_t i = 0; i < state.audio_output_devices.size(); ++i) {
+      const AudioDeviceOption& dev = state.audio_output_devices[i];
+      options.push_back({
+          .id = "sound_device_" + std::to_string(i + 1U),
+          .title = dev.label,
+          .subtitle = "Output device",
+          .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device &&
+                      state.output_device == dev.id,
+      });
+    }
+  } else {
+    options.push_back({
+        .id = "sound_device_0",
+        .title = "This device",
+        .subtitle = "Whatever is playing on this device",
+        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device,
+    });
+  }
+  if (!pointer) {
+    options.push_back({
+        .id = "sound_microphone",
+        .title = "Microphone",
+        .subtitle = "Listens through the mic",
+        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Microphone,
+    });
+  }
+  options.push_back({
+      .id = "sound_demo_beat",
+      .title = "Demo beat",
+      .subtitle = "Built-in 120 BPM test beat",
+      .selected = state.demo_mode,
+  });
+
+  struct Measured {
+    float title_d = 1.0F;
+    float sub_d = 1.0F;
+    float title_h = 0.0F;
+    float sub_h = 0.0F;
+    float height = 0.0F;
+  };
+  std::vector<Measured> measured(options.size());
+  float rows_h = 0.0F;
+  for (std::size_t i = 0; i < options.size(); ++i) {
+    Measured& m = measured[i];
+    m.title_d = fit_density(row_title_style, options[i].title, text_w, f.text, min_d);
+    m.sub_d = fit_density(row_sub_style, options[i].subtitle, text_w, f.text, min_d);
+    m.title_h = line_height(row_title_style, m.title_d);
+    m.sub_h = line_height(row_sub_style, m.sub_d);
+    m.height = std::max(f.px(60.0F), m.title_h + m.sub_h + 2.0F * row_pad_y);
+    rows_h += m.height + (i > 0U ? row_gap : 0.0F);
+  }
+
+  const float height = std::min(area.h, 2.0F * pad + header_h + row_gap + rows_h);
+  const Rect sheet{area.x, area.y + area.h - height, area.w, height};
+  const Rect list_clip{sheet.x, sheet.y + pad + header_h + row_gap, sheet.w,
+                       std::max(0.0F, sheet.h - (2.0F * pad + header_h + row_gap))};
+  add_sheet_chrome(f, sheet, pad, header_h, row_gap, title_style);
+
+  const float item_x = sheet.x + pad;
+  const float text_x = item_x + row_pad_x;
+  const float radius_card = f.px(f.theme.radius_card);
+  float y = sheet.y + pad + header_h + row_gap;
+  rows.push_back({"close"});
+  for (std::size_t i = 0; i < options.size(); ++i) {
+    const Option& opt = options[i];
+    const Measured& m = measured[i];
+    const ColorRgba bg = opt.selected ? f.theme.ink : f.theme.raised;
+    const ColorRgba title_fg = opt.selected ? f.theme.ink_on_light : f.theme.ink;
+    const ColorRgba sub_fg = opt.selected ? f.theme.ink_on_light : f.theme.ink_secondary;
+    WidgetBox row =
+        button_box(opt.id, opt.title, {item_x, y, inner_w, m.height}, title_fg, radius_card);
+    row.bg_rgba = bg;
+    row.active = opt.selected;
+    row.clip_rect = list_clip;
+    f.add(std::move(row));
+    const float text_y = y + (m.height - m.title_h - m.sub_h) * 0.5F;
+    WidgetBox title = text_box(opt.id + "_title", opt.title, {text_x, text_y, text_w, m.title_h},
+                               title_fg, row_title_style, m.title_d);
+    title.clip_rect = list_clip;
+    f.add(std::move(title));
+    WidgetBox sub =
+        text_box(opt.id + "_subtitle", opt.subtitle, {text_x, text_y + m.title_h, text_w, m.sub_h},
+                 sub_fg, row_sub_style, m.sub_d);
+    sub.clip_rect = list_clip;
+    f.add(std::move(sub));
+    rows.push_back({opt.id});
+    y += m.height + row_gap;
+  }
+
+  f.result.initial_focus_id = "sound_device_0";
+  return sheet;
+}
+
 } // namespace
 
-// The library, mood, more, first-run, and no-sound sheets; the remaining sheets have no content
-// yet.
+// The library, mood, more, settings, sound-source, first-run, and no-sound sheets; About has no
+// content yet.
 Rect layout_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   if (state.screen == UiScreen::Library) {
@@ -1161,6 +1722,12 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
   if (state.screen == UiScreen::More) {
     return layout_more_sheet(f, rows);
   }
+  if (state.screen == UiScreen::Settings) {
+    return layout_settings(f, rows);
+  }
+  if (state.screen == UiScreen::SoundSource) {
+    return layout_sound_source(f, rows);
+  }
   if (state.screen == UiScreen::FirstRun) {
     return layout_first_run(f);
   }
@@ -1168,12 +1735,11 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
     return layout_no_sound(f);
   }
   const Rect area = sheet_area(f);
-  const bool tall = state.screen == UiScreen::Settings;
   const TextStyle title_style = header_style(f);
   const float pad = f.px(16.0F);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float fitted = 2.0F * pad + header_h;
-  const float height = tall ? area.h : std::min(area.h, fitted);
+  const float height = std::min(area.h, fitted);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
 
   if (height > 0.0F) {

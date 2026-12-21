@@ -85,7 +85,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 23);
+  REQUIRE(scenes.size() == 26);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1462,7 +1462,8 @@ TEST_CASE("every button says what it does, and internals stay off the screen", "
         CHECK(w.id != "tier_badge");
         CHECK(w.label.find("AUDIO") == std::string::npos);
         CHECK(w.label.find("SPECTRAE") == std::string::npos);
-        if (scene.id != "performance") {
+        if (scene.id != "performance" && scene.id != "settings_top" &&
+            scene.id != "settings_scrolled") {
           CHECK(w.label.find("fps") == std::string::npos);
         }
       }
@@ -1642,6 +1643,138 @@ TEST_CASE("More menu has three rows at least 64 dp high with icons and disables 
       .screen = UiScreen::More, .style = core::VisualStyle::Spectrum, .can_switch_style = true};
   const LayoutResult disabled = controls_on(ui::mobile_viewport(), spectrum);
   CHECK(widget(disabled, "more_hide_title")->fg_rgba.a == ui::default_dark_theme().ink_secondary.a);
+}
+
+TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints across viewports",
+          "[ui][layout][settings]") {
+  const UiState base{
+      .screen = UiScreen::Settings,
+      .can_switch_style = true,
+      .pool = core::PlaybackPool::Calm,
+      .interval_seconds = 60,
+      .hidden_count = 3,
+      .bass_reaction_percent = 140,
+      .fps = 120.0F,
+      .internal_scale = 0.75F,
+      .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+  };
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult top = controls_on(vp, base);
+    CHECK(ui::lint_layout(top).passed());
+    CHECK(top.settings_scroll.open);
+    CHECK(widget(top, "sheet_header")->label == "Settings");
+    CHECK(widget(top, "settings_listening_title")->label == "Listening to");
+    CHECK(widget(top, "settings_bass_title")->label == "Reaction to bass");
+    CHECK(widget(top, "settings_bass_value")->label == "140%");
+    CHECK(widget(top, "settings_mood_title")->label == "What plays next");
+    CHECK(widget(top, "settings_mood_subtitle")->label == "Calm, every 1 min");
+    CHECK(widget(top, "settings_skip_flashing_title")->label == "Skip flashing visuals");
+    CHECK(widget(top, "settings_keep_clean_title")->label == "Keep the screen clean");
+    CHECK(widget(top, "settings_style_title")->label == "Style");
+    CHECK(widget(top, "settings_style_subtitle")->label == "MilkDrop");
+    CHECK(widget(top, "settings_restore_hidden_title")->label == "Hidden visuals");
+    CHECK(widget(top, "settings_restore_hidden_subtitle")->label == "3 hidden");
+    CHECK(widget(top, "settings_performance_title")->label == "Performance readout");
+    CHECK(widget(top, "settings_performance_subtitle")->label ==
+          "120 fps, scale 0.75, system sound");
+
+    // Unmerged rows must be omitted until their PRs land (#95, #70).
+    for (const std::string_view omitted :
+         {"settings_add_visuals", "settings_export_liked", "settings_about"}) {
+      CHECK(widget(top, omitted) == std::nullopt);
+    }
+
+    // Scrolled end also passes all lint rules.
+    UiState scrolled_state = base;
+    scrolled_state.settings_scroll_offset = top.settings_scroll.max_scroll;
+    const LayoutResult bottom = controls_on(vp, scrolled_state);
+    CHECK(ui::lint_layout(bottom).passed());
+    CHECK(bottom.settings_scroll.scroll_offset == Catch::Approx(top.settings_scroll.max_scroll));
+  }
+}
+
+TEST_CASE("Settings Listening to row reflects permission loss and fallback source",
+          "[ui][layout][settings]") {
+  // Missing microphone permission.
+  UiState no_perm{
+      .screen = UiScreen::Settings,
+      .audio_permission_missing = true,
+      .audio_source_label = "AUDIO: NONE",
+  };
+  const LayoutResult missing = controls_on(ui::mobile_viewport(), no_perm);
+  CHECK(widget(missing, "settings_listening_subtitle")->label == "No microphone access");
+  CHECK(widget(missing, "settings_listening")->label == "Allow");
+  CHECK(ui::lint_layout(missing).passed());
+
+  // Android fallback from PlaybackCapture to Visualizer(0).
+  UiState android_fallback{
+      .screen = UiScreen::Settings,
+      .audio_source = core::AudioInput::Device,
+      .audio_source_label = "AUDIO: VISUALIZER(0)",
+      .audio_status_banner = "Visualizer API active",
+  };
+  const LayoutResult fb_layout = controls_on(ui::mobile_viewport(), android_fallback);
+  CHECK(widget(fb_layout, "settings_listening_subtitle")->label ==
+        "This device (Visualizer API active)");
+  CHECK(widget(fb_layout, "settings_listening")->label == "Change");
+
+  // Desktop fallback from live capture to synthetic demo beat.
+  UiState desktop_fallback{
+      .screen = UiScreen::Settings,
+      .audio_source = core::AudioInput::Device,
+      .audio_source_label = "AUDIO: SYNTHETIC",
+      .audio_status_banner = "NO LIVE AUDIO - PLAYING TEST SIGNAL",
+  };
+  const LayoutResult d_fb =
+      ui::compute_layout(desktop_fallback, ui::desktop_viewport(), InputMode::Pointer);
+  CHECK(widget(d_fb, "settings_listening_subtitle")->label == "System default (using demo beat)");
+
+  // Zero hidden visuals shows "None hidden".
+  UiState none_hidden{.screen = UiScreen::Settings, .hidden_count = 0};
+  const LayoutResult zero_layout = controls_on(ui::mobile_viewport(), none_hidden);
+  CHECK(widget(zero_layout, "settings_restore_hidden_subtitle")->label == "None hidden");
+}
+
+TEST_CASE("SoundSource sheet lists Android or desktop options and passes lint",
+          "[ui][layout][settings]") {
+  const UiState android_state{.screen = UiScreen::SoundSource};
+  const LayoutResult android_layout = controls_on(ui::mobile_viewport(), android_state);
+  CHECK(ui::lint_layout(android_layout).passed());
+  CHECK(widget(android_layout, "sheet_header")->label == "Listening to");
+  CHECK(widget(android_layout, "sound_device_0_title")->label == "This device");
+  CHECK(widget(android_layout, "sound_microphone_title")->label == "Microphone");
+  CHECK(widget(android_layout, "sound_demo_beat_title")->label == "Demo beat");
+
+  UiState desktop_state{
+      .screen = UiScreen::SoundSource,
+      .output_device = "hdmi",
+      .audio_output_devices = {{.id = "hdmi", .label = "HDMI Output"},
+                               {.id = "phones", .label = "Headphones"}},
+  };
+  const LayoutResult desktop_layout =
+      ui::compute_layout(desktop_state, ui::desktop_viewport(), InputMode::Pointer);
+  CHECK(ui::lint_layout(desktop_layout).passed());
+  CHECK(widget(desktop_layout, "sound_device_0_title")->label == "System default");
+  CHECK(widget(desktop_layout, "sound_device_1_title")->label == "HDMI Output");
+  CHECK(widget(desktop_layout, "sound_device_1")->active);
+  CHECK(widget(desktop_layout, "sound_device_2_title")->label == "Headphones");
+  CHECK(widget(desktop_layout, "sound_microphone") == std::nullopt);
+  CHECK(widget(desktop_layout, "sound_microphone_title") == std::nullopt);
+  CHECK(widget(desktop_layout, "sound_demo_beat_title")->label == "Demo beat");
+}
+
+TEST_CASE("Settings slider fill tracks bass reaction percentage", "[ui][layout][settings]") {
+  UiState zero{.screen = UiScreen::Settings, .bass_reaction_percent = 0};
+  UiState mid{.screen = UiScreen::Settings, .bass_reaction_percent = 100};
+  UiState full{.screen = UiScreen::Settings, .bass_reaction_percent = 200};
+  const LayoutResult l_zero = controls_on(ui::mobile_viewport(), zero);
+  const LayoutResult l_mid = controls_on(ui::mobile_viewport(), mid);
+  const LayoutResult l_full = controls_on(ui::mobile_viewport(), full);
+  CHECK(widget(l_zero, "settings_bass_fill") == std::nullopt);
+  const float track_w = widget(l_full, "settings_bass_track")->rect.w;
+  CHECK(widget(l_mid, "settings_bass_fill")->rect.w == Catch::Approx(track_w * 0.5F));
+  CHECK(widget(l_full, "settings_bass_fill")->rect.w == Catch::Approx(track_w));
 }
 
 } // namespace

@@ -10,26 +10,6 @@
 namespace spectrae::ui::detail {
 namespace {
 
-// The words for the host's name of the capture in use.
-std::string_view sound_source(std::string_view label) {
-  const auto has = [label](std::string_view word) {
-    return label.find(word) != std::string_view::npos;
-  };
-  if (has("MICROPHONE")) {
-    return "microphone";
-  }
-  if (has("SYNTHETIC")) {
-    return "demo beat";
-  }
-  if (has(".WAV")) {
-    return "audio file";
-  }
-  if (has("PULSE") || has("WASAPI") || has("CAPTURE") || has("VISUALIZER")) {
-    return "system sound";
-  }
-  return "no sound";
-}
-
 std::string tooltip_text(const WidgetBox& widget) {
   const std::string_view id = widget.id;
   const std::string_view key = id == "prev"              ? "Left"
@@ -56,16 +36,40 @@ std::string tooltip_text(const WidgetBox& widget) {
 
 } // namespace
 
+// The words for the host's name of the capture in use.
+std::string_view sound_source_name(std::string_view label) {
+  const auto has = [label](std::string_view word) {
+    return label.find(word) != std::string_view::npos;
+  };
+  if (has("MICROPHONE")) {
+    return "microphone";
+  }
+  if (has("SYNTHETIC")) {
+    return "demo beat";
+  }
+  if (has(".WAV")) {
+    return "audio file";
+  }
+  if (has("PULSE") || has("WASAPI") || has("CAPTURE") || has("VISUALIZER")) {
+    return "system sound";
+  }
+  return "no sound";
+}
+
+std::string format_performance_line(const UiState& state) {
+  char numbers[48];
+  std::snprintf(numbers, sizeof(numbers), "%d fps, scale %.2f, ",
+                static_cast<int>(std::lround(state.fps)),
+                static_cast<double>(state.internal_scale));
+  return numbers + std::string(sound_source_name(state.audio_source_label));
+}
+
 void layout_performance(Frame& f) {
   const UiState& state = f.state;
   if (!state.show_performance || is_sheet(state.screen)) {
     return;
   }
-  char numbers[48];
-  std::snprintf(numbers, sizeof(numbers), "%d fps, scale %.2f, ",
-                static_cast<int>(std::lround(state.fps)),
-                static_cast<double>(state.internal_scale));
-  const std::string text = numbers + std::string(sound_source(state.audio_source_label));
+  const std::string text = format_performance_line(state);
   const float margin = f.form == FormFactor::Tv ? 0.0F : f.px(12.0F);
   const float pad = f.px(12.0F);
   const float room = std::max(0.0F, f.safe.w - 2.0F * margin - 2.0F * pad);

@@ -682,6 +682,11 @@ void handle_host_request(App& app, desktop::HostRequest request) {
   case desktop::HostRequest::AllowAudioAccess:
     call_activity_void("allowAudioAccess");
     break;
+  case desktop::HostRequest::UseDevice:
+    app.demo_audio.set_demo(false);
+    call_activity_void("useDevice");
+    refresh_audio_status(app);
+    break;
   case desktop::HostRequest::UseMicrophone:
     app.demo_audio.set_demo(false);
     call_activity_void("useMicrophone");
@@ -1119,11 +1124,18 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
                                  event->tfinger.y * static_cast<float>(app.height)};
     const android::ScrollDelta delta =
         app.touch.motion(event->tfinger.fingerID, at, event->tfinger.timestamp, app.density);
+    if (delta.slider_x.has_value()) {
+      app.controller.set_bass_slider_at(*delta.slider_x);
+    }
     if (delta.dx != 0.0F) {
       app.controller.scroll_library_chips(delta.dx);
     }
     if (delta.dy != 0.0F) {
-      app.controller.scroll_library(delta.dy);
+      if (app.controller.state().screen == spectrae::ui::UiScreen::Settings) {
+        app.controller.scroll_settings(delta.dy);
+      } else {
+        app.controller.scroll_library(delta.dy);
+      }
     }
     break;
   }

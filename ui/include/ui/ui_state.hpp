@@ -112,9 +112,13 @@ enum class UiAction : std::uint8_t {
   UnhideAll,
   SetPool,          // UiActionArgs::pool
   SetPace,          // UiActionArgs::seconds
+  SetBassReaction,  // UiActionArgs::percent
   SetLibraryFilter, // UiActionArgs::filter
   ToggleEngine,
   ToggleSkipFlashing,
+  ToggleKeepScreenClean,
+  ToggleShowPerformance,
+  SelectAudioSource, // UiActionArgs::audio_source, output_device
   AcceptFirstRun,
   StartDemoBeat,
   AllowAudioAccess,
@@ -128,6 +132,16 @@ struct UiActionArgs {
   core::PlaybackPool pool = core::PlaybackPool::Everything;
   LibraryFilter filter = LibraryFilter::All;
   int seconds = 0;
+  int percent = 100;
+  core::AudioInput audio_source = core::AudioInput::Device;
+  std::string output_device{};
+};
+
+struct AudioDeviceOption {
+  std::string id;
+  std::string label;
+
+  bool operator==(const AudioDeviceOption&) const = default;
 };
 
 // Short feedback above the controls, one at a time.
@@ -256,6 +270,12 @@ struct UiState {
   std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;
   bool skip_flashing = false;
+  bool keep_screen_clean = false;
+  int bass_reaction_percent = 100;
+  core::AudioInput audio_source = core::AudioInput::Device;
+  bool demo_mode = false;
+  std::string output_device{};
+  std::vector<AudioDeviceOption> audio_output_devices{};
   LibraryFilter library_filter = LibraryFilter::All;
 
   UiMessage message = UiMessage::None;
@@ -277,6 +297,8 @@ struct UiState {
   // clamped to [0, max].
   float library_scroll_offset = 0.0F;
   float library_chip_scroll_offset = 0.0F;
+  // Scroll offset of the settings panel (vertical) in viewport pixels, clamped to [0, max].
+  float settings_scroll_offset = 0.0F;
   std::string focused_id{};
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;
