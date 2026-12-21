@@ -125,7 +125,8 @@ TEST_CASE("black and frozen output fail the run", "[android][selftest]") {
   Selftest black(short_run());
   DesktopController first(true);
   drive(black, first, 0, 8);
-  REQUIRE(contains(black.failures().front(), "all-black frames: 5 of 5"));
+  // The samples at frames 30 to 90 follow the scripted visual change within a second.
+  REQUIRE(black.failures().front() == "all-black frames: 2 of 5 samples, first at frame 120");
 
   Selftest frozen(short_run());
   DesktopController second(true);
@@ -243,4 +244,31 @@ TEST_CASE("a finished run that never reached a scripted screen fails", "[android
   const std::vector<std::string> failures = test.failures();
   REQUIRE(failures.size() == 1U);
   REQUIRE(failures.front() == "screens never shown: controls, mood, settings, library");
+}
+
+TEST_CASE("a dark start right after a scripted visual change does not fail the run",
+          "[android][selftest]") {
+  const auto run = [](std::uint64_t black_frame) {
+    Selftest test(short_run());
+    DesktopController controller(true);
+    bool odd = false;
+    while (!test.finished()) {
+      test.before_frame(controller);
+      if (test.wants_pixel_sample()) {
+        test.add_pixel_sample(solid(test.frames() == black_frame ? 0 : (odd ? 40 : 200)));
+        odd = !odd;
+      }
+      controller.tick(kFrame);
+      test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
+    }
+    return test;
+  };
+  // The script changes the visual at frame 30; the sample at frame 60 is 0.5 s later.
+  const Selftest settling = run(60);
+  CHECK(settling.failures().empty());
+  CHECK(contains(settling.json({}), "\"settling_black_samples\": 1"));
+
+  const Selftest late = run(120);
+  REQUIRE_FALSE(late.failures().empty());
+  CHECK(late.failures().front() == "all-black frames: 1 of 5 samples, first at frame 120");
 }

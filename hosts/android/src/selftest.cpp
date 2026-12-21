@@ -135,6 +135,7 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
   if (script_step_ == 0 && at >= 1.0 / 6.0) {
     controller.handle_key(Key::H);
     controller.handle_key(Key::Right);
+    settle_until_ = seconds_ + kSettleSeconds;
     ++script_step_;
   } else if (script_step_ == 1 && at >= 1.0 / 4.0) {
     controller.handle_key(Key::M);
@@ -151,6 +152,7 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
     controller.handle_key(Key::V);
     if (can_toggle_engine) {
       request = controller.handle_key(Key::E);
+      settle_until_ = seconds_ + kSettleSeconds;
     }
     ++script_step_;
   } else if (script_step_ == 5 && at >= 7.0 / 12.0) {
@@ -162,6 +164,7 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
     controller.handle_key(Key::L);
     if (can_toggle_engine) {
       request = controller.handle_key(Key::E);
+      settle_until_ = seconds_ + kSettleSeconds;
     }
     ++script_step_;
   }
@@ -190,6 +193,12 @@ void Selftest::add_pixel_sample(std::span<const std::uint8_t> rgba) {
                0.0722F * static_cast<float>(b)) /
               255.0F;
     sum += luma[i];
+  }
+  if (!non_black && seconds_ < settle_until_) {
+    ++settling_black_samples_;
+    non_black = true; // Judged by the samples after it instead.
+  } else if (!non_black && non_black_samples_ == samples_) {
+    first_black_frame_ = frames_;
   }
   ++samples_;
   non_black_samples_ += non_black ? 1U : 0U;
@@ -274,7 +283,8 @@ std::vector<std::string> Selftest::failures(const std::string& error) const {
     out.emplace_back("no frame was sampled");
   } else if (non_black_samples_ < samples_) {
     out.push_back("all-black frames: " + std::to_string(samples_ - non_black_samples_) + " of " +
-                  std::to_string(samples_) + " samples");
+                  std::to_string(samples_) + " samples, first at frame " +
+                  std::to_string(first_black_frame_));
   } else if (samples_ > 1U && max_delta_ < kFrozenDelta) {
     out.emplace_back("frozen output: sampled frames never changed");
   }
@@ -373,7 +383,8 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
      << ", \"non_black_samples\": " << non_black_samples_
      << ", \"mean_luma\": " << json_number(ratio(luma_sum_, samples))
      << ", \"mean_delta\": " << json_number(ratio(delta_sum_, samples - 1.0))
-     << ", \"max_delta\": " << json_number(max_delta_) << "},\n";
+     << ", \"max_delta\": " << json_number(max_delta_)
+     << ", \"settling_black_samples\": " << settling_black_samples_ << "},\n";
   os << "  \"failures\": [";
   for (std::size_t i = 0; i < found.size(); ++i) {
     os << (i == 0 ? "" : ", ") << json_string(found[i]);

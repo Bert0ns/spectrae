@@ -151,8 +151,8 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     node.focused = layout.focus_visible && widget.id == layout.focused_id;
     if (actionable(widget)) {
       // The accessible label names the row a short button such as "Change" belongs to.
-      node.label =
-          without_countdown(widget.accessible_label.empty() ? widget.label : widget.accessible_label);
+      node.label = without_countdown(widget.accessible_label.empty() ? widget.label
+                                                                     : widget.accessible_label);
       if (widget.id == kBassSliderId) {
         node.role = AccessibilityRole::Slider;
         node.actions = kAccessibilityScrollForward | kAccessibilityScrollBackward;

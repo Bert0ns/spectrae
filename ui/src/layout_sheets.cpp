@@ -124,9 +124,9 @@ void add_subtitle_lines(Frame& f, std::string_view id, const std::vector<std::st
     if (i > 0U) {
       line_id += "_" + std::to_string(i);
     }
-    WidgetBox sub =
-        text_box(std::move(line_id), lines[i], {x, y + static_cast<float>(i) * line_h, width, line_h},
-                 f.theme.ink_secondary, style, density);
+    WidgetBox sub = text_box(std::move(line_id), lines[i],
+                             {x, y + static_cast<float>(i) * line_h, width, line_h},
+                             f.theme.ink_secondary, style, density);
     sub.clip_rect = clip;
     f.add(std::move(sub));
   }
@@ -1394,9 +1394,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       item.sub_density = f.text;
       item.sub_lines = wrap_subtitle(item.subtitle, text_w);
     }
-    const float text_h = line_height(row_title_style, item.label_density) +
-                         static_cast<float>(item.sub_lines.size()) *
-                             line_height(row_sub_style, item.sub_density);
+    const float text_h =
+        line_height(row_title_style, item.label_density) +
+        static_cast<float>(item.sub_lines.size()) * line_height(row_sub_style, item.sub_density);
     item.height = std::max({f.px(56.0F), switch_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
     items.push_back(std::move(item));
   };

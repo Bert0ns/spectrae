@@ -66,6 +66,9 @@ public:
   static constexpr double kTargetFrameSeconds = 1.0 / 60.0;
   // A sample pixel is black when no channel exceeds this.
   static constexpr std::uint8_t kBlackLevel = 8;
+  // A visual the script just changed to may start dark: black samples this soon after are counted
+  // apart and do not fail the run.
+  static constexpr double kSettleSeconds = 1.0;
 
   explicit Selftest(SelftestOptions options);
 
@@ -142,6 +145,9 @@ private:
 
   std::uint32_t samples_ = 0;
   std::uint32_t non_black_samples_ = 0;
+  std::uint64_t first_black_frame_ = 0;
+  std::uint32_t settling_black_samples_ = 0;
+  double settle_until_ = -1.0;
   double luma_sum_ = 0.0;
   double delta_sum_ = 0.0;
   double max_delta_ = 0.0;
