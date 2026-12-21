@@ -24,6 +24,11 @@ public:
   virtual bool save_preference(std::string_view /*id*/, bool /*favorite*/, bool /*banned*/) {
     return false;
   }
+
+  // Persists a newly captured thumbnail path for an imported preset. Default returns false.
+  virtual bool save_thumbnail(std::string_view /*id*/, std::string_view /*thumbnail*/) {
+    return false;
+  }
 };
 
 } // namespace spectrae::ports

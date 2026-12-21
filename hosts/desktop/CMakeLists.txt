@@ -17,10 +17,15 @@ target_link_libraries(spectrae_desktop_lib
   PRIVATE spectrae_warnings Threads::Threads
 )
 
-# GL presenter (upscale blit) and overlay renderer, shared with the Android host.
+# GL presenter (upscale blit), overlay renderer, and PBO thumbnail capturer, shared with Android.
 if(SPECTRAE_HAS_GL)
-  add_library(spectrae_host_gl STATIC src/gl_compositor.cpp src/gl_overlay_renderer.cpp)
+  add_library(spectrae_host_gl STATIC
+    src/gl_compositor.cpp
+    src/gl_overlay_renderer.cpp
+    src/thumbnail_capturer.cpp
+  )
   target_include_directories(spectrae_host_gl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_include_directories(spectrae_host_gl SYSTEM PRIVATE "${stb_image_write_SOURCE_DIR}")
   target_link_libraries(spectrae_host_gl
     PUBLIC spectrae_ui
     PRIVATE spectrae_desktop_lib spectrae_gl_api spectrae_warnings
@@ -86,6 +91,7 @@ if(SPECTRAE_ENABLE_PROJECTM)
       COMMAND ${_copy} "${glew_SOURCE_DIR}/LICENSE.txt" "${_licenses}/GLEW.txt"
       COMMAND ${_copy} "${PROJECT_SOURCE_DIR}/assets/fonts/OFL.txt" "${_licenses}/OFL-1.1.txt"
       COMMAND ${_copy} "${nanosvg_SOURCE_DIR}/LICENSE.txt" "${_licenses}/nanosvg.txt"
+      COMMAND ${_copy} "${miniz_SOURCE_DIR}/LICENSE" "${_licenses}/miniz.txt"
       VERBATIM
     )
   endif()

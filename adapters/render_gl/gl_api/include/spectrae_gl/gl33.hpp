@@ -18,6 +18,7 @@ using GLint = int;
 using GLuint = unsigned int;
 using GLsizei = int;
 using GLfloat = float;
+using GLintptr = std::ptrdiff_t;
 using GLsizeiptr = std::ptrdiff_t;
 
 #define GL_FALSE 0
@@ -25,6 +26,7 @@ using GLsizeiptr = std::ptrdiff_t;
 #define GL_ZERO 0
 #define GL_ONE 1
 #define GL_TRUE 1
+#define GL_MAP_READ_BIT 0x0001
 #define GL_TRIANGLES 0x0004
 #define GL_TRIANGLE_STRIP 0x0005
 #define GL_DEPTH_BUFFER_BIT 0x00000100
@@ -68,7 +70,9 @@ using GLsizeiptr = std::ptrdiff_t;
 #define GL_QUERY_RESULT 0x8866
 #define GL_QUERY_RESULT_AVAILABLE 0x8867
 #define GL_ARRAY_BUFFER 0x8892
+#define GL_STREAM_READ 0x88E1
 #define GL_DYNAMIC_DRAW 0x88E8
+#define GL_PIXEL_PACK_BUFFER 0x88EB
 #define GL_DEPTH24_STENCIL8 0x88F0
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
@@ -139,6 +143,7 @@ using GLsizeiptr = std::ptrdiff_t;
   X(GLint, glGetUniformLocation, (GLuint, const GLchar*)) \
   X(GLboolean, glIsEnabled, (GLenum)) \
   X(void, glLinkProgram, (GLuint)) \
+  X(void*, glMapBufferRange, (GLenum, GLintptr, GLsizeiptr, GLbitfield)) \
   X(void, glPixelStorei, (GLenum, GLint)) \
   X(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)) \
   X(void, glRenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
@@ -150,6 +155,7 @@ using GLsizeiptr = std::ptrdiff_t;
   X(void, glUniform1fv, (GLint, GLsizei, const GLfloat*)) \
   X(void, glUniform1i, (GLint, GLint)) \
   X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
+  X(GLboolean, glUnmapBuffer, (GLenum)) \
   X(void, glUseProgram, (GLuint)) \
   X(void, glVertexAttribDivisor, (GLuint, GLuint)) \
   X(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)) \

@@ -202,6 +202,41 @@ std::size_t Director::hidden_count() const {
                     [](const core::PresetMetadata& preset) { return preset.banned; }));
 }
 
+std::size_t Director::liked_count() const {
+  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
+  return static_cast<std::size_t>(
+      std::count_if(presets.begin(), presets.end(), [](const core::PresetMetadata& preset) {
+        return preset.favorite && !preset.banned && preset.tier != core::PresetTier::Blocked;
+      }));
+}
+
+std::size_t Director::reload_presets() {
+  if (repository_ == nullptr) {
+    return 0;
+  }
+  std::size_t added = 0;
+  for (core::PresetMetadata& preset : repository_->list_presets()) {
+    if (catalog_.add(std::move(preset))) {
+      ++added;
+    }
+  }
+  return added;
+}
+
+bool Director::set_preset_thumbnail(std::string_view id, std::string thumbnail) {
+  if (!catalog_.set_thumbnail(id, thumbnail)) {
+    return false;
+  }
+  if (repository_ != nullptr) {
+    repository_->save_thumbnail(id, thumbnail);
+  }
+  return true;
+}
+
+void Director::set_on_preset_broken(std::function<void(const core::PresetMetadata&)> callback) {
+  on_preset_broken_ = std::move(callback);
+}
+
 bool Director::skip_broken_current() {
   const core::PresetMetadata* preset = current_preset();
   if (preset == nullptr) {
@@ -368,6 +403,11 @@ bool Director::apply_preset_change(const core::PresetChange& initial_change,
     }
     // Exclude broken presets in memory so the scheduler advances rather than getting stuck.
     catalog_.set_broken(current_change->preset_id, true);
+    if (on_preset_broken_) {
+      if (const core::PresetMetadata* broken = catalog_.find(current_change->preset_id)) {
+        on_preset_broken_(*broken);
+      }
+    }
     current_change = fallback_to_previous ? scheduler_.previous() : scheduler_.next();
     if (current_change) {
       current_change->transition_seconds = initial_change.transition_seconds;

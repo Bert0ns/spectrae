@@ -30,6 +30,7 @@ struct PresetMetadata {
   std::optional<float> avg_motion = std::nullopt;         // From triage.
   std::string thumbnail{};                                // Image path, empty if there is none.
   std::optional<float> flashes_per_second = std::nullopt; // Worst second in triage.
+  bool imported = false; // Added by the user, not the bundled pack.
 };
 
 struct PresetName {
@@ -71,6 +72,7 @@ public:
   bool set_favorite(std::string_view id, bool favorite);
   bool set_banned(std::string_view id, bool banned);
   bool set_broken(std::string_view id, bool broken);
+  bool set_thumbnail(std::string_view id, std::string thumbnail);
 
   // Presets with tier <= max_tier, excluding Blocked, banned, and broken ones. Pointers stay valid
   // until the next add().

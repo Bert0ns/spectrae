@@ -40,12 +40,29 @@ std::optional<ui::RgbaImage> decode_image(std::span<const std::uint8_t> file) {
 }
 
 ImageSource image_files_in(std::filesystem::path directory) {
-  return [directory = std::move(directory)](const std::string& key) {
-    std::ifstream in(directory / std::filesystem::path(std::u8string(key.begin(), key.end())),
-                     std::ios::binary);
-    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
-    return decode_image({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+  return image_files_in(std::vector<std::filesystem::path>{std::move(directory)});
+}
+
+ImageSource image_files_in(std::vector<std::filesystem::path> directories) {
+  return [directories =
+              std::move(directories)](const std::string& key) -> std::optional<ui::RgbaImage> {
+    const std::filesystem::path rel(std::u8string(key.begin(), key.end()));
+    for (const std::filesystem::path& dir : directories) {
+      if (dir.empty()) {
+        continue;
+      }
+      std::ifstream in(dir / rel, std::ios::binary);
+      if (!in) {
+        continue;
+      }
+      const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+      if (auto decoded =
+              decode_image({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()})) {
+        return decoded;
+      }
+    }
+    return std::nullopt;
   };
 }
 
@@ -87,6 +104,21 @@ const ui::RgbaImage* BackgroundImages::find_image(std::string_view key) {
   }
   wake_.notify_one();
   return nullptr;
+}
+
+void BackgroundImages::invalidate(std::string_view key) {
+  if (key.empty()) {
+    return;
+  }
+  collect();
+  if (const auto it = broken_.find(key); it != broken_.end()) {
+    broken_.erase(it);
+  }
+  if (const auto it = index_.find(key); it != index_.end()) {
+    bytes_ -= it->second->second.rgba.size();
+    images_.erase(it->second);
+    index_.erase(it);
+  }
 }
 
 // Takes over what the loading thread finished and drops the images used longest ago. The newest one

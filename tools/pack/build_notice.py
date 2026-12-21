@@ -23,6 +23,8 @@ SDL3_VERSION = "3.2.30"
 GLEW_VERSION = "2.2.0"
 STB_TRUETYPE_VERSION = "1.28"
 STB_IMAGE_VERSION = "2.32"
+STB_IMAGE_WRITE_VERSION = "1.18"
+MINIZ_VERSION = "3.0.2"
 NANOSVG_COMMIT = "239e102"
 PLATFORMS = ("linux", "windows", "android")
 
@@ -122,8 +124,17 @@ Upstream source: https://github.com/Omnibus-Type/Archivo""",
             FONT_LICENSE.read_text(encoding="utf-8").strip(),
         ),
         _section(
-            f"stb_truetype {STB_TRUETYPE_VERSION} and stb_image {STB_IMAGE_VERSION} (public domain or MIT)",
+            f"stb_truetype {STB_TRUETYPE_VERSION}, stb_image {STB_IMAGE_VERSION}, and stb_image_write {STB_IMAGE_WRITE_VERSION} (public domain or MIT)",
             "By Sean Barrett / RAD Game Tools, used as public domain. https://github.com/nothings/stb",
+        ),
+        _section(
+            f"miniz {MINIZ_VERSION} (MIT)",
+            f"""Compiled into the Spectrae program for preset ZIP import and export.
+Upstream source: https://github.com/richgel999/miniz (tag {MINIZ_VERSION})""",
+            _mit(
+                "Copyright 2013-2014 RAD Game Tools and Valve Software",
+                "Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC",
+            ),
         ),
         _section(
             "nanosvg (zlib)",

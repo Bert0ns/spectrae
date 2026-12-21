@@ -110,7 +110,12 @@ void layout_heart(Frame& f, float message_bottom) {
 
 void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   const bool undo = f.state.message == UiMessage::Hidden;
-  const std::string_view text = message_text(f.state.message, f.result.input_mode);
+  const std::string_view text = f.state.message == UiMessage::Custom
+                                    ? std::string_view(f.state.custom_message)
+                                    : message_text(f.state.message, f.result.input_mode);
+  if (text.empty()) {
+    return;
+  }
   const float pad = f.px(20.0F);
   const float height = message_height(f);
   const float room = std::max(0.0F, area.w - f.px(16.0F));

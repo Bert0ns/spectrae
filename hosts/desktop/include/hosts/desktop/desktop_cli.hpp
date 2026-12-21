@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spectrae::hosts::desktop {
 
@@ -46,6 +47,8 @@ struct DesktopCliOptions {
   bool out_given = false;
   // --selftest only: a PNG of the frame where the library is open (frame N/2).
   std::optional<std::filesystem::path> screenshot;
+  // One or more .milk files or .zip archives to import on startup (for headless/CLI testing).
+  std::vector<std::filesystem::path> import_paths;
   bool fullscreen = true;
 };
 

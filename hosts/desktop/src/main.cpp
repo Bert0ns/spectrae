@@ -1,6 +1,7 @@
 // Spectrae desktop host: composition root for the SDL3 window, the GL visualizer pipeline, live
 // audio capture, and the overlay UI. Pure control logic lives in spectrae_desktop_lib.
 
+#include "adapters/preset_manifest/preset_import_export.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
@@ -19,6 +20,7 @@
 #include "gl_window.hpp"
 #include "hosts/desktop/gl_compositor.hpp"
 #include "hosts/desktop/gl_overlay_renderer.hpp"
+#include "hosts/desktop/thumbnail_capturer.hpp"
 #include "spectrae_gl/gl.hpp"
 #endif
 
@@ -36,6 +38,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -135,6 +138,35 @@ WindowSize window_size(SDL_Window* window) {
   return size;
 }
 
+struct PendingDialogs {
+  std::mutex mutex;
+  std::vector<std::filesystem::path> import_paths;
+  std::optional<std::filesystem::path> export_path;
+};
+
+void SDLCALL on_open_dialog_done(void* userdata, const char* const* filelist, int /*filter*/) {
+  auto* pending = static_cast<PendingDialogs*>(userdata);
+  if (pending == nullptr || filelist == nullptr) {
+    return;
+  }
+  const std::lock_guard lock(pending->mutex);
+  for (const char* const* p = filelist; *p != nullptr; ++p) {
+    if (**p != '\0') {
+      pending->import_paths.emplace_back(std::u8string(reinterpret_cast<const char8_t*>(*p)));
+    }
+  }
+}
+
+void SDLCALL on_save_dialog_done(void* userdata, const char* const* filelist, int /*filter*/) {
+  auto* pending = static_cast<PendingDialogs*>(userdata);
+  if (pending == nullptr || filelist == nullptr || filelist[0] == nullptr || *filelist[0] == '\0') {
+    return;
+  }
+  const std::lock_guard lock(pending->mutex);
+  pending->export_path =
+      std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(filelist[0])));
+}
+
 // Input and frame pacing shared by the GL and software presentation paths.
 class WindowLoop {
 public:
@@ -142,7 +174,26 @@ public:
              SettingsKeeper& keeper, DemoAudioSource* demo_audio = nullptr,
              std::string live_audio_label = {})
       : window_(window), options_(options), controller_(controller), keeper_(keeper),
-        demo_audio_(demo_audio), live_audio_label_(std::move(live_audio_label)) {}
+        demo_audio_(demo_audio), live_audio_label_(std::move(live_audio_label)),
+        pending_dialogs_(std::make_shared<PendingDialogs>()) {}
+
+  std::vector<std::filesystem::path> take_pending_imports() {
+    const std::lock_guard lock(pending_dialogs_->mutex);
+    std::vector<std::filesystem::path> out;
+    out.swap(pending_dialogs_->import_paths);
+    return out;
+  }
+
+  std::optional<std::filesystem::path> take_pending_export() {
+    const std::lock_guard lock(pending_dialogs_->mutex);
+    std::optional<std::filesystem::path> out = std::move(pending_dialogs_->export_path);
+    pending_dialogs_->export_path.reset();
+    return out;
+  }
+
+  [[nodiscard]] double last_dt() const noexcept {
+    return last_dt_;
+  }
 
   // Drains SDL events. Returns false when the host should quit.
   bool pump(bool& toggle_engine) {
@@ -258,6 +309,23 @@ public:
           controller_.set_audio_label(live_audio_label_);
         }
         break;
+      case HostRequest::ImportVisuals: {
+        static constexpr SDL_DialogFileFilter kImportFilters[] = {
+            {"Visuals (.milk, .zip)", "milk;zip"},
+            {"All files", "*"},
+        };
+        SDL_ShowOpenFileDialog(&on_open_dialog_done, pending_dialogs_.get(), window_,
+                               kImportFilters, 2, nullptr, true);
+        break;
+      }
+      case HostRequest::ExportLiked: {
+        static constexpr SDL_DialogFileFilter kExportFilters[] = {
+            {"ZIP archive", "zip"},
+        };
+        SDL_ShowSaveFileDialog(&on_save_dialog_done, pending_dialogs_.get(), window_,
+                               kExportFilters, 1, "spectrae-liked.zip");
+        break;
+      }
       case HostRequest::RequestAudioPermission:
       case HostRequest::AllowAudioAccess:
       case HostRequest::None:
@@ -274,6 +342,7 @@ public:
     const double dt = std::clamp(std::chrono::duration<double>(now - last_frame_).count(), 0.0,
                                  SteadyClock::kMaxDeltaSeconds);
     last_frame_ = now;
+    last_dt_ = dt;
     if (dt > 0.0) {
       const double instant_fps = std::min(1.0 / dt, kMaxInstantFps);
       smoothed_fps_ = smoothed_fps_ * 0.9 + instant_fps * 0.1;
@@ -327,10 +396,12 @@ private:
   std::string live_audio_label_;
   bool dragging_slider_ = false;
   std::chrono::steady_clock::time_point last_frame_ = std::chrono::steady_clock::now();
+  double last_dt_ = 0.0;
   double smoothed_fps_ = 60.0;
   std::chrono::steady_clock::time_point last_stats_ = last_frame_;
   std::uint64_t frames_ = 0;
   bool cursor_visible_ = true;
+  std::shared_ptr<PendingDialogs> pending_dialogs_;
 };
 
 std::uint64_t random_seed() {
@@ -448,7 +519,7 @@ private:
 
 // Throws GlUnavailable when the machine has no usable GL context.
 int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
-                  SettingsKeeper& keeper) {
+                  SettingsKeeper& keeper, std::string initial_status) {
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
                     static_cast<int>(effective_window_height(options)), window_flags(options));
   SDL_Window* window = gl.window();
@@ -465,14 +536,20 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
     }
+    if (!initial_status.empty()) {
+      controller.show_status_message(std::move(initial_status));
+    }
     DemoAudioSource demo_audio(audio.source.get());
     WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
-    const std::unique_ptr<ui::IImageProvider> thumbnails = make_thumbnails(options);
+    const std::filesystem::path imported_dir = resolve_imported_dir(options);
+    const std::vector<std::filesystem::path> texture_dirs = resolve_texture_dirs(options);
+    const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options);
     GlOverlayRenderer overlay(thumbnails.get());
+    ThumbnailCapturer thumbnail_capturer(imported_dir);
     std::optional<WindowTelemetry> telemetry;
     if (options.out_given) {
       telemetry.emplace(gl, audio);
@@ -488,6 +565,13 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       if (!warm) {
         warm =
             make_pipeline(k, options, clocks[slot(k)], audio_source, seed, controller.settings());
+        if (k == EngineKind::ProjectM) {
+          warm->session->director().set_on_preset_broken(
+              [&controller](const core::PresetMetadata& preset) {
+                const std::string& label = preset.name.empty() ? preset.id : preset.name;
+                controller.show_status_message("Could not load " + label);
+              });
+        }
       }
       return warm.get();
     };
@@ -539,6 +623,22 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         break;
       }
       const WindowSize next_size = loop.begin_frame();
+      if (const std::vector<std::filesystem::path> imports = loop.take_pending_imports();
+          !imports.empty() && !imported_dir.empty()) {
+        const auto res = adapters::preset_manifest::import_preset_paths(imported_dir, imports);
+        if (const std::unique_ptr<Pipeline>& pm = pipelines[slot(EngineKind::ProjectM)]) {
+          pm->session->director().reload_presets();
+        }
+        controller.show_status_message(adapters::preset_manifest::format_import_message(res));
+      }
+      if (const std::optional<std::filesystem::path> export_path = loop.take_pending_export()) {
+        app::Director* pm_dir = pipelines[slot(EngineKind::ProjectM)]
+                                    ? &pipelines[slot(EngineKind::ProjectM)]->session->director()
+                                    : &pipeline->session->director();
+        const auto res = adapters::preset_manifest::export_liked_to_file(
+            pm_dir->catalog().presets(), texture_dirs, *export_path);
+        controller.show_status_message(adapters::preset_manifest::format_export_message(res));
+      }
       if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
         internal.resize(size.width, size.height);
@@ -578,6 +678,17 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
               .count();
       const app::Dimensions dims =
           pipeline->session->director().internal_dimensions(size.width, size.height);
+      if (pipeline->kind == EngineKind::ProjectM) {
+        if (const auto captured = thumbnail_capturer.tick(
+                pipeline->session->director().current_preset(), loop.last_dt(),
+                internal.target().framebuffer, dims.width, dims.height)) {
+          pipeline->session->director().set_preset_thumbnail(captured->preset_id,
+                                                             captured->thumbnail_rel_path);
+          if (thumbnails) {
+            thumbnails->invalidate(captured->thumbnail_rel_path);
+          }
+        }
+      }
       GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
                          size.height);
       if (state.has_content()) {
@@ -620,8 +731,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 #endif
 
 // No GL engine: the overlay over a frozen test pattern through SDL_Renderer.
-int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
-                        SettingsKeeper& keeper) {
+int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, SettingsKeeper& keeper,
+                        std::string initial_status) {
   const int width = static_cast<int>(effective_window_width(options));
   const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
@@ -659,6 +770,9 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
     if (!options.selftest && !options.frames_given) {
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
+    }
+    if (!initial_status.empty()) {
+      controller.show_status_message(std::move(initial_status));
     }
     DemoAudioSource demo_audio(audio.source.get());
     WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
@@ -709,9 +823,26 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
   return exit_code;
 }
 
+std::string run_cli_imports(const DesktopCliOptions& options) {
+  if (options.import_paths.empty()) {
+    return {};
+  }
+  const std::filesystem::path imported_dir = resolve_imported_dir(options);
+  if (imported_dir.empty()) {
+    std::cerr << "spectrae_desktop: no import directory available\n";
+    return {};
+  }
+  const auto result =
+      adapters::preset_manifest::import_preset_paths(imported_dir, options.import_paths);
+  const std::string msg = adapters::preset_manifest::format_import_message(result);
+  std::cout << "spectrae_desktop: " << msg << "\n";
+  return msg;
+}
+
 } // namespace
 
 int run_window(const DesktopCliOptions& options) {
+  const std::string initial_status = run_cli_imports(options);
   AudioSetup audio = make_audio(options);
   if (!audio.error.empty()) {
     std::cerr << "spectrae_desktop: " << audio.error << "\n";
@@ -739,7 +870,7 @@ int run_window(const DesktopCliOptions& options) {
 #if SPECTRAE_DESKTOP_HAS_GL
   if (*kind != EngineKind::None) {
     try {
-      return finish(run_window_gl(options, *kind, audio, keeper));
+      return finish(run_window_gl(options, *kind, audio, keeper, initial_status));
     } catch (const GlUnavailable& e) {
       std::cerr << "spectrae_desktop: " << e.what() << "\n";
       if (options.engine != EngineChoice::Auto) {
@@ -749,7 +880,7 @@ int run_window(const DesktopCliOptions& options) {
     }
   }
 #endif
-  return finish(run_window_software(options, audio, keeper));
+  return finish(run_window_software(options, audio, keeper, initial_status));
 }
 
 } // namespace spectrae::hosts::desktop
@@ -769,5 +900,17 @@ int main(int argc, char** argv) {
     std::cout << usage_text();
     return 0;
   }
-  return parsed.options->selftest ? run_selftest(*parsed.options) : run_window(*parsed.options);
+  if (parsed.options->selftest) {
+    if (!parsed.options->import_paths.empty()) {
+      const std::filesystem::path imported_dir = resolve_imported_dir(*parsed.options);
+      if (!imported_dir.empty()) {
+        const auto res = spectrae::adapters::preset_manifest::import_preset_paths(
+            imported_dir, parsed.options->import_paths);
+        std::cout << "spectrae_desktop: "
+                  << spectrae::adapters::preset_manifest::format_import_message(res) << "\n";
+      }
+    }
+    return run_selftest(*parsed.options);
+  }
+  return run_window(*parsed.options);
 }

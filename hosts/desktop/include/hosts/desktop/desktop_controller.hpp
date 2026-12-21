@@ -66,6 +66,8 @@ enum class HostRequest : std::uint8_t {
   UseDevice,              // Settings Listening to: this device / desktop output device.
   UseMicrophone,          // No sound yet / Settings Microphone choice.
   LeaveDemoBeat,          // User switched away from the in-memory demo beat.
+  ImportVisuals,          // Settings Your visuals -> Add visuals.
+  ExportLiked,            // Settings Your visuals -> Export liked.
 };
 
 // The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
@@ -173,6 +175,8 @@ public:
   void set_audio_banner(std::string banner);
   void set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices);
   void set_frame_stats(float fps, float internal_scale);
+  // Displays a one-line status message (e.g. import/export result or preset load failure).
+  void show_status_message(std::string text);
 
   [[nodiscard]] const ui::UiState& state() const {
     return state_;
@@ -246,6 +250,7 @@ private:
   // Where a closing sheet goes: Settings when it was opened from there, else the controls.
   ui::UiScreen return_to_ = ui::UiScreen::Controls;
   ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
+  std::string custom_message_;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
   std::string undo_id_;       // The visual Undo brings back.

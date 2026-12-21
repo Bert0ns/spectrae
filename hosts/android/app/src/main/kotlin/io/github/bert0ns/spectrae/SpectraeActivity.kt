@@ -7,6 +7,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -220,16 +221,94 @@ class SpectraeActivity : SDLActivity() {
         }
     }
 
+    /** Called over JNI when the user taps Add visuals in Settings -> Your visuals. */
+    @Suppress("unused")
+    fun openImportPicker() {
+        runOnUiThread {
+            val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(pickIntent, REQUEST_IMPORT_VISUALS)
+        }
+    }
+
+    /** Called over JNI when the user taps Export liked in Settings -> Your visuals. */
+    @Suppress("unused")
+    fun openExportPicker() {
+        runOnUiThread {
+            val saveIntent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, "spectrae-liked.zip")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(saveIntent, REQUEST_EXPORT_LIKED)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        cursor.getString(idx)?.let { if (it.isNotEmpty()) return it }
+                    }
+                }
+            }
+        return uri.lastPathSegment ?: "preset.milk"
+    }
+
     @Deprecated("SDLActivity is a plain Activity without the result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_MEDIA_PROJECTION) {
-            return
-        }
-        if (resultCode == RESULT_OK && data != null) {
-            CaptureForegroundService.start(this, resultCode, data)
-        } else {
-            Log.i(TAG, "playback capture declined; staying on Visualizer(0)")
+        when (requestCode) {
+            REQUEST_MEDIA_PROJECTION -> {
+                if (resultCode == RESULT_OK && data != null) {
+                    CaptureForegroundService.start(this, resultCode, data)
+                } else {
+                    Log.i(TAG, "playback capture declined; staying on Visualizer(0)")
+                }
+            }
+            REQUEST_IMPORT_VISUALS -> {
+                if (resultCode != RESULT_OK || data == null) return
+                val uris = mutableListOf<Uri>()
+                data.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                }
+                if (uris.isEmpty()) {
+                    data.data?.let { uris.add(it) }
+                }
+                if (uris.isEmpty()) return
+                val fds = mutableListOf<Int>()
+                val names = mutableListOf<String>()
+                for (uri in uris) {
+                    try {
+                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: continue
+                        fds.add(pfd.detachFd())
+                        names.add(queryDisplayName(uri))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "could not open selected file: ${e.message}")
+                    }
+                }
+                if (fds.isNotEmpty()) {
+                    nativeOnImportFiles(fds.toIntArray(), names.toTypedArray())
+                }
+            }
+            REQUEST_EXPORT_LIKED -> {
+                if (resultCode != RESULT_OK || data?.data == null) return
+                try {
+                    val pfd = contentResolver.openFileDescriptor(data.data!!, "w") ?: return
+                    nativeOnExportFile(pfd.detachFd())
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not open export file: ${e.message}")
+                }
+            }
         }
     }
 
@@ -263,10 +342,14 @@ class SpectraeActivity : SDLActivity() {
         const val SOURCE_MIC = "mic"
         private const val REQUEST_RECORD_AUDIO = 0x5350
         private const val REQUEST_MEDIA_PROJECTION = 0x5351
+        private const val REQUEST_IMPORT_VISUALS = 0x5352
+        private const val REQUEST_EXPORT_LIKED = 0x5353
         private const val PREFS_NAME = "spectrae_permissions"
         private const val KEY_ASKED_RECORD_AUDIO = "asked_record_audio"
 
         @JvmStatic private external fun nativeSetAudioHandle(handle: Long)
         @JvmStatic private external fun nativeSetAudioPermission(granted: Boolean)
+        @JvmStatic private external fun nativeOnImportFiles(fds: IntArray, names: Array<String>)
+        @JvmStatic private external fun nativeOnExportFile(fd: Int)
     }
 }

@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -78,6 +79,15 @@ public:
   bool unhide_all();
   // Presets hidden by the user. Presets that failed to load do not count.
   [[nodiscard]] std::size_t hidden_count() const;
+  // Non-blocked, non-hidden liked presets.
+  [[nodiscard]] std::size_t liked_count() const;
+  // Re-reads the repository and adds any new presets (e.g. after an import) to the catalog.
+  // Returns the number of newly added entries.
+  std::size_t reload_presets();
+  // Updates a preset's thumbnail path in the catalog and persists it if the repository supports it.
+  bool set_preset_thumbnail(std::string_view id, std::string thumbnail);
+  // Optional callback invoked when a preset fails to load (marked broken in memory, never deleted).
+  void set_on_preset_broken(std::function<void(const core::PresetMetadata&)> callback);
   // Marks the current preset broken in memory for this session only (does not persist via
   // IPresetRepository::save_preference) and advances to the next playable preset.
   bool skip_broken_current();
@@ -151,6 +161,7 @@ private:
   std::uint32_t last_mesh_w_ = 0;
   std::uint32_t last_mesh_h_ = 0;
   std::uint64_t presets_loaded_ = 0;
+  std::function<void(const core::PresetMetadata&)> on_preset_broken_;
 };
 
 } // namespace spectrae::app

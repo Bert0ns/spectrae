@@ -600,7 +600,7 @@ TEST_CASE("Unusable geometry draws nothing", "[ui][raster]") {
                           .radius = 9.0F,
                           .stroke_width = 2.0F,
                           .color_rgba = kWhite};
-    for (float DrawArcCmd::* field :
+    for (float DrawArcCmd::*field :
          {&DrawArcCmd::center_x, &DrawArcCmd::center_y, &DrawArcCmd::radius,
           &DrawArcCmd::stroke_width, &DrawArcCmd::start_angle}) {
       DrawArcCmd arc = good;

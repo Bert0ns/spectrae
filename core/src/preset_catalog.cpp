@@ -117,6 +117,18 @@ bool PresetCatalog::set_broken(std::string_view id, bool broken) {
   return true;
 }
 
+bool PresetCatalog::set_thumbnail(std::string_view id, std::string thumbnail) {
+  PresetMetadata* preset = find_mutable(id);
+  if (preset == nullptr) {
+    return false;
+  }
+  if (preset->thumbnail != thumbnail) {
+    preset->thumbnail = std::move(thumbnail);
+    ++revision_;
+  }
+  return true;
+}
+
 std::vector<const PresetMetadata*> PresetCatalog::eligible_for_tier(PresetTier max_tier) const {
   std::vector<const PresetMetadata*> eligible;
   for (const PresetMetadata& preset : presets_) {
