@@ -250,6 +250,17 @@ It exits non-zero when: there is no device or several, install or permission fai
 | `audio.nonzero_frame_ratio`, `peak`, `rms`, `max_spectrum_rms`, `beats` | Signal the renderer read and how the analyzer reacted |
 | `video.samples`, `non_black_samples`, `mean_luma`, `mean_delta`, `max_delta` | Visualization samples and the change between them |
 
+### Phone verification
+
+Measured for #96 on 2026-12-21: Samsung SM-F966B, Android 17 (API 37), Adreno 830, 120 Hz, projectM playing the curated pack, `Visualizer(0)` capture of music playing on the phone. Each row is a 10-second `./x hw phone` run with the script above.
+
+| Screen | Size | FPS | `frame_ms` p50 / p95 / p99 | Dropped | p95 per screen (ms): visual, controls, mood, settings, library |
+|---|---|---|---|---|---|
+| Inner (opened) | 2184x1968 | 118.5 | 8.3 / 11.4 / 18.2 | 10 | 10.4, 11.4, 15.3, 16.5, 14.1 |
+| Cover (closed) | 1080x2520 | 119.8 | 8.3 / 10.6 / 17.4 | 7 | 10.2, 12.4, 15.7, 9.8, 9.2 |
+
+Every screen stays far above 60 FPS at p95. The remaining spikes (preset loads, the mood sheet's thumbnails, sheets beside a rendering visual) are tracked in #114.
+
 ### Windows verification
 
 Measured for M3 (#56) on 2026-12-16: Windows 11 Home build 26300, NVIDIA GeForce RTX 2060 (driver 32.0.16.2147, OpenGL 3.3.0 NVIDIA 621.47), Ryzen 7 3750H, native MSVC `RelWithDebInfo` build, 1920x1080 window on a 144 Hz display with vsync. projectM played the curated 32-preset pack. Audio was a quiet 120 BPM clip played on the default output and captured by `--audio live`.
