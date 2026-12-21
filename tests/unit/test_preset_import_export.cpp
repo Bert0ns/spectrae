@@ -58,7 +58,7 @@ std::vector<std::uint8_t> make_zip(const std::vector<std::pair<std::string, std:
   REQUIRE(mz_zip_writer_init_heap(&zip, 0, 16384));
   for (const auto& [name, content] : files) {
     REQUIRE(mz_zip_writer_add_mem(&zip, name.c_str(), content.data(), content.size(),
-                                  MZ_DEFAULT_COMPRESSION));
+                                  MZ_DEFAULT_LEVEL));
   }
   void* buf = nullptr;
   std::size_t size = 0;

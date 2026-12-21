@@ -1083,7 +1083,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
     used_preset_paths.insert(zip_rel);
 
     if (!mz_zip_writer_add_mem(&guard.zip, zip_rel.c_str(), bytes->data(), bytes->size(),
-                               MZ_DEFAULT_COMPRESSION)) {
+                               MZ_DEFAULT_LEVEL)) {
       result.error = "failed to write preset to ZIP";
       return result;
     }
@@ -1179,7 +1179,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
         continue;
       }
       if (!mz_zip_writer_add_mem(&guard.zip, zip_rel.c_str(), tex_bytes->data(), tex_bytes->size(),
-                                 MZ_DEFAULT_COMPRESSION)) {
+                                 MZ_DEFAULT_LEVEL)) {
         result.error = "failed to write texture to ZIP";
         return result;
       }
@@ -1190,7 +1190,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
   }
 
   if (!mz_zip_writer_add_mem(&guard.zip, "manifest.json", manifest.data(), manifest.size(),
-                             MZ_DEFAULT_COMPRESSION)) {
+                             MZ_DEFAULT_LEVEL)) {
     result.error = "failed to write manifest to ZIP";
     return result;
   }
