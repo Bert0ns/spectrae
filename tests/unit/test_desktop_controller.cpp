@@ -790,8 +790,8 @@ TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desk
     REQUIRE(state.focus_visible);
     order.push_back(state.focused_id);
   } while (order.size() < 9U && (order.size() == 1U || order.back() != order.front()));
-  CHECK(order == std::vector<std::string>{"next", "mood", "presets_drawer", "more", "fullscreen",
-                                          "favorite", "prev", "play_pause_lock", "next"});
+  CHECK(order == std::vector<std::string>{"next", "more", "mood", "fullscreen", "favorite",
+                                          "presets_drawer", "prev", "play_pause_lock", "next"});
   for (int i = 0; i < 7; ++i) {
     controller.handle_key(Key::Tab);
   }
@@ -874,7 +874,7 @@ TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo"
   const std::string second = rig.current_id();
   controller.handle_key(Key::Left);
   CHECK(rig.current_id() == second);
-  CHECK(state.focused_id == "prev"); // Previous, then Next: the first focus is Next.
+  CHECK(state.focused_id == "play_pause_lock"); // Stay is left of Next, the first focus.
 
   controller.dispatch(UiAction::HideVisual);
   CHECK(state.focused_id == "undo");
@@ -1367,9 +1367,10 @@ TEST_CASE("a click on a gap in the bar is not a click on the visual", "[desktop]
   const ui::Rect bar = widget_rect(controller, "transport_dock");
   const ui::Rect like = widget_rect(controller, "favorite");
   const ui::Rect prev = widget_rect(controller, "prev");
+  const ui::Rect library = widget_rect(controller, "presets_drawer");
   const ui::Rect title = widget_rect(controller, "preset_title");
   const float middle = bar.y + bar.h / 2.0F;
-  for (const auto& [x, y] : {std::pair{(like.x + like.w + prev.x) / 2.0F, middle},
+  for (const auto& [x, y] : {std::pair{(like.x + like.w + library.x) / 2.0F, middle},
                              std::pair{title.x + title.w / 2.0F, title.y + title.h / 2.0F},
                              std::pair{prev.x + prev.w / 2.0F, bar.y + 2.0F}}) {
     INFO(x << ", " << y);
@@ -2630,16 +2631,18 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
   REQUIRE(rig.focus() == "next");
 
   // Right walks the row; every control is one press away from the last.
-  const std::array<std::string_view, 7> row{
-      "prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"};
-  rig.press_key(Key::Left);
+  const std::array<std::string_view, 7> row{"favorite", "presets_drawer", "prev", "play_pause_lock",
+                                            "next",     "more",           "mood"};
+  while (rig.focus() != row.front()) {
+    rig.press_key(Key::Left);
+  }
   std::vector<std::string> seen;
   for (std::size_t i = 0; i < row.size(); ++i) {
     seen.push_back(rig.focus());
     rig.press_key(Key::Right);
   }
   CHECK(seen == std::vector<std::string>(row.begin(), row.end()));
-  CHECK(rig.focus() == "prev"); // Wrapped.
+  CHECK(rig.focus() == "favorite"); // Wrapped.
   rig.check_lint();
 
   // OK on Library, Mood, and More opens them. Back closes them with the focus where it was.
@@ -2665,14 +2668,18 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
   const bool liked = rig.session.director().current_preset()->favorite;
   rig.press_key(Key::Enter);
   CHECK(rig.session.director().current_preset()->favorite != liked);
-  rig.press_key(Key::Left);
-  CHECK(rig.focus() == "play_pause_lock");
+  while (rig.focus() != "play_pause_lock") {
+    rig.press_key(Key::Right);
+  }
   rig.press_key(Key::Enter);
   CHECK(rig.session.director().is_locked());
-  rig.press_key(Key::Left);
+  rig.press_key(Key::Right);
+  CHECK(rig.focus() == "next");
   rig.press_key(Key::Enter);
   const std::string after_next = rig.current_id();
   rig.press_key(Key::Left);
+  rig.press_key(Key::Left);
+  CHECK(rig.focus() == "prev");
   rig.press_key(Key::Enter);
   CHECK(rig.current_id() != after_next);
 }

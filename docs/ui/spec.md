@@ -89,7 +89,9 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 | Wide dock | Width >= 600 | Stacked panel, 452 wide, centered | Right panel | Right panel, bottom aligned |
 | Dock | Otherwise | Stacked panel, full width minus 16 each side | Full screen | Bottom sheet |
 
-- Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26.
+- Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
+- Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
+- Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings replaces its section headers with dividers.
 - The controls are hidden while any sheet is open, in every layout. A tap on the visual beside a panel closes it, like Back.
 - The reference foldable is about 750x832 dp when open.
 - Below 320 wide (narrow split screen), lay out at 320 and scale the result down. This size only has to stay usable, and the gallery does not cover it.
@@ -111,7 +113,7 @@ Below 380 wide the row above does not fit. There the panel sits 8 from the sides
 
 ![Landscape](mockups/phone-landscape.jpg)
 
-Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like; Previous (52), Stay (68), Next (52); mood button, Library (48), More (48), and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
+Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like (48); Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
 
 - Below 1000 wide, the mood button stacks its two texts.
 - Below 840 wide, `staying on this one` becomes `staying`.
@@ -122,7 +124,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 - The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
-- Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Previous, Next, Stay, Like, Library, Mood, More. First focus is Next. Never label a button `Back`: that is a key on the remote.
+- Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
 - More holds Never show this again and Settings, as on the phone.
 - Focus is a white fill with dark text. On a library card it is a 5 dp white outline and a 1.06 scale. Focus never depends on color alone.
 - Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +20,16 @@ constexpr std::array<LibraryFilter, 5> kLibraryFilters{
 };
 
 constexpr std::size_t kGridColumns = 2;
+// Below this height the tall sheets (Library, Settings) drop what is not content.
+constexpr float kShortHeightDp = 480.0F;
+// Tallest side panel in the wide dock, so that its header stays within reach of the controls.
+constexpr float kWideDockPanelMaxHeightDp = 600.0F;
+// Narrowest chip strip that may share the header row of a short library.
+constexpr float kMinInlineChipsWidthDp = 160.0F;
+
+bool is_short(const Frame& f) {
+  return f.form != FormFactor::Tv && f.safe.h < f.px(kShortHeightDp);
+}
 
 std::string_view sheet_title(UiScreen screen) {
   switch (screen) {
@@ -63,8 +74,12 @@ Rect sheet_area(const Frame& f) {
   const float margin = f.px(phone_landscape ? 12.0F : 16.0F);
   const float widest = f.form == FormFactor::WideDock ? 400.0F : 440.0F;
   const float width = std::min(f.px(widest), f.safe.w * 0.5F);
-  return {f.safe.x + f.safe.w - margin - width, f.safe.y + margin, width,
-          std::max(0.0F, f.safe.h - 2.0F * margin)};
+  float height = std::max(0.0F, f.safe.h - 2.0F * margin);
+  if (f.form == FormFactor::WideDock) {
+    height = std::min(height, f.px(kWideDockPanelMaxHeightDp));
+  }
+  return {f.safe.x + f.safe.w - margin - width, f.safe.y + f.safe.h - margin - height, width,
+          height};
 }
 
 TextStyle header_style(const Frame& f) {
@@ -72,8 +87,8 @@ TextStyle header_style(const Frame& f) {
     return TextStyle::TvRowTitle;
   }
   const UiScreen screen = f.state.screen;
-  return screen == UiScreen::Library || screen == UiScreen::Settings ? TextStyle::Title
-                                                                     : TextStyle::SheetTitle;
+  const bool tall = screen == UiScreen::Library || screen == UiScreen::Settings;
+  return tall && !is_short(f) ? TextStyle::Title : TextStyle::SheetTitle;
 }
 
 } // namespace
@@ -494,10 +509,10 @@ std::string card_accessible_label(const VisualItem& item, bool current, bool sho
   return label;
 }
 
-void add_sheet_header(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
-                      TextStyle title_style, std::string_view header_id) {
+void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, float header_h,
+                      float gap, TextStyle title_style, std::string_view header_id) {
   const float height = sheet.h;
-  const float pad_y = std::min(pad, std::max(0.0F, (height - header_h) * 0.5F));
+  const float pad_y = std::min(pad_top, std::max(0.0F, (height - header_h) * 0.5F));
   const float row_h = std::min(header_h, std::max(0.0F, height - 2.0F * pad_y));
   if (row_h <= 0.0F) {
     return;
@@ -517,7 +532,7 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float header_h, fl
   button.bg_rgba = f.theme.raised;
   button.icon = IconId::Close;
   button.icon_px = f.px(24.0F);
-  if (height < 2.0F * pad + header_h) {
+  if (height < 2.0F * pad_top + header_h) {
     title.clip_rect = sheet;
     button.clip_rect = sheet;
   }
@@ -530,7 +545,7 @@ void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, fl
   const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
   f.add(fill_box("sheet_panel", sheet, f.theme.solid,
                  full_screen ? 0.0F : f.px(f.theme.radius_panel)));
-  add_sheet_header(f, sheet, pad, header_h, gap, title_style, "sheet_header");
+  add_sheet_header(f, sheet, pad, pad, header_h, gap, title_style, "sheet_header");
 }
 
 // A full-width button centered on one line of text.
@@ -797,10 +812,13 @@ Rect layout_library(Frame& f) {
   const TextStyle name_style = tv ? TextStyle::TvCardName : TextStyle::Label;
   const TextStyle author_style = TextStyle::Caption;
   const TextStyle chip_style = TextStyle::Label;
+  const bool compact = is_short(f);
   const float pad = f.px(16.0F);
+  const float pad_top = compact ? f.px(8.0F) : pad;
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const float section_gap = f.px(12.0F);
-  const float grid_top_gap = f.px(16.0F);
+  const float header_gap = f.px(10.0F);
+  const float section_gap = f.px(compact ? 8.0F : 12.0F);
+  const float grid_top_gap = f.px(compact ? 8.0F : 16.0F);
   const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
   const float content_x = sheet.x + pad;
 
@@ -829,17 +847,27 @@ Rect layout_library(Frame& f) {
     chip_widths[i] = std::max(f.px(48.0F), text_w + 2.0F * chip_pad_x);
     chips_content_w += chip_widths[i] + (i > 0U ? chip_gap : 0.0F);
   }
-  const float chips_y = sheet.y + pad + header_h + section_gap;
+  // A short sheet shows the chips between the title and Close, when enough of them fits there.
+  const float title_w = std::ceil(measure_text(title_style, sheet_title(state.screen), f.text));
+  const float inline_x = content_x + title_w + header_gap;
+  const float inline_w = content_x + inner_w - f.px(48.0F) - header_gap - inline_x;
+  const bool inline_chips = compact && inline_w >= f.px(kMinInlineChipsWidthDp);
+  const float row_h = std::max(header_h, inline_chips ? chip_h : 0.0F);
+  const float header_bottom = sheet.y + pad_top + row_h;
+  const float chips_x = inline_chips ? inline_x : content_x;
+  const float chips_w = inline_chips ? inline_w : inner_w;
+  const float chips_y =
+      inline_chips ? sheet.y + pad_top + (row_h - chip_h) * 0.5F : header_bottom + section_gap;
   const bool show_chips = sheet.y + sheet.h >= chips_y + chip_h;
-  const Rect chips_rect{content_x, chips_y, inner_w, show_chips ? chip_h : 0.0F};
-  const float chips_max_scroll = show_chips ? std::max(0.0F, chips_content_w - inner_w) : 0.0F;
+  const Rect chips_rect{chips_x, chips_y, chips_w, show_chips ? chip_h : 0.0F};
+  const float chips_max_scroll = show_chips ? std::max(0.0F, chips_content_w - chips_w) : 0.0F;
   const float raw_chip_scroll =
       std::isfinite(state.library_chip_scroll_offset) ? state.library_chip_scroll_offset : 0.0F;
   const float chip_scroll = std::clamp(raw_chip_scroll, 0.0F, chips_max_scroll);
 
   // 2-column 16:9 card metrics.
   const float col_gap = f.px(12.0F);
-  const float row_gap = f.px(16.0F);
+  const float row_gap = f.px(compact ? 10.0F : 16.0F);
   const float card_w = std::max(0.0F, (inner_w - col_gap) / static_cast<float>(kGridColumns));
   const float thumb_h = card_w * 9.0F / 16.0F;
   const float text_gap = f.px(6.0F);
@@ -849,7 +877,7 @@ Rect layout_library(Frame& f) {
   const float row_stride = card_h + row_gap;
 
   const float grid_y =
-      show_chips ? chips_y + chip_h + grid_top_gap : sheet.y + pad + header_h + section_gap;
+      show_chips && !inline_chips ? chips_y + chip_h + grid_top_gap : header_bottom + section_gap;
   const float grid_h = std::max(0.0F, sheet.y + sheet.h - grid_y);
   const Rect grid_rect{content_x, grid_y, inner_w, grid_h};
 
@@ -865,14 +893,23 @@ Rect layout_library(Frame& f) {
   if (sheet.h > 0.0F) {
     f.add(fill_box("library_panel", sheet, f.theme.solid,
                    full_screen ? 0.0F : f.px(f.theme.radius_panel)));
-    add_sheet_header(f, sheet, pad, header_h, f.px(10.0F), title_style, "library_header");
+    add_sheet_header(f, sheet, pad, pad_top, row_h, header_gap, title_style, "library_header");
+  }
+  // With the chips between them, the title ends at its text and Close is read after the chips.
+  std::optional<WidgetBox> inline_close;
+  if (inline_chips && show_chips) {
+    inline_close = std::move(f.result.widgets.back());
+    f.result.widgets.pop_back();
+    WidgetBox& title = f.result.widgets.back();
+    title.rect.w = title_w;
+    title.available_text_width_px = title_w;
   }
 
   // Filter chips strip.
   std::vector<std::string> chip_ids;
   if (show_chips) {
     chip_ids.reserve(kLibraryFilters.size());
-    float cx = content_x - chip_scroll;
+    float cx = chips_x - chip_scroll;
     for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
       const LibraryFilter filter = kLibraryFilters[i];
       const bool selected = filter == state.library_filter;
@@ -896,6 +933,9 @@ Rect layout_library(Frame& f) {
       chip_ids.push_back(std::move(id));
       cx += cw + chip_gap;
     }
+  }
+  if (inline_close) {
+    f.add(std::move(*inline_close));
   }
 
   // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
@@ -1096,14 +1136,23 @@ Rect layout_library(Frame& f) {
   const std::string chip_down_fallback =
       !first_visible_card.empty() ? first_visible_card : first_card;
 
-  links.push_back(
-      FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : chip_down_fallback});
+  // Chips in the header row form one ring with Close.
+  const bool chips_beside_close = inline_close.has_value();
+  if (chips_beside_close) {
+    links.push_back(FocusLink{.from = "close",
+                              .down = chip_down_fallback,
+                              .left = chip_ids.back(),
+                              .right = chip_ids.front()});
+  } else {
+    links.push_back(
+        FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : chip_down_fallback});
+  }
 
   const auto card_center_x = [&](std::size_t col) {
     return content_x + static_cast<float>(col) * (card_w + col_gap) + card_w * 0.5F;
   };
   const auto chip_center_x = [&](std::size_t i) {
-    float cx = content_x - chip_scroll;
+    float cx = chips_x - chip_scroll;
     for (std::size_t j = 0; j < i; ++j) {
       cx += chip_widths[j] + chip_gap;
     }
@@ -1137,10 +1186,14 @@ Rect layout_library(Frame& f) {
     }
     links.push_back(FocusLink{
         .from = chip_ids[i],
-        .up = "close",
+        .up = chips_beside_close ? "" : "close",
         .down = std::move(down),
-        .left = chip_ids[(i + chip_ids.size() - 1U) % chip_ids.size()],
-        .right = chip_ids[(i + 1U) % chip_ids.size()],
+        .left = chips_beside_close && i == 0U
+                    ? "close"
+                    : chip_ids[(i + chip_ids.size() - 1U) % chip_ids.size()],
+        .right = chips_beside_close && i + 1U == chip_ids.size()
+                     ? "close"
+                     : chip_ids[(i + 1U) % chip_ids.size()],
     });
   }
 
@@ -1259,12 +1312,14 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
   const TextStyle btn_style = tv ? TextStyle::TvButton : TextStyle::Label;
 
+  const bool compact = is_short(f);
   const float pad = f.px(f.width_dp < 380.0F ? 14.0F : 16.0F);
+  const float pad_top = compact ? f.px(8.0F) : pad;
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const float header_gap = f.px(8.0F);
+  const float header_gap = f.px(compact ? 4.0F : 8.0F);
   const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
   const float content_x = sheet.x + pad;
-  const float content_y = sheet.y + pad + header_h + header_gap;
+  const float content_y = sheet.y + pad_top + header_h + header_gap;
   const float content_h = std::max(0.0F, sheet.y + sheet.h - content_y);
   const Rect content_rect{sheet.x, content_y, sheet.w, content_h};
 
@@ -1275,7 +1330,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const float section_top_gap = f.px(20.0F);
   const float first_section_top_gap = f.px(6.0F);
   const float section_bottom_gap = f.px(8.0F);
-  const float row_pad_y = f.px(10.0F);
+  const float row_pad_y = f.px(compact ? 4.0F : 10.0F);
   const float divider_h = std::max(1.0F, f.px(1.0F));
   const float btn_h = std::max(f.px(48.0F), f.line(btn_style) + f.px(14.0F));
   const float btn_pad_x = f.px(16.0F);
@@ -1342,15 +1397,21 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
 
   std::vector<Item> items;
   items.reserve(16);
+  const auto push_divider = [&]() {
+    items.push_back(Item{.kind = ItemKind::Divider, .height = divider_h});
+  };
   const auto push_section = [&](std::string_view id, std::string_view title, bool first) {
+    if (compact) { // Rows matter more than headers here: only a divider between sections.
+      if (!first) {
+        push_divider();
+      }
+      return;
+    }
     Item item{.kind = ItemKind::Section, .id = id, .title = title};
     item.label_density = fit_density(section_style, title, inner_w, f.text, min_d);
     item.height = (first ? first_section_top_gap : section_top_gap) +
                   line_height(section_style, item.label_density) + section_bottom_gap;
     items.push_back(std::move(item));
-  };
-  const auto push_divider = [&]() {
-    items.push_back(Item{.kind = ItemKind::Divider, .height = divider_h});
   };
   const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
                                    std::string_view btn, bool accent, bool enabled) {
@@ -1458,7 +1519,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   if (sheet.h > 0.0F) {
     f.add(fill_box("settings_panel", sheet, f.theme.solid,
                    full_screen ? 0.0F : f.px(f.theme.radius_panel)));
-    add_sheet_header(f, sheet, pad, header_h, f.px(10.0F), title_style, "sheet_header");
+    add_sheet_header(f, sheet, pad, pad_top, header_h, f.px(10.0F), title_style, "sheet_header");
   }
 
   rows.push_back({"close"});
