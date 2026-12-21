@@ -447,6 +447,14 @@ void DesktopController::set_no_sound_enabled(bool enabled) {
   no_sound_enabled_ = enabled;
 }
 
+void DesktopController::set_microphone_supported(bool supported) {
+  if (supported != state_.microphone_supported) {
+    state_.microphone_supported = supported;
+    ++revision_;
+    sync();
+  }
+}
+
 void DesktopController::set_audio_permission_granted(bool granted) {
   const bool was_awaiting = std::exchange(awaiting_permission_, false);
   state_.audio_permission_missing = !granted;
@@ -493,7 +501,8 @@ HostRequest DesktopController::handle_key(Key key) {
     focus_next();
     return HostRequest::None;
   }
-  if (key == Key::Enter && (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
+  if ((key == Key::Enter || key == Key::Space) &&
+      (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
     return press(layout().focused_id);
   }
   if (key == Key::Enter && state_.screen == UiScreen::FirstRun) {
@@ -1545,7 +1554,8 @@ void DesktopController::sync() {
   state_.skip_flashing = settings_.skip_flashing;
   state_.keep_screen_clean = settings_.keep_screen_clean;
   state_.bass_reaction_percent = settings_.bass_reaction_percent;
-  state_.audio_source = settings_.audio_source;
+  state_.audio_source =
+      state_.microphone_supported ? settings_.audio_source : core::AudioInput::Device;
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;

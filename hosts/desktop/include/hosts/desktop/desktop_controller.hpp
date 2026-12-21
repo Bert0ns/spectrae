@@ -19,7 +19,7 @@ enum class Key : std::uint8_t {
   F,
   F11,
   H,
-  Space,
+  Space, // Presses the focus like Enter; with none shown, shows the controls.
   Tab,
   Escape,
   Q,
@@ -106,6 +106,9 @@ public:
   // Enables the 10 s silence timer that opens No sound yet once. Hosts leave this off in
   // selftests and headless tools.
   void set_no_sound_enabled(bool enabled);
+  // Declares that the host can listen through a microphone, so the UI offers it. Off until a host
+  // says so; a stored microphone choice then shows and counts as the device's own audio.
+  void set_microphone_supported(bool supported);
   // Reports whether Android microphone permission is granted. If denied right after the user
   // requested it, opens No sound yet with Allow access (unless suppressed).
   void set_audio_permission_granted(bool granted);

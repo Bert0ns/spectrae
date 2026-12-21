@@ -207,6 +207,12 @@ class SpectraeActivity : SDLActivity() {
         }
     }
 
+    /** Called over JNI at start: whether the UI offers the microphone. Never on a TV. */
+    @Suppress("unused")
+    fun hasMicrophone(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) &&
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
     /** Called over JNI when the user chooses Use microphone on the No sound yet sheet. */
     @Suppress("unused")
     fun useMicrophone() {

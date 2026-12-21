@@ -409,6 +409,8 @@ std::vector<SceneSpec> default_scenes() {
 SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport) {
   const InputMode mode = default_input_mode(viewport);
   UiState effective_state = scene.state;
+  // The gallery plays the host: only the phone host has a microphone, not the desktop or a TV.
+  effective_state.microphone_supported = mode == InputMode::Touch;
   LayoutResult layout = compute_layout(effective_state, viewport, mode);
   if (scene.id == "library_scrolled" && layout.library_scroll.max_scroll > 0.0F) {
     effective_state.library_scroll_offset =

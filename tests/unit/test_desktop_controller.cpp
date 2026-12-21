@@ -808,6 +808,82 @@ TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desk
   CHECK_FALSE(state.focus_visible);
 }
 
+TEST_CASE("Space presses the focused button like Enter", "[desktop][focus]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  controller.handle_key(Key::Space); // Hidden: only shows the controls.
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK_FALSE(state.focus_visible);
+  const std::string first = rig.current_id();
+  controller.handle_key(Key::Space); // Nothing has the focus: nothing is pressed.
+  CHECK(rig.current_id() == first);
+  CHECK(state.screen == UiScreen::Controls);
+
+  controller.handle_key(Key::Tab);
+  REQUIRE(state.focused_id == "next");
+  controller.handle_key(Key::Space);
+  CHECK(rig.current_id() != first);
+
+  // In a sheet too: Space on the focused switch flips it.
+  open(controller, UiScreen::Settings);
+  for (int i = 0; i < 40 && state.focused_id != "settings_skip_flashing"; ++i) {
+    controller.handle_key(Key::Tab);
+  }
+  REQUIRE(state.focused_id == "settings_skip_flashing");
+  controller.handle_key(Key::Space);
+  CHECK(controller.settings().skip_flashing);
+}
+
+TEST_CASE("Space leaves the first run alone until something has the focus", "[desktop][focus]") {
+  DesktopController controller;
+  controller.show_first_run_if_needed();
+  CHECK(controller.handle_key(Key::Space) == HostRequest::None);
+  CHECK(controller.state().screen == UiScreen::FirstRun);
+  controller.handle_key(Key::Tab);
+  REQUIRE(controller.state().focus_visible);
+  for (int i = 0; i < 5 && controller.state().focused_id != "allow_and_start"; ++i) {
+    controller.handle_key(Key::Tab);
+  }
+  REQUIRE(controller.state().focused_id == "allow_and_start");
+  controller.handle_key(Key::Space);
+  CHECK(controller.state().screen != UiScreen::FirstRun);
+}
+
+TEST_CASE("only a host with a microphone offers it, whatever was stored", "[desktop][audio]") {
+  core::UserSettings stored;
+  stored.audio_source = core::AudioInput::Microphone;
+  const auto offers = [](const DesktopController& controller, std::string_view id) {
+    const ui::LayoutResult layout = controller.layout();
+    return std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                       [id](const ui::WidgetBox& widget) { return widget.id == id; });
+  };
+
+  DesktopController without;
+  without.set_settings(stored);
+  CHECK(without.state().audio_source == core::AudioInput::Device);
+  open(without, UiScreen::NoSound);
+  CHECK_FALSE(offers(without, "use_microphone"));
+  CHECK(offers(without, "got_it"));
+  open(without, UiScreen::SoundSource);
+  CHECK_FALSE(offers(without, "sound_microphone"));
+  CHECK(offers(without, "sound_device_0"));
+  CHECK(offers(without, "sound_demo_beat"));
+  CHECK(without.settings().audio_source == core::AudioInput::Microphone); // Kept, not rewritten.
+
+  DesktopController with;
+  with.set_settings(stored);
+  const std::uint64_t before = with.revision();
+  with.set_microphone_supported(true);
+  CHECK(with.revision() > before);
+  CHECK(with.state().audio_source == core::AudioInput::Microphone);
+  open(with, UiScreen::NoSound);
+  CHECK(offers(with, "use_microphone"));
+  open(with, UiScreen::SoundSource);
+  CHECK(offers(with, "sound_microphone"));
+}
+
 TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
   Rig rig(numbered_presets(35));
   DesktopController& controller = rig.controller;
@@ -2535,6 +2611,7 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
         Catch::Approx(std::min(saved_scroll, max_fold)));
 
   // Listening to opens SoundSource and switches between Device, Microphone, and Demo beat.
+  controller.set_microphone_supported(true);
   controller.set_viewport(ui::mobile_viewport());
   controller.scroll_settings(-10000.0F);
   click(controller, "settings_listening");

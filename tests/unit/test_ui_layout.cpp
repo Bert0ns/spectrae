@@ -505,10 +505,11 @@ TEST_CASE("first-run and no-sound screens match platform controls and copy", "[u
     CHECK(fr.initial_focus_id == "allow_and_start");
   }
 
-  // No sound yet: Use microphone omitted on TV, replaced by Allow access when permission is
-  // missing.
-  const LayoutResult phone_ns = ui::compute_layout(UiState{.screen = UiScreen::NoSound},
-                                                   ui::mobile_viewport(), InputMode::Touch);
+  // No sound yet: Use microphone only with a microphone, replaced by Allow access when permission
+  // is missing.
+  const LayoutResult phone_ns =
+      ui::compute_layout(UiState{.screen = UiScreen::NoSound, .microphone_supported = true},
+                         ui::mobile_viewport(), InputMode::Touch);
   CHECK(ui::lint_layout(phone_ns).passed());
   CHECK(has_widget(phone_ns, "use_microphone"));
   CHECK(has_widget(phone_ns, "got_it"));
@@ -1892,7 +1893,7 @@ TEST_CASE("Settings Listening to row reflects permission loss and fallback sourc
 
 TEST_CASE("SoundSource sheet lists Android or desktop options and passes lint",
           "[ui][layout][settings]") {
-  const UiState android_state{.screen = UiScreen::SoundSource};
+  const UiState android_state{.screen = UiScreen::SoundSource, .microphone_supported = true};
   const LayoutResult android_layout = controls_on(ui::mobile_viewport(), android_state);
   CHECK(ui::lint_layout(android_layout).passed());
   CHECK(widget(android_layout, "sheet_header")->label == "Listening to");
