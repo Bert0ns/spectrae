@@ -55,6 +55,12 @@ internal class ScreenReaderBridge(private val view: View) : AccessibilityNodePro
         manager.removeAccessibilityStateChangeListener(enabledListener)
         view.setOnHoverListener(null)
         view.accessibilityDelegate = null
+        if (active) {
+            active = false
+            nodes = emptyList()
+            // Without this, the native side stays on after TalkBack goes off while no Activity exists.
+            nativeSetScreenReader(false)
+        }
     }
 
     /** Called on the UI thread after the native side reported new nodes or a message. */
@@ -269,7 +275,7 @@ internal class ScreenReaderBridge(private val view: View) : AccessibilityNodePro
     private fun event(type: Int): AccessibilityEvent = AccessibilityEvent.obtain(type)
 
     companion object {
-        // Must match hosts/android/accessibility.hpp.
+        // Must match hosts/android/accessibility.hpp (the static_asserts in main.cpp pin them).
         private const val INTS_PER_NODE = 9
         private const val ROLE_BUTTON = 0
         private const val ROLE_TEXT = 1

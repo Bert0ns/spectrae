@@ -1035,7 +1035,20 @@ Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityAction(JNI
 // bounds (left, top, right, bottom), then its label. Null on failure.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityNodes(JNIEnv* env, jclass) {
+  // Kotlin's ScreenReaderBridge mirrors these values; change both together.
   constexpr std::size_t kIntsPerNode = 9;
+  static_assert(static_cast<int>(android::AccessibilityRole::Button) == 0);
+  static_assert(static_cast<int>(android::AccessibilityRole::Text) == 1);
+  static_assert(static_cast<int>(android::AccessibilityRole::Slider) == 2);
+  static_assert(static_cast<int>(android::AccessibilityRole::List) == 3);
+  static_assert(android::kAccessibilityClick == 1U);
+  static_assert(android::kAccessibilityFocus == 2U);
+  static_assert(android::kAccessibilityScrollForward == 4U);
+  static_assert(android::kAccessibilityScrollBackward == 8U);
+  static_assert(static_cast<int>(android::AccessibilityAction::Click) == 0);
+  static_assert(static_cast<int>(android::AccessibilityAction::Focus) == 1);
+  static_assert(static_cast<int>(android::AccessibilityAction::ScrollForward) == 2);
+  static_assert(static_cast<int>(android::AccessibilityAction::ScrollBackward) == 3);
   const std::vector<android::AccessibilityNode> nodes = g_accessibility.nodes();
   std::vector<jint> ints;
   ints.reserve(nodes.size() * kIntsPerNode);
@@ -1072,6 +1085,9 @@ Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityNodes(JNIE
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
+  // Android can restart the app in the same process; the bridge must not carry the last run's
+  // nodes.
+  g_accessibility.reset();
   // Touches arrive as finger events only, in window-normalized coordinates.
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1278,6 +1294,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   }
   SDL_Log("spectrae: quit (result %d) after %llu frames", static_cast<int>(result),
           static_cast<unsigned long long>(app->frames));
+  g_accessibility.reset();
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
   flush_settings(*app);

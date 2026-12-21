@@ -105,6 +105,12 @@ public:
   std::vector<desktop::HostRequest> apply_actions(desktop::DesktopController& controller);
   Update update(desktop::DesktopController& controller);
 
+  // SDL's thread, when the app starts or quits: forgets everything tied to one DesktopController
+  // (the nodes, queued actions, and what was last reported), so the next controller starts fresh.
+  // Keeps active(): the screen reader outlives SDL's app instance, and its next update() hands
+  // the new controller set_screen_reader_active(true).
+  void reset();
+
 private:
   struct Pending {
     int virtual_id = 0;

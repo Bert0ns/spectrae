@@ -272,6 +272,15 @@ std::vector<HostRequest> AccessibilityBridge::apply_actions(DesktopController& c
   return requests;
 }
 
+void AccessibilityBridge::reset() {
+  was_active_ = false;
+  seen_revision_.reset();
+  seen_message_ = ui::UiMessage::None;
+  const std::lock_guard lock(mutex_);
+  nodes_.clear();
+  pending_.clear();
+}
+
 AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& controller) {
   const bool active = active_.load(std::memory_order_acquire);
   if (active != was_active_) {

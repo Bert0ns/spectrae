@@ -99,7 +99,7 @@ std::vector<std::uint8_t> make_gray_png(std::uint32_t width) {
     }
     return ~crc;
   };
-  const auto add_chunk = [&](const char(&type)[5], const std::vector<std::uint8_t>& data) {
+  const auto add_chunk = [&](const char (&type)[5], const std::vector<std::uint8_t>& data) {
     push_be32(png, static_cast<std::uint32_t>(data.size()));
     const std::size_t start = png.size();
     png.insert(png.end(), type, type + 4);

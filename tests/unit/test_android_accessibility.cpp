@@ -304,6 +304,30 @@ TEST_CASE("an active screen reader keeps the controls open", "[android][a11y]") 
   CHECK_FALSE(rig.controller.state().overlay_visible());
 }
 
+TEST_CASE("a restarted app keeps the screen reader state", "[android][a11y]") {
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  {
+    Rig first;
+    (void)bridge.update(first.controller);
+    CHECK(first.controller.screen_reader_active());
+    CHECK_FALSE(bridge.nodes().empty());
+  }
+
+  // The app restarts in the same process: TalkBack is still on, the controller is new.
+  bridge.reset();
+  CHECK(bridge.active());
+  CHECK(bridge.nodes().empty());
+  Rig second;
+  CHECK_FALSE(second.controller.screen_reader_active());
+  const AccessibilityBridge::Update update = bridge.update(second.controller);
+  CHECK(update.nodes_changed);
+  CHECK(second.controller.screen_reader_active());
+  CHECK(find(bridge.nodes(), "next") != nullptr);
+  second.controller.tick(60.0);
+  CHECK(second.controller.state().overlay_visible());
+}
+
 TEST_CASE("queued actions run on the next frame", "[android][a11y]") {
   Rig rig;
   AccessibilityBridge bridge;

@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import org.libsdl.app.SDLActivity
 
 /**
@@ -25,6 +27,8 @@ class SpectraeActivity : SDLActivity() {
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
     private var screenReader: ScreenReaderBridge? = null
+    private val accessibilityUpdatePending = AtomicBoolean(false)
+    private val accessibilityAnnouncements = ConcurrentLinkedQueue<String>()
     private val permissionPrefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     override fun getLibraries(): Array<String> = arrayOf("SDL3", "projectM-4", "spectrae")
@@ -129,7 +133,17 @@ class SpectraeActivity : SDLActivity() {
      */
     @Suppress("unused")
     fun onAccessibilityUpdate(announcement: String?) {
-        runOnUiThread { screenReader?.onNativeUpdate(announcement) }
+        // Posts coalesce: one queued run reads the latest nodes and every announcement since.
+        if (!announcement.isNullOrEmpty()) {
+            accessibilityAnnouncements.add(announcement)
+        }
+        if (accessibilityUpdatePending.compareAndSet(false, true)) {
+            runOnUiThread {
+                accessibilityUpdatePending.set(false)
+                val spoken = generateSequence { accessibilityAnnouncements.poll() }.joinToString(". ")
+                screenReader?.onNativeUpdate(spoken.ifEmpty { null })
+            }
+        }
     }
 
     /** Called over JNI when the user chooses Allow and start on the first-run screen. */
