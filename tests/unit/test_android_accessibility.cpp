@@ -132,6 +132,26 @@ TEST_CASE("the screen reader reads the controls in the same order in every shape
   }
 }
 
+TEST_CASE("a short library still reads its title, then the chips, then Close", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  for (const ui::Viewport& vp :
+       {ui::landscape_phone_viewport(), ui::Viewport{"phone_w", 800, 360, 1.0F, false}}) {
+    INFO(vp.name);
+    rig.controller.set_viewport(vp);
+    const std::vector<AccessibilityNode> nodes = accessibility_nodes(rig.controller.layout());
+    const AccessibilityNode* title = find(nodes, "library_header");
+    const AccessibilityNode* chip = find(nodes, "library_chip_all");
+    const AccessibilityNode* close = find(nodes, "close");
+    REQUIRE(title != nullptr);
+    REQUIRE(chip != nullptr);
+    REQUIRE(close != nullptr);
+    CHECK(title < chip);
+    CHECK(chip < close);
+    CHECK(title->bounds.right <= chip->bounds.left);
+  }
+}
+
 TEST_CASE("controls map to labeled buttons with bounds and actions", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::ShowOverlay);

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -894,6 +895,15 @@ Rect layout_library(Frame& f) {
                    full_screen ? 0.0F : f.px(f.theme.radius_panel)));
     add_sheet_header(f, sheet, pad, pad_top, row_h, header_gap, title_style, "library_header");
   }
+  // With the chips between them, the title ends at its text and Close is read after the chips.
+  std::optional<WidgetBox> inline_close;
+  if (inline_chips && show_chips) {
+    inline_close = std::move(f.result.widgets.back());
+    f.result.widgets.pop_back();
+    WidgetBox& title = f.result.widgets.back();
+    title.rect.w = title_w;
+    title.available_text_width_px = title_w;
+  }
 
   // Filter chips strip.
   std::vector<std::string> chip_ids;
@@ -923,6 +933,9 @@ Rect layout_library(Frame& f) {
       chip_ids.push_back(std::move(id));
       cx += cw + chip_gap;
     }
+  }
+  if (inline_close) {
+    f.add(std::move(*inline_close));
   }
 
   // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
@@ -1123,8 +1136,17 @@ Rect layout_library(Frame& f) {
   const std::string chip_down_fallback =
       !first_visible_card.empty() ? first_visible_card : first_card;
 
-  links.push_back(
-      FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : chip_down_fallback});
+  // Chips in the header row form one ring with Close.
+  const bool chips_beside_close = inline_close.has_value();
+  if (chips_beside_close) {
+    links.push_back(FocusLink{.from = "close",
+                              .down = chip_down_fallback,
+                              .left = chip_ids.back(),
+                              .right = chip_ids.front()});
+  } else {
+    links.push_back(
+        FocusLink{.from = "close", .down = !first_chip.empty() ? first_chip : chip_down_fallback});
+  }
 
   const auto card_center_x = [&](std::size_t col) {
     return content_x + static_cast<float>(col) * (card_w + col_gap) + card_w * 0.5F;
@@ -1164,10 +1186,14 @@ Rect layout_library(Frame& f) {
     }
     links.push_back(FocusLink{
         .from = chip_ids[i],
-        .up = "close",
+        .up = chips_beside_close ? "" : "close",
         .down = std::move(down),
-        .left = chip_ids[(i + chip_ids.size() - 1U) % chip_ids.size()],
-        .right = chip_ids[(i + 1U) % chip_ids.size()],
+        .left = chips_beside_close && i == 0U
+                    ? "close"
+                    : chip_ids[(i + chip_ids.size() - 1U) % chip_ids.size()],
+        .right = chips_beside_close && i + 1U == chip_ids.size()
+                     ? "close"
+                     : chip_ids[(i + 1U) % chip_ids.size()],
     });
   }
 

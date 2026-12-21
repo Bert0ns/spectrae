@@ -1344,11 +1344,11 @@ TEST_CASE("tall side panels sit at the bottom of the opened foldable", "[ui][lay
     CHECK(panel.h == Catch::Approx(600.0F));
     // A low window shrinks the panel instead of pushing it off the top.
     const LayoutResult low =
-        controls_on({"split", 750, 500, 1.0F, false}, UiState{.screen = screen});
+        controls_on({"split", 600, 620, 1.0F, false}, UiState{.screen = screen});
     const ui::Rect rect =
         widget(low, screen == UiScreen::Library ? "library_panel" : "settings_panel")->rect;
-    CHECK(rect.y >= 0.0F);
-    CHECK(rect.y + rect.h < 500.0F);
+    CHECK(rect.y == Catch::Approx(16.0F));
+    CHECK(rect.h == Catch::Approx(588.0F));
   }
 }
 
@@ -1366,7 +1366,16 @@ TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]")
     const WidgetBox title = *widget(lib, "library_header");
     const ui::Rect close = widget(lib, "close")->rect;
     CHECK(title.text_style == ui::TextStyle::SheetTitle);
-    CHECK(chips.x >= title.rect.x + title.text_width_px);
+    CHECK(chips.x >= title.rect.x + title.rect.w);
+    CHECK(title.label == "Library");
+    // Left and Right walk the row as it looks: chips, then Close.
+    const std::array<DPadKey, 1> left{DPadKey::Left};
+    const std::array<DPadKey, 1> right{DPadKey::Right};
+    const std::array<DPadKey, 1> down{DPadKey::Down};
+    CHECK(ui::apply_dpad_sequence(lib, "close", left) == "library_chip_wild");
+    CHECK(ui::apply_dpad_sequence(lib, "library_chip_wild", right) == "close");
+    CHECK(ui::apply_dpad_sequence(lib, "close", down) == "library_card_0");
+    CHECK(find_widget_ptr(lib, "library_chip_wild") < find_widget_ptr(lib, "close"));
     CHECK(chips.x + chips.w <= close.x);
     CHECK(chips.y < close.y + close.h);
     CHECK(lib.library_scroll.grid_rect.y >= chips.y + chips.h);

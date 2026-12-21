@@ -91,7 +91,7 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 
 - Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
-- Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them), and Settings replaces its section headers with dividers.
+- Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings replaces its section headers with dividers.
 - The controls are hidden while any sheet is open, in every layout. A tap on the visual beside a panel closes it, like Back.
 - The reference foldable is about 750x832 dp when open.
 - Below 320 wide (narrow split screen), lay out at 320 and scale the result down. This size only has to stay usable, and the gallery does not cover it.
