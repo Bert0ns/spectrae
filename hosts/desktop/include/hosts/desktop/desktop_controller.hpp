@@ -61,8 +61,9 @@ enum class HostRequest : std::uint8_t {
   ToggleEngine,
   RequestAudioPermission, // First-run Allow and start button.
   StartDemoBeat,          // First-run Try it with a demo beat button.
-  AllowAudioAccess,       // No sound yet Allow access button (re-ask or open app settings).
-  UseMicrophone,          // No sound yet Use microphone button.
+  AllowAudioAccess,       // No sound yet Allow access / Settings Allow button.
+  UseDevice,              // Settings Listening to: this device / desktop output device.
+  UseMicrophone,          // No sound yet / Settings Microphone choice.
   LeaveDemoBeat,          // User switched away from the in-memory demo beat.
 };
 
@@ -127,6 +128,15 @@ public:
   // (positive scrolls right to later chips), clamping to the valid range. Returns true if the
   // scroll offset actually changed.
   bool scroll_library_chips(float delta_x);
+  // Scrolls the open settings panel vertically by `delta_y` viewport pixels (positive scrolls
+  // down), clamping to the valid range and bumping `revision()` if the offset changes.
+  bool scroll_settings(float delta_y);
+  // True when Settings is open and `(x, y)` lies inside its panel.
+  [[nodiscard]] bool is_point_in_settings(float x, float y) const;
+  // True when Settings is open and `(x, y)` lies inside the bass reaction slider hit area.
+  [[nodiscard]] bool is_point_in_settings_slider(float x, float y) const;
+  // Updates the bass reaction slider to the stepped value (0..200, step 10) at viewport X `x`.
+  bool set_bass_slider_at(float x);
   // True when the library is open and `(x, y)` lies inside its panel.
   [[nodiscard]] bool is_point_in_library(float x, float y) const;
   // True when the library is open and `(x, y)` lies inside its filter chip strip.
@@ -146,6 +156,7 @@ public:
   void set_fullscreen(bool fullscreen);
   void set_audio_label(std::string label);
   void set_audio_banner(std::string banner);
+  void set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices);
   void set_frame_stats(float fps, float internal_scale);
 
   [[nodiscard]] const ui::UiState& state() const {
@@ -187,6 +198,7 @@ private:
   void clear_message();
   void hide_visual();
   void apply_skip_flashing();
+  void apply_bass_reaction();
   void finish_first_run(bool demo);
   void open_no_sound();
   void move_focus(ui::DPadKey direction);
@@ -195,6 +207,7 @@ private:
   void scroll_library_to_current();
   void reveal_library_chip(ui::LibraryFilter filter);
   void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
+  void reveal_settings_focus(const ui::LayoutResult& current);
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
   void advance_panel(double dt_seconds);

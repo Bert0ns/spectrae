@@ -2283,3 +2283,205 @@ TEST_CASE("clicking the skip-flashing switch pill on first-run toggles the setti
   CHECK_FALSE(controller.settings().skip_flashing);
   CHECK_FALSE(controller.state().skip_flashing);
 }
+
+TEST_CASE("Settings controls update live, clamp slider, restore hidden, and survive restart",
+          "[desktop][settings]") {
+  class MemoryStore final : public ports::ISettingsStore {
+  public:
+    explicit MemoryStore(core::UserSettings& backing) : backing_(backing) {}
+    core::UserSettings load() override {
+      return backing_;
+    }
+    bool save(const core::UserSettings& settings) override {
+      backing_ = settings;
+      return true;
+    }
+
+  private:
+    core::UserSettings& backing_;
+  };
+
+  core::UserSettings persisted;
+  std::vector<core::PresetMetadata> safe_presets{
+      {.id = "a",
+       .name = "ALPHA",
+       .path = "a.milk",
+       .tier = core::PresetTier::TvSafe,
+       .flashes_per_second = 0.0F},
+      {.id = "b",
+       .name = "BRAVO",
+       .path = "b.milk",
+       .tier = core::PresetTier::DesktopOnly,
+       .flashes_per_second = 0.0F},
+      {.id = "c",
+       .name = "CHARLIE",
+       .path = "c.milk",
+       .tier = core::PresetTier::TvSafe,
+       .flashes_per_second = 0.0F},
+  };
+  {
+    Rig rig(safe_presets);
+    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    rig.controller.set_settings(keeper.settings());
+    rig.controller.set_viewport(ui::mobile_viewport());
+    rig.controller.set_input_mode(ui::InputMode::Touch);
+    open(rig.controller, UiScreen::Settings);
+
+    // Switches apply live immediately.
+    click(rig.controller, "settings_skip_flashing");
+    CHECK(rig.controller.settings().skip_flashing);
+    CHECK(rig.director().skip_flashing());
+
+    click(rig.controller, "settings_keep_clean");
+    CHECK(rig.controller.settings().keep_screen_clean);
+    CHECK(rig.controller.state().keep_screen_clean);
+
+    click(rig.controller, "settings_performance");
+    CHECK(rig.controller.settings().show_performance);
+    CHECK(rig.controller.state().show_performance);
+
+    // Bass slider clamps and updates director live.
+    rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 999});
+    CHECK(rig.controller.settings().bass_reaction_percent == 200);
+    CHECK(rig.director().bass_reaction_percent() == 200);
+    rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = -50});
+    CHECK(rig.controller.settings().bass_reaction_percent == 0);
+    CHECK(rig.director().bass_reaction_percent() == 0);
+
+    // Arrow keys step the focused slider by 10 without leaving it.
+    rig.controller.handle_key(Key::Down); // focus settings_listening
+    rig.controller.handle_key(Key::Down); // focus settings_bass_slider
+    rig.controller.handle_key(Key::Right);
+    CHECK(rig.controller.settings().bass_reaction_percent == 10);
+    rig.controller.handle_key(Key::Left);
+    rig.controller.handle_key(Key::Left);
+    CHECK(rig.controller.settings().bass_reaction_percent == 0);
+    rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 130});
+    CHECK(rig.director().bass_reaction_percent() == 130);
+
+    // Pointer position along slider sets stepped value.
+    const ui::LayoutResult l = ui::compute_layout(rig.controller.state(), rig.controller.viewport(),
+                                                  rig.controller.input_mode());
+    const ui::Rect s = l.settings_scroll.bass_slider_rect;
+    CHECK(rig.controller.set_bass_slider_at(s.x + s.w * 0.5F));
+    CHECK(rig.controller.settings().bass_reaction_percent == 100);
+    rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 130});
+
+    // Style button toggles engine when switching is available.
+    rig.controller.bind_director(&rig.director(), core::VisualStyle::Milkdrop, true);
+    CHECK(rig.controller.handle_key(Key::Enter) == hosts::desktop::HostRequest::None);
+    const auto style_it =
+        std::find_if(l.widgets.begin(), l.widgets.end(),
+                     [](const ui::WidgetBox& w) { return w.id == "settings_style"; });
+    REQUIRE(style_it != l.widgets.end());
+    CHECK(rig.controller.handle_pointer_click(style_it->rect.x + style_it->rect.w * 0.5F,
+                                              style_it->rect.y + style_it->rect.h * 0.5F) ==
+          hosts::desktop::HostRequest::ToggleEngine);
+
+    // Hidden visuals counts user bans only (broken presets excluded) and Restore all clears them.
+    rig.director().ban_current();
+    REQUIRE(rig.director().hidden_count() == 1U);
+    rig.director().skip_broken_current();
+    CHECK(rig.director().hidden_count() == 1U);
+    rig.controller.dispatch(ui::UiAction::UnhideAll);
+    CHECK(rig.director().hidden_count() == 0U);
+    CHECK(rig.controller.state().hidden_count == 0U);
+
+    // Persist through SettingsKeeper.
+    keeper.update(rig.controller.settings());
+    REQUIRE(keeper.flush());
+  }
+
+  // Simulate restart: settings survive and apply live.
+  {
+    Rig restarted;
+    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    hosts::desktop::apply_settings(restarted.director(), keeper.settings());
+    restarted.controller.set_settings(keeper.settings());
+    CHECK(restarted.controller.settings().skip_flashing);
+    CHECK(restarted.director().skip_flashing());
+    CHECK(restarted.controller.settings().keep_screen_clean);
+    CHECK(restarted.controller.settings().show_performance);
+    CHECK(restarted.controller.settings().bass_reaction_percent == 130);
+    CHECK(restarted.director().bass_reaction_percent() == 130);
+  }
+}
+
+TEST_CASE("Settings Listening to switches sources, handles missing permission, and keeps scroll",
+          "[desktop][settings]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.set_viewport(ui::landscape_phone_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+
+  // Scroll Settings down, open Mood, close Mood -> scroll offset is preserved.
+  REQUIRE(controller.scroll_settings(200.0F));
+  const float saved_scroll = controller.state().settings_scroll_offset;
+  REQUIRE(saved_scroll > 0.0F);
+  open(controller, UiScreen::Mood);
+  controller.handle_key(Key::Escape);
+  CHECK(controller.state().screen == UiScreen::Settings);
+  CHECK(controller.state().settings_scroll_offset == Catch::Approx(saved_scroll));
+
+  // Change viewport shape while Settings is open -> keeps clamped scroll offset.
+  controller.set_viewport(ui::foldable_viewport());
+  CHECK(controller.state().screen == UiScreen::Settings);
+  const float max_fold =
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode())
+          .settings_scroll.max_scroll;
+  CHECK(controller.state().settings_scroll_offset ==
+        Catch::Approx(std::min(saved_scroll, max_fold)));
+
+  // Listening to opens SoundSource and switches between Device, Microphone, and Demo beat.
+  controller.set_viewport(ui::mobile_viewport());
+  controller.scroll_settings(-10000.0F);
+  click(controller, "settings_listening");
+  CHECK(controller.state().screen == UiScreen::SoundSource);
+
+  const ui::LayoutResult sound_layout =
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
+  const auto tap_id = [&](std::string_view id) {
+    const auto it = std::find_if(sound_layout.widgets.begin(), sound_layout.widgets.end(),
+                                 [id](const ui::WidgetBox& w) { return w.id == id; });
+    REQUIRE(it != sound_layout.widgets.end());
+    return controller.handle_pointer_click(it->rect.x + it->rect.w * 0.5F,
+                                           it->rect.y + it->rect.h * 0.5F);
+  };
+  CHECK(tap_id("sound_microphone") == hosts::desktop::HostRequest::UseMicrophone);
+  CHECK(controller.settings().audio_source == core::AudioInput::Microphone);
+  CHECK_FALSE(controller.demo_mode());
+
+  CHECK(tap_id("sound_demo_beat") == hosts::desktop::HostRequest::StartDemoBeat);
+  CHECK(controller.demo_mode());
+  CHECK(controller.state().screen == UiScreen::SoundSource);
+
+  CHECK(tap_id("sound_device_0") == hosts::desktop::HostRequest::UseDevice);
+  CHECK(controller.settings().audio_source == core::AudioInput::Device);
+  CHECK_FALSE(controller.demo_mode());
+
+  // Closing SoundSource returns to Settings.
+  controller.handle_key(Key::Escape);
+  CHECK(controller.state().screen == UiScreen::Settings);
+
+  // Missing permission makes the row button request AllowAudioAccess instead of opening
+  // SoundSource.
+  controller.set_audio_permission_granted(false);
+  const ui::LayoutResult perm_layout =
+      ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
+  const auto allow_it =
+      std::find_if(perm_layout.widgets.begin(), perm_layout.widgets.end(),
+                   [](const ui::WidgetBox& w) { return w.id == "settings_listening"; });
+  REQUIRE(allow_it != perm_layout.widgets.end());
+  CHECK(allow_it->label == "Allow");
+  CHECK(controller.handle_pointer_click(allow_it->rect.x + allow_it->rect.w * 0.5F,
+                                        allow_it->rect.y + allow_it->rect.h * 0.5F) ==
+        hosts::desktop::HostRequest::AllowAudioAccess);
+  CHECK(controller.state().screen == UiScreen::Settings);
+
+  // Re-opening Settings from Controls resets scroll offset to 0.
+  controller.dispatch(ui::UiAction::CloseScreen);
+  CHECK(controller.state().screen == UiScreen::Controls);
+  open(controller, UiScreen::Settings);
+  CHECK(controller.state().settings_scroll_offset == 0.0F);
+}

@@ -86,6 +86,17 @@ struct LibraryScrollInfo {
   std::size_t laid_out_cards = 0;
 };
 
+struct SettingsScrollInfo {
+  bool open = false;
+  Rect panel_rect{};
+  Rect content_rect{};
+  Rect bass_slider_rect{};
+  float content_height = 0.0F;
+  float scroll_offset = 0.0F;
+  float max_scroll = 0.0F;
+  float item_stride = 0.0F;
+};
+
 struct LayoutResult {
   Viewport viewport{};
   InputMode input_mode = InputMode::Pointer;
@@ -95,6 +106,7 @@ struct LayoutResult {
   std::string initial_focus_id;
   std::string focused_id;
   LibraryScrollInfo library_scroll{};
+  SettingsScrollInfo settings_scroll{};
   std::vector<WidgetBox> widgets;
   std::vector<FocusLink> focus_links;
   DrawList draw_list;

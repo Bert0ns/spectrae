@@ -21,17 +21,20 @@ enum class Gesture : std::uint8_t {
 
 // What lies under a finger when it touches down.
 enum class TouchTarget : std::uint8_t {
-  Visual,       // The bare visual: a tap waits for a second one.
-  BesideSheet,  // The visual next to an open panel: taps act at once.
-  Panel,        // A button, a panel, or an opaque screen: taps act at once, no swipes.
-  Library,      // The open library grid: vertical drags scroll it, no swipes.
-  LibraryChips, // The library filter chip strip: horizontal drags scroll chips, vertical scroll
-                // grid.
+  Visual,         // The bare visual: a tap waits for a second one.
+  BesideSheet,    // The visual next to an open panel: taps act at once.
+  Panel,          // A button, a panel, or an opaque screen: taps act at once, no swipes.
+  Library,        // The open library grid: vertical drags scroll it, no swipes.
+  LibraryChips,   // The library filter chip strip: horizontal drags scroll chips, vertical scroll
+                  // grid.
+  Settings,       // The open settings panel: vertical drags scroll it, no swipes.
+  SettingsSlider, // The bass reaction slider in Settings: drags adjust it live.
 };
 
 struct ScrollDelta {
   float dx = 0.0F; // Positive scrolls right to later chips.
-  float dy = 0.0F; // Positive scrolls down to later cards.
+  float dy = 0.0F; // Positive scrolls down to later cards/rows.
+  std::optional<float> slider_x{};
 };
 
 struct TouchPoint {
@@ -116,10 +119,13 @@ public:
   void cancel();
 
   [[nodiscard]] bool is_dragging_library() const {
-    return drag_mode_ == DragMode::Library;
+    return drag_mode_ == DragMode::Library || drag_mode_ == DragMode::Settings;
   }
   [[nodiscard]] bool is_dragging_chips() const {
     return drag_mode_ == DragMode::Chips;
+  }
+  [[nodiscard]] bool is_dragging_slider() const {
+    return drag_mode_ == DragMode::Slider;
   }
   [[nodiscard]] bool has_momentum() const {
     return momentum_vx_ != 0.0F || momentum_vy_ != 0.0F;
@@ -130,6 +136,8 @@ private:
     None,
     Library,
     Chips,
+    Settings,
+    Slider,
   };
   struct HeldTap {
     TouchPoint at;

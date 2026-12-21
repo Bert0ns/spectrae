@@ -139,8 +139,10 @@ WindowSize window_size(SDL_Window* window) {
 class WindowLoop {
 public:
   WindowLoop(SDL_Window* window, const DesktopCliOptions& options, DesktopController& controller,
-             SettingsKeeper& keeper)
-      : window_(window), options_(options), controller_(controller), keeper_(keeper) {}
+             SettingsKeeper& keeper, DemoAudioSource* demo_audio = nullptr,
+             std::string live_audio_label = {})
+      : window_(window), options_(options), controller_(controller), keeper_(keeper),
+        demo_audio_(demo_audio), live_audio_label_(std::move(live_audio_label)) {}
 
   // Drains SDL events. Returns false when the host should quit.
   bool pump(bool& toggle_engine) {
@@ -161,16 +163,34 @@ public:
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (event.button.button == SDL_BUTTON_LEFT) {
           const float density = window_size(window_).density;
-          request =
-              controller_.handle_pointer_click(event.button.x * density, event.button.y * density);
+          const float mx = event.button.x * density;
+          const float my = event.button.y * density;
+          if (controller_.is_point_in_settings_slider(mx, my)) {
+            dragging_slider_ = true;
+            controller_.set_bass_slider_at(mx);
+          } else {
+            request = controller_.handle_pointer_click(mx, my);
+          }
+        }
+        break;
+      case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button == SDL_BUTTON_LEFT) {
+          dragging_slider_ = false;
         }
         break;
       case SDL_EVENT_MOUSE_MOTION: {
         const float density = window_size(window_).density;
-        controller_.handle_pointer_motion(event.motion.x * density, event.motion.y * density);
+        const float mx = event.motion.x * density;
+        const float my = event.motion.y * density;
+        if (dragging_slider_) {
+          controller_.set_bass_slider_at(mx);
+        } else {
+          controller_.handle_pointer_motion(mx, my);
+        }
         break;
       }
       case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        dragging_slider_ = false;
         controller_.handle_pointer_motion(-1.0F, -1.0F);
         break;
       case SDL_EVENT_MOUSE_WHEEL:
@@ -194,6 +214,14 @@ public:
                                    : fallback_step;
             controller_.scroll_library(-event.wheel.y * step);
           }
+        } else if (controller_.state().screen == ui::UiScreen::Settings && event.wheel.y != 0.0F) {
+          const ui::LayoutResult layout = ui::compute_layout(
+              controller_.state(), controller_.viewport(), controller_.input_mode());
+          const float density = window_size(window_).density;
+          const float step = layout.settings_scroll.item_stride > 0.0F
+                                 ? layout.settings_scroll.item_stride
+                                 : 64.0F * density;
+          controller_.scroll_settings(-event.wheel.y * step);
         }
         break;
       case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
@@ -215,8 +243,21 @@ public:
         toggle_engine = true;
         break;
       case HostRequest::StartDemoBeat:
+        if (demo_audio_ != nullptr) {
+          demo_audio_->set_demo(true);
+        }
+        controller_.set_audio_label("AUDIO: SYNTHETIC");
+        break;
+      case HostRequest::UseDevice:
       case HostRequest::UseMicrophone:
       case HostRequest::LeaveDemoBeat:
+        if (demo_audio_ != nullptr) {
+          demo_audio_->set_demo(false);
+        }
+        if (!live_audio_label_.empty()) {
+          controller_.set_audio_label(live_audio_label_);
+        }
+        break;
       case HostRequest::RequestAudioPermission:
       case HostRequest::AllowAudioAccess:
       case HostRequest::None:
@@ -282,6 +323,9 @@ private:
   const DesktopCliOptions& options_;
   DesktopController& controller_;
   SettingsKeeper& keeper_;
+  DemoAudioSource* demo_audio_ = nullptr;
+  std::string live_audio_label_;
+  bool dragging_slider_ = false;
   std::chrono::steady_clock::time_point last_frame_ = std::chrono::steady_clock::now();
   double smoothed_fps_ = 60.0;
   std::chrono::steady_clock::time_point last_stats_ = last_frame_;
@@ -421,7 +465,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
     }
-    WindowLoop loop(window, options, controller, keeper);
+    DemoAudioSource demo_audio(audio.source.get());
+    WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
@@ -432,7 +477,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     if (options.out_given) {
       telemetry.emplace(gl, audio);
     }
-    ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : audio.source.get();
+    ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
     // Each engine stack is built on first use and then kept warm with its own clock (paused while
     // hidden), so switching engines never rebuilds projectM or recompiles its shaders.
     std::array<SteadyClock, 2> clocks;
@@ -615,9 +660,10 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio,
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
     }
-    WindowLoop loop(window, options, controller, keeper);
+    DemoAudioSource demo_audio(audio.source.get());
+    WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
     std::unique_ptr<Pipeline> pipeline = make_pipeline(
-        EngineKind::None, options, clock, audio.source.get(), random_seed(), controller.settings());
+        EngineKind::None, options, clock, &demo_audio, random_seed(), controller.settings());
     controller.bind_director(&pipeline->session->director());
 
     WindowSize size{};

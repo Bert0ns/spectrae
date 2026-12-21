@@ -225,6 +225,52 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "settings_top",
+          .description = "Settings screen at the top with Sound, Playback, and controls",
+          .state =
+              UiState{
+                  .screen = UiScreen::Settings,
+                  .can_switch_style = true,
+                  .hidden_count = 2,
+                  .fps = 120.0F,
+                  .internal_scale = 1.0F,
+                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .focused_id = "settings_listening",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "settings_scrolled",
+          .description = "Settings screen scrolled to the bottom",
+          .state =
+              UiState{
+                  .screen = UiScreen::Settings,
+                  .can_switch_style = true,
+                  .hidden_count = 2,
+                  .skip_flashing = true,
+                  .keep_screen_clean = false,
+                  .bass_reaction_percent = 130,
+                  .fps = 120.0F,
+                  .internal_scale = 1.0F,
+                  .show_performance = true,
+                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .focused_id = "settings_performance",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "sound_source",
+          .description = "Listening to audio source picker sheet",
+          .state =
+              UiState{
+                  .screen = UiScreen::SoundSource,
+                  .audio_source = core::AudioInput::Device,
+                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .focused_id = "sound_device_0",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "first_run",
           .description = "First-run warning, flashing switch off, and start actions",
           .state = UiState{.screen = UiScreen::FirstRun},
@@ -272,6 +318,9 @@ SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport)
   if (scene.id == "library_scrolled" && layout.library_scroll.max_scroll > 0.0F) {
     effective_state.library_scroll_offset =
         std::min(layout.library_scroll.max_scroll, layout.library_scroll.row_stride * 3.0F);
+    layout = compute_layout(effective_state, viewport, mode);
+  } else if (scene.id == "settings_scrolled" && layout.settings_scroll.max_scroll > 0.0F) {
+    effective_state.settings_scroll_offset = layout.settings_scroll.max_scroll;
     layout = compute_layout(effective_state, viewport, mode);
   }
 

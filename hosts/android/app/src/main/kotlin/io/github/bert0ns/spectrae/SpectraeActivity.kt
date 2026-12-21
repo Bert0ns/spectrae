@@ -162,6 +162,20 @@ class SpectraeActivity : SDLActivity() {
         }
     }
 
+    /** Called over JNI when the user selects This device in Settings -> Listening to. */
+    @Suppress("unused")
+    fun useDevice() {
+        runOnUiThread {
+            val audio = capture ?: return@runOnUiThread
+            pendingSource = SOURCE_VISUALIZER
+            if (audio.hasRecordPermission()) {
+                applyPendingSource()
+            } else {
+                allowAudioAccess()
+            }
+        }
+    }
+
     /** Called over JNI when the user chooses Use microphone on the No sound yet sheet. */
     @Suppress("unused")
     fun useMicrophone() {

@@ -66,6 +66,21 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   case UiScreen::Mood:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
            a.can_switch_style == b.can_switch_style && a.mood_thumbnails == b.mood_thumbnails;
+  case UiScreen::Settings:
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
+           a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count &&
+           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
+           a.bass_reaction_percent == b.bass_reaction_percent && a.audio_source == b.audio_source &&
+           a.demo_mode == b.demo_mode && a.output_device == b.output_device &&
+           a.audio_output_devices == b.audio_output_devices &&
+           a.audio_permission_missing == b.audio_permission_missing &&
+           a.audio_source_label == b.audio_source_label &&
+           a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
+           a.internal_scale == b.internal_scale &&
+           a.settings_scroll_offset == b.settings_scroll_offset;
+  case UiScreen::SoundSource:
+    return a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
+           a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
   default:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
            a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count;
@@ -166,6 +181,30 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "more_close") {
     return ui_action(UiAction::CloseScreen);
   }
+  if (id == "settings_mood") {
+    return open_action(UiScreen::Mood);
+  }
+  if (id == "settings_skip_flashing") {
+    return ui_action(UiAction::ToggleSkipFlashing);
+  }
+  if (id == "settings_keep_clean") {
+    return ui_action(UiAction::ToggleKeepScreenClean);
+  }
+  if (id == "settings_style") {
+    return ui_action(UiAction::ToggleEngine);
+  }
+  if (id == "settings_restore_hidden") {
+    return ui_action(UiAction::UnhideAll);
+  }
+  if (id == "settings_performance") {
+    return ui_action(UiAction::ToggleShowPerformance);
+  }
+  if (id == "sound_microphone") {
+    return ui_action(UiAction::SelectAudioSource, {.audio_source = core::AudioInput::Microphone});
+  }
+  if (id == "sound_demo_beat") {
+    return ui_action(UiAction::StartDemoBeat);
+  }
   if (id == "fullscreen") {
     return ui_action(UiAction::ToggleFullscreen);
   }
@@ -209,6 +248,30 @@ std::optional<ui::DPadKey> arrow(Key key) {
   default:
     return std::nullopt;
   }
+}
+
+constexpr int kBassReactionStep = 10;
+
+int clamp_bass_reaction(int percent) {
+  return std::clamp(percent, core::kMinBassReactionPercent, core::kMaxBassReactionPercent);
+}
+
+std::optional<std::size_t> parse_sound_device_index(std::string_view id) {
+  constexpr std::string_view kPrefix = "sound_device_";
+  if (!id.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view suffix = id.substr(kPrefix.size());
+  if (suffix.empty()) {
+    return std::nullopt;
+  }
+  std::size_t index = 0;
+  const char* end = suffix.data() + suffix.size();
+  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return index;
 }
 
 // Sheets that Settings links to and that go back to it.
@@ -390,6 +453,13 @@ HostRequest DesktopController::exit_demo_mode() {
 
 HostRequest DesktopController::handle_key(Key key) {
   const std::optional<ui::DPadKey> direction = arrow(key);
+  if (direction && state_.screen == UiScreen::Settings &&
+      (direction == ui::DPadKey::Left || direction == ui::DPadKey::Right) &&
+      layout().focused_id == "settings_bass_slider") {
+    const int delta = direction == ui::DPadKey::Right ? kBassReactionStep : -kBassReactionStep;
+    return dispatch(UiAction::SetBassReaction,
+                    {.percent = settings_.bass_reaction_percent + delta});
+  }
   if (direction && (ui::is_sheet(state_.screen) ||
                     (state_.screen == UiScreen::Controls && input_mode_ == ui::InputMode::DPad))) {
     move_focus(*direction);
@@ -442,6 +512,23 @@ HostRequest DesktopController::press(std::string_view widget_id) {
   if (const std::optional<ui::LibraryFilter> filter = ui::library_filter_for_chip(widget_id)) {
     return dispatch(UiAction::SetLibraryFilter, {.filter = *filter});
   }
+  if (widget_id == "settings_listening") {
+    if (state_.audio_permission_missing) {
+      return dispatch(UiAction::AllowAudioAccess);
+    }
+    return dispatch(UiAction::OpenScreen, {.screen = UiScreen::SoundSource});
+  }
+  if (widget_id == "settings_style") {
+    return state_.can_switch_style ? dispatch(UiAction::ToggleEngine) : HostRequest::None;
+  }
+  if (const std::optional<std::size_t> device_idx = parse_sound_device_index(widget_id)) {
+    std::string device_id;
+    if (*device_idx > 0U && *device_idx - 1U < state_.audio_output_devices.size()) {
+      device_id = state_.audio_output_devices[*device_idx - 1U].id;
+    }
+    return dispatch(UiAction::SelectAudioSource, {.audio_source = core::AudioInput::Device,
+                                                  .output_device = std::move(device_id)});
+  }
   if (const std::optional<KeyBinding> action = action_for_widget(widget_id)) {
     return dispatch(action->action, action->args);
   }
@@ -455,6 +542,10 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   // Later widgets draw on top, so search from the back.
   for (auto it = current.widgets.rbegin(); it != current.widgets.rend(); ++it) {
     if (hit_widget(*it, x, y)) {
+      if (it->id == "settings_bass_slider") {
+        set_bass_slider_at(x);
+        return HostRequest::None;
+      }
       return press(it->id);
     }
   }
@@ -527,6 +618,51 @@ bool DesktopController::scroll_library_chips(float delta_x) {
   return moved;
 }
 
+bool DesktopController::scroll_settings(float delta_y) {
+  if (state_.screen != UiScreen::Settings || !std::isfinite(delta_y) || delta_y == 0.0F) {
+    return false;
+  }
+  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+  const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
+  const bool moved = std::abs(next - state_.settings_scroll_offset) > 1e-4F;
+  state_.settings_scroll_offset = next;
+  sync();
+  return moved;
+}
+
+bool DesktopController::is_point_in_settings(float x, float y) const {
+  return state_.screen == UiScreen::Settings && contains(layout().settings_scroll.panel_rect, x, y);
+}
+
+bool DesktopController::is_point_in_settings_slider(float x, float y) const {
+  if (state_.screen != UiScreen::Settings) {
+    return false;
+  }
+  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+  return contains(scroll.content_rect, x, y) && contains(scroll.bass_slider_rect, x, y);
+}
+
+bool DesktopController::set_bass_slider_at(float x) {
+  if (state_.screen != UiScreen::Settings) {
+    return false;
+  }
+  const ui::Rect slider = layout().settings_scroll.bass_slider_rect;
+  if (slider.w <= 0.0F) {
+    return false;
+  }
+  const float knob_pad = 10.0F * (viewport_.density_scale > 0.0F ? viewport_.density_scale : 1.0F);
+  const float track_w = std::max(1.0F, slider.w - 2.0F * knob_pad);
+  const float t = std::clamp((x - (slider.x + knob_pad)) / track_w, 0.0F, 1.0F);
+  const int steps =
+      (core::kMaxBassReactionPercent - core::kMinBassReactionPercent) / kBassReactionStep;
+  const int value =
+      core::kMinBassReactionPercent +
+      static_cast<int>(std::lround(t * static_cast<float>(steps))) * kBassReactionStep;
+  const int before = settings_.bass_reaction_percent;
+  dispatch(UiAction::SetBassReaction, {.percent = value});
+  return settings_.bass_reaction_percent != before;
+}
+
 bool DesktopController::is_point_in_library(float x, float y) const {
   return state_.screen == UiScreen::Library && contains(layout().library_scroll.panel_rect, x, y);
 }
@@ -572,6 +708,14 @@ void DesktopController::apply_skip_flashing() {
   }
 }
 
+void DesktopController::apply_bass_reaction() {
+  for (app::Director* director : {director_, milkdrop_}) {
+    if (director != nullptr) {
+      director->set_bass_reaction_percent(settings_.bass_reaction_percent);
+    }
+  }
+}
+
 void DesktopController::finish_first_run(bool demo) {
   settings_.photosensitivity_accepted = true;
   settings_.first_run_done = true;
@@ -596,6 +740,8 @@ void DesktopController::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
+  const bool returning_to_settings =
+      screen == UiScreen::Settings && returns_to_settings(state_.screen);
   const bool from_controls = state_.screen == UiScreen::Controls;
   state_.panel_leaving = from_controls && screen == UiScreen::None && !viewport_.reduced_motion;
   // Only the plain way out is animated. Either way starts from where the panel is now.
@@ -610,6 +756,9 @@ void DesktopController::set_screen(UiScreen screen) {
   state_.screen = screen;
   state_.library_scroll_offset = 0.0F;
   state_.library_chip_scroll_offset = 0.0F;
+  if (!returning_to_settings && screen == UiScreen::Settings) {
+    state_.settings_scroll_offset = 0.0F;
+  }
   state_.focused_id.clear();
   state_.focus_visible = state_.focus_visible && screen != UiScreen::None;
   if (screen == UiScreen::Library) {
@@ -724,6 +873,32 @@ void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll
   }
 }
 
+void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
+  if (state_.screen != UiScreen::Settings) {
+    return;
+  }
+  const ui::SettingsScrollInfo& scroll = current.settings_scroll;
+  if (scroll.max_scroll <= 0.0F) {
+    state_.settings_scroll_offset = 0.0F;
+    return;
+  }
+  for (const ui::WidgetBox& w : current.widgets) {
+    if (w.id != state_.focused_id || !w.clip_rect.has_value()) {
+      continue;
+    }
+    const float view_top = scroll.content_rect.y;
+    const float view_bottom = view_top + scroll.content_rect.h;
+    float next = scroll.scroll_offset;
+    if (w.rect.y < view_top) {
+      next -= view_top - w.rect.y;
+    } else if (w.rect.y + w.rect.h > view_bottom) {
+      next += w.rect.y + w.rect.h - view_bottom;
+    }
+    state_.settings_scroll_offset = std::clamp(next, 0.0F, scroll.max_scroll);
+    break;
+  }
+}
+
 void DesktopController::rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts) {
   state_.library_cache =
       ui::build_library_cache(state_.visuals, state_.library_filter, known_counts);
@@ -748,6 +923,7 @@ void DesktopController::move_focus(ui::DPadKey direction) {
     state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
   }
   reveal_library_focus(current.library_scroll);
+  reveal_settings_focus(current);
   sync();
 }
 
@@ -770,6 +946,7 @@ void DesktopController::focus_next() {
   state_.focused_id = it != ids.end() ? *it : ids.front();
   state_.focus_visible = true;
   reveal_library_focus(current.library_scroll);
+  reveal_settings_focus(current);
   sync();
 }
 
@@ -875,6 +1052,10 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
       }
     }
     break;
+  case UiAction::SetBassReaction:
+    settings_.bass_reaction_percent = clamp_bass_reaction(args.percent);
+    apply_bass_reaction();
+    break;
   case UiAction::SetLibraryFilter:
     if (state_.library_filter != args.filter) {
       state_.library_filter = args.filter;
@@ -893,6 +1074,23 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     settings_.skip_flashing = !settings_.skip_flashing;
     apply_skip_flashing();
     break;
+  case UiAction::ToggleKeepScreenClean:
+    settings_.keep_screen_clean = !settings_.keep_screen_clean;
+    break;
+  case UiAction::ToggleShowPerformance:
+    settings_.show_performance = !settings_.show_performance;
+    break;
+  case UiAction::SelectAudioSource:
+    settings_.audio_source = args.audio_source;
+    demo_mode_ = false;
+    silence_seconds_ = 0.0;
+    if (args.audio_source == core::AudioInput::Device) {
+      settings_.output_device = args.output_device;
+      request = HostRequest::UseDevice;
+    } else {
+      request = HostRequest::UseMicrophone;
+    }
+    break;
   case UiAction::AcceptFirstRun:
     finish_first_run(false);
     if (input_mode_ != ui::InputMode::Pointer) {
@@ -901,7 +1099,12 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     }
     break;
   case UiAction::StartDemoBeat:
-    finish_first_run(true);
+    if (state_.screen == UiScreen::FirstRun) {
+      finish_first_run(true);
+    } else {
+      demo_mode_ = true;
+      silence_seconds_ = 0.0;
+    }
     request = HostRequest::StartDemoBeat;
     break;
   case UiAction::AllowAudioAccess:
@@ -909,6 +1112,7 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     request = HostRequest::AllowAudioAccess;
     break;
   case UiAction::UseMicrophone:
+    settings_.audio_source = core::AudioInput::Microphone;
     demo_mode_ = false;
     no_sound_shown_ = true;
     silence_seconds_ = 0.0;
@@ -995,6 +1199,10 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
     state_.library_scroll_offset = scroll.scroll_offset;
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
     sync();
+  } else if (changed && state_.screen == UiScreen::Settings) {
+    const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+    state_.settings_scroll_offset = scroll.scroll_offset;
+    sync();
   }
 }
 
@@ -1016,6 +1224,11 @@ void DesktopController::set_audio_label(std::string label) {
 
 void DesktopController::set_audio_banner(std::string banner) {
   state_.audio_status_banner = std::move(banner);
+  sync();
+}
+
+void DesktopController::set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices) {
+  state_.audio_output_devices = std::move(devices);
   sync();
 }
 
@@ -1130,6 +1343,11 @@ void DesktopController::sync() {
   state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;
   state_.skip_flashing = settings_.skip_flashing;
+  state_.keep_screen_clean = settings_.keep_screen_clean;
+  state_.bass_reaction_percent = settings_.bass_reaction_percent;
+  state_.audio_source = settings_.audio_source;
+  state_.demo_mode = demo_mode_;
+  state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
   state_.heart = !keep_clean && heart_left_ > 0.0;
