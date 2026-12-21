@@ -1759,7 +1759,8 @@ TEST_CASE("SoundSource sheet lists Android or desktop options and passes lint",
   CHECK(widget(desktop_layout, "sound_device_1_title")->label == "HDMI Output");
   CHECK(widget(desktop_layout, "sound_device_1")->active);
   CHECK(widget(desktop_layout, "sound_device_2_title")->label == "Headphones");
-  CHECK(widget(desktop_layout, "sound_microphone_title")->label == "Microphone");
+  CHECK(widget(desktop_layout, "sound_microphone") == std::nullopt);
+  CHECK(widget(desktop_layout, "sound_microphone_title") == std::nullopt);
   CHECK(widget(desktop_layout, "sound_demo_beat_title")->label == "Demo beat");
 }
 

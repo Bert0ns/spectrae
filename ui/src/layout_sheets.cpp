@@ -1632,12 +1632,14 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device,
     });
   }
-  options.push_back({
-      .id = "sound_microphone",
-      .title = "Microphone",
-      .subtitle = "Listens through the mic",
-      .selected = !state.demo_mode && state.audio_source == core::AudioInput::Microphone,
-  });
+  if (!pointer) {
+    options.push_back({
+        .id = "sound_microphone",
+        .title = "Microphone",
+        .subtitle = "Listens through the mic",
+        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Microphone,
+    });
+  }
   options.push_back({
       .id = "sound_demo_beat",
       .title = "Demo beat",

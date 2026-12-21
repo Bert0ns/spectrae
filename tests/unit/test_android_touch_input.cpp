@@ -700,3 +700,39 @@ TEST_CASE("vertical drag scrolls Settings and horizontal drag adjusts bass slide
   CHECK_FALSE(f.tracker.has_momentum());
   CHECK(f.rig.current_id() == first);
 }
+
+TEST_CASE("slanted drag on bass slider switches to scrolling Settings", "[android]") {
+  Fingers f;
+  f.rig.controller.set_viewport(ui::landscape_phone_viewport());
+  f.rig.controller.set_input_mode(ui::InputMode::Touch);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  REQUIRE(f.screen() == ui::UiScreen::Settings);
+
+  const int initial_bass = f.rig.controller.settings().bass_reaction_percent;
+  const ui::LayoutResult top = ui::compute_layout(
+      f.rig.controller.state(), f.rig.controller.viewport(), ui::InputMode::Touch);
+  const ui::Rect slider = top.settings_scroll.bass_slider_rect;
+  const TouchPoint start{slider.x + slider.w * 0.5F, slider.y + slider.h * 0.5F};
+  REQUIRE(touch_target(f.rig.controller, start) == TouchTarget::SettingsSlider);
+
+  // Move vertically more than 1.5x horizontal past slop (10 dp * 3.0 = 30 px).
+  const TouchPoint mid{start.x + 20.0F, start.y - 60.0F};
+  const TouchPoint end{start.x + 25.0F, start.y - 120.0F};
+  touch_down(f.rig.controller, f.tracker, 1, start, f.now_ms * kMs, kDensity, false);
+  const ScrollDelta first_step = f.tracker.motion(1, mid, (f.now_ms + 32) * kMs, kDensity);
+  CHECK_FALSE(first_step.slider_x.has_value());
+  CHECK(first_step.dy == 60.0F);
+  f.rig.controller.scroll_settings(first_step.dy);
+  CHECK(f.rig.controller.state().settings_scroll_offset == 60.0F);
+
+  // Continued motion keeps scrolling Settings rather than dragging the slider.
+  const ScrollDelta second_step = f.tracker.motion(1, end, (f.now_ms + 64) * kMs, kDensity);
+  CHECK_FALSE(second_step.slider_x.has_value());
+  CHECK(second_step.dy == 60.0F);
+  f.rig.controller.scroll_settings(second_step.dy);
+  CHECK(f.rig.controller.state().settings_scroll_offset == 120.0F);
+  CHECK(f.rig.controller.settings().bass_reaction_percent == initial_bass);
+
+  const auto up = f.tracker.up(1, end, (f.now_ms + 80) * kMs, kDensity);
+  CHECK(up == Gesture::None);
+}

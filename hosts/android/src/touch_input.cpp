@@ -185,11 +185,10 @@ ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::ui
       }
       drag_mode_ = DragMode::Slider;
     }
-    last_ = point;
     if (drag_mode_ == DragMode::Slider) {
+      last_ = point;
       return {.slider_x = point.x};
     }
-    return {};
   }
   if (drag_mode_ == DragMode::None) {
     const float total_dx = point.x - start_.x;
