@@ -198,3 +198,49 @@ TEST_CASE("audio counters separate underruns, silence, and signal", "[android][s
   REQUIRE(contains(json, "\"peak\": 0.500"));
   REQUIRE(contains(json, "\"rms\": 0.354"));
 }
+
+TEST_CASE("the script walks every screen a person opens most and times each one",
+          "[android][selftest]") {
+  Selftest test(short_run());
+  DesktopController controller(true);
+  std::vector<spectrae::ui::UiScreen> seen;
+  bool odd = false;
+  while (!test.finished()) {
+    test.before_frame(controller);
+    if (seen.empty() || seen.back() != controller.state().screen) {
+      seen.push_back(controller.state().screen);
+    }
+    if (test.wants_pixel_sample()) {
+      test.add_pixel_sample(solid(odd ? 40 : 200));
+      odd = !odd;
+    }
+    controller.tick(kFrame);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
+  }
+
+  using spectrae::ui::UiScreen;
+  REQUIRE(seen == std::vector{UiScreen::None, UiScreen::Controls, UiScreen::Mood,
+                              UiScreen::Settings, UiScreen::Controls, UiScreen::Library,
+                              UiScreen::Controls, UiScreen::None});
+  REQUIRE(test.failures().empty());
+  const std::string json = test.json({});
+  // 180 frames: the script steps at 1/6, 1/4, 1/3, 5/12, 1/2, 7/12, and 2/3 of them.
+  REQUIRE(contains(json, "\"screens\": {\"visual\": {\"frames\": 60, \"dropped_frames\": 0, "
+                         "\"frame_ms\": {\"p50\": 16.667"));
+  REQUIRE(contains(json, "\"controls\": {\"frames\": 45, "));
+  REQUIRE(contains(json, "\"mood\": {\"frames\": 15, "));
+  REQUIRE(contains(json, "\"settings\": {\"frames\": 15, "));
+  REQUIRE(contains(json, "\"library\": {\"frames\": 15, "));
+}
+
+TEST_CASE("a finished run that never reached a scripted screen fails", "[android][selftest]") {
+  Selftest test(short_run());
+  for (int i = 0; i < 180; ++i) {
+    test.add_frame(kFrame, 1.0, i % 2 == 0); // Overlay shown and hidden, but no script ran.
+  }
+  test.add_pixel_sample(solid(40));
+  test.add_pixel_sample(solid(200));
+  const std::vector<std::string> failures = test.failures();
+  REQUIRE(failures.size() == 1U);
+  REQUIRE(failures.front() == "screens never shown: controls, mood, settings, library");
+}

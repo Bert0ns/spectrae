@@ -3,6 +3,7 @@
 #include "hosts/desktop/host_support.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <sstream>
@@ -43,6 +44,26 @@ bool parse_seconds(const std::string& text, double max, double& out) {
 
 double ratio(double part, double whole) {
   return whole > 0.0 ? part / whole : 0.0;
+}
+
+constexpr std::array<std::string_view, static_cast<std::size_t>(Selftest::Screen::Count)>
+    kScreenNames{"visual", "controls", "mood", "settings", "library"};
+
+std::optional<Selftest::Screen> scripted_screen(ui::UiScreen screen) {
+  switch (screen) {
+  case ui::UiScreen::None:
+    return Selftest::Screen::Visual;
+  case ui::UiScreen::Controls:
+    return Selftest::Screen::Controls;
+  case ui::UiScreen::Mood:
+    return Selftest::Screen::Mood;
+  case ui::UiScreen::Settings:
+    return Selftest::Screen::Settings;
+  case ui::UiScreen::Library:
+    return Selftest::Screen::Library;
+  default:
+    return std::nullopt;
+  }
 }
 
 } // namespace
@@ -111,22 +132,32 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
   using desktop::Key;
   desktop::HostRequest request = desktop::HostRequest::None;
   const double at = progress();
-  if (script_step_ == 0 && at >= 1.0 / 3.0) {
+  if (script_step_ == 0 && at >= 1.0 / 6.0) {
     controller.handle_key(Key::H);
     controller.handle_key(Key::Right);
     ++script_step_;
-  } else if (script_step_ == 1 && at >= 0.5) {
+  } else if (script_step_ == 1 && at >= 1.0 / 4.0) {
+    controller.handle_key(Key::M);
+    ++script_step_;
+  } else if (script_step_ == 2 && at >= 1.0 / 3.0) {
+    controller.handle_key(Key::Escape); // Back to the controls.
+    controller.handle_key(Key::S);
+    ++script_step_;
+  } else if (script_step_ == 3 && at >= 5.0 / 12.0) {
+    controller.handle_key(Key::Escape);
+    ++script_step_;
+  } else if (script_step_ == 4 && at >= 0.5) {
     controller.handle_key(Key::D);
     controller.handle_key(Key::V);
     if (can_toggle_engine) {
       request = controller.handle_key(Key::E);
     }
     ++script_step_;
-  } else if (script_step_ == 2 && at >= 7.0 / 12.0) {
+  } else if (script_step_ == 5 && at >= 7.0 / 12.0) {
     // Closes the library. On a phone it covers the visual, so the other engine only draws now.
     controller.handle_key(Key::Escape);
     ++script_step_;
-  } else if (script_step_ == 3 && at >= 2.0 / 3.0) {
+  } else if (script_step_ == 6 && at >= 2.0 / 3.0) {
     controller.handle_key(Key::Escape); // Hides the controls.
     controller.handle_key(Key::L);
     if (can_toggle_engine) {
@@ -134,6 +165,7 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
     }
     ++script_step_;
   }
+  screen_ = scripted_screen(controller.state().screen);
   return request;
 }
 
@@ -210,6 +242,11 @@ void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay
           static_cast<std::uint64_t>(std::llround(interval_seconds / kTargetFrameSeconds) - 1);
     }
     dropped_frames_ += dropped;
+    if (screen_) {
+      ScreenTimes& times = screen_times_[static_cast<std::size_t>(*screen_)];
+      times.interval_ms.push_back(interval_seconds * 1000.0);
+      times.dropped_frames += dropped;
+    }
     if (overlay_visible) {
       overlay_interval_ms_.push_back(interval_seconds * 1000.0);
       overlay_render_ms_.push_back(render_ms);
@@ -243,6 +280,17 @@ std::vector<std::string> Selftest::failures(const std::string& error) const {
   }
   if (finished() && (overlay_visible_frames_ == 0U || overlay_hidden_frames_ == 0U)) {
     out.emplace_back("the overlay was not both shown and hidden");
+  }
+  if (finished()) {
+    std::string missing;
+    for (std::size_t i = 0; i < screen_times_.size(); ++i) {
+      if (screen_times_[i].interval_ms.empty()) {
+        missing += (missing.empty() ? "" : ", ") + std::string(kScreenNames[i]);
+      }
+    }
+    if (!missing.empty()) {
+      out.push_back("screens never shown: " + missing);
+    }
   }
   return out;
 }
@@ -289,6 +337,15 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
   percentiles(desktop::frame_percentiles(overlay_interval_ms_));
   os << ", \"render_ms\": ";
   percentiles(desktop::frame_percentiles(overlay_render_ms_));
+  os << "},\n";
+  os << "  \"screens\": {";
+  for (std::size_t i = 0; i < screen_times_.size(); ++i) {
+    os << (i == 0 ? "" : ", ") << json_string(kScreenNames[i])
+       << ": {\"frames\": " << screen_times_[i].interval_ms.size()
+       << ", \"dropped_frames\": " << screen_times_[i].dropped_frames << ", \"frame_ms\": ";
+    percentiles(desktop::frame_percentiles(screen_times_[i].interval_ms));
+    os << "}";
+  }
   os << "},\n";
   os << "  \"audio\": {\n";
   os << "    \"mode\": " << json_string(device.capture_mode) << ",\n";

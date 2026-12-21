@@ -2,8 +2,10 @@
 
 #include "hosts/desktop/desktop_controller.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,9 +73,10 @@ public:
     return options_;
   }
 
-  // Applies the scripted input due before the next frame: show the controls, open the library,
-  // toggle the engine twice when `can_toggle_engine` is true (ProjectM -> Native -> ProjectM),
-  // then close both.
+  // Applies the scripted input due before the next frame: show the controls, open the mood sheet,
+  // Settings, and the library one after the other, toggle the engine twice when
+  // `can_toggle_engine` is true (ProjectM -> Native -> ProjectM), then hide the controls. The
+  // screen open after the input times the next add_frame().
   desktop::HostRequest before_frame(desktop::DesktopController& controller,
                                     bool can_toggle_engine = false);
   [[nodiscard]] bool wants_pixel_sample() const;
@@ -98,13 +101,23 @@ public:
   [[nodiscard]] std::vector<std::string> failures(const std::string& error = {}) const;
   [[nodiscard]] std::string json(const SelftestDevice& device, const std::string& error = {}) const;
 
+  // The screens the script opens, in report order; frames on any other screen are not split out.
+  enum class Screen : std::uint8_t { Visual, Controls, Mood, Settings, Library, Count };
+
 private:
+  struct ScreenTimes {
+    std::vector<double> interval_ms;
+    std::uint64_t dropped_frames = 0;
+  };
+
   [[nodiscard]] double progress() const;
 
   SelftestOptions options_;
   std::uint64_t frames_ = 0;
   double seconds_ = 0.0;
   int script_step_ = 0;
+  std::optional<Screen> screen_ = Screen::Visual;
+  std::array<ScreenTimes, static_cast<std::size_t>(Screen::Count)> screen_times_;
 
   std::vector<double> interval_ms_;
   std::vector<double> render_ms_;

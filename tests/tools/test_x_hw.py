@@ -156,6 +156,11 @@ class HwPhoneTest(unittest.TestCase):
         self.assertEqual(payload["thermal_status"], 1)
         self.assertEqual((self.out / "hw_phone.png").read_bytes(), PNG)
         self.assertIn("hw phone: ok (SM-F966B, API 37", lines[0])
+        self.assertIn(
+            "screens p95 ms (dropped): visual 11.9 (4), controls 12.8 (2), mood 13.1 (1), "
+            "settings 12.0 (0), library 13.4 (1)",
+            lines,
+        )
 
     def test_uses_adb_exe_with_a_windows_path_and_no_appops(self) -> None:
         fake = FakeAdb()
