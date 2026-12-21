@@ -167,7 +167,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 | Stay | none | `L` | none |
 | Leave | Back | `Esc` | Back |
 
-With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` presses. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits.
+With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` or `Space` presses. With nothing focused, `Space` only shows the controls, and on the first-run screen it does nothing while `Enter` presses `Start`. There is no text entry, so `Space` never types. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one. Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
 
@@ -243,7 +243,7 @@ Opening a sheet clears the message. A newer message replaces the current one, ex
 
 ![No sound](mockups/phone-no-sound.jpg)
 
-Opens once when no signal arrived for 10 seconds after start, over the visual. `No sound yet`, `Play something in any music app. The visuals join in by themselves.` Buttons `Use microphone` and `Got it`. It closes by itself when sound arrives. On desktop and TV the text is the same, without `Use microphone` on TV.
+Opens once when no signal arrived for 10 seconds after start, over the visual. `No sound yet`, `Play something in any music app. The visuals join in by themselves.` Buttons `Use microphone` and `Got it`. It closes by itself when sound arrives. On desktop and TV the text is the same, without `Use microphone`: only Android phones have a microphone to switch to.
 
 Without the Android microphone permission neither source works, so the sheet changes on phones and TV: `Spectrae needs microphone access to hear your music.` with `Allow access` and `Got it`. `Allow access` asks again, or opens the app's page in Android settings when the system no longer shows the dialog. Coming back with the permission granted starts the capture without a restart.
 
@@ -274,7 +274,7 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 
 | Section | Row | Control | Default |
 |---|---|---|---|
-| Sound | Listening to | Change: opens a list with this device, microphone, and demo beat. Desktop lists its output devices instead of this device. Without the permission the row reads `No microphone access` and the button is `Allow` | This device |
+| Sound | Listening to | Change: opens a list with this device, microphone, and demo beat. Desktop lists its output devices instead of this device. Desktop and TV list no microphone. Without the permission the row reads `No microphone access` and the button is `Allow` | This device |
 | | Reaction to bass | Slider 0 to 200%, step 10 | 100% |
 | Playback | What plays next | Change: opens the mood sheet | Everything, every 20 s |
 | | Skip flashing visuals | Switch; `Leaves out most fast, strobing ones` | Off |

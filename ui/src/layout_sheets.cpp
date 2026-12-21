@@ -357,9 +357,8 @@ Rect layout_first_run(Frame& f) {
 
 Rect layout_no_sound(Frame& f) {
   f.result.library_scroll = {};
-  const bool tv = f.form == FormFactor::Tv;
   const bool missing = f.state.audio_permission_missing;
-  const bool has_alt_button = missing || !tv;
+  const bool has_alt_button = missing || f.state.microphone_supported;
 
   const std::string_view title_text = "No sound yet";
   const std::string_view body_text =
@@ -1684,7 +1683,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device,
     });
   }
-  if (!pointer) {
+  if (state.microphone_supported) {
     options.push_back({
         .id = "sound_microphone",
         .title = "Microphone",

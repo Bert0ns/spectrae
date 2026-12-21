@@ -321,6 +321,9 @@ struct UiState {
   bool keep_screen_clean = false;
   int bass_reaction_percent = 100;
   core::AudioInput audio_source = core::AudioInput::Device;
+  // Set by the host when it can listen through a microphone. Device audio and the demo beat work
+  // on every host.
+  bool microphone_supported = false;
   bool demo_mode = false;
   std::string output_device{};
   std::vector<AudioDeviceOption> audio_output_devices{};

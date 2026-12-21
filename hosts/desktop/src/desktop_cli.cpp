@@ -64,8 +64,9 @@ std::string usage_text() {
          "                        [--manifest PATH]\n"
          "\n"
          "keys: F/F11 fullscreen, H toggle overlay, Space/Tab/click show overlay,\n"
-         "      Right/N next, Left/P previous, L lock, V favorite, B ban, D preset list,\n"
-         "      E switch engine, Esc close list > hide overlay > quit, Q quit\n";
+         "      Tab moves the focus, Enter/Space press it, Right/N next, Left/P previous,\n"
+         "      L lock, V favorite, B ban, D preset list, E switch engine,\n"
+         "      Esc close list > hide overlay > quit, Q quit\n";
 }
 
 CliParseResult parse_cli(std::span<const std::string_view> args) {

@@ -212,6 +212,20 @@ void call_activity_void(const char* name) {
   });
 }
 
+// Calls a zero-argument boolean method on SpectraeActivity; false when the call fails.
+bool call_activity_bool(const char* name) {
+  bool result = false;
+  with_activity([name, &result](JNIEnv* env, jobject activity) {
+    jmethodID method =
+        unless_threw(env, env->GetMethodID(env->GetObjectClass(activity), name, "()Z"));
+    if (method != nullptr) {
+      const jboolean value = env->CallBooleanMethod(activity, method);
+      result = !threw(env) && value == JNI_TRUE;
+    }
+  });
+  return result;
+}
+
 // Tells ScreenReaderBridge.kt that the nodes changed or a message should be read out.
 void notify_accessibility(const std::string& announcement) {
   with_activity([&announcement](JNIEnv* env, jobject activity) {
@@ -1344,6 +1358,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
             app->gpu_timer->supported() ? "on (GL_EXT_disjoint_timer_query)" : "off (CPU only)");
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
+    app->controller.set_microphone_supported(call_activity_bool("hasMicrophone"));
     load_settings(*app);
     if (!app->selftest) {
       app->controller.set_no_sound_enabled(true);
