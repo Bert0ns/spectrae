@@ -29,6 +29,9 @@ struct DirectorConfig {
   std::size_t fft_size = 1024;
   std::size_t audio_chunk_frames = 1024;
   std::uint64_t seed = 0;
+  // Plays, even if it is hidden, while the user hid or skips every preset that works. Empty: the
+  // engine then keeps drawing what it last had, and no preset is current.
+  std::string last_resort_id{};
 };
 
 struct StepResult {
@@ -84,6 +87,8 @@ public:
   [[nodiscard]] std::size_t hidden_count() const;
   // Non-blocked, non-hidden liked presets.
   [[nodiscard]] std::size_t liked_count() const;
+  // The liked presets that have a file, which is what an export can hold.
+  [[nodiscard]] std::size_t exportable_count() const;
   // Re-reads the repository and adds any new presets (e.g. after an import) to the catalog.
   // Returns the number of newly added entries.
   std::size_t reload_presets();
@@ -107,9 +112,6 @@ public:
   // and even while locked. select_preset() still plays them.
   void set_skip_flashing(bool skip);
   [[nodiscard]] bool skip_flashing() const;
-  // True if no preset is current because the user hid or skips every one that works. The host shows
-  // another engine then. step() picks a preset as soon as one may play again.
-  [[nodiscard]] bool emptied_by_user() const;
 
   // See the core::Scheduler methods of the same names.
   void set_auto_advance_seconds(double seconds);
@@ -137,8 +139,11 @@ public:
 private:
   std::size_t consume_audio(const core::FrameTime& time);
   bool save_preference(std::string_view id);
-  // Clears the current preset when the scheduler has nothing left to play.
-  void forget_stopped_preset();
+  // When the scheduler has nothing left to play, switches to the last resort, or to no preset.
+  // step() picks again as soon as a preset may play.
+  void leave_stopped_preset();
+  // Hands the last resort back to the scheduler once it is not hidden, so its time and Stay count.
+  void adopt_last_resort();
   bool try_load_single(const core::PresetChange& change);
   bool apply_preset_change(const core::PresetChange& initial_change,
                            bool fallback_to_previous = false);
@@ -160,6 +165,7 @@ private:
   std::uint32_t audio_channels_ = 2U;
   bool supports_mesh_size_ = false;
   std::vector<float> audio_scratch_;
+  std::string last_resort_id_;
   std::string active_preset_id_;
   std::uint32_t last_mesh_w_ = 0;
   std::uint32_t last_mesh_h_ = 0;

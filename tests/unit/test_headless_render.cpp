@@ -10,6 +10,7 @@
 #include "tools/triage/flash.hpp"
 #include "tools/triage/thumbnail.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -340,8 +341,31 @@ TEST_CASE("OpenGL 3.3 Core renders the native engine exactly like GLES 3.0", "[r
   }
 }
 
-// Spectrum bars is what plays when every MilkDrop preset is skipped for flashing, so it must pass
-// the same test. native_builtin_presets() holds these numbers.
+// native_builtin_presets() holds the numbers of the next two tests, measured the way triage does.
+TEST_CASE("NativeShaderEngine presets move as much as their mood says",
+          "[render][native][motion]") {
+  constexpr std::size_t kTriageFrames = 30;
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  const std::span<const float> pcm(clicks.samples);
+  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+    INFO("preset: " << builtin.id);
+    context().make_current();
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    NativeShaderEngine engine;
+    REQUIRE(engine.load_preset(preset(builtin.id), {}));
+    core::FixedStepClock clock;
+    Run run;
+    for (std::size_t i = 0; i < kTriageFrames; ++i) {
+      engine.submit_audio({pcm.subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+      engine.render_frame(clock.advance(), fbo.target());
+      run.frames.push_back(fbo.read_pixels());
+    }
+    REQUIRE(builtin.avg_motion.has_value());
+    CHECK(*builtin.avg_motion == Catch::Approx(run.motion()).margin(0.0005));
+  }
+}
+
+// Spectrum bars also plays when every other visual is skipped for flashing.
 TEST_CASE("NativeShaderEngine presets stay within the flash limit", "[render][native][flashing]") {
   const core::WavData music = tools::triage::generate_thumbnail_music({kRate, 2, 12.0});
   for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {

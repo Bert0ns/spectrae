@@ -38,6 +38,10 @@ std::vector<SceneSpec> default_scenes() {
         .thumbnail = "gallery_thumb_" + std::to_string(i),
     });
   }
+  // The visual the app draws itself comes after the pack.
+  many_visuals.back().title = "Spectrum bars";
+  many_visuals.back().author.clear();
+  many_visuals.back().mood = core::Mood::Calm;
   std::vector<VisualItem> unliked_visuals = many_visuals;
   for (VisualItem& item : unliked_visuals) {
     item.liked = false;
@@ -102,14 +106,11 @@ std::vector<SceneSpec> default_scenes() {
           .state = UiState{.message = UiMessage::Hidden, .focused_id = "undo"},
           .dpad_sequence = {},
       },
-      scene("spectrum_bars", "Spectrum bars: no visual to like or hold",
+      scene("spectrum_bars", "Spectrum bars play like any visual, liked and without an author",
             [](UiState& s) {
               s.title = "Spectrum bars";
               s.author.clear();
-              s.style = core::VisualStyle::Spectrum;
-              s.can_switch_style = true;
-              s.seconds_left.reset();
-              s.ring_progress = 0.0F;
+              s.liked = true;
             }),
       scene("performance", "The performance readout at the top left",
             [](UiState& s) {
@@ -199,6 +200,21 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "library_spectrum_bars",
+          .description = "The end of the library: Spectrum bars is a card like the others",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "31",
+                  .title = many_visuals[31].title,
+                  .visuals = many_visuals,
+                  .library_filter = LibraryFilter::All,
+                  .library_scroll_offset = 100000.0F,
+                  .focused_id = "library_card_31",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "library_navigated",
           .description = "Library after Down, Right, Right, Down: on TV the focus walks the rows",
           .state =
@@ -245,8 +261,8 @@ std::vector<SceneSpec> default_scenes() {
           .state =
               UiState{
                   .screen = UiScreen::Settings,
-                  .can_switch_style = true,
                   .hidden_count = 2,
+                  .exportable_count = 5,
                   .fps = 120.0F,
                   .internal_scale = 1.0F,
                   .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
@@ -260,8 +276,8 @@ std::vector<SceneSpec> default_scenes() {
           .state =
               UiState{
                   .screen = UiScreen::Settings,
-                  .can_switch_style = true,
                   .hidden_count = 2,
+                  .exportable_count = 5,
                   .skip_flashing = true,
                   .keep_screen_clean = false,
                   .bass_reaction_percent = 130,
@@ -279,12 +295,23 @@ std::vector<SceneSpec> default_scenes() {
           .state =
               UiState{
                   .screen = UiScreen::Settings,
-                  .can_switch_style = true,
                   .message = UiMessage::Restored,
                   .custom_message = "Restored 12 visuals",
                   .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
                   .settings_scroll_offset = 100000.0F,
                   .focused_id = "undo",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "settings_nothing_to_act_on",
+          .description = "Nothing liked or hidden: those rows say so and have no button",
+          .state =
+              UiState{
+                  .screen = UiScreen::Settings,
+                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .settings_scroll_offset = 100000.0F,
+                  .focused_id = "settings_performance",
               },
           .dpad_sequence = {},
       },
@@ -364,7 +391,6 @@ std::vector<SceneSpec> default_scenes() {
           .id = "focus_switch_on",
           .description = "Settings: a switch that is on and focused",
           .state = UiState{.screen = UiScreen::Settings,
-                           .can_switch_style = true,
                            .skip_flashing = true,
                            .focused_id = "settings_skip_flashing",
                            .focus_visible = true},
@@ -374,7 +400,6 @@ std::vector<SceneSpec> default_scenes() {
           .id = "focus_switch_off",
           .description = "Settings: a switch that is off and focused",
           .state = UiState{.screen = UiScreen::Settings,
-                           .can_switch_style = true,
                            .focused_id = "settings_keep_clean",
                            .focus_visible = true},
           .dpad_sequence = {},
@@ -383,7 +408,6 @@ std::vector<SceneSpec> default_scenes() {
           .id = "focus_bass_slider",
           .description = "Settings: the bass slider focused",
           .state = UiState{.screen = UiScreen::Settings,
-                           .can_switch_style = true,
                            .bass_reaction_percent = 130,
                            .focused_id = "settings_bass_slider",
                            .focus_visible = true},

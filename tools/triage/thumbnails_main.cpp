@@ -4,6 +4,7 @@
 // Frame time comes from ports::FixedClock and audio from ports::MemoryAudioSource, so the same pack
 // gives the same bytes on every run.
 
+#include "adapters/engine_native/native_shader_engine.hpp"
 #include "adapters/engine_projectm/projectm_engine.hpp"
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
@@ -38,6 +39,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace triage = spectrae::tools::triage;
+using spectrae::adapters::engine_native::NativeShaderEngine;
 using spectrae::adapters::engine_projectm::ProjectMConfig;
 using spectrae::adapters::engine_projectm::ProjectMEngine;
 using spectrae::adapters::render_gl::HeadlessEglContext;
@@ -59,17 +61,12 @@ struct Thumbnail {
   std::uint32_t frame = 0;
 };
 
-// Renders the preset in a fresh engine and framebuffer, so no state leaks between presets.
-Thumbnail render_best_frame(const fs::path& preset, const fs::path& textures_dir,
+// Pass a fresh engine, so no state leaks between presets.
+Thumbnail render_best_frame(spectrae::ports::IVisualizerEngine& engine, const std::string& preset,
                             const spectrae::core::WavData& music) {
   OffscreenFramebuffer fbo(kWidth, kHeight);
-  ProjectMConfig config;
-  if (fs::is_directory(textures_dir)) {
-    config.texture_search_paths.push_back(textures_dir.string());
-  }
-  ProjectMEngine engine(config);
-  if (!engine.load_preset({preset.string(), preset.string()}, {})) {
-    throw std::runtime_error("cannot load " + preset.string());
+  if (!engine.load_preset({preset, preset}, {})) {
+    throw std::runtime_error("cannot load " + preset);
   }
   spectrae::ports::MemoryAudioSource audio(music, "thumbnail_music");
   spectrae::ports::FixedClock clock;
@@ -114,13 +111,28 @@ std::string encode_jpeg(const ImageBuffer& image) {
   throw std::runtime_error(std::format("JPEG does not fit {} bytes", kMaxBytes));
 }
 
+void write_thumbnail(const Thumbnail& best, const fs::path& out_dir, const std::string& stem) {
+  const std::string jpeg = encode_jpeg(best.image);
+  std::ofstream out(out_dir / (stem + ".jpg"), std::ios::binary);
+  out << jpeg;
+  out.close();
+  if (!out) {
+    throw std::runtime_error("failed to write the thumbnail of " + stem);
+  }
+  const std::string_view warning = triage::thumbnail_warning(best.stats);
+  std::cout << std::format("{}{}: frame {}, luminance {:.3f}, contrast {:.3f}, {} bytes\n",
+                           warning.empty() ? "" : std::format("warning: {}: ", warning), stem,
+                           best.frame, best.stats.mean_luminance, best.stats.contrast, jpeg.size());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
   try {
     if (argc != 3) {
       std::cerr << "Usage: spectrae_thumbnails PACK_DIR OUT_DIR\n"
-                   "Renders PACK_DIR/presets/*.milk with PACK_DIR/textures to OUT_DIR/*.jpg\n";
+                   "Renders PACK_DIR/presets/*.milk with PACK_DIR/textures to OUT_DIR/*.jpg,\n"
+                   "and the built-in Spectrum bars to OUT_DIR/spectrum_bars.jpg\n";
       return 2;
     }
     const fs::path pack_dir = argv[1];
@@ -139,22 +151,19 @@ int main(int argc, char** argv) {
     // Must precede context creation; see tools/triage/main.cpp.
     setenv("LP_NUM_THREADS", "0", 0);
     HeadlessEglContext ctx;
-    for (const fs::path& preset : presets) {
-      const Thumbnail best = render_best_frame(preset, pack_dir / "textures", music);
-      const std::string jpeg = encode_jpeg(best.image);
-      const std::string stem = preset.stem().string();
-      std::ofstream out(out_dir / (stem + ".jpg"), std::ios::binary);
-      out << jpeg;
-      out.close();
-      if (!out) {
-        throw std::runtime_error("failed to write the thumbnail of " + stem);
-      }
-      const std::string_view warning = triage::thumbnail_warning(best.stats);
-      std::cout << std::format("{}{}: frame {}, luminance {:.3f}, contrast {:.3f}, {} bytes\n",
-                               warning.empty() ? "" : std::format("warning: {}: ", warning), stem,
-                               best.frame, best.stats.mean_luminance, best.stats.contrast,
-                               jpeg.size());
+    ProjectMConfig config;
+    if (const fs::path textures = pack_dir / "textures"; fs::is_directory(textures)) {
+      config.texture_search_paths.push_back(textures.string());
     }
+    for (const fs::path& preset : presets) {
+      ProjectMEngine engine(config);
+      write_thumbnail(render_best_frame(engine, preset.string(), music), out_dir,
+                      preset.stem().string());
+    }
+    NativeShaderEngine native;
+    write_thumbnail(
+        render_best_frame(native, std::string(NativeShaderEngine::kSpectrumBars), music), out_dir,
+        "spectrum_bars");
     return 0;
   } catch (const std::exception& ex) {
     std::cerr << "spectrae_thumbnails error: " << ex.what() << '\n';

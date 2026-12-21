@@ -53,9 +53,6 @@ struct MoodText {
 
 MoodText mood_text(const Frame& f) {
   const UiState& state = f.state;
-  if (!state.visual_actions_enabled()) {
-    return {"Spectrum bars", ""};
-  }
   MoodText text{std::string(pool_name(state.pool)), ""};
   if (state.locked) {
     const bool brief = f.form == FormFactor::Bar && f.width_dp < kShortStayingWidthDp;
@@ -64,10 +61,6 @@ MoodText mood_text(const Frame& f) {
     text.detail = "next in " + countdown_text(*state.seconds_left);
   }
   return text;
-}
-
-ColorRgba action_color(const Frame& f) {
-  return f.state.visual_actions_enabled() ? f.theme.ink : f.theme.ink_secondary;
 }
 
 void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect rect, ColorRgba fg,
@@ -80,8 +73,8 @@ void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect 
 
 void like_button(Frame& f, Rect rect) {
   icon_button(f, "favorite", f.state.liked ? "Remove like" : "Like",
-              f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, action_color(f), 28.0F);
-  if (f.state.liked && f.state.visual_actions_enabled()) {
+              f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, f.theme.ink, 28.0F);
+  if (f.state.liked) {
     mark_on(f, f.result.widgets.back());
   }
 }
@@ -96,9 +89,9 @@ void next_button(Frame& f, Rect rect) {
 
 // The ring fills with the time the visual has played. A held visual has a closed lock.
 void stay_button(Frame& f, Rect rect) {
-  const bool held = f.state.locked && f.state.visual_actions_enabled();
+  const bool held = f.state.locked;
   WidgetBox box = button_box("play_pause_lock", held ? "Stop staying" : "Stay on this visual", rect,
-                             action_color(f), rect.w * 0.5F);
+                             f.theme.ink, rect.w * 0.5F);
   box.icon = held ? IconId::Lock : IconId::LockOpen;
   box.icon_px = f.px(28.0F);
   box.bg_rgba = f.theme.raised;
@@ -107,7 +100,7 @@ void stay_button(Frame& f, Rect rect) {
   } else {
     box.track_rgba = f.theme.line;
     box.ring_px = f.px(4.0F);
-    if (f.state.visual_actions_enabled() && f.state.seconds_left) {
+    if (f.state.seconds_left) {
       box.arc_rgba = f.theme.accent;
     }
   }
@@ -348,7 +341,6 @@ struct TvControl {
   std::string label;
   std::string accessible;
   IconId icon;
-  bool dimmed = false;
   bool on = false;
 };
 
@@ -357,7 +349,7 @@ constexpr float kTvIconDp = 24.0F;
 constexpr float kTvIconGapDp = 10.0F;
 
 void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
-  const ColorRgba fg = button.dimmed ? f.theme.ink_secondary : f.theme.ink;
+  const ColorRgba fg = f.theme.ink;
   WidgetBox box = button_box(button.id, button.accessible, rect, fg, rect.h * 0.5F);
   box.bg_rgba = f.theme.raised;
   if (button.on) {
@@ -404,30 +396,22 @@ float layout_tv(Frame& f, FocusRows& rows) {
                           measure_text(TextStyle::TvAuthor, kStaying, f.text)}));
   const float mood_w = std::ceil(measure_text(TextStyle::TvButton, mood.mood, f.text));
   const float text_gap = f.px(10.0F);
-  const bool spectrum = !f.state.visual_actions_enabled();
-  float right = inner_right;
-  if (!spectrum) {
-    right -= detail_w;
-    f.add(text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
-                   f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
-    right -= text_gap + mood_w;
-  } else {
-    right -= mood_w;
-  }
+  float right = inner_right - detail_w;
+  f.add(text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
+                 f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
+  right -= text_gap + mood_w;
   f.add(text_box("mood_name", mood.mood, {right, head_y, mood_w, head_h}, f.theme.ink,
                  TextStyle::TvButton, f.text));
-  if (!spectrum) {
-    right -= f.px(14.0F) + ring;
-    WidgetBox ring_box =
-        fill_box("stay_ring", {right, mid_y - ring * 0.5F, ring, ring}, {0, 0, 0, 0}, ring * 0.5F);
-    ring_box.track_rgba = f.theme.line;
-    ring_box.ring_px = f.px(5.0F);
-    if (f.state.visual_actions_enabled() && f.state.seconds_left && !f.state.locked) {
-      ring_box.arc_rgba = f.theme.accent;
-    }
-    ring_box.passive = true;
-    f.add(std::move(ring_box));
+  right -= f.px(14.0F) + ring;
+  WidgetBox ring_box =
+      fill_box("stay_ring", {right, mid_y - ring * 0.5F, ring, ring}, {0, 0, 0, 0}, ring * 0.5F);
+  ring_box.track_rgba = f.theme.line;
+  ring_box.ring_px = f.px(5.0F);
+  if (f.state.seconds_left && !f.state.locked) {
+    ring_box.arc_rgba = f.theme.accent;
   }
+  ring_box.passive = true;
+  f.add(std::move(ring_box));
 
   const float name_w = std::max(0.0F, right - f.px(28.0F) - inner_left);
   f.add(text_box("preset_title", f.state.title, {inner_left, head_y, name_w, name_h}, f.theme.ink,
@@ -437,19 +421,18 @@ float layout_tv(Frame& f, FocusRows& rows) {
                    f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
   }
 
-  const bool held = f.state.locked && f.state.visual_actions_enabled();
-  const bool dim = !f.state.visual_actions_enabled();
+  const bool held = f.state.locked;
   std::string mood_label = "What plays next: " + mood.mood;
   if (!mood.detail.empty()) {
     mood_label += ", " + mood.detail;
   }
   const std::vector<TvControl> buttons{
       {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
-       f.state.liked ? IconId::HeartFilled : IconId::Heart, dim, f.state.liked && !dim},
+       f.state.liked ? IconId::HeartFilled : IconId::Heart, f.state.liked},
       {"presets_drawer", "Library", "Library", IconId::Grid},
       {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
       {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
-       held ? IconId::Lock : IconId::LockOpen, dim, held},
+       held ? IconId::Lock : IconId::LockOpen, held},
       {"next", "Next", "Next visual", IconId::ChevronRight},
       {"more", "More", "More", IconId::More},
       {"mood", "Mood", mood_label, IconId::Mood},

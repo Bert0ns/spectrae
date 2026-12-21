@@ -95,7 +95,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 34);
+  REQUIRE(scenes.size() == 36);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1432,14 +1432,6 @@ TEST_CASE("Stay shows the elapsed time, or an outlined button while on", "[ui][l
   state.locked = false;
   state.seconds_left = ui::countdown_seconds(100.0);
   CHECK(widget(controls_on(phone, state), "mood_detail")->label == "next in 2 min");
-
-  state.style = core::VisualStyle::Spectrum;
-  state.can_switch_style = true;
-  state.seconds_left.reset();
-  const LayoutResult bars = controls_on(phone, state);
-  CHECK(widget(bars, "mood_name")->label == "Spectrum bars");
-  CHECK_FALSE(widget(bars, "mood_detail").has_value());
-  CHECK(commands_of<ui::DrawArcCmd>(bars.draw_list).empty());
 }
 
 TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]") {
@@ -1746,22 +1738,57 @@ TEST_CASE("empty pool messages stay clear of What plays next", "[ui][layout][moo
   }
 }
 
-TEST_CASE("Never show this again is the first row of Settings, disabled on Spectrum bars",
+TEST_CASE("Never show this again is the first row of Settings while there is a visual to hide",
           "[ui][layout][settings]") {
-  const UiState milkdrop{.screen = UiScreen::Settings};
   for (const Viewport& vp : ui::default_viewports()) {
     INFO("viewport=" << vp.name);
-    const LayoutResult layout = controls_on(vp, milkdrop);
+    const LayoutResult layout = controls_on(vp, UiState{.screen = UiScreen::Settings});
     CHECK(widget(layout, "settings_hide_title")->label == "Never show this again");
     CHECK(widget(layout, "settings_hide")->rect.y < widget(layout, "settings_listening")->rect.y);
     CHECK(layout.initial_focus_id == "settings_hide");
-  }
 
-  const UiState spectrum{
-      .screen = UiScreen::Settings, .style = core::VisualStyle::Spectrum, .can_switch_style = true};
-  const LayoutResult disabled = controls_on(ui::mobile_viewport(), spectrum);
-  CHECK(widget(disabled, "settings_hide")->fg_rgba.a == ui::default_dark_theme().ink_secondary.a);
-  CHECK(disabled.initial_focus_id == "settings_listening");
+    // Left out otherwise, not dimmed.
+    const LayoutResult without =
+        controls_on(vp, UiState{.screen = UiScreen::Settings, .can_hide = false});
+    CHECK_FALSE(widget(without, "settings_hide").has_value());
+    CHECK_FALSE(widget(without, "settings_hide_title").has_value());
+    CHECK(without.initial_focus_id == "settings_listening");
+    CHECK(ui::lint_layout(without).passed());
+  }
+}
+
+TEST_CASE("Settings rows with nothing to act on say why and have no button",
+          "[ui][layout][settings]") {
+  // Restored: its Undo is over Settings while nothing is hidden.
+  for (const ui::UiMessage message : {ui::UiMessage::None, ui::UiMessage::Restored}) {
+    for (const Viewport& vp : ui::default_viewports()) {
+      INFO("viewport=" << vp.name << " restored=" << (message == ui::UiMessage::Restored));
+      UiState state{.screen = UiScreen::Settings,
+                    .message = message,
+                    .custom_message = "Restored 2 visuals",
+                    .settings_scroll_offset = 100000.0F};
+      const LayoutResult nothing = controls_on(vp, state);
+      CHECK_FALSE(widget(nothing, "settings_export_liked").has_value());
+      CHECK_FALSE(widget(nothing, "settings_restore_hidden").has_value());
+      CHECK(widget(nothing, "settings_export_liked_subtitle")->label == "Nothing liked yet");
+      CHECK(widget(nothing, "settings_restore_hidden_subtitle")->label == "None hidden");
+      CHECK(ui::lint_layout(nothing).passed());
+
+      state.liked_count = 1; // Only Spectrum bars.
+      const LayoutResult built_in = controls_on(vp, state);
+      CHECK_FALSE(widget(built_in, "settings_export_liked").has_value());
+      CHECK(widget(built_in, "settings_export_liked_subtitle")->label ==
+            "Built-in visuals have no file");
+      CHECK(ui::lint_layout(built_in).passed());
+
+      state.liked_count = 2;
+      state.exportable_count = 1;
+      state.hidden_count = 1;
+      const LayoutResult active = controls_on(vp, state);
+      CHECK(widget(active, "settings_export_liked").has_value());
+      CHECK(widget(active, "settings_restore_hidden").has_value());
+    }
+  }
 }
 
 TEST_CASE("a message over Settings stays clear of its header and its close button",
@@ -1786,7 +1813,6 @@ TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints ac
           "[ui][layout][settings]") {
   const UiState base{
       .screen = UiScreen::Settings,
-      .can_switch_style = true,
       .pool = core::PlaybackPool::Calm,
       .interval_seconds = 60,
       .hidden_count = 3,
@@ -1808,8 +1834,7 @@ TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints ac
     CHECK(widget(top, "settings_mood_subtitle")->label == "Calm, every 1 min");
     CHECK(widget(top, "settings_skip_flashing_title")->label == "Skip flashing visuals");
     CHECK(widget(top, "settings_keep_clean_title")->label == "Keep the screen clean");
-    CHECK(widget(top, "settings_style_title")->label == "Style");
-    CHECK(widget(top, "settings_style_subtitle")->label == "MilkDrop");
+    CHECK_FALSE(widget(top, "settings_style_title").has_value());
     CHECK(widget(top, "settings_add_visuals_title")->label == "Add visuals");
     CHECK(widget(top, "settings_export_liked_title")->label == "Export liked");
     CHECK(widget(top, "settings_restore_hidden_title")->label == "Hidden visuals");
@@ -2155,7 +2180,7 @@ TEST_CASE("a button that is focused and on shows both", "[ui][theme][focus]") {
 TEST_CASE("the white fill recolors what is on the focused widget", "[ui][theme][focus]") {
   const ui::UiTheme theme = ui::default_dark_theme();
   const Viewport phone = ui::mobile_viewport();
-  UiState state{.screen = UiScreen::Settings, .can_switch_style = true, .focus_visible = true};
+  UiState state{.screen = UiScreen::Settings, .focus_visible = true};
 
   // A switch row that is off: the track stays visible on white, the knob stays white.
   state.focused_id = "settings_keep_clean";

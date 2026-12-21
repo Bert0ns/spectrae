@@ -34,7 +34,6 @@ enum class Key : std::uint8_t {
   V,
   B,
   D,
-  E,
   M,
   S,
   Z,
@@ -54,12 +53,11 @@ struct KeyBinding {
 
 [[nodiscard]] KeyBinding binding_for(Key key);
 
-// Work only the host can do (it owns the window and the engines).
+// Work only the host can do (it owns the window and the sound).
 enum class HostRequest : std::uint8_t {
   None,
   Quit,
-  ApplyFullscreen, // Set the window mode to state().fullscreen.
-  ToggleEngine,
+  ApplyFullscreen,        // Set the window mode to state().fullscreen.
   RequestAudioPermission, // First-run Allow and start button.
   StartDemoBeat,          // First-run Try it with a demo beat button.
   AllowAudioAccess,       // No sound yet Allow access / Settings Allow button.
@@ -80,16 +78,9 @@ public:
 
   explicit DesktopController(bool fullscreen = true);
 
-  // The director that plays now, and the style it draws. Rebind after an engine switch. Pass null
-  // before destroying any director bound earlier: the last MilkDrop one is kept, because the UI
-  // still lists and picks its visuals while Spectrum bars play. `can_switch_style` is false when
-  // the host has only one engine; the UI then treats its presets like any visuals.
-  void bind_director(app::Director* director, core::VisualStyle style = core::VisualStyle::Milkdrop,
-                     bool can_switch_style = false);
-  // True when Spectrum bars play and the open screen needs the visuals of a MilkDrop director that
-  // does not exist yet. The host then builds one and passes it on, without showing it.
-  [[nodiscard]] bool needs_milkdrop_director() const;
-  void set_milkdrop_director(app::Director* director);
+  // The director that plays now. Pass null before destroying it. The first one after an update from
+  // a version with the Spectrum style opens on Spectrum bars, so call set_settings() before.
+  void bind_director(app::Director* director);
 
   // The stored choices this class reads and changes. The host loads and saves them.
   void set_settings(core::UserSettings settings);
@@ -207,14 +198,6 @@ public:
   [[nodiscard]] ui::LayoutResult layout() const;
 
 private:
-  // Spectrum bars with MilkDrop to go back to: no visuals of its own to like, hold, or hide.
-  [[nodiscard]] bool spectrum_bars() const {
-    return !state_.visual_actions_enabled();
-  }
-  // The director whose visuals the UI lists and picks; may be null.
-  [[nodiscard]] app::Director* visuals() const {
-    return spectrum_bars() ? milkdrop_ : director_;
-  }
   HostRequest go_back();
   HostRequest press(std::string_view widget_id);
   void open_screen(ui::UiScreen screen);
@@ -254,7 +237,6 @@ private:
   void refresh_visuals();
 
   app::Director* director_ = nullptr;
-  app::Director* milkdrop_ = nullptr;
   core::UserSettings settings_;
   ui::OverlayAutoHide auto_hide_;
   // Where a closing sheet goes: Settings when it was opened from there, else the controls.

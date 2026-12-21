@@ -127,10 +127,8 @@ double Selftest::progress() const {
   return std::min(by_frames, by_time);
 }
 
-desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controller,
-                                            bool can_toggle_engine) {
+void Selftest::before_frame(desktop::DesktopController& controller) {
   using desktop::Key;
-  desktop::HostRequest request = desktop::HostRequest::None;
   const double at = progress();
   if (script_step_ == 0 && at >= 1.0 / 6.0) {
     controller.handle_key(Key::H);
@@ -150,26 +148,28 @@ desktop::HostRequest Selftest::before_frame(desktop::DesktopController& controll
   } else if (script_step_ == 4 && at >= 0.5) {
     controller.handle_key(Key::D);
     controller.handle_key(Key::V);
-    if (can_toggle_engine) {
-      request = controller.handle_key(Key::E);
+    ++script_step_;
+  } else if (script_step_ == 5 && at >= 7.0 / 12.0) {
+    // Picking a visual closes the library.
+    controller.dispatch(ui::UiAction::SelectPreset,
+                        {.visual_id = std::string(desktop::kSpectrumBarsId)});
+    if (controller.state().screen == ui::UiScreen::Library) { // Nothing to pick from.
+      controller.handle_key(Key::Escape);
+    } else {
       settle_until_ = seconds_ + kSettleSeconds;
     }
     ++script_step_;
-  } else if (script_step_ == 5 && at >= 7.0 / 12.0) {
-    // Closes the library. On a phone it covers the visual, so the other engine only draws now.
-    controller.handle_key(Key::Escape);
-    ++script_step_;
   } else if (script_step_ == 6 && at >= 2.0 / 3.0) {
+    const bool bars = controller.state().visual_id == desktop::kSpectrumBarsId;
     controller.handle_key(Key::Escape); // Hides the controls.
     controller.handle_key(Key::L);
-    if (can_toggle_engine) {
-      request = controller.handle_key(Key::E);
+    if (bars) {
+      controller.handle_key(Key::Right); // To a preset again.
       settle_until_ = seconds_ + kSettleSeconds;
     }
     ++script_step_;
   }
   screen_ = scripted_screen(controller.state().screen);
-  return request;
 }
 
 bool Selftest::wants_pixel_sample() const {

@@ -90,19 +90,22 @@ std::optional<std::string> read_text_file(const std::filesystem::path& path) {
 
 CombinedPresetRepository::CombinedPresetRepository(
     std::unique_ptr<ports::IPresetRepository> bundled, std::filesystem::path imported_dir,
-    std::filesystem::path preferences_path)
+    std::filesystem::path preferences_path, std::vector<core::PresetMetadata> built_in)
     : bundled_(std::move(bundled)), imported_dir_(std::move(imported_dir)),
-      preferences_path_(std::move(preferences_path)) {}
+      preferences_path_(std::move(preferences_path)), built_in_(std::move(built_in)) {}
 
 std::vector<core::PresetMetadata> CombinedPresetRepository::list_presets() {
   std::vector<core::PresetMetadata> presets;
   if (bundled_) {
     presets = bundled_->list_presets();
   }
+  std::vector<core::PresetMetadata> added = built_in_;
   std::vector<core::PresetMetadata> imported = load_imported_presets(imported_dir_);
-  if (!imported.empty()) {
+  added.insert(added.end(), std::make_move_iterator(imported.begin()),
+               std::make_move_iterator(imported.end()));
+  if (!added.empty()) {
     const PrefMap prefs = load_prefs_map(preferences_path_);
-    for (core::PresetMetadata& item : imported) {
+    for (core::PresetMetadata& item : added) {
       if (const auto it = prefs.find(item.id); it != prefs.end()) {
         item.favorite = it->second.favorite;
         item.banned = it->second.banned;

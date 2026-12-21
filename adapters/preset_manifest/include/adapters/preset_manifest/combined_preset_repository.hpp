@@ -12,14 +12,17 @@
 
 namespace spectrae::adapters::preset_manifest {
 
-// Presents bundled presets and user-imported presets (stored in their own folder with their own
-// manifest) as one catalog through IPresetRepository. Favorites and bans live in a separate
-// preferences file so a bundled pack update never touches imports, likes, or hidden state.
+// Presents bundled presets, built-in visuals without a file, and user-imported presets (stored in
+// their own folder with their own manifest) as one catalog through IPresetRepository. Favorites and
+// bans live in a separate preferences file so a bundled pack update never touches imports, likes,
+// or hidden state.
 class CombinedPresetRepository final : public ports::IPresetRepository {
 public:
+  // `bundled` may be null, and both paths may be empty: no imports, nothing stored.
   CombinedPresetRepository(std::unique_ptr<ports::IPresetRepository> bundled,
                            std::filesystem::path imported_dir,
-                           std::filesystem::path preferences_path);
+                           std::filesystem::path preferences_path,
+                           std::vector<core::PresetMetadata> built_in = {});
 
   [[nodiscard]] std::vector<core::PresetMetadata> list_presets() override;
   [[nodiscard]] std::optional<std::string> read_preset_text(std::string_view id) override;
@@ -37,6 +40,7 @@ private:
   std::unique_ptr<ports::IPresetRepository> bundled_;
   std::filesystem::path imported_dir_;
   std::filesystem::path preferences_path_;
+  std::vector<core::PresetMetadata> built_in_;
 };
 
 } // namespace spectrae::adapters::preset_manifest

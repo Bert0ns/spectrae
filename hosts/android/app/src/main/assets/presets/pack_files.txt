@@ -59,6 +59,7 @@ thumbnails/fiShbRaiN_-_submarine_51b8018d.jpg
 thumbnails/phat_EoS_-_Bass_responce_Red_Movements_Disorienting_neb_1db2e6cd.jpg
 thumbnails/shifter_-_lattice_eclipse_7da57f42.jpg
 thumbnails/shifter_Geiss_-_molten_glass_wrap_908bfb26.jpg
+thumbnails/spectrum_bars.jpg
 thumbnails/suksma_-_Fvese_-_MV_Fun_3_-_completely_juiced_by_presse_fe6a47e3.jpg
 thumbnails/suksma_-_Geiss_-_Cosmic_Dust_2_-_cloud_journey_-_mash00_fde72cf9.jpg
 thumbnails/suksma_-_last_thing_i_remember_was_reading_tombstones_9e2fc33f.jpg

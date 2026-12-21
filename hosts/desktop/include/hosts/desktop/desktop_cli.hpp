@@ -1,7 +1,5 @@
 #pragma once
 
-#include "core/user_settings.hpp"
-
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -13,9 +11,9 @@
 namespace spectrae::hosts::desktop {
 
 enum class EngineChoice : std::uint8_t {
-  Auto,     // projectM when built, otherwise the native engine.
+  Auto,     // projectM with Spectrum bars when built, otherwise the native engine.
   Native,   // NativeShaderEngine.
-  ProjectM, // ProjectMEngine (needs SPECTRAE_ENABLE_PROJECTM).
+  ProjectM, // ProjectMEngine with Spectrum bars (needs SPECTRAE_ENABLE_PROJECTM).
   None,     // No GL engine: a frozen test pattern behind the overlay (software presentation).
 };
 
@@ -35,8 +33,6 @@ struct DesktopCliOptions {
   // "synthetic", or a WAV file path.
   std::string audio;
   EngineChoice engine = EngineChoice::Auto;
-  // True when --engine was given. It then wins over the stored style for this run.
-  bool engine_given = false;
   std::optional<std::filesystem::path> manifest;
   // Favorite and ban flags; defaults to preferences.json next to the manifest.
   std::optional<std::filesystem::path> prefs;
@@ -78,11 +74,6 @@ inline constexpr std::uint32_t kDefaultWindowHeight = 720;
 // A decimal integer in [min_value, max_value] with no sign, spaces, or trailing characters.
 [[nodiscard]] std::optional<std::uint32_t>
 parse_bounded_u32(std::string_view text, std::uint32_t min_value, std::uint32_t max_value);
-
-// The engine a window starts with: --engine when given, otherwise the stored style. Auto also when
-// the Spectrum style's engine is not built.
-[[nodiscard]] EngineChoice startup_engine(const DesktopCliOptions& options, core::VisualStyle style,
-                                          bool native_built);
 
 // Where likes and bans are stored: --prefs, otherwise preferences.json next to the manifest.
 [[nodiscard]] std::filesystem::path preferences_path(const DesktopCliOptions& options,

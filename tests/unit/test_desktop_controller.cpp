@@ -167,7 +167,6 @@ TEST_CASE("desktop keys map to UiActions and host commands", "[desktop]") {
   CHECK(ui_action(Key::Up) == UiAction::ToggleFavorite);
   CHECK(ui_action(Key::B) == UiAction::HideVisual);
   CHECK(ui_action(Key::Z) == UiAction::Undo);
-  CHECK(ui_action(Key::E) == UiAction::ToggleEngine);
   CHECK(opened(Key::D) == UiScreen::Library);
   CHECK(opened(Key::Down) == UiScreen::Library);
   CHECK(opened(Key::M) == UiScreen::Mood);
@@ -257,7 +256,7 @@ TEST_CASE("the first-run screen only lets the user accept, resize, or leave",
   open(controller, UiScreen::FirstRun);
   const std::string playing = rig.current_id();
   for (const Key key : {Key::H, Key::Space, Key::N, Key::P, Key::L, Key::V, Key::B, Key::Z, Key::D,
-                        Key::M, Key::S, Key::E, Key::Right, Key::Up, Key::Down}) {
+                        Key::M, Key::S, Key::Right, Key::Up, Key::Down}) {
     CHECK(controller.handle_key(key) == HostRequest::None);
   }
   CHECK(controller.state().screen == UiScreen::FirstRun);
@@ -332,13 +331,12 @@ TEST_CASE("an open sheet stays, pauses the schedule, and restarts auto-hide on c
   }
 }
 
-TEST_CASE("fullscreen and engine keys ask the host to act", "[desktop]") {
+TEST_CASE("the fullscreen keys ask the host to act", "[desktop]") {
   DesktopController controller;
   CHECK(controller.handle_key(Key::F) == HostRequest::ApplyFullscreen);
   CHECK_FALSE(controller.state().fullscreen);
   CHECK(controller.handle_key(Key::F11) == HostRequest::ApplyFullscreen);
   CHECK(controller.state().fullscreen);
-  CHECK(controller.handle_key(Key::E) == HostRequest::ToggleEngine);
   CHECK_FALSE(controller.state().overlay_visible());
 }
 
@@ -551,125 +549,236 @@ TEST_CASE("the pool and the pace apply at once and reach the settings", "[deskto
   CHECK(controller.settings().auto_advance_seconds == core::kMinAutoAdvanceSeconds);
 }
 
-TEST_CASE("Spectrum bars disable the visual's actions and lead back to MilkDrop",
-          "[desktop][spectrum]") {
-  Rig milkdrop;
-  Rig spectrum({{.id = "native:bars", .name = "Bars", .path = "native:bars"}});
-  DesktopController& controller = milkdrop.controller;
+namespace {
+
+// test_presets() with moods, and Spectrum bars after them as both hosts have it.
+std::vector<core::PresetMetadata> presets_and_bars() {
+  std::vector<core::PresetMetadata> presets = test_presets();
+  presets[0].avg_motion = 0.5F; // Wild.
+  presets[1].avg_motion = 0.5F;
+  presets[2].avg_motion = 0.5F;
+  for (core::PresetMetadata& preset : presets) {
+    preset.flashes_per_second = 0.0F;
+  }
+  presets.push_back(hosts::desktop::spectrum_bars_preset());
+  return presets;
+}
+
+const std::string kBars(hosts::desktop::kSpectrumBarsId);
+
+const ui::VisualItem* card(const ui::UiState& state, std::string_view id) {
+  const auto it = std::find_if(state.visuals.begin(), state.visuals.end(),
+                               [id](const ui::VisualItem& visual) { return visual.id == id; });
+  return it == state.visuals.end() ? nullptr : &*it;
+}
+
+} // namespace
+
+TEST_CASE("Spectrum bars is a visual of the library like any other", "[desktop][spectrum]") {
+  Rig rig(presets_and_bars());
+  DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
-  app::Director& visuals = milkdrop.director();
-  const auto show_spectrum = [&] {
-    controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
-  };
-  show_spectrum();
-  controller.handle_key(Key::Space);
+  app::Director& director = rig.director();
+  REQUIRE(director.select_preset("a"));
+
+  open(controller, UiScreen::Library);
+  REQUIRE(state.visuals.size() == 4U);
+  const ui::VisualItem* bars = card(state, kBars);
+  REQUIRE(bars != nullptr);
+  CHECK(bars == &state.visuals.back());
+  CHECK(bars->title == "Spectrum bars");
+  CHECK(bars->thumbnail == "thumbnails/spectrum_bars.jpg");
+  CHECK_FALSE(bars->flashing);
+
+  CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = kBars}) == HostRequest::None);
+  CHECK(state.screen == UiScreen::Controls);
+  controller.tick(0.0);
+  CHECK(rig.current_id() == kBars);
   CHECK(state.title == "Spectrum bars");
   CHECK(state.author.empty());
-  CHECK_FALSE(state.seconds_left.has_value());
-  CHECK(state.ring_progress == 0.0F);
-  CHECK_FALSE(state.visual_actions_enabled());
+  CHECK(state.can_hide);
 
-  for (const Key key : {Key::L, Key::V, Key::B}) {
-    CHECK(controller.handle_key(key) == HostRequest::None);
-  }
-  controller.dispatch(UiAction::LikeOnly);
-  CHECK_FALSE(spectrum.director().is_locked());
-  CHECK_FALSE(spectrum.director().current_preset()->favorite);
-  CHECK(spectrum.director().hidden_count() == 0U);
-  CHECK(state.message == UiMessage::None);
+  // Next and Previous leave it and come back, and it counts down like the others.
+  rig.run(1);
+  CHECK(state.seconds_left.has_value());
+  controller.handle_key(Key::N);
+  const std::string next = rig.current_id();
+  CHECK(next != kBars);
+  controller.handle_key(Key::P);
+  CHECK(rig.current_id() == kBars);
 
-  CHECK(controller.handle_key(Key::N) == HostRequest::ToggleEngine);
-  CHECK(controller.handle_key(Key::P) == HostRequest::ToggleEngine);
-
-  // The library lists the MilkDrop visuals. Picking one plays it there.
-  open(controller, UiScreen::Library);
-  CHECK_FALSE(controller.needs_milkdrop_director());
-  REQUIRE(state.visuals.size() == 3U);
-  const std::string other = milkdrop.current_id() == "a" ? "b" : "a";
-  CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = other}) ==
-        HostRequest::ToggleEngine);
-  CHECK(milkdrop.current_id() == other);
-  CHECK(state.screen == UiScreen::Controls);
-
-  // A pool does the same, unless it is empty.
-  open(controller, UiScreen::Mood);
-  CHECK(controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Liked}) ==
-        HostRequest::None);
-  CHECK(state.message == UiMessage::LikedPoolEmpty);
-  CHECK(controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Flow}) ==
-        HostRequest::ToggleEngine);
-  CHECK(visuals.pool() == core::PlaybackPool::Flow);
-
-  // So does Undo of a visual hidden just before the switch.
-  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
-  controller.handle_key(Key::Escape);
-  controller.handle_key(Key::B);
-  show_spectrum();
-  REQUIRE(state.message == UiMessage::Hidden);
-  CHECK(controller.handle_key(Key::Z) == HostRequest::ToggleEngine);
-  CHECK(milkdrop.current_id() == other);
-  CHECK(visuals.hidden_count() == 0U);
-
-  // A host with only the native engine plays its presets like any visuals.
-  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, false);
-  CHECK(state.title == "Bars");
-  CHECK(controller.handle_key(Key::N) == HostRequest::None);
-  CHECK(controller.handle_key(Key::L) == HostRequest::None);
-  CHECK(spectrum.director().is_locked());
-}
-
-TEST_CASE("Spectrum bars stay past the auto-advance time", "[desktop][spectrum]") {
-  Rig spectrum(hosts::desktop::native_builtin_presets());
-  REQUIRE(spectrum.director().select_preset("native:radial_wave"));
-  spectrum.controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
-  const int past_two_changes =
-      static_cast<int>(2.0 * spectrum.director().auto_advance_seconds()) + 5;
+  // Stay keeps it on past the time of two changes; without Stay it ends.
+  controller.handle_key(Key::L);
+  const int past_two_changes = static_cast<int>(2.0 * director.auto_advance_seconds()) + 5;
   for (int second = 0; second < past_two_changes; ++second) {
-    spectrum.run(1);
-    REQUIRE(spectrum.current_id() == "native:spectrum_bars");
+    rig.run(1);
+    REQUIRE(rig.current_id() == kBars);
   }
+  controller.handle_key(Key::L);
+  bool left = false;
+  for (int second = 0; second < past_two_changes && !left; ++second) {
+    rig.run(1);
+    left = rig.current_id() != kBars;
+  }
+  CHECK(left);
 }
 
-TEST_CASE("hiding the last visual shows Spectrum bars, and Undo still brings it back",
+TEST_CASE("Spectrum bars can be liked and plays in the Liked pool and its mood",
           "[desktop][spectrum]") {
-  using Switch = hosts::desktop::SpectrumStandIn::Switch;
-  Rig milkdrop({{.id = "only", .name = "Only", .path = "only.milk"}});
-  Rig spectrum({{.id = "native:bars", .name = "Bars", .path = "native:bars"}});
-  DesktopController& controller = milkdrop.controller;
-  app::Director& visuals = milkdrop.director();
-  hosts::desktop::SpectrumStandIn stand_in;
-  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
+  Rig rig(presets_and_bars());
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  app::Director& director = rig.director();
+  const core::Mood mood = core::mood_of(hosts::desktop::spectrum_bars_preset());
+  REQUIRE(mood != core::Mood::Wild);
+
+  controller.dispatch(
+      UiAction::SetPool,
+      {.pool = mood == core::Mood::Calm ? core::PlaybackPool::Calm : core::PlaybackPool::Flow});
+  CHECK(rig.current_id() == kBars); // The only visual of that mood.
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Wild});
+  CHECK(rig.current_id() != kBars);
+
+  REQUIRE(director.select_preset(kBars));
+  controller.handle_key(Key::V);
+  CHECK(state.message == UiMessage::Liked);
+  CHECK(state.liked);
+  REQUIRE(director.select_preset("a"));
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Liked});
+  CHECK(director.pool() == core::PlaybackPool::Liked);
+  CHECK(rig.current_id() == kBars);
+
+  // It has no file to export. A liked preset has one.
+  CHECK(state.liked_count == 1U);
+  CHECK(state.exportable_count == 0U);
+  CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::None);
+  director.set_favorite("b", true);
+  controller.tick(0.0);
+  CHECK(state.exportable_count == 1U);
+  CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::ExportLiked);
+}
+
+TEST_CASE("Never show this again, Undo, and Restore all work on Spectrum bars",
+          "[desktop][spectrum]") {
+  Rig rig(presets_and_bars());
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  REQUIRE(rig.director().select_preset(kBars));
 
   controller.handle_key(Key::B);
-  REQUIRE(stand_in.update(&visuals, true, controller.settings()) == Switch::ToSpectrum);
-  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
-  CHECK(controller.state().message == UiMessage::Hidden);
-  CHECK(controller.settings().style == core::VisualStyle::Milkdrop);
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(rig.current_id() != kBars);
+  for (int change = 0; change < 20; ++change) {
+    controller.handle_key(Key::N);
+    REQUIRE(rig.current_id() != kBars);
+  }
+  controller.handle_key(Key::Z);
+  CHECK(rig.current_id() == kBars);
+  CHECK(rig.director().hidden_count() == 0U);
 
-  CHECK(controller.handle_key(Key::Z) == HostRequest::ToggleEngine);
-  controller.bind_director(&visuals, core::VisualStyle::Milkdrop, true);
-  CHECK(stand_in.update(&visuals, true, controller.settings()) == Switch::None);
-  CHECK(milkdrop.current_id() == "only");
+  controller.handle_key(Key::B);
+  open(controller, UiScreen::Library);
+  CHECK(card(state, kBars) == nullptr);
+  controller.dispatch(UiAction::UnhideAll);
+  CHECK(state.custom_message == "Restored 1 visual");
+  CHECK(rig.director().hidden_count() == 0U);
+  controller.handle_key(Key::Z); // Hides it again.
+  CHECK(rig.director().hidden_count() == 1U);
 }
 
-TEST_CASE("starting with Spectrum bars asks for the MilkDrop visuals when a screen needs them",
+TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden twice",
           "[desktop][spectrum]") {
-  Rig milkdrop;
-  Rig spectrum;
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository(presets_and_bars());
+  app::Session session(clock, nullptr, &engine, &repository, nullptr, nullptr,
+                       {.last_resort_id = kBars});
+  app::Director& director = session.director();
+  session.start();
+  session.tick({0, 640, 360});
   DesktopController controller;
-  controller.bind_director(&spectrum.director(), core::VisualStyle::Spectrum, true);
-  CHECK_FALSE(controller.needs_milkdrop_director());
-  open(controller, UiScreen::Library);
-  CHECK(controller.needs_milkdrop_director());
-  CHECK(controller.state().visuals.empty());
-  controller.set_milkdrop_director(&milkdrop.director());
-  CHECK_FALSE(controller.needs_milkdrop_director());
-  CHECK(controller.state().visuals.size() == 3U);
+  controller.bind_director(&director);
+  const ui::UiState& state = controller.state();
+  const auto playing = [&director] {
+    return director.current_preset() == nullptr ? std::string() : director.current_preset()->id;
+  };
 
-  // Null forgets every director, so the host may destroy them.
+  for (int i = 0; i < 4; ++i) {
+    controller.handle_key(Key::B);
+  }
+  REQUIRE(director.hidden_count() == 4U);
+  CHECK(playing() == kBars);
+  CHECK(state.title == "Spectrum bars");
+  CHECK_FALSE(state.can_hide);
+
+  // No more to hide: B leaves the Undo of the last one alone.
+  controller.handle_key(Key::B);
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(playing() == kBars);
+  controller.handle_key(Key::Z);
+  CHECK(director.hidden_count() == 3U);
+
+  // Liking it while it is hidden brings it back for good.
+  controller.handle_key(Key::B);
+  REQUIRE(playing() == kBars);
+  REQUIRE(director.hidden_count() == 4U);
+  controller.handle_key(Key::V);
+  CHECK(state.liked);
+  CHECK(director.hidden_count() == 3U);
+  CHECK(state.can_hide);
+
+  // So does the double tap when it is liked already.
+  controller.handle_key(Key::B);
+  REQUIRE(playing() == kBars);
+  REQUIRE(director.hidden_count() == 4U);
+  controller.dispatch(UiAction::LikeOnly);
+  CHECK(state.liked);
+  CHECK(director.hidden_count() == 3U);
+}
+
+TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
+          "[desktop][spectrum][settings]") {
+  Rig rig(presets_and_bars());
+  DesktopController controller;
+  core::UserSettings settings;
+  settings.open_on_spectrum_bars = true;
+  controller.set_settings(settings);
+  controller.bind_director(&rig.director());
+  CHECK(rig.current_id() == kBars);
+  CHECK(rig.director().is_locked()); // It stayed on before too.
+  CHECK_FALSE(controller.settings().open_on_spectrum_bars);
+
+  // A normal visual from here on: Next leaves it, and binding again does not bring it back.
+  controller.handle_key(Key::N);
+  const std::string next = rig.current_id();
+  CHECK(next != kBars);
   controller.bind_director(nullptr);
   CHECK(controller.state().visuals.empty());
   CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = "a"}) == HostRequest::None);
+  controller.bind_director(&rig.director());
+  CHECK(rig.current_id() == next);
+}
+
+TEST_CASE("Export liked explains itself while Restore all can be undone",
+          "[desktop][settings][messages]") {
+  Rig rig(presets_and_bars());
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::B);
+  open(controller, UiScreen::Settings);
+  controller.dispatch(UiAction::UnhideAll);
+  REQUIRE(controller.state().message == UiMessage::Restored);
+
+  // The reason is in the row all along. A press cannot fail silently, for there is no button.
+  const ui::LayoutResult layout = controller.layout();
+  const auto label = [&layout](std::string_view id) {
+    const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                 [id](const ui::WidgetBox& box) { return box.id == id; });
+    return it == layout.widgets.end() ? std::string("(none)") : it->label;
+  };
+  CHECK(label("settings_export_liked_subtitle") == "Nothing liked yet");
+  CHECK(label("settings_export_liked") == "(none)");
+  CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::None);
+  CHECK(controller.state().message == UiMessage::Restored); // The Undo stays.
 }
 
 TEST_CASE("the library lists the playable visuals in stable catalog order", "[desktop][library]") {
@@ -2036,13 +2145,6 @@ TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
   CHECK(rig.current_id() == hidden);
   CHECK(rig.director().hidden_count() == 0U);
   CHECK(state.message == UiMessage::None);
-
-  // Spectrum bars have no visual to hide.
-  open(controller, UiScreen::Settings);
-  controller.bind_director(&rig.director(), core::VisualStyle::Spectrum, true);
-  click(controller, "settings_hide");
-  CHECK(state.screen == UiScreen::Settings);
-  CHECK(rig.director().hidden_count() == 0U);
 }
 
 namespace {
@@ -2544,17 +2646,6 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
     CHECK(rig.controller.settings().bass_reaction_percent == 100);
     rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 130});
 
-    // Style button toggles engine when switching is available.
-    rig.controller.bind_director(&rig.director(), core::VisualStyle::Milkdrop, true);
-    CHECK(rig.controller.handle_key(Key::Enter) == hosts::desktop::HostRequest::None);
-    const auto style_it =
-        std::find_if(l.widgets.begin(), l.widgets.end(),
-                     [](const ui::WidgetBox& w) { return w.id == "settings_style"; });
-    REQUIRE(style_it != l.widgets.end());
-    CHECK(rig.controller.handle_pointer_click(style_it->rect.x + style_it->rect.w * 0.5F,
-                                              style_it->rect.y + style_it->rect.h * 0.5F) ==
-          hosts::desktop::HostRequest::ToggleEngine);
-
     // Hidden visuals counts user bans only (broken presets excluded) and Restore all clears them.
     rig.director().ban_current();
     REQUIRE(rig.director().hidden_count() == 1U);
@@ -3033,7 +3124,7 @@ TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
   rig.check_lint();
   // Leaving Undo keeps the place in the list.
   rig.press_key(Key::Right);
-  CHECK(rig.focus() == "settings_restore_hidden");
+  CHECK(rig.focus() == "settings_performance"); // Nothing is hidden, so that row has no button.
   rig.press_key(Key::Left);
   CHECK(rig.focus() == "undo");
   rig.press_key(Key::Enter);
@@ -3047,7 +3138,7 @@ TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
   rig.press_key(Key::Enter);
   REQUIRE(rig.focus() == "undo");
   rig.controller.tick(6.1);
-  CHECK(rig.focus() == "settings_restore_hidden");
+  CHECK(rig.focus() == "settings_performance"); // Nothing is hidden, so that row has no button.
   rig.check_lint();
   rig.press_key(Key::Escape);
   CHECK(state.screen == UiScreen::Controls);

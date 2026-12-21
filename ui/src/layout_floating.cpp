@@ -150,10 +150,16 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     button.focus_fill = true;
     button.corner_radius = f.px(f.theme.radius_panel);
     f.add(std::move(button));
-    // Beside the row it came from, so a remote keeps its place in Settings; else above all.
-    const auto origin = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
-      return row.front() == "settings_restore_hidden";
-    });
+    // Beside the row it came from, so a remote keeps its place in Settings, or beside the next one
+    // while that has no button; else above all.
+    const auto row_of = [&rows](std::string_view id) {
+      return std::find_if(rows.begin(), rows.end(),
+                          [id](const auto& row) { return row.front() == id; });
+    };
+    auto origin = row_of("settings_restore_hidden");
+    if (origin == rows.end()) {
+      origin = row_of("settings_performance");
+    }
     if (origin != rows.end()) {
       origin->insert(origin->begin(), "undo");
     } else {

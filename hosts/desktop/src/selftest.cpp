@@ -51,12 +51,10 @@ public:
         initial.fullscreen == expect_fullscreen && !initial.has_content();
   }
 
-  // Applies the input for frame `index` and advances the controller one frame. Returns true when
-  // the host should switch engines now.
-  bool before_frame(std::uint32_t index) {
+  // Applies the input for frame `index` and advances the controller one frame.
+  void before_frame(std::uint32_t index) {
     const std::uint32_t n = report_.frames_requested;
     const auto at = [&](std::uint32_t num, std::uint32_t den) { return index == n * num / den; };
-    bool switch_engine = false;
     if (at(1, 3)) {
       controller_.handle_key(Key::H);
       controller_.handle_key(Key::Right);
@@ -71,10 +69,11 @@ public:
       controller_.handle_key(Key::L);
     }
     if (at(5, 6)) {
-      switch_engine = controller_.handle_key(Key::E) == HostRequest::ToggleEngine;
+      // Like a pick in the library, then hides the controls that shows.
+      controller_.dispatch(ui::UiAction::SelectPreset, {.visual_id = std::string(kSpectrumBarsId)});
+      controller_.handle_key(Key::Escape);
     }
     controller_.tick(kFrameSeconds);
-    return switch_engine;
   }
 
   void after_frame(bool overlay_drawn, bool non_black, double ms) {
@@ -92,21 +91,16 @@ public:
   void finish(const Pipeline& pipeline) {
     report_.timing = frame_percentiles(frame_ms_);
     report_.final_scale = pipeline.session->director().latest_resolution().scale;
-    report_.presets_loaded = presets_loaded_ + pipeline.session->stats().presets_loaded;
+    report_.presets_loaded = pipeline.session->stats().presets_loaded;
+    report_.engine_switches = static_cast<std::uint32_t>(pipeline.engine_switches());
     report_.escape_quits_when_hidden = !controller_.state().overlay_visible() &&
                                        controller_.handle_key(Key::Escape) == HostRequest::Quit;
-  }
-
-  // Keeps the preset count of a pipeline that is about to be replaced.
-  void retire(const Pipeline& pipeline) {
-    presets_loaded_ += pipeline.session->stats().presets_loaded;
   }
 
 private:
   DesktopController& controller_;
   SelftestReport& report_;
   std::vector<double> frame_ms_;
-  std::uint64_t presets_loaded_ = 0;
 };
 
 bool is_screenshot_frame(const DesktopCliOptions& options, std::uint32_t index) {
@@ -137,7 +131,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  bind_pipeline(controller, *pipeline);
+  controller.bind_director(&pipeline->session->director());
   report.renderer = "software";
   Script script(controller, report, options.fullscreen);
 
@@ -215,22 +209,12 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  bind_pipeline(controller, *pipeline);
+  controller.bind_director(&pipeline->session->director());
   Script script(controller, report, options.fullscreen);
 
   double last_ms = 0.0;
   for (std::uint32_t i = 0; i < options.frames; ++i) {
-    if (script.before_frame(i)) {
-      const EngineKind next = other_engine(pipeline->kind);
-      if (next != pipeline->kind) {
-        script.retire(*pipeline);
-        controller.bind_director(nullptr);
-        pipeline.reset();
-        pipeline = make_pipeline(next, options, clock, audio.source.get(), kSelftestSeed);
-        bind_pipeline(controller, *pipeline);
-        ++report.engine_switches;
-      }
-    }
+    script.before_frame(i);
     const auto start = std::chrono::steady_clock::now();
     const bool covered = controller.visual_covered();
     if (covered) {

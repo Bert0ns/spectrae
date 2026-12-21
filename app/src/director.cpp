@@ -26,7 +26,8 @@ Director::Director(ports::IAudioSource* audio_source, ports::IVisualizerEngine* 
       scheduler_(catalog_, config.scheduler, resolve_seed(rng, config.seed)),
       analyzer_(config.fft_size), governor_(config.governor),
       audio_chunk_frames_(
-          std::clamp<std::size_t>(config.audio_chunk_frames, 1U, kMaxAudioFramesPerStep)) {
+          std::clamp<std::size_t>(config.audio_chunk_frames, 1U, kMaxAudioFramesPerStep)),
+      last_resort_id_(std::move(config.last_resort_id)) {
   if (repository_ != nullptr) {
     for (core::PresetMetadata& preset : repository_->list_presets()) {
       catalog_.add(std::move(preset));
@@ -82,10 +83,11 @@ std::size_t Director::consume_audio(const core::FrameTime& time) {
 std::size_t Director::step_covered(const core::FrameTime& time) {
   const std::size_t samples = consume_audio(time);
   if (!scheduler_.current().empty()) {
+    adopt_last_resort();
     if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
       apply_preset_change(*change);
     }
-    forget_stopped_preset();
+    leave_stopped_preset();
   }
   return samples;
 }
@@ -95,10 +97,11 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   StepResult result{};
   result.audio_samples_consumed = consume_audio(time);
 
+  adopt_last_resort();
   if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
     result.preset_loaded = apply_preset_change(*change);
   }
-  forget_stopped_preset();
+  leave_stopped_preset();
 
   const ResolutionDecision decision = (observed_gpu_ms > 0.0)
                                           ? governor_.observe(static_cast<float>(observed_gpu_ms))
@@ -131,11 +134,11 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
 
 bool Director::next_preset() {
   const std::optional<core::PresetChange> change = scheduler_.next();
-  if (!change) {
-    forget_stopped_preset();
-    return false;
+  if (change && apply_preset_change(*change)) {
+    return true;
   }
-  return apply_preset_change(*change);
+  leave_stopped_preset();
+  return false;
 }
 
 bool Director::previous_preset() {
@@ -179,7 +182,8 @@ bool Director::hide(std::span<const std::string> ids) {
     saved = save_preference(id) && saved;
   }
   const core::PresetMetadata* current = current_preset();
-  if (current != nullptr && current->banned && !next_preset()) {
+  // With nothing to pick, next_preset() already left the hidden preset.
+  if (current != nullptr && current->banned && !next_preset() && !scheduler_.current().empty()) {
     active_preset_id_.clear();
   }
   return saved;
@@ -219,6 +223,15 @@ std::size_t Director::liked_count() const {
       }));
 }
 
+std::size_t Director::exportable_count() const {
+  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
+  return static_cast<std::size_t>(
+      std::count_if(presets.begin(), presets.end(), [](const core::PresetMetadata& preset) {
+        return preset.favorite && !preset.banned && !preset.built_in &&
+               preset.tier != core::PresetTier::Blocked;
+      }));
+}
+
 std::size_t Director::reload_presets() {
   if (repository_ == nullptr) {
     return 0;
@@ -252,11 +265,10 @@ bool Director::skip_broken_current() {
     return false;
   }
   catalog_.set_broken(preset->id, true);
-  if (!next_preset()) {
+  if (!next_preset() && !scheduler_.current().empty()) {
     active_preset_id_.clear();
-    return false;
   }
-  return true;
+  return current_preset() != nullptr; // True for the last resort too.
 }
 
 bool Director::set_pool(core::PlaybackPool pool) {
@@ -292,15 +304,11 @@ void Director::set_skip_flashing(bool skip) {
     change->transition_seconds = 0.0;
     apply_preset_change(*change);
   }
-  forget_stopped_preset();
+  leave_stopped_preset();
 }
 
 bool Director::skip_flashing() const {
   return scheduler_.skip_flashing();
-}
-
-bool Director::emptied_by_user() const {
-  return active_preset_id_.empty() && scheduler_.emptied_by_user();
 }
 
 void Director::set_auto_advance_seconds(double seconds) {
@@ -378,9 +386,25 @@ bool Director::save_preference(std::string_view id) {
           repository_->save_preference(preset->id, preset->favorite, preset->banned));
 }
 
-void Director::forget_stopped_preset() {
-  if (scheduler_.current().empty()) {
-    active_preset_id_.clear();
+void Director::leave_stopped_preset() {
+  if (!scheduler_.current().empty()) {
+    return;
+  }
+  const core::PresetMetadata* last_resort = catalog_.find(last_resort_id_);
+  const bool playable =
+      last_resort != nullptr && !last_resort->broken && scheduler_.emptied_by_user();
+  if (playable && (active_preset_id_ == last_resort_id_ ||
+                   try_load_single(core::PresetChange{last_resort_id_, 0.0}))) {
+    return;
+  }
+  active_preset_id_.clear();
+}
+
+void Director::adopt_last_resort() {
+  const core::PresetMetadata* preset = current_preset();
+  if (preset != nullptr && preset->id == last_resort_id_ && !preset->banned &&
+      scheduler_.current().empty()) {
+    (void)scheduler_.select_preset(last_resort_id_); // Loaded already.
   }
 }
 

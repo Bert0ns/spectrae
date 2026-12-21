@@ -64,18 +64,4 @@ void apply_settings(app::Director& director, const core::UserSettings& settings)
   director.set_skip_flashing(settings.skip_flashing);
 }
 
-SpectrumStandIn::Switch SpectrumStandIn::update(app::Director* milkdrop, bool milkdrop_shown,
-                                                const core::UserSettings& settings) {
-  if (milkdrop == nullptr || (!milkdrop_shown && !standing_in_)) {
-    standing_in_ = false; // Spectrum bars is the user's own choice, or all there is.
-    return Switch::None;
-  }
-  milkdrop->set_skip_flashing(settings.skip_flashing);
-  standing_in_ = milkdrop->emptied_by_user();
-  if (standing_in_ == milkdrop_shown) {
-    return standing_in_ ? Switch::ToSpectrum : Switch::ToMilkdrop;
-  }
-  return Switch::None;
-}
-
 } // namespace spectrae::hosts::desktop

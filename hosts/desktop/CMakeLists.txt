@@ -5,6 +5,7 @@ add_library(spectrae_desktop_lib STATIC
   src/background_images.cpp
   src/desktop_cli.cpp
   src/desktop_controller.cpp
+  src/engine_switch.cpp
   src/host_support.cpp
   src/overlay_layer.cpp
   src/settings_keeper.cpp

@@ -4,7 +4,7 @@
 #include "core/user_settings.hpp"
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
+#include "hosts/desktop/engine_switch.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
@@ -25,7 +25,7 @@ namespace spectrae::hosts::desktop {
 enum class EngineKind : std::uint8_t {
   None, // No GL engine; the host shows a frozen test pattern behind the overlay.
   Native,
-  ProjectM,
+  ProjectM, // With Spectrum bars next to the MilkDrop presets.
 };
 
 [[nodiscard]] bool engine_built(EngineKind kind);
@@ -33,9 +33,6 @@ enum class EngineKind : std::uint8_t {
 // Auto picks projectM, then the native engine, then None. Returns nullopt (and sets `error`) when
 // the requested engine is not built.
 [[nodiscard]] std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error);
-// The other GL engine when both are built, otherwise `current`.
-[[nodiscard]] EngineKind other_engine(EngineKind current);
-
 // One visualizer stack. Build and destroy it with the GL context current: engines own GL objects.
 // Members are declared so the session goes first, then the engine, then the presets.
 struct Pipeline {
@@ -43,6 +40,15 @@ struct Pipeline {
   std::unique_ptr<ports::IPresetRepository> repository;
   std::unique_ptr<ports::IVisualizerEngine> engine;
   std::unique_ptr<app::Session> session;
+  EngineSwitch* engine_switch = nullptr; // `engine` when `kind` is ProjectM, else null.
+
+  // The engine drawing now, and how often it changed.
+  [[nodiscard]] EngineKind shown_kind() const {
+    return engine_switch != nullptr && engine_switch->native_shown() ? EngineKind::Native : kind;
+  }
+  [[nodiscard]] std::uint64_t engine_switches() const {
+    return engine_switch != nullptr ? engine_switch->switches() : 0U;
+  }
 };
 
 // The settings file beside preferences.json, or null when the presets have no manifest (the
@@ -65,11 +71,6 @@ resolve_texture_dirs(const DesktopCliOptions& options);
 make_pipeline(EngineKind kind, const DesktopCliOptions& options, ports::IClock& clock,
               ports::IAudioSource* audio, std::uint64_t seed,
               const core::UserSettings& settings = {});
-
-[[nodiscard]] core::VisualStyle engine_style(EngineKind kind);
-
-// Makes `pipeline` the one the controller shows.
-void bind_pipeline(DesktopController& controller, Pipeline& pipeline);
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;

@@ -693,7 +693,6 @@ TEST_CASE("Director hide bans a set, persists it, and leaves a hidden current pr
   // Nothing is left to play.
   REQUIRE(director.hide(std::vector<std::string>{"c"}));
   REQUIRE(director.current_preset() == nullptr);
-  REQUIRE(director.emptied_by_user());
 }
 
 TEST_CASE("Director keeps broken presets out of the hidden ones", "[app][director]") {
@@ -818,7 +817,7 @@ TEST_CASE("Director skips flashing presets from the first pick on", "[app][direc
   }
 }
 
-TEST_CASE("Director reports when the user's choices leave nothing to play",
+TEST_CASE("Director stops when the user's choices leave nothing to play",
           "[app][director][flashing]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
@@ -832,17 +831,14 @@ TEST_CASE("Director reports when the user's choices leave nothing to play",
   REQUIRE(director.current_preset()->id == "steady");
   REQUIRE(director.ban_current());
   CHECK(director.current_preset() == nullptr);
-  CHECK(director.emptied_by_user());
   CHECK_FALSE(director.next_preset());
 
   // Picked by hand it plays, until the next automatic change finds nothing.
   REQUIRE(director.select_preset("strobe"));
-  CHECK_FALSE(director.emptied_by_user());
   for (int second = 0; second < 25; ++second) { // Longer than the default interval.
     session.tick(kTarget);
   }
   CHECK(director.current_preset() == nullptr);
-  CHECK(director.emptied_by_user());
 
   // It resumes on the next frame, without blending from the preset it stopped.
   REQUIRE(director.unhide("steady"));
@@ -850,6 +846,87 @@ TEST_CASE("Director reports when the user's choices leave nothing to play",
   REQUIRE(director.current_preset() != nullptr);
   CHECK(director.current_preset()->id == "steady");
   CHECK(engine.last_transition_seconds() == 0.0);
+}
+
+TEST_CASE("Director plays the last resort while the user's choices leave nothing",
+          "[app][director][last-resort]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo(
+      {with_flashes("strobe", 12.0F), with_flashes("a", 2.0F), with_flashes("bars", 0.0F)});
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, nullptr,
+                       {.last_resort_id = "bars"});
+  app::Director& director = session.director();
+  session.start();
+  session.tick(kTarget);
+  const auto playing = [&director] {
+    const core::PresetMetadata* preset = director.current_preset();
+    return preset == nullptr ? std::string() : preset->id;
+  };
+
+  // Not hidden, it is a preset like the others.
+  REQUIRE(director.select_preset("bars"));
+  REQUIRE(director.next_preset());
+  CHECK(playing() != "bars");
+
+  REQUIRE(director.select_preset("bars"));
+  REQUIRE(director.ban_current());
+  CHECK(playing() != "bars");
+  director.set_skip_flashing(true);
+  CHECK(playing() == "a");
+  REQUIRE(director.ban_current());
+  CHECK(playing() == "bars");
+  CHECK(director.hidden_count() == 2U); // It stays hidden.
+
+  // It stays on, without loading again.
+  const std::uint64_t loaded = director.presets_loaded();
+  for (int second = 0; second < 45; ++second) {
+    session.tick(kTarget);
+    REQUIRE(playing() == "bars");
+  }
+  CHECK_FALSE(director.next_preset());
+  CHECK(playing() == "bars");
+  CHECK(director.presets_loaded() == loaded);
+
+  // The next frame leaves it as soon as something may play again.
+  director.set_skip_flashing(false);
+  session.tick(kTarget);
+  CHECK(playing() == "strobe");
+
+  // With Stay on, Restore all leaves it on like any visual.
+  REQUIRE(director.ban_current());
+  REQUIRE(playing() == "bars");
+  director.toggle_lock();
+  REQUIRE(director.unhide_all());
+  for (int second = 0; second < 45; ++second) {
+    session.tick(kTarget);
+    REQUIRE(playing() == "bars");
+  }
+  director.toggle_lock();
+  session.tick(kTarget);
+  CHECK(playing() != "bars");
+
+  // One that does not work is no last resort.
+  REQUIRE(director.hide(std::vector<std::string>{"strobe", "a", "bars"}));
+  REQUIRE(playing() == "bars");
+  CHECK_FALSE(director.skip_broken_current());
+  CHECK(playing().empty());
+}
+
+TEST_CASE("Director counts only liked presets with a file as exportable", "[app][director]") {
+  contract::NullVisualizerEngine engine;
+  core::PresetMetadata drawn = with_motion("drawn", 0.01F);
+  drawn.built_in = true;
+  drawn.favorite = true;
+  core::PresetMetadata hidden = with_motion("hidden", 0.01F);
+  hidden.favorite = true;
+  hidden.banned = true;
+  MemoryPresetRepository repo({drawn, hidden, with_motion("file", 0.01F)});
+  app::Director director(nullptr, &engine, &repo);
+  CHECK(director.liked_count() == 1U);
+  CHECK(director.exportable_count() == 0U);
+  REQUIRE(director.set_favorite("file", true));
+  CHECK(director.exportable_count() == 1U);
 }
 
 } // namespace
