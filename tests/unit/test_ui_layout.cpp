@@ -307,14 +307,14 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and library cards
   const SceneEvaluation eval = ui::evaluate_scene(*it, ui::tv_viewport());
   CHECK(eval.layout.focused_id == "next");
   REQUIRE(eval.focus_chain.size() == 4);
-  CHECK(eval.focus_chain[0] == "next"); // docs/ui/spec.md: the first focus on TV.
-  CHECK(eval.focus_chain[1] == "prev"); // The TV row reads Previous, Next, Stay, Like, ...
+  CHECK(eval.focus_chain[0] == "next");            // docs/ui/spec.md: the first focus on TV.
+  CHECK(eval.focus_chain[1] == "play_pause_lock"); // Previous, Stay, Next, as everywhere.
   CHECK(eval.focus_chain[2] == "next");
   CHECK(eval.focus_chain[3] == "next");
 
   // Wrapping left from the first button lands on the last one.
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
-  CHECK(ui::apply_dpad_sequence(eval.layout, "prev", left_key) == "more");
+  CHECK(ui::apply_dpad_sequence(eval.layout, "favorite", left_key) == "mood");
 
   // On a phone with a remote, Down walks from close -> chip -> cards, Right moves across columns,
   // and Back returns to close.
@@ -1265,7 +1265,7 @@ TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]"
   for (const LayoutResult* layout : {&desktop, &landscape}) {
     float x = 0.0F;
     for (const std::string_view id :
-         {"favorite", "prev", "play_pause_lock", "next", "mood", "presets_drawer", "more"}) {
+         {"favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"}) {
       INFO(layout->viewport.name << " " << id);
       const ui::Rect rect = widget(*layout, id)->rect;
       CHECK(rect.x >= x);
@@ -1291,6 +1291,105 @@ TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]"
   CHECK(widget(narrow, "mood_detail")->label == "staying");
   const ui::Rect mood = widget(narrow, "mood")->rect;
   CHECK(widget(narrow, "next")->rect.x + widget(narrow, "next")->rect.w < mood.x);
+}
+
+TEST_CASE("every layout shows, focuses, and reads the buttons in one order", "[ui][layout][dpad]") {
+  const std::vector<std::string> order{"favorite", "presets_drawer", "prev", "play_pause_lock",
+                                       "next",     "more",           "mood"};
+  const std::array<std::string_view, 5> transport{"presets_drawer", "prev", "play_pause_lock",
+                                                  "next", "more"};
+  std::vector<Viewport> viewports = ui::default_viewports();
+  viewports.push_back({"narrow_bar", 680, 360, 1.0F, false});
+  for (const Viewport& vp : viewports) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp);
+    // Widgets are in reading order for the screen reader, focus links in Tab order.
+    std::vector<std::string> read;
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.focusable && w.id != "fullscreen") {
+        read.push_back(w.id);
+      }
+    }
+    CHECK(read == order);
+    std::vector<std::string> focus;
+    for (const ui::FocusLink& link : layout.focus_links) {
+      if (link.from != "fullscreen") {
+        focus.push_back(link.from);
+      }
+    }
+    CHECK(focus == order);
+    for (std::size_t i = 1; i < transport.size(); ++i) {
+      const ui::Rect left = widget(layout, transport[i - 1])->rect;
+      CHECK(widget(layout, transport[i])->rect.x >= left.x + left.w);
+    }
+    // Stay sits midway between Previous and Next.
+    const auto center = [&](std::string_view id) {
+      const ui::Rect rect = widget(layout, id)->rect;
+      return rect.x + rect.w * 0.5F;
+    };
+    if (!vp.is_tv) { // The TV buttons are as wide as their words.
+      CHECK(center("play_pause_lock") ==
+            Catch::Approx((center("prev") + center("next")) * 0.5F).margin(0.5));
+    }
+  }
+}
+
+TEST_CASE("tall side panels sit at the bottom of the opened foldable", "[ui][layout]") {
+  const Viewport fold{"foldable", 750, 832, 1.0F, false};
+  for (const UiScreen screen : {UiScreen::Library, UiScreen::Settings}) {
+    const LayoutResult layout = controls_on(fold, UiState{.screen = screen});
+    const ui::Rect panel =
+        widget(layout, screen == UiScreen::Library ? "library_panel" : "settings_panel")->rect;
+    CHECK(panel.y + panel.h == Catch::Approx(832.0F - 16.0F));
+    CHECK(panel.h == Catch::Approx(600.0F));
+    // A low window shrinks the panel instead of pushing it off the top.
+    const LayoutResult low =
+        controls_on({"split", 750, 500, 1.0F, false}, UiState{.screen = screen});
+    const ui::Rect rect =
+        widget(low, screen == UiScreen::Library ? "library_panel" : "settings_panel")->rect;
+    CHECK(rect.y >= 0.0F);
+    CHECK(rect.y + rect.h < 500.0F);
+  }
+}
+
+TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]") {
+  const UiState library = library_state(numbered_visuals(32, "Preset "));
+  const UiState settings{.screen = UiScreen::Settings};
+  for (const float text_scale : {1.0F, 1.3F}) {
+    Viewport vp = ui::landscape_phone_viewport();
+    vp.text_scale = text_scale;
+    INFO("text_scale=" << text_scale);
+    const LayoutResult lib = controls_on(vp, library);
+    CHECK(ui::lint_layout(lib).passed());
+    // The chips share the header row, clear of the title and Close.
+    const ui::Rect chips = lib.library_scroll.chips_rect;
+    const WidgetBox title = *widget(lib, "library_header");
+    const ui::Rect close = widget(lib, "close")->rect;
+    CHECK(title.text_style == ui::TextStyle::SheetTitle);
+    CHECK(chips.x >= title.rect.x + title.text_width_px);
+    CHECK(chips.x + chips.w <= close.x);
+    CHECK(chips.y < close.y + close.h);
+    CHECK(lib.library_scroll.grid_rect.y >= chips.y + chips.h);
+    if (text_scale == 1.0F) { // Two rows of thumbnails.
+      const ui::LibraryScrollInfo& s = lib.library_scroll;
+      CHECK(s.grid_rect.h >= s.row_stride + s.row_height * 0.75F);
+    }
+
+    const LayoutResult set = controls_on(vp, settings);
+    CHECK(ui::lint_layout(set).passed());
+    CHECK_FALSE(widget(set, "settings_section_sound").has_value());
+    CHECK_FALSE(widget(set, "settings_section_playback").has_value());
+    CHECK(widget(set, "settings_mood").has_value());
+  }
+  // At 480 dp and above the headers stay.
+  const LayoutResult tall = controls_on({"tall", 900, 480, 1.0F, false}, settings);
+  CHECK(widget(tall, "settings_section_playback").has_value());
+  CHECK(widget(tall, "sheet_header")->text_style == ui::TextStyle::Title);
+
+  // Too narrow for the chips beside the title: they keep their own row.
+  const LayoutResult narrow = controls_on({"narrow", 600, 400, 1.0F, false}, library);
+  CHECK(narrow.library_scroll.chips_rect.y >=
+        widget(narrow, "close")->rect.y + widget(narrow, "close")->rect.h);
 }
 
 TEST_CASE("Stay shows the elapsed time, or a white button while on", "[ui][layout]") {
@@ -1854,13 +1953,13 @@ TEST_CASE("the TV controls are one row of labeled buttons, first focus on Next",
   CHECK(layout.focused_id == "next");
 
   const std::array<std::pair<std::string_view, std::string_view>, 7> expected{{
-      {"prev", "Previous"},
-      {"next", "Next"},
-      {"play_pause_lock", "Stay"},
       {"favorite", "Like"},
       {"presets_drawer", "Library"},
-      {"mood", "Mood"},
+      {"prev", "Previous"},
+      {"play_pause_lock", "Stay"},
+      {"next", "Next"},
       {"more", "More"},
+      {"mood", "Mood"},
   }};
   float last_x = 0.0F;
   float row_y = -1.0F;
@@ -1936,7 +2035,7 @@ TEST_CASE("the TV controls move the focus along the row and wrap", "[ui][tv][dpa
   const LayoutResult layout = ui::compute_layout(
       UiState{.screen = UiScreen::Controls, .title = "T"}, ui::tv_viewport(), InputMode::DPad);
   const std::array<std::string_view, 7> order{
-      "prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"};
+      "favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"};
   for (std::size_t i = 0; i < order.size(); ++i) {
     const std::array<DPadKey, 1> right{DPadKey::Right};
     const std::array<DPadKey, 1> left{DPadKey::Left};

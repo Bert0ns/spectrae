@@ -113,6 +113,25 @@ TEST_CASE("hidden controls expose one node that shows them", "[android][a11y]") 
   CHECK(rig.controller.state().screen == ui::UiScreen::Controls);
 }
 
+TEST_CASE("the screen reader reads the controls in the same order in every shape",
+          "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  for (const ui::Viewport& vp : {ui::mobile_viewport(), ui::landscape_phone_viewport(),
+                                 ui::foldable_viewport(), ui::tv_viewport()}) {
+    INFO(vp.name);
+    rig.controller.set_viewport(vp);
+    std::vector<std::string> order;
+    for (const AccessibilityNode& node : accessibility_nodes(rig.controller.layout())) {
+      if (node.role == AccessibilityRole::Button) {
+        order.push_back(node.widget_id);
+      }
+    }
+    CHECK(order == std::vector<std::string>{"favorite", "presets_drawer", "prev", "play_pause_lock",
+                                            "next", "more", "mood"});
+  }
+}
+
 TEST_CASE("controls map to labeled buttons with bounds and actions", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::ShowOverlay);

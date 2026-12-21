@@ -195,6 +195,9 @@ void mood_stacked(Frame& f, const MoodText& text, Rect rect) {
                  {x + text_w + f.px(kMoodGapDp), rect.y, chevron, rect.h}, f.theme.ink, chevron));
 }
 
+// Every layout shows, focuses, and reads its buttons in one order: Like, Library, Previous, Stay,
+// Next, More, mood, and on desktop Full screen.
+
 // Name and Like, the row of buttons, and the mood button.
 float layout_dock(Frame& f, FocusRows& rows) {
   const bool wide = f.form == FormFactor::WideDock;
@@ -251,7 +254,7 @@ float layout_dock(Frame& f, FocusRows& rows) {
   return y;
 }
 
-// One row: name and Like, the transport, then mood, Library, More, and on desktop Full screen.
+// One row: name and Like, the dock's row of five, then mood and on desktop Full screen.
 float layout_bar(Frame& f, FocusRows& rows) {
   const float margin = f.px(f.pointer() ? 28.0F : 14.0F);
   const float x = f.safe.x + margin;
@@ -291,8 +294,8 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float skip = f.px(52.0F);
   const float stay = f.px(68.0F);
   const float skip_gap = f.px(f.width_dp < kStackedMoodWidthDp ? 4.0F : 12.0F);
-  const float transport_w = 2.0F * skip + stay + 2.0F * skip_gap;
-  const float right_w = mood_w + f.px(4.0F) + small * static_cast<float>(fullscreen_button ? 3 : 2);
+  const float transport_w = 2.0F * (small + skip) + stay + 4.0F * skip_gap;
+  const float right_w = mood_w + (fullscreen_button ? f.px(4.0F) + small : 0.0F);
   // Centered, unless the right group needs the room: then the name gets what is left.
   const float right_x = x + panel_w - pad_right - right_w;
   float bx = std::min(x + (panel_w - transport_w) * 0.5F, right_x - f.px(8.0F) - transport_w);
@@ -305,23 +308,23 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float name_x = x + pad_left;
   name_block(f, {name_x, row_y, std::max(0.0F, like_x - f.px(12.0F) - name_x), row});
   like_button(f, centered(like_x, small));
+  icon_button(f, "presets_drawer", "Library", IconId::Grid, centered(bx, small), f.theme.ink,
+              26.0F);
+  bx += small + skip_gap;
   previous_button(f, centered(bx, skip));
   bx += skip + skip_gap;
   stay_button(f, centered(bx, stay));
   bx += stay + skip_gap;
   next_button(f, centered(bx, skip));
+  bx += skip + skip_gap;
+  icon_button(f, "more", "More", IconId::More, centered(bx, small), f.theme.ink, 26.0F);
 
   const float mood_h = std::max(small, stacked ? mood_line + detail_line : mood_line);
   const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
   stacked ? mood_stacked(f, mood, mood_rect) : mood_inline(f, mood, mood_rect);
-  bx = right_x + mood_w + f.px(4.0F);
-  icon_button(f, "presets_drawer", "Library", IconId::Grid, centered(bx, small), f.theme.ink,
-              26.0F);
-  bx += small;
-  icon_button(f, "more", "More", IconId::More, centered(bx, small), f.theme.ink, 26.0F);
-  rows = {{"favorite", "prev", "play_pause_lock", "next", "mood", "presets_drawer", "more"}};
+  rows = {{"favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"}};
   if (fullscreen_button) {
-    bx += small;
+    bx = right_x + mood_w + f.px(4.0F);
     icon_button(f, "fullscreen", f.state.fullscreen ? "Leave full screen" : "Full screen",
                 IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F);
     rows.front().push_back("fullscreen");
@@ -433,15 +436,15 @@ float layout_tv(Frame& f, FocusRows& rows) {
     mood_label += ", " + mood.detail;
   }
   const std::vector<TvControl> buttons{
-      {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
-      {"next", "Next", "Next visual", IconId::ChevronRight},
-      {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
-       held ? IconId::Lock : IconId::LockOpen, dim, held},
       {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
        f.state.liked ? IconId::HeartFilled : IconId::Heart, dim},
       {"presets_drawer", "Library", "Library", IconId::Grid},
-      {"mood", "Mood", mood_label, IconId::Mood},
+      {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
+      {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
+       held ? IconId::Lock : IconId::LockOpen, dim, held},
+      {"next", "Next", "Next visual", IconId::ChevronRight},
       {"more", "More", "More", IconId::More},
+      {"mood", "Mood", mood_label, IconId::Mood},
   };
   // Spread over the width: the pad shrinks before the words would not fit.
   const float inner_w = inner_right - inner_left;
