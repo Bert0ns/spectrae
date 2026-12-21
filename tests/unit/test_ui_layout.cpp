@@ -2082,6 +2082,24 @@ TEST_CASE("only the focus turns a button white", "[ui][theme][focus]") {
   }
 }
 
+TEST_CASE("Never show this again and the Undo over Settings take the white focus",
+          "[ui][theme][focus]") {
+  const ui::UiTheme theme = ui::default_dark_theme();
+  for (const Viewport& vp : ui::default_viewports()) {
+    for (const std::string_view focused : {"settings_hide", "undo"}) {
+      INFO("viewport=" << vp.name << " focused=" << focused);
+      const UiState state{.screen = UiScreen::Settings,
+                          .message = ui::UiMessage::Restored,
+                          .custom_message = "Restored 12 visuals",
+                          .focused_id = std::string(focused)};
+      const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+      REQUIRE(layout.focused_id == focused);
+      CHECK(is_color(widget(layout, focused)->bg_rgba, theme.ink));
+      CHECK_FALSE(outlined_on(*widget(layout, focused)));
+    }
+  }
+}
+
 TEST_CASE("what is selected or on has the accent outline on every layout", "[ui][theme]") {
   for (const Viewport& vp : ui::default_viewports()) {
     INFO("viewport=" << vp.name);
