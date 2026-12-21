@@ -1708,6 +1708,25 @@ TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints ac
   }
 }
 
+TEST_CASE("Settings subtitles wrap instead of being cut at large text", "[ui][layout][settings]") {
+  const UiState state{.screen = UiScreen::Settings};
+  for (const Viewport& vp : {ui::large_text_phone_viewport(), ui::narrow_phone_viewport()}) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    CHECK(ui::lint_layout(layout).passed());
+    for (const auto& [id, text] :
+         {std::pair{"settings_skip_flashing", "Leaves out most fast, strobing ones"},
+          std::pair{"settings_keep_clean", "No messages while controls are hidden"}}) {
+      INFO(id);
+      std::string shown = widget(layout, std::string(id) + "_subtitle")->label;
+      if (const auto second = widget(layout, std::string(id) + "_subtitle_1")) {
+        shown += " " + second->label;
+      }
+      CHECK(shown == text);
+    }
+  }
+}
+
 TEST_CASE("Settings Listening to row reflects permission loss and fallback source",
           "[ui][layout][settings]") {
   // Missing microphone permission.

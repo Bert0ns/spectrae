@@ -502,6 +502,9 @@ HostRequest DesktopController::handle_key(Key key) {
   if (key == Key::Enter && (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
     return press(layout().focused_id);
   }
+  if (key == Key::Enter && state_.screen == UiScreen::FirstRun) {
+    return press("allow_and_start"); // The one main action, before any Tab.
+  }
   const KeyBinding binding = binding_for(key);
   switch (binding.kind) {
   case KeyBinding::Kind::Ui:

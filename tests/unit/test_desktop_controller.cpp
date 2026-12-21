@@ -2082,7 +2082,9 @@ TEST_CASE("first-run shows once, covers rendering, and persists acceptance",
   desktop.set_viewport(ui::desktop_viewport());
   desktop.show_first_run_if_needed();
   REQUIRE(desktop.state().screen == UiScreen::FirstRun);
-  CHECK(desktop.dispatch(UiAction::AcceptFirstRun) == HostRequest::None);
+  // Enter starts without a Tab first: Start is the screen's one main action.
+  CHECK(desktop.handle_key(Key::Enter) == HostRequest::None);
+  CHECK(desktop.state().screen == UiScreen::None);
   CHECK(desktop.settings().photosensitivity_accepted);
   CHECK(desktop.settings().first_run_done);
   CHECK(desktop.state().message == UiMessage::FirstRunHint);

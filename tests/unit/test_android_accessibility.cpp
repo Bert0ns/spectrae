@@ -367,3 +367,32 @@ TEST_CASE("messages are announced once, the countdown never", "[android][a11y]")
   perform_accessibility_action(rig.controller, "favorite", AccessibilityAction::Click);
   CHECK(bridge.update(rig.controller).announcement == "Liked. It will come up more often");
 }
+
+TEST_CASE("status messages such as import results are announced", "[android][a11y]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  (void)bridge.update(rig.controller);
+
+  rig.controller.show_status_message("Added 2 visuals");
+  CHECK(bridge.update(rig.controller).announcement == "Added 2 visuals");
+  CHECK(bridge.update(rig.controller).announcement.empty());
+  // A second result while the first still shows is a new announcement.
+  rig.controller.show_status_message("Exported 3 visuals");
+  CHECK(bridge.update(rig.controller).announcement == "Exported 3 visuals");
+}
+
+TEST_CASE("settings buttons and switches carry their row", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+
+  const AccessibilityNode* mood = find(nodes, "settings_mood");
+  REQUIRE(mood != nullptr);
+  CHECK(mood->label == "What plays next, Change");
+  const AccessibilityNode* skip = find(nodes, "settings_skip_flashing");
+  REQUIRE(skip != nullptr);
+  CHECK(skip->label == "Skip flashing visuals, off, Leaves out most fast, strobing ones");
+  // The texts the switch row covers are part of it, not nodes of their own.
+  CHECK(find(nodes, "settings_skip_flashing_subtitle") == nullptr);
+}
