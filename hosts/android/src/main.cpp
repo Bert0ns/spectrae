@@ -2,7 +2,8 @@
 // thread through the SDL3 main callbacks. It owns the GLES 3.0 window and wires ProjectMEngine
 // (with a bundled curated .milk pack extracted into cache) plus instant fallback/toggle to
 // NativeShaderEngine, the audio that AudioCapture.kt pushes over JNI, and the touch overlay.
-// Kotlin only handles permissions, the foreground service, capture, and the JNI bridge.
+// Kotlin only handles permissions, the foreground service, capture, the JNI bridge, and the thin
+// screen reader bridge.
 
 #define SDL_MAIN_USE_CALLBACKS 1
 
@@ -12,6 +13,7 @@
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
 #include "app/session.hpp"
+#include "hosts/android/accessibility.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
 #include "hosts/desktop/background_images.hpp"
@@ -50,6 +52,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -93,6 +96,9 @@ std::atomic<AndroidAudioSource*> g_audio{nullptr};
 // Permission updates from SpectraeActivity (UI thread), consumed on the render thread.
 std::atomic<bool> g_audio_permission_granted{true};
 std::atomic<std::uint64_t> g_audio_permission_seq{0};
+// Screen reader nodes and actions, shared with ScreenReaderBridge.kt on the UI thread. Idle while
+// no screen reader is on.
+android::AccessibilityBridge g_accessibility;
 
 // The system's font size and animation settings, which the UI follows.
 struct DisplaySettings {
@@ -150,6 +156,24 @@ void call_activity_void(const char* name) {
       env->CallVoidMethod(activity, method);
       (void)threw(env);
     }
+  });
+}
+
+// Tells ScreenReaderBridge.kt that the nodes changed or a message should be read out.
+void notify_accessibility(const std::string& announcement) {
+  with_activity([&announcement](JNIEnv* env, jobject activity) {
+    jmethodID method =
+        unless_threw(env, env->GetMethodID(env->GetObjectClass(activity), "onAccessibilityUpdate",
+                                           "(Ljava/lang/String;)V"));
+    if (method == nullptr) {
+      return;
+    }
+    jstring text = announcement.empty() ? nullptr : env->NewStringUTF(announcement.c_str());
+    if (threw(env)) {
+      return;
+    }
+    env->CallVoidMethod(activity, method, text);
+    (void)threw(env);
   });
 }
 
@@ -908,8 +932,19 @@ SDL_AppResult render_frame(App& app) {
     app.controller.set_audio_permission_granted(
         g_audio_permission_granted.load(std::memory_order_acquire));
   }
+  if (!app.selftest) {
+    for (const desktop::HostRequest request : g_accessibility.apply_actions(app.controller)) {
+      handle_host_request(app, request);
+    }
+  }
   android::touch_tick(app.controller, app.touch, now, app.density);
   app.controller.tick(dt);
+  if (!app.selftest) {
+    const android::AccessibilityBridge::Update update = g_accessibility.update(app.controller);
+    if (update.nodes_changed || !update.announcement.empty()) {
+      notify_accessibility(update.announcement);
+    }
+  }
   app.keeper->update(app.controller.settings());
   app.keeper->tick(dt);
   refresh_viewport(app);
@@ -979,6 +1014,61 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioPermission(JNIEnv
                                                                           jboolean granted) {
   g_audio_permission_granted.store(granted == JNI_TRUE, std::memory_order_release);
   g_audio_permission_seq.fetch_add(1U, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeSetScreenReader(JNIEnv*, jclass,
+                                                                         jboolean active) {
+  g_accessibility.set_active(active == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityAction(JNIEnv*, jclass,
+                                                                             jint virtual_id,
+                                                                             jint action) {
+  if (action >= 0 && action <= static_cast<jint>(android::AccessibilityAction::ScrollBackward)) {
+    g_accessibility.queue_action(virtual_id, static_cast<android::AccessibilityAction>(action));
+  }
+}
+
+// The nodes as {int[], String[]}: per node its virtual id, role, selected, focused, actions, and
+// bounds (left, top, right, bottom), then its label. Null on failure.
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityNodes(JNIEnv* env, jclass) {
+  constexpr std::size_t kIntsPerNode = 9;
+  const std::vector<android::AccessibilityNode> nodes = g_accessibility.nodes();
+  std::vector<jint> ints;
+  ints.reserve(nodes.size() * kIntsPerNode);
+  for (const android::AccessibilityNode& node : nodes) {
+    ints.insert(ints.end(),
+                {node.virtual_id, static_cast<jint>(node.role), node.selected ? 1 : 0,
+                 node.focused ? 1 : 0, static_cast<jint>(node.actions), node.bounds.left,
+                 node.bounds.top, node.bounds.right, node.bounds.bottom});
+  }
+  const auto count = static_cast<jsize>(nodes.size());
+  jclass object_class = env->FindClass("java/lang/Object");
+  jclass string_class = env->FindClass("java/lang/String");
+  if (threw(env) || object_class == nullptr || string_class == nullptr) {
+    return nullptr;
+  }
+  jintArray packed = env->NewIntArray(static_cast<jsize>(ints.size()));
+  jobjectArray labels = env->NewObjectArray(count, string_class, nullptr);
+  jobjectArray result = env->NewObjectArray(2, object_class, nullptr);
+  if (threw(env) || packed == nullptr || labels == nullptr || result == nullptr) {
+    return nullptr;
+  }
+  env->SetIntArrayRegion(packed, 0, static_cast<jsize>(ints.size()), ints.data());
+  for (jsize i = 0; i < count; ++i) {
+    jstring label = env->NewStringUTF(nodes[static_cast<std::size_t>(i)].label.c_str());
+    if (threw(env) || label == nullptr) {
+      return nullptr;
+    }
+    env->SetObjectArrayElement(labels, i, label);
+    env->DeleteLocalRef(label);
+  }
+  env->SetObjectArrayElement(result, 0, packed);
+  env->SetObjectArrayElement(result, 1, labels);
+  return threw(env) ? nullptr : result;
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {

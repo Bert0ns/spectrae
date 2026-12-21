@@ -148,6 +148,16 @@ public:
   [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
   // True when nothing of the overlay is under `(x, y)`: no widget, and no opaque screen.
   [[nodiscard]] bool is_point_on_visual(float x, float y) const;
+  // Screen reader entry points (Android TalkBack). press_widget() triggers a widget by id, the same
+  // UiAction path a tap on it takes; the bass slider ignores it. focus_widget() moves the focus to
+  // a focusable widget and scrolls it into view, without showing the focus ring.
+  HostRequest press_widget(std::string_view widget_id);
+  void focus_widget(std::string_view widget_id);
+  // While a screen reader runs, the controls show at once and never hide on their own.
+  void set_screen_reader_active(bool active);
+  [[nodiscard]] bool screen_reader_active() const {
+    return screen_reader_active_;
+  }
   // While the first-run screen is open, only its own actions and ToggleFullscreen do anything.
   HostRequest dispatch(ui::UiAction action, const ui::UiActionArgs& args = {});
 
@@ -183,6 +193,7 @@ public:
   [[nodiscard]] std::uint64_t revision() const {
     return revision_;
   }
+  [[nodiscard]] ui::LayoutResult layout() const;
 
 private:
   // Spectrum bars with MilkDrop to go back to: no visuals of its own to like, hold, or hide.
@@ -193,7 +204,6 @@ private:
   [[nodiscard]] app::Director* visuals() const {
     return spectrum_bars() ? milkdrop_ : director_;
   }
-  [[nodiscard]] ui::LayoutResult layout() const;
   HostRequest go_back();
   HostRequest press(std::string_view widget_id);
   void open_screen(ui::UiScreen screen);
@@ -247,6 +257,7 @@ private:
   bool no_sound_shown_ = false;
   bool awaiting_permission_ = false;
   bool demo_mode_ = false;
+  bool screen_reader_active_ = false;
   double silence_seconds_ = 0.0;
   double start_hint_left_ = 0.0;
   // The focus before each sheet opened from the controls or Settings, innermost last.
