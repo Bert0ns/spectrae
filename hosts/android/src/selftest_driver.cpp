@@ -118,6 +118,10 @@ void SelftestDriver::fail(std::string_view error) {
   write_report();
 }
 
+void SelftestDriver::release_gl() {
+  probe_.reset();
+}
+
 void SelftestDriver::write_report() {
   if (written_) {
     return;

@@ -485,6 +485,32 @@ TEST_CASE("The image cache keeps its limit and drops what was drawn longest ago"
   CHECK(uploads_for(image_row(0, 6)) == 0U);
 }
 
+TEST_CASE("Oversized images are skipped without evicting cached textures", "[render][overlay]") {
+  context(HeadlessGlApi::Gles30);
+  const Canvas canvas(ui::make_solid_image(64, 64, {0, 0, 0, 255}));
+  MapImages images;
+  images.images["kept"] = ui::make_solid_image(64, 64, {0, 200, 0, 255});
+  // 2500x2500 RGBA8 with mipmaps is ~33.3 MB, above kMaxImageBytes (24 MB).
+  images.images["huge"] = ui::make_solid_image(2500, 2500, {200, 0, 0, 255});
+  GlOverlayRenderer renderer(&images);
+  renderer.set_frame(canvas.target(), 0);
+  const auto draw_key = [&](const std::string& key) {
+    renderer.set_draw_list(
+        {.width = 64,
+         .height = 64,
+         .commands = {DrawImageCmd{
+             .key = key, .rect = {0.0F, 0.0F, 8.0F, 8.0F}, .placeholder_rgba = {1, 2, 3, 255}}}});
+    renderer.draw({});
+  };
+  draw_key("kept");
+  CHECK(renderer.stats().texture_uploads == 1U);
+  draw_key("huge");
+  CHECK(renderer.stats().texture_uploads == 1U);
+  CHECK(canvas.pixels().rgba[0] == 1U);
+  draw_key("kept");
+  CHECK(renderer.stats().texture_uploads == 1U); // Still cached, not evicted by "huge".
+}
+
 TEST_CASE("Glyphs start over when the atlas is full", "[render][overlay]") {
   context(HeadlessGlApi::Gles30);
   const RgbaImage background = ui::make_solid_image(600, 200, {0, 0, 0, 255});
@@ -509,6 +535,25 @@ TEST_CASE("Glyphs start over when the atlas is full", "[render][overlay]") {
       CHECK(compare(canvas.pixels().rgba, expected.rgba).worst <= 1);
     }
   }
+}
+
+TEST_CASE("Atlas overflow is reported instead of silently dropped", "[render][overlay]") {
+  context(HeadlessGlApi::Gles30);
+  const Canvas canvas(ui::make_solid_image(600, 200, {0, 0, 0, 255}));
+  GlOverlayRenderer renderer;
+  renderer.set_frame(canvas.target(), 0);
+  DrawList list{.width = 600, .height = 200, .commands = {}};
+  // Many distinct sizes of large text in a single draw list exceed the 2048x2048 atlas.
+  for (int i = 0; i < 120; ++i) {
+    list.commands.emplace_back(DrawTextCmd{.text = "SpectraeGlyphAtlasOverflow",
+                                           .x = 0.0F,
+                                           .y = 0.0F,
+                                           .color_rgba = kWhite,
+                                           .density = 5.0F + static_cast<float>(i) * 0.05F});
+  }
+  renderer.set_draw_list(list);
+  renderer.draw({});
+  CHECK(renderer.stats().atlas_overflows == 1U);
 }
 
 TEST_CASE("A renderer built after the context was lost draws the same", "[render][overlay]") {

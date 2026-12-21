@@ -360,6 +360,9 @@ struct App {
   }
 
   void release_gl() {
+    if (selftest) {
+      selftest->release_gl();
+    }
     drop_pipeline(projectm);
     drop_pipeline(native);
     has_active_engine = false;
@@ -755,9 +758,14 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
 }
 
 void draw_overlay(App& app) {
+  const std::uint64_t overflows_before = app.overlay->stats().atlas_overflows;
   app.overlay->set_frame({0, app.width, app.height}, app.controller.revision());
   app.overlay->render_overlay(app.controller.state(), app.controller.viewport(),
                               app.controller.input_mode());
+  if (app.overlay->stats().atlas_overflows > overflows_before) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "spectrae: overlay glyph atlas full; some glyphs or icons were dropped");
+  }
 }
 
 // Everything that needs only the context and the viewport; the engines come after it.
@@ -773,12 +781,28 @@ void create_gl_objects(App& app) {
 void rebuild_after_lost_context(App& app) {
   SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: GL context lost, rebuilding");
   const EngineKind engine = app.active_engine;
+  std::string saved_preset_id;
+  bool saved_locked = false;
+  if (app.has_active_engine) {
+    const spectrae::app::Director& director = app.session().director();
+    if (const spectrae::core::PresetMetadata* current = director.current_preset()) {
+      saved_preset_id = current->id;
+    }
+    saved_locked = director.is_locked();
+  }
   app.release_gl();
   while (glGetError() != GL_NO_ERROR) { // Deleting a program the new context does not know.
   }
   app.gl = SDL_GL_GetCurrentContext();
   create_gl_objects(app);
   activate_engine_with_fallback(app, engine);
+  if (app.active_engine == engine && app.has_active_engine) {
+    spectrae::app::Director& director = app.session().director();
+    const bool restored = !saved_preset_id.empty() && director.select_preset(saved_preset_id);
+    if (saved_locked && (restored || saved_preset_id.empty()) && !director.is_locked()) {
+      director.toggle_lock();
+    }
+  }
 }
 
 // One engine frame on the swapchain, measured for the governor, with the overlay on top.

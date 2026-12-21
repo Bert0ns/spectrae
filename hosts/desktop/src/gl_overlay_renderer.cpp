@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <optional>
@@ -190,7 +191,7 @@ GLuint make_texture(GLint min_filter, GLint mag_filter) {
 class Atlas {
 public:
   static constexpr int kWidth = 2048; // Every GLES 3.0 device has this size.
-  static constexpr int kHeight = 1024;
+  static constexpr int kHeight = 2048;
 
   struct Slot {
     int x = 0;
@@ -241,6 +242,10 @@ public:
       dirty_end_ = std::max(dirty_end_, slot.y + slot.height);
     }
     return &slots_.emplace(key, slot).first->second;
+  }
+
+  [[nodiscard]] bool empty() const {
+    return slots_.empty();
   }
 
   void clear() {
@@ -398,6 +403,9 @@ struct GlOverlayRenderer::Impl {
 
   // Frees textures this frame does not draw until `bytes` more fit. False if they cannot.
   bool make_room(std::size_t bytes) {
+    if (bytes > kMaxImageBytes) {
+      return false;
+    }
     while (texture_bytes + bytes > kMaxImageBytes) {
       auto oldest = textures.end();
       for (auto it = textures.begin(); it != textures.end(); ++it) {
@@ -686,11 +694,17 @@ struct GlOverlayRenderer::Impl {
   }
 
   void rebuild() {
+    const bool started_empty = atlas.empty();
     build_all();
-    if (atlas_full) {
+    if (atlas_full && !started_empty) {
       // Starts over with only what this list needs. What still does not fit is left out.
       atlas.clear();
       build_all();
+    }
+    if (atlas_full) {
+      ++stats.atlas_overflows;
+      std::cerr << "spectrae: overlay glyph atlas (" << Atlas::kWidth << 'x' << Atlas::kHeight
+                << ") is full; some glyphs or icons were dropped\n";
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlas_texture);

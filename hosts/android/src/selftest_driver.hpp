@@ -45,6 +45,9 @@ public:
   // Ends the run with a failure report: a startup or frame exception.
   void fail(std::string_view error);
 
+  // Drops the GPU probe framebuffer when its GL context is lost.
+  void release_gl();
+
 private:
   SelftestDriver(SelftestArgs args);
   void write_report();
