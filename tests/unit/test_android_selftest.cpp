@@ -1,11 +1,17 @@
+#include "app/director.hpp"
 #include "hosts/android/selftest.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
+#include "hosts/desktop/host_support.hpp"
+
+#include "contract/null_visualizer_engine.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace spectrae;
@@ -159,16 +165,26 @@ TEST_CASE("slow frames count the refreshes they missed", "[android][selftest]") 
                                   "\"frame_ms\": {\"p50\": 66.667"));
 }
 
-TEST_CASE("selftest scripts engine switches and reports engine telemetry when toggleable",
+TEST_CASE("the script picks Spectrum bars and leaves it, and the engine switches are reported",
           "[android][selftest]") {
-  Selftest test(short_run());
+  std::vector<core::PresetMetadata> presets{
+      {.id = "a", .name = "A", .path = "a.milk", .tier = core::PresetTier::TvSafe},
+      {.id = "b", .name = "B", .path = "b.milk", .tier = core::PresetTier::TvSafe}};
+  presets.push_back(hosts::desktop::spectrum_bars_preset());
+  hosts::desktop::BuiltinPresetRepository repository(std::move(presets));
+  contract::NullVisualizerEngine engine;
+  app::Director director(nullptr, &engine, &repository);
+  REQUIRE(director.select_preset("a"));
   DesktopController controller(true);
-  std::uint64_t toggles = 0;
+  controller.bind_director(&director);
+
+  Selftest test(short_run());
+  std::vector<std::string> played;
   bool odd = false;
   while (!test.finished()) {
-    if (test.before_frame(controller, /*can_toggle_engine=*/true) ==
-        hosts::desktop::HostRequest::ToggleEngine) {
-      ++toggles;
+    test.before_frame(controller);
+    if (played.empty() || played.back() != director.current_preset()->id) {
+      played.push_back(director.current_preset()->id);
     }
     if (test.wants_pixel_sample()) {
       test.add_pixel_sample(solid(odd ? 40 : 200));
@@ -177,12 +193,14 @@ TEST_CASE("selftest scripts engine switches and reports engine telemetry when to
     controller.tick(kFrame);
     test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
   }
+  const auto bars = std::find(played.begin(), played.end(), hosts::desktop::kSpectrumBarsId);
+  REQUIRE(bars != played.end());
+  CHECK(played.back() != hosts::desktop::kSpectrumBarsId);
+  CHECK(test.failures().empty());
 
-  REQUIRE(toggles == 2U);
-  REQUIRE(test.failures().empty());
   hosts::android::SelftestDevice device;
   device.engine = "projectm";
-  device.engine_switches = toggles;
+  device.engine_switches = 2U;
   const std::string json = test.json(device);
   REQUIRE(contains(json, "\"engine\": \"projectm\""));
   REQUIRE(contains(json, "\"engine_switches\": 2"));

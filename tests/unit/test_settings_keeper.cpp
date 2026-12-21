@@ -160,20 +160,6 @@ TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
   CHECK(director.pool() == core::PlaybackPool::Wild);
 }
 
-TEST_CASE("the engine flag wins over the stored style", "[desktop][cli][settings]") {
-  using hosts::desktop::EngineChoice;
-  using hosts::desktop::startup_engine;
-  hosts::desktop::DesktopCliOptions options;
-  CHECK(startup_engine(options, core::VisualStyle::Milkdrop, true) == EngineChoice::Auto);
-  CHECK(startup_engine(options, core::VisualStyle::Spectrum, true) == EngineChoice::Native);
-  CHECK(startup_engine(options, core::VisualStyle::Spectrum, false) == EngineChoice::Auto);
-
-  const std::vector<std::string_view> args{"--engine", "auto"};
-  const auto parsed = hosts::desktop::parse_cli(args);
-  REQUIRE(parsed.options.has_value());
-  CHECK(startup_engine(*parsed.options, core::VisualStyle::Spectrum, true) == EngineChoice::Auto);
-}
-
 TEST_CASE("settings.json sits next to preferences.json", "[desktop][cli][settings]") {
   using hosts::desktop::preferences_path;
   using hosts::desktop::settings_path;
@@ -203,41 +189,6 @@ TEST_CASE("stored flashing filter applies before the first preset", "[desktop][s
   CHECK(director.pool() == core::PlaybackPool::Calm); // Kept for when the filter is turned off.
   director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
   CHECK(engine.loaded_presets() == std::vector<std::string>{"wild"});
-}
-
-TEST_CASE("Spectrum bars stands in while MilkDrop has nothing to play", "[desktop][settings]") {
-  using hosts::desktop::SpectrumStandIn;
-  using Switch = SpectrumStandIn::Switch;
-  hosts::desktop::BuiltinPresetRepository repository({measured("strobe", 0.03F, 9.0F)});
-  contract::NullVisualizerEngine engine;
-  app::Director milkdrop(nullptr, &engine, &repository);
-  const ports::RenderTarget target{0U, 640U, 360U};
-  SpectrumStandIn stand_in;
-  UserSettings settings;
-
-  // Nothing to do while something plays, also before the first pick.
-  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
-  milkdrop.step({0.0, 1.0 / 60.0, 0U}, target);
-  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
-
-  // The setting takes effect on the next frame, in both directions.
-  settings.skip_flashing = true;
-  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::ToSpectrum);
-  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
-  settings.skip_flashing = false;
-  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::ToMilkdrop);
-  milkdrop.step({0.1, 1.0 / 60.0, 6U}, target);
-  CHECK(milkdrop.current_preset() != nullptr);
-  CHECK(stand_in.update(&milkdrop, true, settings) == Switch::None);
-
-  // Spectrum bars as the user's own choice stays, whatever the filter does.
-  settings.skip_flashing = true;
-  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
-  settings.skip_flashing = false;
-  CHECK(stand_in.update(&milkdrop, false, settings) == Switch::None);
-
-  // So does a machine without MilkDrop.
-  CHECK(stand_in.update(nullptr, false, settings) == Switch::None);
 }
 
 TEST_CASE("the flashing filter never empties Spectrum bars", "[desktop][settings]") {

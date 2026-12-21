@@ -26,8 +26,10 @@ constexpr double kVersion = 1.0;
 
 // Stored names, in enum order.
 constexpr std::array<std::string_view, 5> kPoolNames{"everything", "liked", "calm", "flow", "wild"};
-constexpr std::array<std::string_view, 2> kStyleNames{"milkdrop", "spectrum"};
 constexpr std::array<std::string_view, 2> kAudioNames{"device", "microphone"};
+// Older versions stored a style, "milkdrop" or "spectrum". See UserSettings::open_on_spectrum_bars.
+constexpr std::string_view kOldStyleKey = "style";
+constexpr std::string_view kOldSpectrumStyle = "spectrum";
 
 // Each read leaves `out` alone when the field is missing or has the wrong type.
 void read(const JsonObject& root, std::string_view key, bool& out) {
@@ -170,7 +172,9 @@ core::UserSettings SettingsJsonStore::load() {
   read(*root, "bass_reaction_percent", settings.bass_reaction_percent);
   read(*root, "skip_flashing", settings.skip_flashing);
   read(*root, "keep_screen_clean", settings.keep_screen_clean);
-  read(*root, "style", settings.style, kStyleNames);
+  std::string old_style;
+  read(*root, kOldStyleKey, old_style);
+  settings.open_on_spectrum_bars = old_style == kOldSpectrumStyle;
   read(*root, "audio_source", settings.audio_source, kAudioNames);
   read(*root, "output_device", settings.output_device);
   read(*root, "show_performance", settings.show_performance);
@@ -192,7 +196,11 @@ bool SettingsJsonStore::save(const core::UserSettings& settings) {
         JsonValue{static_cast<double>(valid.bass_reaction_percent)});
   write(*root, "skip_flashing", JsonValue{valid.skip_flashing});
   write(*root, "keep_screen_clean", JsonValue{valid.keep_screen_clean});
-  write(*root, "style", name_of(valid.style, kStyleNames));
+  if (valid.open_on_spectrum_bars) { // Not done yet, so the next start still has to know.
+    write(*root, kOldStyleKey, JsonValue{std::string(kOldSpectrumStyle)});
+  } else {
+    std::erase_if(*root, [](const auto& member) { return member.first == kOldStyleKey; });
+  }
   write(*root, "audio_source", name_of(valid.audio_source, kAudioNames));
   write(*root, "output_device", JsonValue{valid.output_device});
   write(*root, "show_performance", JsonValue{valid.show_performance});

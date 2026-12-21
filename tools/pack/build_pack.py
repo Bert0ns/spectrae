@@ -11,7 +11,8 @@ presets from `assets/presets.zip`, bundles any textures they sample from
     pack_version.txt   Deterministic content-hash version stamp (v1-<sha256[:16]>)
     presets/*.milk     Selected .milk files with portable ASCII filenames
     textures/*         Textures referenced by the selected presets (if any)
-    thumbnails/*.jpg   One 400x225 picture per preset, rendered by spectrae_thumbnails
+    thumbnails/*.jpg   One 400x225 picture per preset, rendered by spectrae_thumbnails, plus
+                     spectrum_bars.jpg for the visual that the app draws itself
 
 Rebuild the committed pack with:
 
@@ -42,7 +43,10 @@ from xlib import build, procutil  # noqa: E402
 MAX_THUMBNAIL_BYTES = 40 * 1024
 MAX_THUMBNAILS_TOTAL_BYTES = 1536 * 1024
 
-# Renders PACK_DIR/presets/*.milk and returns the JPEG bytes by preset file stem.
+# Visuals the app draws itself. They have no preset file, but their picture ships with the pack.
+BUILT_IN_THUMBNAILS = ("spectrum_bars",)
+
+# Renders PACK_DIR/presets/*.milk and BUILT_IN_THUMBNAILS; returns the JPEG bytes by file stem.
 ThumbnailRenderer = Callable[[Path], dict[str, bytes]]
 
 # The printable part of UNICODE_RANGES in tools/fonts/build_fonts.py.
@@ -247,6 +251,7 @@ def render_pack_thumbnails(
         write_files(Path(tmp), pack_files)
         rendered = render(Path(tmp))
     stems = [Path(rel).stem for rel in sorted(pack_files) if rel.startswith("presets/")]
+    stems.extend(BUILT_IN_THUMBNAILS)
     missing = [stem for stem in stems if not rendered.get(stem)]
     if missing:
         raise RuntimeError(f"no thumbnail rendered for: {', '.join(missing)}")

@@ -86,8 +86,6 @@ std::optional<Key> map_key(SDL_Keycode key) {
     return Key::B;
   case SDLK_D:
     return Key::D;
-  case SDLK_E:
-    return Key::E;
   case SDLK_M:
     return Key::M;
   case SDLK_S:
@@ -196,7 +194,7 @@ public:
   }
 
   // Drains SDL events. Returns false when the host should quit.
-  bool pump(bool& toggle_engine) {
+  bool pump() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
       HostRequest request = HostRequest::None;
@@ -289,9 +287,6 @@ public:
         return false;
       case HostRequest::ApplyFullscreen:
         SDL_SetWindowFullscreen(window_, controller_.state().fullscreen);
-        break;
-      case HostRequest::ToggleEngine:
-        toggle_engine = true;
         break;
       case HostRequest::StartDemoBeat:
         if (demo_audio_ != nullptr) {
@@ -441,10 +436,6 @@ public:
     return &meter_;
   }
 
-  void engine_switched() {
-    ++report_.engine_switches;
-  }
-
   // After the visualization is drawn into `internal`, before the swap.
   void sample_video(std::uint32_t internal, const app::Dimensions& dims) {
     if (report_.frames_rendered % kSampleEvery != 0) {
@@ -482,12 +473,12 @@ public:
   }
 
   // Throws when the report cannot be written.
-  void write(const std::filesystem::path& path, EngineKind engine, const WindowSize& size,
-             std::uint64_t presets_loaded) {
-    report_.engine = engine_kind_name(engine);
+  void write(const std::filesystem::path& path, const Pipeline& pipeline, const WindowSize& size) {
+    report_.engine = engine_kind_name(pipeline.shown_kind());
+    report_.engine_switches = static_cast<std::uint32_t>(pipeline.engine_switches());
     report_.width = size.width;
     report_.height = size.height;
-    report_.presets_loaded = presets_loaded;
+    report_.presets_loaded = pipeline.session->stats().presets_loaded;
     report_.audio_samples = meter_.samples();
     report_.audio_nonzero_samples = meter_.nonzero_samples();
     report_.audio_peak = meter_.peak();
@@ -555,97 +546,37 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       telemetry.emplace(gl, audio);
     }
     ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
-    // Each engine stack is built on first use and then kept warm with its own clock (paused while
-    // hidden), so switching engines never rebuilds projectM or recompiles its shaders.
-    std::array<SteadyClock, 2> clocks;
-    std::array<std::unique_ptr<Pipeline>, 2> pipelines;
-    const auto slot = [](EngineKind k) -> std::size_t { return k == EngineKind::ProjectM ? 0 : 1; };
-    const auto warm_pipeline = [&](EngineKind k) -> Pipeline* {
-      std::unique_ptr<Pipeline>& warm = pipelines[slot(k)];
-      if (!warm) {
-        warm =
-            make_pipeline(k, options, clocks[slot(k)], audio_source, seed, controller.settings());
-        if (k == EngineKind::ProjectM) {
-          warm->session->director().set_on_preset_broken(
-              [&controller](const core::PresetMetadata& preset) {
-                const std::string& label = preset.name.empty() ? preset.id : preset.name;
-                controller.show_status_message("Could not load " + label);
-              });
-        }
-      }
-      return warm.get();
-    };
-    Pipeline* pipeline = warm_pipeline(kind);
-    bind_pipeline(controller, *pipeline);
-    SpectrumStandIn stand_in;
+    SteadyClock clock;
+    const std::unique_ptr<Pipeline> pipeline =
+        make_pipeline(kind, options, clock, audio_source, seed, controller.settings());
+    app::Director& director = pipeline->session->director();
+    director.set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
+      const std::string& label = preset.name.empty() ? preset.id : preset.name;
+      controller.show_status_message("Could not load " + label);
+    });
+    controller.bind_director(&director);
 
     double frame_cost_ms = 0.0;
-    const auto show_engine = [&](EngineKind next) {
-      pipeline = warm_pipeline(next);
-      if (telemetry) {
-        telemetry->engine_switched();
-      }
-      bind_pipeline(controller, *pipeline);
-      // GPU results still in flight measured the other engine.
-      gpu_timer.discard_in_flight();
-      frame_cost.reset();
-      frame_cost_ms = 0.0;
-    };
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
-      bool toggle_engine = false;
-      running = loop.pump(toggle_engine);
+      running = loop.pump();
       if (!running) {
-        break;
-      }
-      if (toggle_engine) {
-        const EngineKind next = other_engine(pipeline->kind);
-        if (next != pipeline->kind) {
-          show_engine(next);
-          core::UserSettings settings = controller.settings();
-          settings.style = engine_style(next);
-          controller.set_settings(std::move(settings));
-        }
-      }
-      if (controller.needs_milkdrop_director()) {
-        controller.set_milkdrop_director(&warm_pipeline(EngineKind::ProjectM)->session->director());
-      }
-      const std::unique_ptr<Pipeline>& milkdrop = pipelines[slot(EngineKind::ProjectM)];
-      switch (stand_in.update(milkdrop ? &milkdrop->session->director() : nullptr,
-                              pipeline->kind == EngineKind::ProjectM, controller.settings())) {
-      case SpectrumStandIn::Switch::ToSpectrum:
-        show_engine(EngineKind::Native);
-        break;
-      case SpectrumStandIn::Switch::ToMilkdrop:
-        show_engine(EngineKind::ProjectM);
-        break;
-      case SpectrumStandIn::Switch::None:
         break;
       }
       const WindowSize next_size = loop.begin_frame();
       if (const std::vector<std::filesystem::path> imports = loop.take_pending_imports();
           !imports.empty() && !imported_dir.empty()) {
-        std::span<const core::PresetMetadata> existing;
-        if (const std::unique_ptr<Pipeline>& pm = pipelines[slot(EngineKind::ProjectM)]) {
-          existing = pm->session->director().catalog().presets();
-        }
-        const auto res =
-            adapters::preset_manifest::import_preset_paths(imported_dir, imports, {}, existing);
-        if (const std::unique_ptr<Pipeline>& pm = pipelines[slot(EngineKind::ProjectM)]) {
-          app::Director& dir = pm->session->director();
-          dir.reload_presets();
-          for (const std::string& fav_id : res.favorite_ids) {
-            dir.set_favorite(fav_id, true);
-          }
+        const auto res = adapters::preset_manifest::import_preset_paths(
+            imported_dir, imports, {}, director.catalog().presets());
+        director.reload_presets();
+        for (const std::string& fav_id : res.favorite_ids) {
+          director.set_favorite(fav_id, true);
         }
         controller.show_status_message(adapters::preset_manifest::format_import_message(res));
       }
       if (const std::optional<std::filesystem::path> export_path = loop.take_pending_export()) {
-        app::Director* pm_dir = pipelines[slot(EngineKind::ProjectM)]
-                                    ? &pipelines[slot(EngineKind::ProjectM)]->session->director()
-                                    : &pipeline->session->director();
         const auto res = adapters::preset_manifest::export_liked_to_file(
-            pm_dir->catalog().presets(), texture_dirs, *export_path);
+            director.catalog().presets(), texture_dirs, *export_path);
         controller.show_status_message(adapters::preset_manifest::format_export_message(res));
       }
       if (next_size.width != size.width || next_size.height != size.height) {
@@ -664,9 +595,9 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         overlay.render_overlay(state, controller.viewport(), controller.input_mode());
         SDL_GL_SwapWindow(window);
         if (telemetry) {
-          telemetry->end_frame(pipeline->session->director(), 0.0, std::nullopt, true);
+          telemetry->end_frame(director, 0.0, std::nullopt, true);
         }
-        loop.end_frame(pipeline->session->director().latest_resolution().scale);
+        loop.end_frame(director.latest_resolution().scale);
         continue;
       }
 
@@ -674,7 +605,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       const std::optional<double> gpu_ms = gpu_timer.poll();
       frame_cost.add_gpu_sample(gpu_ms);
       gpu_timer.begin();
-      const float scale_before = pipeline->session->director().latest_resolution().scale;
+      const std::uint64_t switches_before = pipeline->engine_switches();
+      const float scale_before = director.latest_resolution().scale;
       // NVIDIA's threaded Windows driver waits for vsync in the first call that synchronizes with
       // its worker thread, which used to be inside the tick. On an idle GPU the governor then saw a
       // whole refresh period as frame cost and sank to the lowest scale. Take the wait here.
@@ -685,17 +617,13 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       const double tick_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
               .count();
-      const app::Dimensions dims =
-          pipeline->session->director().internal_dimensions(size.width, size.height);
-      if (pipeline->kind == EngineKind::ProjectM) {
-        if (const auto captured = thumbnail_capturer.tick(
-                pipeline->session->director().current_preset(), loop.last_dt(),
-                internal.target().framebuffer, dims.width, dims.height)) {
-          pipeline->session->director().set_preset_thumbnail(captured->preset_id,
-                                                             captured->thumbnail_rel_path);
-          if (thumbnails) {
-            thumbnails->invalidate(captured->thumbnail_rel_path);
-          }
+      const app::Dimensions dims = director.internal_dimensions(size.width, size.height);
+      if (const auto captured =
+              thumbnail_capturer.tick(director.current_preset(), loop.last_dt(),
+                                      internal.target().framebuffer, dims.width, dims.height)) {
+        director.set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
+        if (thumbnails) {
+          thumbnails->invalidate(captured->thumbnail_rel_path);
         }
       }
       GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
@@ -705,10 +633,10 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
       gpu_timer.end();
       frame_cost_ms = frame_cost.cost_ms(tick_ms);
-      const float scale = pipeline->session->director().latest_resolution().scale;
-      if (scale != scale_before) {
-        // Frames still in flight ran at the old scale: fed to the new scale's governor window,
-        // heavy ones would trigger a second, cascading step-down.
+      const float scale = director.latest_resolution().scale;
+      if (scale != scale_before || pipeline->engine_switches() != switches_before) {
+        // Frames still in flight ran at the old scale or on the other engine: fed to the new
+        // scale's governor window, heavy ones would trigger a second, cascading step-down.
         gpu_timer.discard_in_flight();
         frame_cost.reset();
         frame_cost_ms = 0.0;
@@ -718,17 +646,12 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
       SDL_GL_SwapWindow(window);
       if (telemetry) {
-        telemetry->end_frame(pipeline->session->director(), tick_ms, gpu_ms,
-                             state.overlay_visible());
+        telemetry->end_frame(director, tick_ms, gpu_ms, state.overlay_visible());
       }
       loop.end_frame(scale);
     }
     if (telemetry) {
-      std::uint64_t presets_loaded = 0;
-      for (const std::unique_ptr<Pipeline>& built : pipelines) {
-        presets_loaded += built ? built->session->stats().presets_loaded : 0U;
-      }
-      telemetry->write(options.out, pipeline->kind, size, presets_loaded);
+      telemetry->write(options.out, *pipeline, size);
     }
     controller.bind_director(nullptr);
   } catch (const std::exception& e) {
@@ -793,8 +716,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
     OverlayLayer overlay;
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
-      bool toggle_engine = false;
-      running = loop.pump(toggle_engine);
+      running = loop.pump();
       if (!running) {
         break;
       }
@@ -859,9 +781,7 @@ int run_window(const DesktopCliOptions& options) {
   }
   SettingsKeeper keeper(make_settings_store(options));
   std::string engine_error;
-  const std::optional<EngineKind> kind = resolve_engine(
-      startup_engine(options, keeper.settings().style, engine_built(EngineKind::Native)),
-      engine_error);
+  const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
   if (!kind) {
     std::cerr << "spectrae_desktop: " << engine_error << "\n";
     return 2;

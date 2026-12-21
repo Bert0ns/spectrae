@@ -227,15 +227,17 @@ class PackThumbnailTest(unittest.TestCase):
 
     @staticmethod
     def fake_render(pack_dir: Path) -> dict[str, bytes]:
-        return {p.stem: b"JPEG" + p.read_bytes() for p in (pack_dir / "presets").glob("*.milk")}
+        rendered = {p.stem: b"JPEG" + p.read_bytes() for p in (pack_dir / "presets").glob("*.milk")}
+        return rendered | {"spectrum_bars": b"JPEG bars"}
 
     def read_manifest(self) -> list[dict]:
         return json.loads((self.out_dir / "manifest.json").read_text(encoding="utf-8"))["presets"]
 
     def test_every_preset_gets_a_listed_thumbnail(self) -> None:
         summary = self.build(self.fake_render)
-        self.assertEqual(summary["thumbnail_count"], 2)
+        self.assertEqual(summary["thumbnail_count"], 3)
         listed = (self.out_dir / "pack_files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("thumbnails/spectrum_bars.jpg", listed)
         presets = self.read_manifest()
         self.assertEqual({p["name"]: p["author"] for p in presets}, {"Geiss - One": "Geiss", "Two": ""})
         for p in presets:
@@ -258,14 +260,20 @@ class PackThumbnailTest(unittest.TestCase):
         self.build(self.fake_render)
         self.names = ["Two"]
         self.build(self.fake_render)
-        kept = [p.name for p in (self.out_dir / "thumbnails").iterdir()]
-        self.assertEqual(kept, [Path(self.read_manifest()[0]["thumbnail"]).name])
+        kept = {p.name for p in (self.out_dir / "thumbnails").iterdir()}
+        self.assertEqual(
+            kept, {Path(self.read_manifest()[0]["thumbnail"]).name, "spectrum_bars.jpg"}
+        )
 
     def test_missing_or_oversized_thumbnails_fail_and_keep_the_old_pack(self) -> None:
         self.build(self.fake_render)
         before = (self.out_dir / "pack_version.txt").read_bytes()
         with self.assertRaisesRegex(RuntimeError, "no thumbnail rendered for: Geiss"):
-            self.build(lambda d: {k: v for k, v in self.fake_render(d).items() if "Two" in k})
+            self.build(lambda d: {k: v for k, v in self.fake_render(d).items() if "Geiss" not in k})
+        with self.assertRaisesRegex(RuntimeError, "no thumbnail rendered for: spectrum_bars"):
+            self.build(
+                lambda d: {k: v for k, v in self.fake_render(d).items() if k != "spectrum_bars"}
+            )
         with self.assertRaisesRegex(RuntimeError, "thumbnails over"):
             self.build(lambda d: dict.fromkeys(self.fake_render(d), b"x" * (40 * 1024 + 1)))
         self.assertEqual((self.out_dir / "pack_version.txt").read_bytes(), before)
@@ -284,14 +292,20 @@ class CommittedPackTest(unittest.TestCase):
             self.assertFalse(p["name"].endswith("..."), p["name"])
             self.assertIn("author", p)
             self.assertGreaterEqual(p["flashes_per_second"], 0, p["name"])
-            self.assertIn(p["thumbnail"], listed)
-            data = (pack / p["thumbnail"]).read_bytes()
-            self.assertEqual(jpeg_size(data), (400, 225), p["thumbnail"])
+        thumbnails = [p["thumbnail"] for p in presets]
+        thumbnails += [f"thumbnails/{stem}.jpg" for stem in PACK.BUILT_IN_THUMBNAILS]
+        for thumbnail in thumbnails:
+            self.assertIn(thumbnail, listed)
+            data = (pack / thumbnail).read_bytes()
+            self.assertEqual(jpeg_size(data), (400, 225), thumbnail)
             self.assertLessEqual(len(data), PACK.MAX_THUMBNAIL_BYTES)
             total += len(data)
         self.assertLessEqual(total, PACK.MAX_THUMBNAILS_TOTAL_BYTES)
         on_disk = [f"thumbnails/{p.name}" for p in (pack / "thumbnails").iterdir()]
-        self.assertEqual(sorted(on_disk), sorted(p["thumbnail"] for p in presets))
+        self.assertEqual(sorted(on_disk), sorted(thumbnails))
+        version = (pack / "pack_version.txt").read_text(encoding="utf-8").strip()
+        files = {rel: (pack / rel).read_bytes() for rel in listed}
+        self.assertEqual(version, PACK.compute_pack_version(files))
 
 
 def jpeg_size(data: bytes) -> tuple[int, int]:

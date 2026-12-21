@@ -77,11 +77,10 @@ public:
   }
 
   // Applies the scripted input due before the next frame: show the controls, open the mood sheet,
-  // Settings, and the library one after the other, toggle the engine twice when
-  // `can_toggle_engine` is true (ProjectM -> Native -> ProjectM), then hide the controls. The
-  // screen open after the input times the next add_frame().
-  desktop::HostRequest before_frame(desktop::DesktopController& controller,
-                                    bool can_toggle_engine = false);
+  // Settings, and the library one after the other, pick Spectrum bars there and leave it again
+  // (ProjectM -> Native -> ProjectM), and hide the controls. The screen open after the input times
+  // the next add_frame().
+  void before_frame(desktop::DesktopController& controller);
   [[nodiscard]] bool wants_pixel_sample() const;
   // RGBA8 pixels of the visualization, without the overlay.
   void add_pixel_sample(std::span<const std::uint8_t> rgba);

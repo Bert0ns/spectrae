@@ -59,20 +59,26 @@ std::optional<std::string> BuiltinPresetRepository::read_preset_text(std::string
   return std::nullopt;
 }
 
+// Render tests measure avg_motion and flashes_per_second the way triage does.
+core::PresetMetadata spectrum_bars_preset() {
+  return {.id = std::string(kSpectrumBarsId),
+          .name = "Spectrum bars",
+          .path = std::string(kSpectrumBarsId),
+          .tier = core::PresetTier::TvSafe,
+          .avg_motion = 0.0033F,
+          .thumbnail = "thumbnails/spectrum_bars.jpg", // In the preset pack.
+          .flashes_per_second = 0.0F,
+          .built_in = true};
+}
+
 std::vector<core::PresetMetadata> native_builtin_presets() {
-  // A render test measures flashes_per_second the way triage does.
-  return {
-      core::PresetMetadata{.id = std::string(kSpectrumBarsId),
-                           .name = "Spectrum Bars",
-                           .path = std::string(kSpectrumBarsId),
-                           .tier = core::PresetTier::TvSafe,
-                           .flashes_per_second = 0.0F},
-      core::PresetMetadata{.id = "native:radial_wave",
-                           .name = "Radial Wave",
-                           .path = "native:radial_wave",
-                           .tier = core::PresetTier::TvSafe,
-                           .flashes_per_second = 1.0F},
-  };
+  return {spectrum_bars_preset(), core::PresetMetadata{.id = "native:radial_wave",
+                                                       .name = "Radial wave",
+                                                       .path = "native:radial_wave",
+                                                       .tier = core::PresetTier::TvSafe,
+                                                       .avg_motion = 0.0038F,
+                                                       .flashes_per_second = 1.0F,
+                                                       .built_in = true}};
 }
 
 std::vector<core::PresetMetadata> milk_presets_in(const std::filesystem::path& dir) {

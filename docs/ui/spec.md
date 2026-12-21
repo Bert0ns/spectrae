@@ -167,7 +167,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 | Stay | none | `L` | none |
 | Leave | Back | `Esc` | Back |
 
-With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` or `Space` presses. With nothing focused, `Space` only shows the controls, and on the first-run screen it does nothing while `Enter` presses `Start`. There is no text entry, so `Space` never types. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `E` switches style, `F`/`F11` full screen, `Q` quits.
+With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` or `Space` presses. With nothing focused, `Space` only shows the controls, and on the first-run screen it does nothing while `Enter` presses `Start`. There is no text entry, so `Space` never types. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `F`/`F11` full screen, `Q` quits.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one. Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
 
@@ -184,7 +184,7 @@ Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp a
 
 Five pools: Calm, Flow, Wild, Everything (default), Liked.
 
-| Mood | `avg_motion` from triage | In the current pack of 32 |
+| Mood | `avg_motion` from triage | In the current pack of 32, without Spectrum bars |
 |---|---|---|
 | Calm | < 0.020 | 9 |
 | Flow | 0.020 to < 0.045, or unknown | 16 |
@@ -199,13 +199,18 @@ Five pools: Calm, Flow, Wild, Everything (default), Liked.
 Off by default. It is on the first-run screen, next to the warning, and in Settings.
 
 - It leaves out visuals that flash more than 3 times per second in the triage measurement (#93). A visual without a measurement counts as flashing.
-- It applies at once, before the first visual is picked and when the current one is affected, and to all pools and to Next. If nothing is left in a pool, Everything is used; if nothing is left there either, Spectrum bars plays.
+- It applies at once, before the first visual is picked and when the current one is affected, and to all pools and to Next. If nothing is left in a pool, Everything is used; if nothing is left there either, Spectrum bars plays, even if the user hid it.
 - Previous skips them too. The library still lists them, with a `Flashes` label on the card while the option is on. A tap there plays the visual.
 - The text is `Leaves out most fast, strobing ones`. Never claim that it makes the app safe: music and transitions can flash in ways the measurement does not see.
 
 ### Spectrum bars
 
-This style has no visuals to choose from. The panel shows `Spectrum bars` without an author, the ring is empty, and the mood button reads `Spectrum bars`. Like, Stay, and Never show this again are disabled. Next, Previous, a visual picked in the library, or a pool picked in the mood sheet switches back to MilkDrop.
+One visual among the others: a card in the library with a picture, a name, and no author, after the visuals of the pack. The app draws it itself, so it is there even when no preset works.
+
+- It is in All, in Everything, in Calm (its measured motion), and in Liked when liked. Next, Previous, Stay, Like, Never show this again, Undo, and Restore all treat it like any visual.
+- When the user hid or skips every other visual, it plays, even if it is hidden itself. `Never show this again` is then left out, and a like also brings it back.
+- It has no file, so Export liked leaves it out.
+- An update from a version with the `Style` setting on Spectrum bars opens once on this visual with Stay on. After that it starts like everyone else.
 
 ### Library
 
@@ -221,7 +226,7 @@ This style has no visuals to choose from. The panel shows `Spectrum bars` withou
 
 Opens [Settings](#settings). There is no menu in between. Back returns to the controls, with the focus on More.
 
-The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away; with Spectrum bars it is disabled and the focus starts on `Listening to`. It closes Settings, moves to the next visual, and shows the controls with `Hidden` and `Undo`.
+The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away. It closes Settings, moves to the next visual, and shows the controls with `Hidden` and `Undo`.
 
 ### Messages
 
@@ -237,7 +242,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
-Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and returns to the `Hidden visuals` row when it goes while Settings is open; Left and Right move between the two. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
+Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and Left and Right move between it and the list. When it goes while Settings is open, the focus returns to the `Hidden visuals` row, or to `Performance readout` while nothing is hidden. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
 
 ### No sound
 
@@ -279,14 +284,15 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | Playback | What plays next | Change: opens the mood sheet | Everything, every 20 s |
 | | Skip flashing visuals | Switch; `Leaves out most fast, strobing ones` | Off |
 | | Keep the screen clean | Switch | Off |
-| | Style | Change: toggles MilkDrop and Spectrum bars | MilkDrop |
 | Your visuals | Add visuals | `.milk` files or a `.zip` | |
-| | Export liked | One `.zip` | |
-| | Hidden visuals | Restore all, with a count; offers Undo | |
+| | Export liked | One `.zip`. No button while there is nothing to export: `Nothing liked yet`, or `Spectrum bars has no file to export` | |
+| | Hidden visuals | Restore all, with a count; offers Undo. No button at `None hidden` | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
 | | About | Opens About (#70) | |
 
 Changes apply at once and survive a restart.
+
+No control looks disabled. One that can do nothing now is not there, and its row says why.
 
 ## Desktop
 

@@ -90,6 +90,7 @@ if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL AND NOT ANDROID
       spectrae_triage_lib
       spectrae_core
       spectrae_ports
+      spectrae_adapter_engine_native
       spectrae_adapter_engine_projectm
       spectrae_adapter_render_gl
       spectrae_warnings

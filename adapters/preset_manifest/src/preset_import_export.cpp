@@ -1015,7 +1015,8 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
 
   std::vector<const core::PresetMetadata*> liked;
   for (const core::PresetMetadata& preset : presets) {
-    if (preset.favorite && !preset.banned && preset.tier != core::PresetTier::Blocked) {
+    if (preset.favorite && !preset.banned && !preset.built_in &&
+        preset.tier != core::PresetTier::Blocked) {
       liked.push_back(&preset);
     }
   }
@@ -1287,6 +1288,9 @@ bool save_imported_thumbnail(const fs::path& imported_dir, std::string_view pres
 }
 
 std::vector<core::PresetMetadata> load_imported_presets(const fs::path& imported_dir) {
+  if (imported_dir.empty()) {
+    return {}; // Not the manifest of the working directory.
+  }
   const std::vector<ImportedRecord> records = read_imported_manifest(imported_dir);
   std::vector<core::PresetMetadata> out;
   out.reserve(records.size());

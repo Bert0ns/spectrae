@@ -104,15 +104,15 @@ make_repository(EngineKind kind, const DesktopCliOptions& options,
         std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest, prefs),
         options.presets_dir.value_or(manifest_dir));
   }
-  const std::filesystem::path imported_dir = imported_dir_for(options, manifest);
-  if (imported_dir.empty() || (options.selftest && options.import_paths.empty())) {
-    return bundled;
+  std::filesystem::path imported_dir = imported_dir_for(options, manifest);
+  if (options.selftest && options.import_paths.empty()) {
+    imported_dir.clear();
   }
-  if (prefs.empty()) {
+  if (prefs.empty() && !imported_dir.empty()) {
     prefs = imported_dir.parent_path() / "preferences.json";
   }
-  return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(std::move(bundled),
-                                                                               imported_dir, prefs);
+  return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
+      std::move(bundled), imported_dir, prefs, std::vector{spectrum_bars_preset()});
 }
 
 std::unique_ptr<ports::IVisualizerEngine>
@@ -209,16 +209,6 @@ std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error
   return std::nullopt;
 }
 
-EngineKind other_engine(EngineKind current) {
-  if (current == EngineKind::Native && engine_built(EngineKind::ProjectM)) {
-    return EngineKind::ProjectM;
-  }
-  if (current == EngineKind::ProjectM && engine_built(EngineKind::Native)) {
-    return EngineKind::Native;
-  }
-  return current;
-}
-
 std::unique_ptr<ports::ISettingsStore> make_settings_store(const DesktopCliOptions& options) {
   const std::optional<std::filesystem::path> manifest =
       options.manifest ? options.manifest : packaged_manifest();
@@ -276,22 +266,20 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
   }
   pipeline->repository = make_repository(kind, options, manifest);
   pipeline->engine = make_engine(kind, options, manifest);
+  if (kind == EngineKind::ProjectM) {
+    auto both = std::make_unique<EngineSwitch>(std::move(pipeline->engine),
+                                               make_engine(EngineKind::Native, options, manifest));
+    pipeline->engine_switch = both.get();
+    pipeline->engine = std::move(both);
+  }
   app::DirectorConfig config;
   config.seed = seed;
+  config.last_resort_id = kSpectrumBarsId;
   pipeline->session = std::make_unique<app::Session>(
       clock, audio, pipeline->engine.get(), pipeline->repository.get(), nullptr, nullptr, config);
   pipeline->session->start();
   apply_settings(pipeline->session->director(), settings);
   return pipeline;
-}
-
-core::VisualStyle engine_style(EngineKind kind) {
-  return kind == EngineKind::Native ? core::VisualStyle::Spectrum : core::VisualStyle::Milkdrop;
-}
-
-void bind_pipeline(DesktopController& controller, Pipeline& pipeline) {
-  controller.bind_director(&pipeline.session->director(), engine_style(pipeline.kind),
-                           other_engine(pipeline.kind) != pipeline.kind);
 }
 
 AudioSetup make_audio(const DesktopCliOptions& options) {

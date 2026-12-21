@@ -21,14 +21,6 @@ std::optional<std::uint32_t> parse_bounded_u32(std::string_view text, std::uint3
   return static_cast<std::uint32_t>(value);
 }
 
-EngineChoice startup_engine(const DesktopCliOptions& options, core::VisualStyle style,
-                            bool native_built) {
-  if (!options.engine_given && style == core::VisualStyle::Spectrum && native_built) {
-    return EngineChoice::Native;
-  }
-  return options.engine;
-}
-
 std::filesystem::path preferences_path(const DesktopCliOptions& options,
                                        const std::filesystem::path& manifest) {
   return options.prefs.value_or(manifest.parent_path() / "preferences.json");
@@ -65,7 +57,7 @@ std::string usage_text() {
          "\n"
          "keys: F/F11 fullscreen, H toggle overlay, Space/Tab/click show overlay,\n"
          "      Tab moves the focus, Enter/Space press it, Right/N next, Left/P previous,\n"
-         "      L lock, V favorite, B ban, D preset list, E switch engine,\n"
+         "      L lock, V favorite, B ban, D preset list,\n"
          "      Esc close list > hide overlay > quit, Q quit\n";
 }
 
@@ -132,7 +124,6 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
       } else {
         return fail("--engine needs auto, native, projectm, or none");
       }
-      opts.engine_given = true;
     } else if (arg == "--audio" || arg == "--manifest" || arg == "--prefs" ||
                arg == "--presets-dir" || arg == "--out" || arg == "--screenshot" ||
                arg == "--import") {

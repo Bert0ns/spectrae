@@ -115,7 +115,6 @@ enum class UiAction : std::uint8_t {
   SetPace,          // UiActionArgs::seconds
   SetBassReaction,  // UiActionArgs::percent
   SetLibraryFilter, // UiActionArgs::filter
-  ToggleEngine,
   ToggleSkipFlashing,
   ToggleKeepScreenClean,
   ToggleShowPerformance,
@@ -297,10 +296,7 @@ struct UiState {
   std::string author{};
   bool liked = false;
   bool locked = false;
-
-  core::VisualStyle style = core::VisualStyle::Milkdrop;
-  // False when this device or build has only one style.
-  bool can_switch_style = false;
+  bool can_hide = true; // False without a visual, and for a hidden one that plays as a last resort.
 
   core::PlaybackPool pool = core::PlaybackPool::Everything;
   int interval_seconds = 20;
@@ -317,6 +313,7 @@ struct UiState {
   std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;
   std::size_t liked_count = 0;
+  std::size_t exportable_count = 0; // The liked visuals with a file.
   bool skip_flashing = false;
   bool keep_screen_clean = false;
   int bass_reaction_percent = 100;
@@ -380,10 +377,6 @@ struct UiState {
   [[nodiscard]] bool has_content() const {
     return overlay_visible() || message != UiMessage::None || heart || panel_leaving ||
            show_performance || start_hint;
-  }
-  // Like, Stay, and Never show this again do nothing for a style without visuals to choose from.
-  [[nodiscard]] bool visual_actions_enabled() const {
-    return !can_switch_style || style == core::VisualStyle::Milkdrop;
   }
 };
 

@@ -36,10 +36,12 @@ private:
   std::vector<core::PresetMetadata> presets_;
 };
 
-// The native preset that is the Spectrum bars style.
+// Spectrum bars, the one visual the app draws itself next to the MilkDrop presets.
 inline constexpr std::string_view kSpectrumBarsId = "native:spectrum_bars";
 
-// NativeShaderEngine's presets; the id doubles as the path.
+[[nodiscard]] core::PresetMetadata spectrum_bars_preset();
+
+// NativeShaderEngine's presets, Spectrum bars first; the id doubles as the path.
 [[nodiscard]] std::vector<core::PresetMetadata> native_builtin_presets();
 
 // Every *.milk file directly in `dir`, sorted by file name, with absolute paths.

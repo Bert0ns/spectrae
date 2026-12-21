@@ -48,8 +48,7 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   const bool controls = a.screen == UiScreen::Controls || b.panel_leaving;
   if (controls) {
     return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
-           a.liked == b.liked && a.locked == b.locked && a.style == b.style &&
-           a.can_switch_style == b.can_switch_style && a.pool == b.pool &&
+           a.liked == b.liked && a.locked == b.locked && a.pool == b.pool &&
            a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen;
   }
   switch (a.screen) {
@@ -67,13 +66,13 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
            a.library_chip_scroll_offset == b.library_chip_scroll_offset &&
            a.tv_row_columns == b.tv_row_columns && a.tv_row_scroll == b.tv_row_scroll;
   case UiScreen::Mood:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
-           a.can_switch_style == b.can_switch_style && a.mood_thumbnails == b.mood_thumbnails;
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
+           a.mood_thumbnails == b.mood_thumbnails;
   case UiScreen::Settings:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
-           a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count &&
-           a.liked_count == b.liked_count && a.skip_flashing == b.skip_flashing &&
-           a.keep_screen_clean == b.keep_screen_clean &&
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
+           a.hidden_count == b.hidden_count && a.liked_count == b.liked_count &&
+           a.exportable_count == b.exportable_count && a.can_hide == b.can_hide &&
+           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
            a.bass_reaction_percent == b.bass_reaction_percent && a.audio_source == b.audio_source &&
            a.demo_mode == b.demo_mode && a.output_device == b.output_device &&
            a.audio_output_devices == b.audio_output_devices &&
@@ -86,8 +85,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
   default:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
-           a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count;
+    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
+           a.hidden_count == b.hidden_count;
   }
 }
 
@@ -187,9 +186,6 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "settings_keep_clean") {
     return ui_action(UiAction::ToggleKeepScreenClean);
-  }
-  if (id == "settings_style") {
-    return ui_action(UiAction::ToggleEngine);
   }
   if (id == "settings_add_visuals") {
     return ui_action(UiAction::ImportVisuals);
@@ -366,8 +362,6 @@ KeyBinding binding_for(Key key) {
     return open_action(UiScreen::Mood);
   case Key::S:
     return open_action(UiScreen::Settings);
-  case Key::E:
-    return ui_action(UiAction::ToggleEngine);
   case Key::Escape:
     return {KeyBinding::Kind::Back, UiAction::CloseScreen, {}};
   case Key::Q:
@@ -381,34 +375,19 @@ DesktopController::DesktopController(bool fullscreen) {
   sync();
 }
 
-void DesktopController::bind_director(app::Director* director, core::VisualStyle style,
-                                      bool can_switch_style) {
-  const app::Director* const listed = visuals();
-  director_ = director;
-  state_.style = style;
-  state_.can_switch_style = can_switch_style;
-  if (director == nullptr || style == core::VisualStyle::Milkdrop) {
-    milkdrop_ = director;
-  }
-  if (visuals() != listed) {
+void DesktopController::bind_director(app::Director* director) {
+  if (director != director_) {
+    director_ = director;
     forget_visuals();
   }
-  // Spectrum bars is one visual: hold it, or the schedule moves on to the other native preset.
-  if (director != nullptr && spectrum_bars() && director->select_preset(kSpectrumBarsId) &&
-      !director->is_locked()) {
-    director->toggle_lock();
+  // The old Spectrum style kept Spectrum bars on until the user chose something else.
+  if (director != nullptr && settings_.open_on_spectrum_bars &&
+      director->select_preset(kSpectrumBarsId)) {
+    if (!director->is_locked()) {
+      director->toggle_lock();
+    }
+    settings_.open_on_spectrum_bars = false;
   }
-  sync();
-}
-
-bool DesktopController::needs_milkdrop_director() const {
-  return spectrum_bars() && milkdrop_ == nullptr &&
-         (state_.screen == UiScreen::Library || state_.screen == UiScreen::Mood);
-}
-
-void DesktopController::set_milkdrop_director(app::Director* director) {
-  milkdrop_ = director;
-  forget_visuals();
   sync();
 }
 
@@ -560,9 +539,6 @@ HostRequest DesktopController::press(std::string_view widget_id) {
       return dispatch(UiAction::AllowAudioAccess);
     }
     return dispatch(UiAction::OpenScreen, {.screen = UiScreen::SoundSource});
-  }
-  if (widget_id == "settings_style") {
-    return state_.can_switch_style ? dispatch(UiAction::ToggleEngine) : HostRequest::None;
   }
   if (const std::optional<std::size_t> device_idx = parse_sound_device_index(widget_id)) {
     std::string device_id;
@@ -800,18 +776,14 @@ void DesktopController::close_screen() {
 }
 
 void DesktopController::apply_skip_flashing() {
-  for (app::Director* director : {director_, milkdrop_}) {
-    if (director != nullptr) {
-      director->set_skip_flashing(settings_.skip_flashing);
-    }
+  if (director_ != nullptr) {
+    director_->set_skip_flashing(settings_.skip_flashing);
   }
 }
 
 void DesktopController::apply_bass_reaction() {
-  for (app::Director* director : {director_, milkdrop_}) {
-    if (director != nullptr) {
-      director->set_bass_reaction_percent(settings_.bass_reaction_percent);
-    }
+  if (director_ != nullptr) {
+    director_->set_bass_reaction_percent(settings_.bass_reaction_percent);
   }
 }
 
@@ -904,7 +876,9 @@ void DesktopController::clear_message() {
   if (state_.focused_id == "undo") {
     state_.focused_id.clear();
     if (state_.screen == UiScreen::Settings) {
-      state_.focused_id = "settings_restore_hidden"; // The row it came from.
+      // The row it came from, or the next one once that has nothing left to restore.
+      state_.focused_id =
+          state_.hidden_count > 0U ? "settings_restore_hidden" : "settings_performance";
       reveal_settings_focus(layout());
     }
   }
@@ -932,8 +906,8 @@ void DesktopController::set_status_message(std::string text) {
 void DesktopController::hide_visual() {
   const core::PresetMetadata* current =
       director_ != nullptr ? director_->current_preset() : nullptr;
-  if (spectrum_bars() || current == nullptr) {
-    return;
+  if (current == nullptr || current->banned) {
+    return; // Hidden already, it only plays because nothing else is left.
   }
   undo_id_ = current->id;
   director_->ban_current();
@@ -946,11 +920,11 @@ void DesktopController::hide_visual() {
 }
 
 void DesktopController::restore_hidden() {
-  if (visuals() == nullptr) {
+  if (director_ == nullptr) {
     return;
   }
   std::vector<std::string> hidden;
-  for (const core::PresetMetadata& preset : visuals()->catalog().presets()) {
+  for (const core::PresetMetadata& preset : director_->catalog().presets()) {
     if (preset.banned) {
       hidden.push_back(preset.id);
     }
@@ -959,10 +933,13 @@ void DesktopController::restore_hidden() {
     return; // Keeps the Undo of the last time.
   }
   restored_ids_ = std::move(hidden);
-  visuals()->unhide_all();
+  director_->unhide_all();
   show_message(UiMessage::Restored);
   custom_message_ = "Restored " + std::to_string(restored_ids_.size()) +
                     (restored_ids_.size() == 1U ? " visual" : " visuals");
+  if (state_.focus_visible) {
+    state_.focused_id = "undo"; // The button a keyboard just pressed is gone.
+  }
   focus_undo();
 }
 
@@ -1141,8 +1118,6 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
       action != UiAction::AcceptFirstRun && action != UiAction::StartDemoBeat) {
     return HostRequest::None;
   }
-  // Picking a visual while Spectrum bars play switches back to MilkDrop.
-  const HostRequest to_milkdrop = spectrum_bars() ? HostRequest::ToggleEngine : HostRequest::None;
   HostRequest request = HostRequest::None;
   switch (action) {
   case UiAction::ToggleOverlay:
@@ -1168,30 +1143,30 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     break;
   case UiAction::NextPreset:
   case UiAction::PrevPreset:
-    if (spectrum_bars()) {
-      request = to_milkdrop;
-    } else if (director_ != nullptr) {
+    if (director_ != nullptr) {
       action == UiAction::NextPreset ? director_->next_preset() : director_->previous_preset();
     }
     break;
   case UiAction::SelectPreset:
-    if (visuals() != nullptr && visuals()->select_preset(args.visual_id)) {
+    if (director_ != nullptr && director_->select_preset(args.visual_id)) {
       set_screen(UiScreen::Controls);
       restore_focus();
-      request = to_milkdrop;
     }
     break;
   case UiAction::ToggleLock:
-    if (director_ != nullptr && !spectrum_bars()) {
+    if (director_ != nullptr) {
       director_->toggle_lock();
     }
     break;
   case UiAction::ToggleFavorite:
   case UiAction::LikeOnly: {
     const core::PresetMetadata* current =
-        director_ != nullptr && !spectrum_bars() ? director_->current_preset() : nullptr;
+        director_ != nullptr ? director_->current_preset() : nullptr;
     if (current != nullptr && (action == UiAction::ToggleFavorite || !current->favorite)) {
       director_->toggle_favorite();
+      if (current->favorite) {
+        director_->unhide(current->id); // Only a last resort can be hidden and still play.
+      }
       show_message(current->favorite ? UiMessage::Liked : UiMessage::Unliked);
     }
     break;
@@ -1202,16 +1177,17 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::Undo:
     if (message_ == UiMessage::Hidden) {
       clear_message();
-      if (visuals() != nullptr) {
-        visuals()->unhide(undo_id_);
-        visuals()->select_preset(undo_id_);
-        request = to_milkdrop;
+      if (director_ != nullptr) {
+        director_->unhide(undo_id_);
+        director_->select_preset(undo_id_);
       }
     } else if (message_ == UiMessage::Restored) {
-      clear_message();
-      if (visuals() != nullptr) {
-        visuals()->hide(restored_ids_);
+      if (director_ != nullptr) {
+        director_->hide(restored_ids_);
+        project_playback(); // The focus goes back to the Hidden visuals row, which needs its
+                            // button.
       }
+      clear_message();
     }
     break;
   case UiAction::UnhideAll:
@@ -1221,22 +1197,19 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     request = HostRequest::ImportVisuals;
     break;
   case UiAction::ExportLiked:
-    if (visuals() == nullptr || visuals()->liked_count() == 0U) {
-      show_message(UiMessage::LikedPoolEmpty);
-    } else {
+    if (director_ != nullptr && director_->exportable_count() > 0U) {
       request = HostRequest::ExportLiked;
     }
     break;
   case UiAction::SetPool:
-    if (visuals() == nullptr) {
+    if (director_ == nullptr) {
       break;
     }
-    if (visuals()->set_pool(args.pool)) {
+    if (director_->set_pool(args.pool)) {
       settings_.pool = args.pool;
       if (message_ == UiMessage::LikedPoolEmpty || message_ == UiMessage::MoodPoolEmpty) {
         clear_message();
       }
-      request = to_milkdrop;
     } else {
       show_message(args.pool == core::PlaybackPool::Liked ? UiMessage::LikedPoolEmpty
                                                           : UiMessage::MoodPoolEmpty);
@@ -1245,10 +1218,8 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::SetPace:
     settings_.auto_advance_seconds =
         std::clamp(args.seconds, core::kMinAutoAdvanceSeconds, core::kMaxAutoAdvanceSeconds);
-    for (app::Director* director : {director_, milkdrop_}) {
-      if (director != nullptr) {
-        director->set_auto_advance_seconds(settings_.auto_advance_seconds);
-      }
+    if (director_ != nullptr) {
+      director_->set_auto_advance_seconds(settings_.auto_advance_seconds);
     }
     break;
   case UiAction::SetBassReaction:
@@ -1265,9 +1236,6 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     }
     state_.library_scroll_offset = 0.0F;
     reveal_library_chip(args.filter);
-    break;
-  case UiAction::ToggleEngine:
-    request = HostRequest::ToggleEngine;
     break;
   case UiAction::ToggleSkipFlashing:
     settings_.skip_flashing = !settings_.skip_flashing;
@@ -1468,7 +1436,7 @@ void DesktopController::forget_visuals() {
 void DesktopController::refresh_visuals() {
   // All playable visuals in stable catalog order, so switching between them never reorders rows or
   // resets the user's scroll position.
-  const app::Director* const source = visuals();
+  const app::Director* const source = director_;
   if (source == nullptr) {
     return;
   }
@@ -1505,7 +1473,7 @@ void DesktopController::project_playback() {
   state_.locked = false;
   state_.seconds_left.reset();
   state_.ring_progress = 0.0F;
-  if (director_ != nullptr && !spectrum_bars()) {
+  if (director_ != nullptr) {
     current = director_->current_preset();
     state_.locked = director_->is_locked();
     if (const std::optional<double> left = director_->seconds_until_next()) {
@@ -1520,14 +1488,16 @@ void DesktopController::project_playback() {
     state_.liked = current->favorite;
   } else {
     state_.visual_id.clear();
-    state_.title = spectrum_bars() ? "Spectrum bars" : "";
+    state_.title.clear();
     state_.author.clear();
     state_.liked = false;
   }
-  if (const app::Director* const source = visuals()) {
+  state_.can_hide = current != nullptr && !current->banned;
+  if (const app::Director* const source = director_) {
     state_.pool = source->pool();
     state_.hidden_count = source->hidden_count();
     state_.liked_count = source->liked_count();
+    state_.exportable_count = source->exportable_count();
     if (state_.screen == UiScreen::Mood) {
       state_.mood_thumbnails = {
           mood_thumbnail_for(*source, core::Mood::Calm),
@@ -1539,6 +1509,7 @@ void DesktopController::project_playback() {
     state_.pool = settings_.pool;
     state_.hidden_count = 0;
     state_.liked_count = 0;
+    state_.exportable_count = 0;
     state_.mood_thumbnails = {};
   }
   state_.interval_seconds = settings_.auto_advance_seconds;

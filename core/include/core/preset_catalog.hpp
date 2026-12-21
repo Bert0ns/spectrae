@@ -31,6 +31,7 @@ struct PresetMetadata {
   std::string thumbnail{};                                // Image path, empty if there is none.
   std::optional<float> flashes_per_second = std::nullopt; // Worst second in triage.
   bool imported = false; // Added by the user, not the bundled pack.
+  bool built_in = false; // Drawn by the app itself, so there is no file to export.
 };
 
 struct PresetName {

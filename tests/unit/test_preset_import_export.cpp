@@ -549,6 +549,50 @@ TEST_CASE("pack update preserves imports, likes, and hidden state", "[import]") 
   CHECK(after[2].thumbnail == "thumbnails/user.jpg");
 }
 
+TEST_CASE("the combined repository keeps the likes and hides of a built-in visual",
+          "[import][spectrum]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  const fs::path user_milk = tmp.path / "User Visual.milk";
+  write_bytes(user_milk, kSampleMilkB);
+  REQUIRE(import_preset_paths(imported_dir, std::span<const fs::path>(&user_milk, 1)).added == 1U);
+  const auto make_repo = [&] {
+    auto bundled = std::make_unique<hosts::desktop::BuiltinPresetRepository>(
+        std::vector<core::PresetMetadata>{{.id = "pack", .name = "Pack", .path = "pack.milk"}});
+    return CombinedPresetRepository(std::move(bundled), imported_dir, tmp.path / "preferences.json",
+                                    {hosts::desktop::spectrum_bars_preset()});
+  };
+
+  CombinedPresetRepository repo = make_repo();
+  auto all = repo.list_presets();
+  REQUIRE(all.size() == 3U); // The pack, the built-in ones, then the user's.
+  CHECK(all[0].id == "pack");
+  CHECK(all[1].id == hosts::desktop::kSpectrumBarsId);
+  CHECK(all[1].built_in);
+  CHECK(all[2].imported);
+  REQUIRE(repo.save_preference(hosts::desktop::kSpectrumBarsId, true, false));
+  CHECK(make_repo().list_presets()[1].favorite);
+  REQUIRE(repo.save_preference(hosts::desktop::kSpectrumBarsId, false, true));
+  all = make_repo().list_presets();
+  CHECK(all[1].banned);
+  CHECK_FALSE(all[1].favorite);
+}
+
+TEST_CASE("an export leaves out the built-in visual without calling it skipped",
+          "[export][spectrum]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.milk";
+  write_bytes(file, kSampleMilkA);
+  core::PresetMetadata bars = hosts::desktop::spectrum_bars_preset();
+  bars.favorite = true;
+  const std::vector<core::PresetMetadata> catalog{
+      bars, {.id = "a", .name = "A", .path = file.string(), .favorite = true}};
+  const ExportResult result = export_liked_to_file(catalog, {}, tmp.path / "liked.zip");
+  REQUIRE(result.ok);
+  CHECK(result.presets_exported == 1U);
+  CHECK(result.presets_skipped == 0U);
+}
+
 TEST_CASE("desktop CLI parses repeatable --import flags and controller wires Settings rows",
           "[import][desktop]") {
   const std::vector<std::string_view> args = {"--import", "a.milk", "--import", "pack.zip"};
@@ -562,9 +606,9 @@ TEST_CASE("desktop CLI parses repeatable --import flags and controller wires Set
   controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
   CHECK(controller.dispatch(ui::UiAction::ImportVisuals) ==
         hosts::desktop::HostRequest::ImportVisuals);
-  // With 0 liked visuals, ExportLiked shows the empty-liked message instead of opening a dialog.
+  // With nothing to export there is no button, and the action opens no dialog.
   CHECK(controller.dispatch(ui::UiAction::ExportLiked) == hosts::desktop::HostRequest::None);
-  CHECK(controller.state().message == ui::UiMessage::LikedPoolEmpty);
+  CHECK(controller.state().message == ui::UiMessage::None);
 
   controller.show_status_message("Added 12 visuals. 2 could not be read");
   CHECK(controller.state().message == ui::UiMessage::Custom);

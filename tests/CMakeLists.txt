@@ -51,6 +51,7 @@ if(TARGET spectrae_desktop_lib)
   target_sources(spectrae_unit_tests PRIVATE
     unit/test_background_images.cpp
     unit/test_desktop_controller.cpp
+    unit/test_engine_switch.cpp
     unit/test_settings_keeper.cpp
   )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)

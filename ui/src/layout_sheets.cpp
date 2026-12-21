@@ -1263,8 +1263,6 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const std::string listening_btn = state.audio_permission_missing ? "Allow" : "Change";
   const std::string mood_sub =
       std::string(pool_label(state.pool)) + ", every " + pace_label(state.interval_seconds);
-  const std::string style_sub =
-      state.style == core::VisualStyle::Spectrum ? "Spectrum bars" : "MilkDrop";
   const std::string hidden_sub = hidden_visuals_subtitle(state.hidden_count);
   const std::string perf_sub = format_performance_line(state);
   const int bass_pct = std::clamp(state.bass_reaction_percent, core::kMinBassReactionPercent,
@@ -1286,7 +1284,6 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     std::string_view button_label{};
     bool toggled = false;
     bool accent_button = false;
-    bool enabled = true;
     float height = 0.0F;
     float button_w = 0.0F;
     float btn_density = 1.0F;
@@ -1328,22 +1325,28 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
         section_top_gap + line_height(section_style, item.label_density) + section_bottom_gap;
     items.push_back(std::move(item));
   };
+  const auto button_row_text_w = [&](float button_w) {
+    return std::max(0.0F, inner_w - (button_w > 0.0F ? button_w + control_gap : 0.0F));
+  };
+  // Without a `btn` the row only tells: an action that has nothing to act on has no button, and
+  // the subtitle says why.
   const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
-                                   std::string_view btn, bool accent, bool enabled) {
+                                   std::string_view btn, bool accent = false) {
     Item item{.kind = ItemKind::ButtonRow,
               .id = id,
               .title = title,
               .subtitle = std::move(sub),
               .button_label = btn,
-              .accent_button = accent,
-              .enabled = enabled};
-    const float max_btn_w = std::min(inner_w * 0.48F, f.px(160.0F));
-    item.btn_density =
-        fit_density(btn_style, btn, std::max(0.0F, max_btn_w - 2.0F * btn_pad_x), f.text, min_d);
-    const float natural_btn_w =
-        std::ceil(measure_text(btn_style, btn, item.btn_density)) + 2.0F * btn_pad_x;
-    item.button_w = std::clamp(natural_btn_w, f.px(48.0F), std::max(f.px(48.0F), max_btn_w));
-    const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
+              .accent_button = accent};
+    if (!btn.empty()) {
+      const float max_btn_w = std::min(inner_w * 0.48F, f.px(160.0F));
+      item.btn_density =
+          fit_density(btn_style, btn, std::max(0.0F, max_btn_w - 2.0F * btn_pad_x), f.text, min_d);
+      const float natural_btn_w =
+          std::ceil(measure_text(btn_style, btn, item.btn_density)) + 2.0F * btn_pad_x;
+      item.button_w = std::clamp(natural_btn_w, f.px(48.0F), std::max(f.px(48.0F), max_btn_w));
+    }
+    const float text_w = button_row_text_w(item.button_w);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
     item.sub_density = f.text;
     item.sub_lines = wrap_subtitle(item.subtitle, text_w);
@@ -1392,35 +1395,38 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   };
 
   // What More is opened for most, so it comes first.
-  push_button_row("settings_hide", "Never show this again", "You can bring it back below", "Hide",
-                  false, state.visual_actions_enabled());
+  if (state.can_hide) {
+    push_button_row("settings_hide", "Never show this again", "You can bring it back below",
+                    "Hide");
+  }
 
   push_section("settings_section_sound", "Sound");
   push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
-                  state.audio_permission_missing, true);
+                  state.audio_permission_missing);
   push_divider();
   push_bass_slider();
 
   push_section("settings_section_playback", "Playback");
-  push_button_row("settings_mood", "What plays next", mood_sub, "Change", false, true);
+  push_button_row("settings_mood", "What plays next", mood_sub, "Change");
   push_divider();
   push_switch_row("settings_skip_flashing", "Skip flashing visuals",
                   "Leaves out most fast, strobing ones", state.skip_flashing);
   push_divider();
   push_switch_row("settings_keep_clean", "Keep the screen clean",
                   "No messages while controls are hidden", state.keep_screen_clean);
-  push_divider();
-  push_button_row("settings_style", "Style", style_sub, "Change", false, state.can_switch_style);
 
   push_section("settings_section_visuals", "Your visuals");
-  push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add", false,
-                  true);
+  push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add");
   push_divider();
-  push_button_row("settings_export_liked", "Export liked", "One .zip", "Export", false,
-                  state.liked_count > 0U);
+  const bool can_export = state.exportable_count > 0U;
+  push_button_row("settings_export_liked", "Export liked",
+                  can_export                ? "One .zip"
+                  : state.liked_count == 0U ? "Nothing liked yet"
+                                            : "Spectrum bars has no file to export",
+                  can_export ? "Export" : "");
   push_divider();
-  push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub, "Restore all", false,
-                  state.hidden_count > 0U);
+  push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
+                  state.hidden_count > 0U ? "Restore all" : "");
 
   push_section("settings_section_advanced", "Advanced");
   push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
@@ -1466,7 +1472,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       continue;
     }
     if (item.kind == ItemKind::ButtonRow) {
-      const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
+      const float text_w = button_row_text_w(item.button_w);
       const float title_h = line_height(row_title_style, item.label_density);
       const float text_h = title_h + static_cast<float>(item.sub_lines.size()) * row_sub_lh;
       const float text_y = y + (item.height - text_h) * 0.5F;
@@ -1477,13 +1483,15 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       f.add(std::move(title));
       add_subtitle_lines(f, item.id, item.sub_lines, content_x, text_y + title_h, text_w,
                          row_sub_lh, row_sub_style, item.sub_density, content_rect);
+      if (item.button_label.empty()) {
+        y += item.height;
+        continue;
+      }
 
       const Rect btn_rect{content_x + inner_w - item.button_w, y + (item.height - btn_h) * 0.5F,
                           item.button_w, btn_h};
       const ColorRgba bg = item.accent_button ? f.theme.accent : f.theme.raised;
-      const ColorRgba fg = item.accent_button ? f.theme.ink_on_accent
-                           : item.enabled     ? f.theme.ink
-                                              : f.theme.ink_secondary;
+      const ColorRgba fg = item.accent_button ? f.theme.ink_on_accent : f.theme.ink;
       WidgetBox btn = text_box(std::string(item.id), item.button_label, btn_rect, fg, btn_style,
                                item.btn_density, true);
       btn.accessible_label = std::string(item.title);
@@ -1627,8 +1635,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       .max_scroll = max_scroll,
       .item_stride = row_title_lh + row_sub_lh + 2.0F * row_pad_y,
   };
-  f.result.initial_focus_id =
-      state.visual_actions_enabled() ? "settings_hide" : "settings_listening";
+  f.result.initial_focus_id = state.can_hide ? "settings_hide" : "settings_listening";
   (void)section_lh;
   return sheet;
 }

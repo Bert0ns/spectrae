@@ -57,12 +57,12 @@ UserSettings changed_settings() {
           .bass_reaction_percent = 150,
           .skip_flashing = true,
           .keep_screen_clean = true,
-          .style = core::VisualStyle::Spectrum,
           .audio_source = core::AudioInput::Microphone,
           .output_device = "{0.0.0}.\"Caf\xC3\xA9\" \\ 2",
           .show_performance = true,
           .photosensitivity_accepted = true,
-          .first_run_done = true};
+          .first_run_done = true,
+          .open_on_spectrum_bars = true};
 }
 
 TEST_CASE("Settings store round trip", "[contract][settings]") {
@@ -91,10 +91,34 @@ TEST_CASE("Settings store without a file gives the defaults", "[contract][settin
   CHECK(settings.pool == core::PlaybackPool::Everything);
   CHECK(settings.auto_advance_seconds == 20);
   CHECK(settings.bass_reaction_percent == 100);
-  CHECK(settings.style == core::VisualStyle::Milkdrop);
+  CHECK_FALSE(settings.open_on_spectrum_bars);
   CHECK(settings.audio_source == core::AudioInput::Device);
   CHECK_FALSE(settings.photosensitivity_accepted);
   CHECK_FALSE(std::filesystem::exists(path)); // Loading never writes.
+}
+
+TEST_CASE("Settings store reads the Spectrum style of older versions once",
+          "[contract][settings][spectrum]") {
+  TempDir tmp;
+  const std::filesystem::path path = tmp.path / "settings.json";
+  write_text(path, R"({"version": 1, "pool": "calm", "style": "spectrum"})");
+  UserSettings settings = SettingsJsonStore(path).load();
+  CHECK(settings.pool == core::PlaybackPool::Calm);
+  CHECK(settings.open_on_spectrum_bars);
+
+  // A save before the host acted on it keeps it for the next start; one after drops the key.
+  REQUIRE(SettingsJsonStore(path).save(settings));
+  CHECK(SettingsJsonStore(path).load().open_on_spectrum_bars);
+  settings.open_on_spectrum_bars = false;
+  REQUIRE(SettingsJsonStore(path).save(settings));
+  CHECK(read_text(path).find("style") == std::string::npos);
+  CHECK(SettingsJsonStore(path).load() == settings);
+
+  for (const std::string style : {"\"milkdrop\"", "\"other\"", "1", "null"}) {
+    CAPTURE(style);
+    write_text(path, R"({"version": 1, "style": )" + style + "}");
+    CHECK(SettingsJsonStore(path).load() == UserSettings{});
+  }
 }
 
 TEST_CASE("Settings store moves a corrupt file aside", "[contract][settings]") {
