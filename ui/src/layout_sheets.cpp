@@ -115,7 +115,8 @@ std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, floa
 
 namespace {
 
-// A settings row's subtitle: `<id>_subtitle`, then `<id>_subtitle_1` for a second line.
+// A settings row's subtitle: `<id>_subtitle`, then `<id>_subtitle_1` for a second line. The lines
+// name the row's control as `focus_owner`, which reads the whole subtitle out in one piece.
 void add_subtitle_lines(Frame& f, std::string_view id, const std::vector<std::string>& lines,
                         float x, float y, float width, float line_h, TextStyle style, float density,
                         const Rect& clip) {
@@ -128,6 +129,7 @@ void add_subtitle_lines(Frame& f, std::string_view id, const std::vector<std::st
                              {x, y + static_cast<float>(i) * line_h, width, line_h},
                              f.theme.ink_secondary, style, density);
     sub.clip_rect = clip;
+    sub.focus_owner = std::string(id);
     f.add(std::move(sub));
   }
 }
@@ -1505,7 +1507,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                               : f.theme.ink_secondary;
       WidgetBox btn = text_box(std::string(item.id), item.button_label, btn_rect, fg, btn_style,
                                item.btn_density, true);
-      btn.accessible_label = std::string(item.title) + ", " + std::string(item.button_label);
+      btn.accessible_label = std::string(item.title);
+      if (!item.subtitle.empty()) {
+        btn.accessible_label += ", " + std::string(item.subtitle);
+      }
+      btn.accessible_label += ", " + std::string(item.button_label);
       btn.bg_rgba = bg;
       btn.corner_radius = btn_h * 0.5F;
       btn.passive = false;
@@ -1526,6 +1532,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       WidgetBox target = button_box(
           std::string(item.id), std::string(item.title) + (item.toggled ? ", on" : ", off"),
           {content_x, y, inner_w, item.height}, f.theme.ink, f.px(f.theme.radius_card));
+      if (!item.subtitle.empty()) {
+        target.accessible_label += ", " + std::string(item.subtitle);
+      }
       target.active = item.toggled;
       target.clip_rect = content_rect;
       f.add(std::move(target));

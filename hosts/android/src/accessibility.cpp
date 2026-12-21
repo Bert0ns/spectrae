@@ -139,7 +139,6 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     }
   }
   // Text drawn on a button (a switch row's title and explanation) is read as part of it.
-  std::vector<std::pair<std::string, std::string>> covered; // Button id, text.
   for (const ui::WidgetBox& widget : layout.widgets) {
     if (!widget.visible) {
       continue;
@@ -173,8 +172,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
         return contains(w->rect, cx, cy);
       });
       if (target != targets.rend()) {
-        covered.emplace_back((*target)->id, without_countdown(widget.label));
-        continue;
+        continue; // The target's own label already names what is drawn on it.
       }
       node.label = without_countdown(widget.label);
       node.role = AccessibilityRole::Text;
@@ -189,13 +187,6 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     }
     node.bounds = *bounds;
     nodes.push_back(std::move(node));
-  }
-  for (const auto& [id, text] : covered) {
-    const auto node = std::find_if(nodes.begin(), nodes.end(),
-                                   [&id](const AccessibilityNode& n) { return n.widget_id == id; });
-    if (node != nodes.end() && !text.empty() && node->label.find(text) == std::string::npos) {
-      node->label += ", " + text;
-    }
   }
   return nodes;
 }
@@ -302,7 +293,7 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
     controller.set_screen_reader_active(active);
     seen_revision_.reset();
     seen_message_ = controller.state().message;
-    seen_custom_ = controller.state().custom_message;
+    seen_status_serial_ = controller.status_message_serial();
     const std::lock_guard lock(mutex_);
     pending_.clear(); // Taps from before the switch.
     if (!active) {
@@ -315,12 +306,13 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
   }
   Update result;
   const ui::UiMessage message = controller.state().message;
-  const std::string& custom = controller.state().custom_message;
-  if (message != seen_message_ || (message == ui::UiMessage::Custom && custom != seen_custom_)) {
+  const std::uint64_t serial = controller.status_message_serial();
+  if (message != seen_message_ ||
+      (message == ui::UiMessage::Custom && serial != seen_status_serial_)) {
     seen_message_ = message;
-    seen_custom_ = custom;
+    seen_status_serial_ = serial;
     result.announcement = message == ui::UiMessage::Custom
-                              ? custom
+                              ? controller.state().custom_message
                               : announcement_text(message, controller.input_mode());
   }
   if (seen_revision_ != controller.revision()) {

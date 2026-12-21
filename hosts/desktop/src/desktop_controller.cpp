@@ -908,6 +908,7 @@ void DesktopController::show_status_message(std::string text) {
     return; // Never clobber an active Undo toast.
   }
   custom_message_ = std::move(text);
+  ++status_message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
   sync();

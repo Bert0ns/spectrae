@@ -380,6 +380,10 @@ TEST_CASE("status messages such as import results are announced", "[android][a11
   // A second result while the first still shows is a new announcement.
   rig.controller.show_status_message("Exported 3 visuals");
   CHECK(bridge.update(rig.controller).announcement == "Exported 3 visuals");
+  // So is the same result again, such as a retried import.
+  rig.controller.show_status_message("Exported 3 visuals");
+  CHECK(bridge.update(rig.controller).announcement == "Exported 3 visuals");
+  CHECK(bridge.update(rig.controller).announcement.empty());
 }
 
 TEST_CASE("settings buttons and switches carry their row", "[android][a11y]") {
@@ -389,10 +393,60 @@ TEST_CASE("settings buttons and switches carry their row", "[android][a11y]") {
 
   const AccessibilityNode* mood = find(nodes, "settings_mood");
   REQUIRE(mood != nullptr);
-  CHECK(mood->label == "What plays next, Change");
+  CHECK(mood->label == "What plays next, Everything, every 20 s, Change");
   const AccessibilityNode* skip = find(nodes, "settings_skip_flashing");
   REQUIRE(skip != nullptr);
   CHECK(skip->label == "Skip flashing visuals, off, Leaves out most fast, strobing ones");
   // The texts the switch row covers are part of it, not nodes of their own.
   CHECK(find(nodes, "settings_skip_flashing_subtitle") == nullptr);
+}
+
+TEST_CASE("wrapped, scrolled and cut text never leaks into another label", "[android][a11y]") {
+  for (const ui::Viewport& vp :
+       {ui::mobile_viewport(), ui::large_text_phone_viewport(), ui::narrow_phone_viewport()}) {
+    Rig rig;
+    rig.controller.set_viewport(vp);
+    rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+    for (int i = 0; i < 20; ++i) {
+      const std::vector<AccessibilityNode> nodes = rig.nodes();
+      for (const AccessibilityNode& node : nodes) {
+        INFO(node.widget_id << ": " << node.label);
+        // A wrapped subtitle is read once, whole, as part of its row.
+        CHECK(node.widget_id.find("_subtitle") == std::string::npos);
+      }
+      if (const AccessibilityNode* skip = find(nodes, "settings_skip_flashing")) {
+        CHECK(skip->label == "Skip flashing visuals, off, Leaves out most fast, strobing ones");
+      }
+      if (const AccessibilityNode* close = find(nodes, "close")) {
+        CHECK(close->label == "Close");
+      }
+      perform_accessibility_action(rig.controller, "a11y_settings",
+                                   AccessibilityAction::ScrollForward);
+    }
+  }
+
+  // A cut-off name drawn on a library card is not read after the card's own label.
+  std::vector<core::PresetMetadata> presets = test_presets(2);
+  presets[0].name = "Geiss - Reaction Diffusion 20 with a name far too long for any card";
+  ports::FixedClock clock;
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository(presets);
+  app::Session session{clock, nullptr, &engine, &repository};
+  session.start();
+  session.tick({0, 1080, 2400});
+  DesktopController controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.bind_director(&session.director());
+  controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  bool seen = false;
+  for (const AccessibilityNode& node : accessibility_nodes(controller.layout())) {
+    if (node.label.find("Geiss") == std::string::npos) {
+      continue;
+    }
+    INFO(node.widget_id << ": " << node.label);
+    seen = true;
+    CHECK(node.label.find("Geiss", node.label.find("Geiss") + 1U) == std::string::npos);
+  }
+  CHECK(seen);
 }

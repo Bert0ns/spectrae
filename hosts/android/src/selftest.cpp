@@ -195,9 +195,8 @@ void Selftest::add_pixel_sample(std::span<const std::uint8_t> rgba) {
     sum += luma[i];
   }
   if (!non_black && seconds_ < settle_until_) {
-    ++settling_black_samples_;
-    non_black = true; // Judged by the samples after it instead.
-  } else if (!non_black && non_black_samples_ == samples_) {
+    ++settling_black_samples_; // Judged by the samples after it instead.
+  } else if (!non_black && non_black_samples_ + settling_black_samples_ == samples_) {
     first_black_frame_ = frames_;
   }
   ++samples_;
@@ -281,10 +280,10 @@ std::vector<std::string> Selftest::failures(const std::string& error) const {
   }
   if (samples_ == 0U) {
     out.emplace_back("no frame was sampled");
-  } else if (non_black_samples_ < samples_) {
-    out.push_back("all-black frames: " + std::to_string(samples_ - non_black_samples_) + " of " +
-                  std::to_string(samples_) + " samples, first at frame " +
-                  std::to_string(first_black_frame_));
+  } else if (const auto black = samples_ - non_black_samples_ - settling_black_samples_;
+             black > 0U) {
+    out.push_back("all-black frames: " + std::to_string(black) + " of " + std::to_string(samples_) +
+                  " samples, first at frame " + std::to_string(first_black_frame_));
   } else if (samples_ > 1U && max_delta_ < kFrozenDelta) {
     out.emplace_back("frozen output: sampled frames never changed");
   }
