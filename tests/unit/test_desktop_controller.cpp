@@ -960,6 +960,87 @@ TEST_CASE("Space leaves the first run alone until something has the focus", "[de
   CHECK(controller.state().screen != UiScreen::FirstRun);
 }
 
+TEST_CASE("Listening to scrolls by wheel and keeps the focused row in view", "[desktop][audio]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  std::vector<ui::AudioDeviceOption> devices;
+  for (int i = 1; i <= 15; ++i) {
+    devices.push_back({.id = std::to_string(i), .label = "Output " + std::to_string(i)});
+  }
+  controller.set_audio_output_devices(devices);
+  open(controller, UiScreen::Settings);
+  REQUIRE(controller.scroll_settings(40.0F));
+  open(controller, UiScreen::SoundSource);
+  const auto offset = [&] { return controller.state().sound_source_scroll_offset; };
+  const auto focus_in_view = [&] {
+    const ui::LayoutResult layout = controller.layout();
+    const ui::Rect view = layout.settings_scroll.content_rect;
+    const auto it = std::find_if(layout.widgets.begin(), layout.widgets.end(),
+                                 [&](const ui::WidgetBox& w) { return w.id == layout.focused_id; });
+    return it != layout.widgets.end() &&
+           (it->id == "close" ||
+            (it->rect.y >= view.y && it->rect.y + it->rect.h <= view.y + view.h));
+  };
+
+  const std::uint64_t before = controller.revision();
+  CHECK(controller.scroll_settings(100.0F));
+  CHECK(offset() == 100.0F);
+  CHECK(controller.revision() > before);
+  CHECK_FALSE(controller.scroll_library(100.0F));
+  CHECK(controller.scroll_settings(1e6F));
+  CHECK_FALSE(controller.scroll_settings(10.0F)); // At the end.
+  CHECK(controller.scroll_settings(-1e6F));
+  CHECK(offset() == 0.0F);
+
+  // The arrows, Tab, and a screen reader all bring the row along.
+  for (int i = 0; i < 20; ++i) {
+    controller.handle_key(Key::Down);
+    CHECK(focus_in_view());
+  }
+  CHECK(controller.state().focused_id == "sound_demo_beat");
+  CHECK(offset() > 0.0F);
+  for (int i = 0; i < 20; ++i) {
+    controller.handle_key(Key::Up);
+    CHECK(focus_in_view());
+  }
+  for (int i = 0; i < 17; ++i) {
+    controller.handle_key(Key::Tab);
+    CHECK(focus_in_view());
+  }
+  controller.focus_widget("sound_device_1");
+  CHECK(focus_in_view());
+
+  // Picking a row leaves the list where it is.
+  controller.focus_widget("sound_device_14");
+  const float scrolled = offset();
+  REQUIRE(scrolled > 0.0F);
+  controller.press_widget("sound_device_14");
+  CHECK(controller.state().output_device == "14");
+  CHECK(offset() == scrolled);
+
+  // A smaller window keeps the focused row in view too.
+  controller.handle_key(Key::Down);
+  const ui::Viewport full = controller.viewport();
+  ui::Viewport smaller = full;
+  smaller.height = 400;
+  controller.set_viewport(smaller);
+  CHECK(focus_in_view());
+  controller.set_viewport(full);
+  CHECK(focus_in_view());
+
+  // Devices that go away take the offset and the focus along.
+  controller.handle_key(Key::Down);
+  REQUIRE(controller.state().focus_visible);
+  devices.resize(1);
+  controller.set_audio_output_devices(devices);
+  CHECK(offset() == 0.0F);
+  CHECK(focus_in_view());
+
+  controller.handle_key(Key::Escape);
+  CHECK(controller.state().screen == UiScreen::Settings);
+  CHECK(controller.state().settings_scroll_offset == 40.0F);
+}
+
 TEST_CASE("only a host with a microphone offers it, whatever was stored", "[desktop][audio]") {
   core::UserSettings stored;
   stored.audio_source = core::AudioInput::Microphone;

@@ -121,7 +121,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
   }
   if (layout.settings_scroll.open) {
     const ui::SettingsScrollInfo& s = layout.settings_scroll;
-    add_area(nodes, kSettingsId, "Settings", s.content_rect, viewport, s.scroll_offset,
+    add_area(nodes, kSettingsId, std::string(s.title), s.content_rect, viewport, s.scroll_offset,
              s.max_scroll);
   }
   if (layout.library_scroll.open && !viewport.is_tv) {

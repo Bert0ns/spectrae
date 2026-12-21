@@ -50,16 +50,18 @@ StyleSpec style_spec(TextStyle style) noexcept {
     return {Face::Regular, 15.0F, 20.0F};
   case TextStyle::Caption:
     return {Face::Regular, 14.0F, 19.0F};
+  case TextStyle::TvTitle:
+    return {Face::WideBold, 36.0F, 42.0F};
   case TextStyle::TvName:
     return {Face::Bold, 40.0F, 46.0F};
   case TextStyle::TvAuthor:
-    return {Face::Regular, 22.0F, 28.0F};
+    return {Face::Regular, 26.0F, 32.0F};
   case TextStyle::TvButton:
-    return {Face::SemiBold, 22.0F, 28.0F};
+    return {Face::SemiBold, 26.0F, 32.0F};
   case TextStyle::TvRowTitle:
-    return {Face::Bold, 24.0F, 30.0F};
+    return {Face::Bold, 28.0F, 34.0F};
   case TextStyle::TvCardName:
-    return {Face::SemiBold, 19.0F, 24.0F};
+    return {Face::SemiBold, 22.0F, 28.0F};
   }
   return {Face::Regular, 14.0F, 19.0F};
 }

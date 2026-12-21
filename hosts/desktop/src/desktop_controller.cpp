@@ -82,7 +82,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
            a.internal_scale == b.internal_scale &&
            a.settings_scroll_offset == b.settings_scroll_offset;
   case UiScreen::SoundSource:
-    return a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
+    return a.sound_source_scroll_offset == b.sound_source_scroll_offset &&
+           a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
   default:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
@@ -670,20 +671,38 @@ bool DesktopController::scroll_library_chips(float delta_x) {
   return moved;
 }
 
+float* DesktopController::list_scroll_offset() {
+  switch (state_.screen) {
+  case UiScreen::Settings:
+    return &state_.settings_scroll_offset;
+  case UiScreen::SoundSource:
+    return &state_.sound_source_scroll_offset;
+  default:
+    return nullptr;
+  }
+}
+
 bool DesktopController::scroll_settings(float delta_y) {
-  if (state_.screen != UiScreen::Settings || !std::isfinite(delta_y) || delta_y == 0.0F) {
+  float* const offset = list_scroll_offset();
+  if (offset == nullptr || !std::isfinite(delta_y) || delta_y == 0.0F) {
     return false;
   }
   const ui::SettingsScrollInfo scroll = layout().settings_scroll;
   const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
-  const bool moved = std::abs(next - state_.settings_scroll_offset) > 1e-4F;
-  state_.settings_scroll_offset = next;
+  const bool moved = std::abs(next - *offset) > 1e-4F;
+  *offset = next;
   sync();
   return moved;
 }
 
 bool DesktopController::is_point_in_settings(float x, float y) const {
-  return state_.screen == UiScreen::Settings && contains(layout().settings_scroll.panel_rect, x, y);
+  if (state_.screen != UiScreen::Settings && state_.screen != UiScreen::SoundSource) {
+    return false;
+  }
+  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+  // Rows that all fit are plain buttons: a tap that slips a little must not become a drag.
+  return (state_.screen == UiScreen::Settings || scroll.max_scroll > 0.0F) &&
+         contains(scroll.panel_rect, x, y);
 }
 
 bool DesktopController::is_point_in_settings_slider(float x, float y) const {
@@ -829,6 +848,7 @@ void DesktopController::set_screen(UiScreen screen) {
   state_.screen = screen;
   state_.library_scroll_offset = 0.0F;
   state_.library_chip_scroll_offset = 0.0F;
+  state_.sound_source_scroll_offset = 0.0F;
   if (!returning_to_settings && screen == UiScreen::Settings) {
     state_.settings_scroll_offset = 0.0F;
   }
@@ -1012,12 +1032,13 @@ void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll
 }
 
 void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
-  if (state_.screen != UiScreen::Settings) {
+  float* const offset = list_scroll_offset();
+  if (offset == nullptr) {
     return;
   }
   const ui::SettingsScrollInfo& scroll = current.settings_scroll;
   if (scroll.max_scroll <= 0.0F) {
-    state_.settings_scroll_offset = 0.0F;
+    *offset = 0.0F;
     return;
   }
   for (const ui::WidgetBox& w : current.widgets) {
@@ -1034,7 +1055,7 @@ void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
     } else if (w.rect.y + w.rect.h > view_bottom) {
       next += w.rect.y + w.rect.h - view_bottom;
     }
-    state_.settings_scroll_offset = std::clamp(next, 0.0F, scroll.max_scroll);
+    *offset = std::clamp(next, 0.0F, scroll.max_scroll);
     break;
   }
 }
@@ -1376,9 +1397,13 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
     state_.library_scroll_offset = scroll.scroll_offset;
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
     sync();
-  } else if (changed && state_.screen == UiScreen::Settings) {
-    const ui::SettingsScrollInfo scroll = layout().settings_scroll;
-    state_.settings_scroll_offset = scroll.scroll_offset;
+  } else if (float* const offset = list_scroll_offset(); changed && offset != nullptr) {
+    const ui::LayoutResult current = layout();
+    *offset = current.settings_scroll.scroll_offset;
+    if (current.focus_visible) {
+      state_.focused_id = current.focused_id;
+      reveal_settings_focus(current);
+    }
     sync();
   }
 }
@@ -1406,6 +1431,15 @@ void DesktopController::set_audio_banner(std::string banner) {
 
 void DesktopController::set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices) {
   state_.audio_output_devices = std::move(devices);
+  if (state_.screen == UiScreen::SoundSource) {
+    // A shorter list may end above the old offset, or drop the row that had the focus.
+    const ui::LayoutResult current = layout();
+    state_.sound_source_scroll_offset = current.settings_scroll.scroll_offset;
+    if (current.focus_visible) {
+      state_.focused_id = current.focused_id;
+      reveal_settings_focus(current);
+    }
+  }
   sync();
 }
 

@@ -79,8 +79,14 @@ Archivo (OFL-1.1), static instances at two widths. Do not load fonts from the ne
 | `label` | 16 / 20 | 600 | 100% | Buttons, chips |
 | `secondary` | 15 / 20 | 400 | 100% | Author, second lines |
 | `caption` | 14 / 19 | 400 | 100% | Author on library cards |
+| `tv_title` | 36 / 42 | 750 | 118% | First run and the start hint on TV |
+| `tv_name` | 40 / 46 | 650 | 100% | Visual name on TV |
+| `tv_row_title` | 28 / 34 | 650 | 100% | Titles of sheets, sections, and library rows on TV |
+| `tv_button` | 26 / 32 | 550 | 100% | Buttons, Settings rows, messages, the flashing warning on TV |
+| `tv_author` | 26 / 32 | 400 | 100% | Author and paragraphs on TV |
+| `tv_card_name` | 22 / 28 | 550 | 100% | Library cards, second lines, badges, and the performance readout on TV |
 
-Nearest available static weight is fine (400, 600, 700). The title styles and `section` use the one wide instance, 700 at 115%. TV styles, size / line: name 40 / 46, author 22 / 28, buttons 22 / 28, row titles 24 / 30, card names 19 / 24. Long names get an ellipsis at the end and never wrap or overflow.
+Nearest available static weight is fine (400, 600, 700). The title styles and `section` use the one wide instance, 700 at 115%. TV screens use only the TV styles, so nothing there is smaller than 22 dp (33 px at 1080p), except a text that shrinks a little to fit its place. Long names get an ellipsis at the end and never wrap or overflow.
 
 Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`). Text rows grow with it, buttons and icons do not. TV ignores it.
 
@@ -102,6 +108,8 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 - Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
 - Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings replaces its section headers with dividers.
+- A bottom sheet touches the bottom edge of the screen: only its top corners are round, and it fills the inset below its content.
+- `Listening to` and Settings scroll when their rows do not fit, by wheel, drag, arrows, remote, and TalkBack. The focused row stays in view.
 - The controls are hidden while any sheet is open, in every layout. A tap on the visual beside a panel closes it, like Back.
 - The reference foldable is about 750x832 dp when open.
 - Below 320 wide (narrow split screen), lay out at 320 and scale the result down. This size only has to stay usable, and the gallery does not cover it.
@@ -135,7 +143,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
 - Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
-- More opens Settings, as on the phone.
+- More opens Settings, as on the phone. The panels on the right are 520 wide.
 - Focus is a white fill with dark text, in the controls and in every sheet. On a mood card it is a 5 dp white outline, on a library card also a 1.06 scale. See [Selected, on, and focused](#selected-on-and-focused).
 - Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.
 

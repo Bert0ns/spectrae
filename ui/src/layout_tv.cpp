@@ -253,14 +253,14 @@ Rect layout_tv_library(Frame& f) {
         part(std::move(picture));
       }
       const float inset = f.px(8.0F);
-      const float badge_h = std::max(f.px(26.0F), f.line(TextStyle::Caption) + f.px(6.0F));
+      const float badge_h = std::max(f.px(26.0F), f.line(TextStyle::TvCardName) + f.px(6.0F));
       if (show_flashes) {
         constexpr std::string_view kFlashes = "Flashes";
-        const float text_w = std::ceil(measure_text(TextStyle::Caption, kFlashes, f.text));
+        const float text_w = std::ceil(measure_text(TextStyle::TvCardName, kFlashes, f.text));
         const float pill_w = std::min(thumb.w - 2.0F * inset, text_w + 2.0F * f.px(10.0F));
         WidgetBox badge =
             text_box(id + "_flashes", kFlashes, {thumb.x + inset, thumb.y + inset, pill_w, badge_h},
-                     f.theme.ink, TextStyle::Caption, f.text, true);
+                     f.theme.ink, TextStyle::TvCardName, f.text, true);
         badge.bg_rgba = f.theme.pane;
         badge.corner_radius = badge_h * 0.5F;
         part(std::move(badge));
@@ -330,7 +330,7 @@ Rect layout_tv_library(Frame& f) {
 void layout_start_hint(Frame& f) {
   const bool tv = f.form == FormFactor::Tv;
   const bool drawing = tv || f.width_dp >= 560.0F;
-  const TextStyle title_style = TextStyle::Title;
+  const TextStyle title_style = tv ? TextStyle::TvTitle : TextStyle::Title;
   const TextStyle body_style = tv ? TextStyle::TvAuthor : TextStyle::Paragraph;
   const TextStyle key_style = TextStyle::TvButton;
   constexpr std::string_view kTitle = "Put some music on and sit back";
@@ -351,7 +351,7 @@ void layout_start_hint(Frame& f) {
   const float diagram_w = drawing ? 2.0F * side_w + 2.0F * key_gap + circle : 0.0F;
   const float diagram_h = drawing ? circle + 2.0F * (chevron + key_h + stack_gap) : 0.0F;
   const float text_gap = drawing ? f.px(28.0F) : 0.0F;
-  const float text_w = tv ? f.px(320.0F)
+  const float text_w = tv ? f.px(420.0F)
                           : std::max(0.0F, std::min(f.safe.w - 2.0F * margin, f.px(758.0F)) -
                                                2.0F * pad - diagram_w - text_gap);
   const float card_w =

@@ -18,11 +18,13 @@ enum class TextStyle {
   Label,      // Buttons, chips
   Secondary,  // Author, second lines
   Caption,    // Author on library cards
-  TvName,
-  TvAuthor,
-  TvButton,
-  TvRowTitle,
-  TvCardName,
+  // TV, where nothing uses the smaller styles above.
+  TvTitle,    // First run, start hint
+  TvName,     // Visual name
+  TvAuthor,   // Author, running text
+  TvButton,   // Buttons, Settings rows, messages
+  TvRowTitle, // Titles of sheets, sections, and library rows
+  TvCardName, // Library cards, second lines
 };
 
 // Width in pixels of one line of UTF-8 `text`: advances plus kerning. Invalid bytes and characters

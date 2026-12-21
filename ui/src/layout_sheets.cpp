@@ -24,6 +24,8 @@ constexpr std::size_t kGridColumns = 2;
 constexpr float kShortHeightDp = 480.0F;
 // Tallest side panel in the wide dock, so that its header stays within reach of the controls.
 constexpr float kWideDockPanelMaxHeightDp = 600.0F;
+// Side panel on TV, wide enough for a Settings row in the TV type sizes.
+constexpr float kTvPanelWidthDp = 520.0F;
 // Narrowest chip strip that may share the header row of a short library.
 constexpr float kMinInlineChipsWidthDp = 160.0F;
 
@@ -61,7 +63,7 @@ Rect sheet_area(const Frame& f) {
     return f.safe;
   }
   if (f.form == FormFactor::Tv) {
-    const float width = std::min(f.px(440.0F), f.safe.w);
+    const float width = std::min(f.px(kTvPanelWidthDp), f.safe.w);
     return {f.safe.x + f.safe.w - width, f.safe.y, width, f.safe.h};
   }
   if (f.form == FormFactor::Dock) {
@@ -171,12 +173,15 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
   const float text_w = std::max(0.0F, width - track_w - gap);
   const std::string_view label = "Skip flashing visuals";
   const std::string_view desc = "Leaves out most fast, strobing ones";
+  const bool tv = f.form == FormFactor::Tv;
+  const TextStyle label_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle desc_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
   const float label_density =
-      fit_density(TextStyle::Body, label, text_w, f.text, std::min(f.dp, f.text));
+      fit_density(label_style, label, text_w, f.text, std::min(f.dp, f.text));
   const float desc_density =
-      fit_density(TextStyle::Secondary, desc, text_w, f.text, std::min(f.dp, f.text) * 0.85F);
-  const float label_h = line_height(TextStyle::Body, label_density);
-  const float desc_h = line_height(TextStyle::Secondary, desc_density);
+      fit_density(desc_style, desc, text_w, f.text, std::min(f.dp, f.text) * 0.85F);
+  const float label_h = line_height(label_style, label_density);
+  const float desc_h = line_height(desc_style, desc_density);
   const float text_top = y + (height - (label_h + desc_h)) * 0.5F;
 
   WidgetBox target =
@@ -189,9 +194,9 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
     f.add(std::move(box));
   };
   part(text_box("skip_flashing_label", label, {x, text_top, text_w, label_h}, f.theme.ink,
-                TextStyle::Body, label_density));
+                label_style, label_density));
   part(text_box("skip_flashing_desc", desc, {x, text_top + label_h, text_w, desc_h},
-                f.theme.ink_secondary, TextStyle::Secondary, desc_density));
+                f.theme.ink_secondary, desc_style, desc_density));
 
   const float track_x = x + width - track_w;
   const float track_y = y + (height - track_h) * 0.5F;
@@ -239,7 +244,7 @@ Rect layout_first_run(Frame& f) {
 
   const float pad = f.px(f.width_dp < 380.0F ? 16.0F : 24.0F);
   const float max_card_w = two_col ? std::min(f.safe.w, f.px(820.0F))
-                           : tv    ? std::min(f.safe.w, f.px(640.0F))
+                           : tv    ? std::min(f.safe.w, f.px(820.0F))
                                    : std::min(f.safe.w, f.px(460.0F));
   const float card_x = f.safe.x + (f.safe.w - max_card_w) * 0.5F;
   const float inner_w = std::max(0.0F, max_card_w - 2.0F * pad);
@@ -247,9 +252,12 @@ Rect layout_first_run(Frame& f) {
   const float left_w = two_col ? (inner_w - col_gap) * 0.53F : inner_w;
   const float right_w = two_col ? inner_w - col_gap - left_w : inner_w;
 
-  const TextStyle title_style = TextStyle::Title;
-  const TextStyle body_style = TextStyle::Paragraph;
-  const TextStyle warn_style = TextStyle::Body;
+  const TextStyle title_style = tv ? TextStyle::TvTitle : TextStyle::Title;
+  const TextStyle body_style = tv ? TextStyle::TvAuthor : TextStyle::Paragraph;
+  const TextStyle warn_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle switch_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle switch_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
+  const TextStyle btn_style = tv ? TextStyle::TvButton : TextStyle::Label;
   const float logo_size = f.px(two_col ? 40.0F : f.width_dp < 380.0F ? 44.0F : 56.0F);
   const float default_gap = f.px(two_col ? 10.0F : 16.0F);
   const float min_gap = f.px(6.0F);
@@ -285,10 +293,10 @@ Rect layout_first_run(Frame& f) {
     const float body_h = static_cast<float>(body_lines.size()) * body_lh;
     const float warn_h = static_cast<float>(warn_lines.size()) * warn_lh;
     left_raw = logo_size + title_h + body_h + warn_h;
-    switch_h = std::max(f.px(52.0F), line_height(TextStyle::Body, text_d) +
-                                         line_height(TextStyle::Secondary, text_d) + f.px(8.0F));
-    primary_h = std::max(f.px(52.0F), line_height(TextStyle::Label, text_d) + f.px(16.0F));
-    secondary_h = std::max(f.px(48.0F), line_height(TextStyle::Label, text_d) + f.px(12.0F));
+    switch_h = std::max(f.px(52.0F), line_height(switch_style, text_d) +
+                                         line_height(switch_sub_style, text_d) + f.px(8.0F));
+    primary_h = std::max(f.px(52.0F), line_height(btn_style, text_d) + f.px(16.0F));
+    secondary_h = std::max(f.px(48.0F), line_height(btn_style, text_d) + f.px(12.0F));
     controls_h = switch_h + (desktop ? primary_h : primary_h + secondary_h);
     const float needed_h =
         two_col ? std::max(left_raw + left_gaps_n * min_gap, controls_h + right_gaps_n * min_gap)
@@ -331,10 +339,10 @@ Rect layout_first_run(Frame& f) {
   layout_first_run_switch(f, right_x, ry, right_w, switch_h);
   ry += switch_h + gap;
 
-  const float primary_d = fit_density(TextStyle::Label, primary_text, right_w - f.px(24.0F), text_d,
-                                      std::min(f.dp, text_d));
+  const float primary_d =
+      fit_density(btn_style, primary_text, right_w - f.px(24.0F), text_d, std::min(f.dp, text_d));
   f.add(action_button("allow_and_start", primary_text, {right_x, ry, right_w, primary_h},
-                      f.theme.ink_on_accent, f.theme.accent, TextStyle::Label, primary_d));
+                      f.theme.ink_on_accent, f.theme.accent, btn_style, primary_d));
   ry += primary_h + gap;
 
   std::vector<FocusLink>& links = f.result.focus_links;
@@ -342,10 +350,10 @@ Rect layout_first_run(Frame& f) {
     links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
     links.push_back(FocusLink{.from = "allow_and_start", .up = "skip_flashing"});
   } else {
-    const float secondary_d = fit_density(TextStyle::Label, secondary_text, right_w - f.px(24.0F),
-                                          text_d, std::min(f.dp, text_d));
+    const float secondary_d = fit_density(btn_style, secondary_text, right_w - f.px(24.0F), text_d,
+                                          std::min(f.dp, text_d));
     f.add(action_button("demo_beat", secondary_text, {right_x, ry, right_w, secondary_h},
-                        f.theme.ink, {0, 0, 0, 0}, TextStyle::Label, secondary_d));
+                        f.theme.ink, {0, 0, 0, 0}, btn_style, secondary_d));
     links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
     links.push_back(
         FocusLink{.from = "allow_and_start", .up = "skip_flashing", .down = "demo_beat"});
@@ -375,25 +383,28 @@ Rect layout_no_sound(Frame& f) {
             std::max(0.0F, f.safe.h - margin - bottom)};
   }
 
+  const bool tv = f.form == FormFactor::Tv;
+  const TextStyle prompt_style = tv ? TextStyle::TvRowTitle : TextStyle::Prompt;
+  const TextStyle body_style = tv ? TextStyle::TvAuthor : TextStyle::Paragraph;
+  const TextStyle btn_style = tv ? TextStyle::TvButton : TextStyle::Label;
   const float pad = f.px(20.0F);
   const float gap = f.px(14.0F);
   const float btn_gap = f.px(10.0F);
   const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
-  const float icon_size = f.px(24.0F);
+  const float icon_size = f.px(tv ? 32.0F : 24.0F);
   const float icon_gap = f.px(10.0F);
   const float title_w = std::max(0.0F, inner_w - icon_size - icon_gap);
   const float title_d =
-      fit_density(TextStyle::Prompt, title_text, title_w, f.text, std::min(f.dp, f.text));
-  const float header_h = std::max(icon_size, line_height(TextStyle::Prompt, title_d));
-  const float body_lh = line_height(TextStyle::Paragraph, f.text);
-  const std::vector<std::string> body_lines =
-      wrap_lines(TextStyle::Paragraph, body_text, inner_w, f.text);
+      fit_density(prompt_style, title_text, title_w, f.text, std::min(f.dp, f.text));
+  const float header_h = std::max(icon_size, line_height(prompt_style, title_d));
+  const float body_lh = line_height(body_style, f.text);
+  const std::vector<std::string> body_lines = wrap_lines(body_style, body_text, inner_w, f.text);
   const float body_h = static_cast<float>(body_lines.size()) * body_lh;
 
-  const float btn_h = std::max(f.px(48.0F), line_height(TextStyle::Label, f.text) + f.px(16.0F));
+  const float btn_h = std::max(f.px(48.0F), line_height(btn_style, f.text) + f.px(16.0F));
   const float btn_pad = f.px(24.0F);
-  const float alt_needed = measure_text(TextStyle::Label, alt_text, f.text) + btn_pad;
-  const float ok_needed = measure_text(TextStyle::Label, ok_text, f.text) + btn_pad;
+  const float alt_needed = measure_text(btn_style, alt_text, f.text) + btn_pad;
+  const float ok_needed = measure_text(btn_style, ok_text, f.text) + btn_pad;
   const bool side_by_side = has_alt_button && (alt_needed + btn_gap + ok_needed <= inner_w);
   const float buttons_h = !has_alt_button || side_by_side ? btn_h : 2.0F * btn_h + btn_gap;
 
@@ -407,10 +418,10 @@ Rect layout_no_sound(Frame& f) {
                  {x, y + (header_h - icon_size) * 0.5F, icon_size, icon_size}, f.theme.ink,
                  icon_size));
   f.add(text_box("sheet_header", title_text, {x + icon_size + icon_gap, y, title_w, header_h},
-                 f.theme.ink, TextStyle::Prompt, title_d));
+                 f.theme.ink, prompt_style, title_d));
   y += header_h + gap;
   add_wrapped(f, "no_sound_body", body_lines, x, y, inner_w, body_lh, f.theme.ink_secondary,
-              TextStyle::Paragraph, f.text);
+              body_style, f.text);
   y += gap;
 
   std::vector<FocusLink>& links = f.result.focus_links;
@@ -418,30 +429,29 @@ Rect layout_no_sound(Frame& f) {
   const ColorRgba alt_bg = missing ? f.theme.accent : f.theme.raised;
   const ColorRgba alt_fg = missing ? f.theme.ink_on_accent : f.theme.ink;
   if (!has_alt_button) {
-    const float ok_d = fit_density(TextStyle::Label, ok_text, inner_w - f.px(16.0F), f.text,
-                                   std::min(f.dp, f.text));
+    const float ok_d =
+        fit_density(btn_style, ok_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
     f.add(action_button("got_it", ok_text, {x, y, inner_w, btn_h}, f.theme.ink, f.theme.raised,
-                        TextStyle::Label, ok_d));
+                        btn_style, ok_d));
     links.push_back(FocusLink{.from = "got_it"});
   } else if (side_by_side) {
     const float half_w = (inner_w - btn_gap) * 0.5F;
     const float alt_w = std::max(half_w, std::min(alt_needed, inner_w - btn_gap - ok_needed));
     const float ok_w = inner_w - btn_gap - alt_w;
-    f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
-                        f.text));
+    f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, btn_style, f.text));
     f.add(action_button("got_it", ok_text, {x + alt_w + btn_gap, y, ok_w, btn_h}, f.theme.ink,
-                        f.theme.raised, TextStyle::Label, f.text));
+                        f.theme.raised, btn_style, f.text));
     links.push_back(FocusLink{.from = alt_id, .left = "got_it", .right = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .left = alt_id, .right = alt_id});
   } else {
-    const float alt_d = fit_density(TextStyle::Label, alt_text, inner_w - f.px(16.0F), f.text,
-                                    std::min(f.dp, f.text));
-    const float ok_d = fit_density(TextStyle::Label, ok_text, inner_w - f.px(16.0F), f.text,
-                                   std::min(f.dp, f.text));
-    f.add(action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
-                        alt_d));
+    const float alt_d =
+        fit_density(btn_style, alt_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
+    const float ok_d =
+        fit_density(btn_style, ok_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
+    f.add(
+        action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, btn_style, alt_d));
     f.add(action_button("got_it", ok_text, {x, y + btn_h + btn_gap, inner_w, btn_h}, f.theme.ink,
-                        f.theme.raised, TextStyle::Label, ok_d));
+                        f.theme.raised, btn_style, ok_d));
     links.push_back(FocusLink{.from = alt_id, .down = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .up = alt_id});
   }
@@ -546,8 +556,19 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
 void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
                       TextStyle title_style) {
   const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
-  f.add(fill_box("sheet_panel", sheet, f.theme.solid,
-                 full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+  const float radius = full_screen ? 0.0F : f.px(f.theme.radius_panel);
+  if (f.form == FormFactor::Dock && !full_screen) {
+    // A bottom sheet runs into the screen's edge, below the insets too: its rounded lower corners
+    // are past it, so no visual shows around them.
+    const float width = static_cast<float>(f.result.viewport.width);
+    const float height = static_cast<float>(f.result.viewport.height);
+    WidgetBox panel = fill_box("sheet_panel", {0.0F, sheet.y, width, height - sheet.y + radius},
+                               f.theme.solid, radius);
+    panel.clip_rect = Rect{0.0F, 0.0F, width, height};
+    f.add(std::move(panel));
+  } else {
+    f.add(fill_box("sheet_panel", sheet, f.theme.solid, radius));
+  }
   add_sheet_header(f, sheet, pad, pad, header_h, gap, title_style, "sheet_header");
 }
 
@@ -1627,6 +1648,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
 
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
+      .title = sheet_title(state.screen),
       .panel_rect = sheet,
       .content_rect = content_rect,
       .bass_slider_rect = bass_slider_rect,
@@ -1726,14 +1748,22 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
 
   const float height = std::min(area.h, 2.0F * pad + header_h + row_gap + rows_h);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
-  const Rect list_clip{sheet.x, sheet.y + pad + header_h + row_gap, sheet.w,
-                       std::max(0.0F, sheet.h - (2.0F * pad + header_h + row_gap))};
+  // The list runs to the sheet's lower edge, so a row cut there shows that more follow.
+  const float list_y = sheet.y + pad + header_h + row_gap;
+  const Rect list_clip{sheet.x, list_y, sheet.w, std::max(0.0F, sheet.y + sheet.h - list_y)};
+  const float content_h = rows_h + pad;
+  // Sub-pixel rounding of a list that fits is not worth scrolling.
+  const float overflow = content_h - list_clip.h;
+  const float max_scroll = overflow >= 1.0F ? overflow : 0.0F;
+  const float raw_scroll =
+      std::isfinite(state.sound_source_scroll_offset) ? state.sound_source_scroll_offset : 0.0F;
+  const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
   add_sheet_chrome(f, sheet, pad, header_h, row_gap, title_style);
 
   const float item_x = sheet.x + pad;
   const float text_x = item_x + row_pad_x;
   const float radius_card = f.px(f.theme.radius_card);
-  float y = sheet.y + pad + header_h + row_gap;
+  float y = list_y - scroll;
   rows.push_back({"close"});
   for (std::size_t i = 0; i < options.size(); ++i) {
     const Option& opt = options[i];
@@ -1762,6 +1792,16 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     y += m.height + row_gap;
   }
 
+  f.result.settings_scroll = SettingsScrollInfo{
+      .open = true,
+      .title = sheet_title(state.screen),
+      .panel_rect = sheet,
+      .content_rect = list_clip,
+      .content_height = content_h,
+      .scroll_offset = scroll,
+      .max_scroll = max_scroll,
+      .item_stride = options.empty() ? 0.0F : rows_h / static_cast<float>(options.size()),
+  };
   f.result.initial_focus_id = "sound_device_0";
   return sheet;
 }
