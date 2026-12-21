@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 
+#include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
 #include "hosts/desktop/background_images.hpp"
@@ -63,6 +64,25 @@ std::filesystem::path manifest_dir_of(const std::filesystem::path& manifest) {
   return manifest.has_parent_path() ? manifest.parent_path() : std::filesystem::path(".");
 }
 
+std::optional<std::filesystem::path> active_manifest(const DesktopCliOptions& options) {
+  return options.manifest ? options.manifest : packaged_manifest();
+}
+
+std::filesystem::path imported_dir_for(const DesktopCliOptions& options,
+                                       const std::optional<std::filesystem::path>& manifest) {
+  if (manifest) {
+    return preferences_path(options, *manifest).parent_path() / "imported";
+  }
+  if (!options.selftest || !options.import_paths.empty()) {
+    if (char* pref = SDL_GetPrefPath("Spectrae", "Spectrae")) {
+      std::filesystem::path dir(std::u8string(reinterpret_cast<const char8_t*>(pref)));
+      SDL_free(pref);
+      return dir / "imported";
+    }
+  }
+  return {};
+}
+
 std::unique_ptr<ports::IPresetRepository>
 make_repository(EngineKind kind, const DesktopCliOptions& options,
                 const std::optional<std::filesystem::path>& manifest) {
@@ -73,14 +93,26 @@ make_repository(EngineKind kind, const DesktopCliOptions& options,
     }
     return std::make_unique<BuiltinPresetRepository>(native_builtin_presets());
   }
+  std::unique_ptr<ports::IPresetRepository> bundled;
+  std::filesystem::path prefs;
   if (!manifest) {
-    return std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
+    bundled = std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
+  } else {
+    const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
+    prefs = preferences_path(options, *manifest);
+    bundled = std::make_unique<PathResolvingRepository>(
+        std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest, prefs),
+        options.presets_dir.value_or(manifest_dir));
   }
-  const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
-  return std::make_unique<PathResolvingRepository>(
-      std::make_unique<adapters::preset_manifest::PresetManifestRepository>(
-          *manifest, preferences_path(options, *manifest)),
-      options.presets_dir.value_or(manifest_dir));
+  const std::filesystem::path imported_dir = imported_dir_for(options, manifest);
+  if (imported_dir.empty() || (options.selftest && options.import_paths.empty())) {
+    return bundled;
+  }
+  if (prefs.empty()) {
+    prefs = imported_dir.parent_path() / "preferences.json";
+  }
+  return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(std::move(bundled),
+                                                                               imported_dir, prefs);
 }
 
 std::unique_ptr<ports::IVisualizerEngine>
@@ -106,6 +138,10 @@ make_engine(EngineKind kind, [[maybe_unused]] const DesktopCliOptions& options,
       if (std::filesystem::is_directory(textures, ec)) {
         config.texture_search_paths.push_back(textures.string());
       }
+    }
+    const std::filesystem::path imported_dir = imported_dir_for(options, manifest);
+    if (!imported_dir.empty()) {
+      config.texture_search_paths.push_back((imported_dir / "textures").string());
     }
     return std::make_unique<adapters::engine_projectm::ProjectMEngine>(std::move(config));
   }
@@ -193,14 +229,37 @@ std::unique_ptr<ports::ISettingsStore> make_settings_store(const DesktopCliOptio
       settings_path(options, *manifest));
 }
 
-std::unique_ptr<ui::IImageProvider> make_thumbnails(const DesktopCliOptions& options) {
-  const std::optional<std::filesystem::path> manifest =
-      options.manifest ? options.manifest : packaged_manifest();
-  if (!manifest) {
+std::filesystem::path resolve_imported_dir(const DesktopCliOptions& options) {
+  return imported_dir_for(options, active_manifest(options));
+}
+
+std::vector<std::filesystem::path> resolve_texture_dirs(const DesktopCliOptions& options) {
+  std::vector<std::filesystem::path> dirs;
+  const std::optional<std::filesystem::path> manifest = active_manifest(options);
+  if (manifest) {
+    dirs.push_back(options.presets_dir.value_or(manifest_dir_of(*manifest)) / "textures");
+  }
+  const std::filesystem::path imported = imported_dir_for(options, manifest);
+  if (!imported.empty()) {
+    dirs.push_back(imported / "textures");
+  }
+  return dirs;
+}
+
+std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options) {
+  const std::optional<std::filesystem::path> manifest = active_manifest(options);
+  std::vector<std::filesystem::path> dirs;
+  const std::filesystem::path imported = imported_dir_for(options, manifest);
+  if (!imported.empty()) {
+    dirs.push_back(imported);
+  }
+  if (manifest) {
+    dirs.push_back(options.presets_dir.value_or(manifest_dir_of(*manifest)));
+  }
+  if (dirs.empty()) {
     return nullptr;
   }
-  return std::make_unique<BackgroundImages>(
-      image_files_in(options.presets_dir.value_or(manifest_dir_of(*manifest))));
+  return std::make_unique<BackgroundImages>(image_files_in(std::move(dirs)));
 }
 
 std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,

@@ -64,6 +64,8 @@ std::string_view message_text(UiMessage message, InputMode mode) {
     return "No visuals in this mood";
   case UiMessage::FirstRunHint:
     return mode == InputMode::Pointer ? "Click for controls" : "Tap for controls, swipe to change";
+  case UiMessage::Custom:
+    return {};
   }
   return {};
 }
@@ -74,6 +76,8 @@ double message_seconds(UiMessage message) {
     return 0.0;
   case UiMessage::Hidden:
     return 6.0;
+  case UiMessage::Custom:
+    return 4.0;
   default:
     return 2.2;
   }

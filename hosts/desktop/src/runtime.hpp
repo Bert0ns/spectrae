@@ -2,6 +2,7 @@
 
 #include "app/session.hpp"
 #include "core/user_settings.hpp"
+#include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "ports/i_audio_source.hpp"
@@ -12,10 +13,12 @@
 #include "ui/i_image_provider.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spectrae::hosts::desktop {
 
@@ -47,8 +50,15 @@ struct Pipeline {
 [[nodiscard]] std::unique_ptr<ports::ISettingsStore>
 make_settings_store(const DesktopCliOptions& options);
 
-// The thumbnails of the preset pack, or null without one.
-[[nodiscard]] std::unique_ptr<ui::IImageProvider> make_thumbnails(const DesktopCliOptions& options);
+// The thumbnails of the preset pack and imported visuals, or null without either.
+[[nodiscard]] std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options);
+
+// Directory storing user-imported presets, textures, and thumbnails (separate from bundled packs).
+[[nodiscard]] std::filesystem::path resolve_imported_dir(const DesktopCliOptions& options);
+
+// Directories searched for textures referenced by presets (bundled and imported).
+[[nodiscard]] std::vector<std::filesystem::path>
+resolve_texture_dirs(const DesktopCliOptions& options);
 
 // Throws std::runtime_error when the engine cannot be created.
 [[nodiscard]] std::unique_ptr<Pipeline>

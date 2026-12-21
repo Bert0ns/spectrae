@@ -2338,9 +2338,11 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
     CHECK(rig.controller.settings().keep_screen_clean);
     CHECK(rig.controller.state().keep_screen_clean);
 
+    rig.controller.scroll_settings(10000.0F);
     click(rig.controller, "settings_performance");
     CHECK(rig.controller.settings().show_performance);
     CHECK(rig.controller.state().show_performance);
+    rig.controller.scroll_settings(-10000.0F);
 
     // Bass slider clamps and updates director live.
     rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 999});

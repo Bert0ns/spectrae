@@ -29,6 +29,8 @@ using ImageSource = std::function<std::optional<ui::RgbaImage>(const std::string
 
 // Keys are paths relative to `directory`, as in a preset manifest.
 [[nodiscard]] ImageSource image_files_in(std::filesystem::path directory);
+// Searches `directories` in order, returning the first matching image.
+[[nodiscard]] ImageSource image_files_in(std::vector<std::filesystem::path> directories);
 
 // An IImageProvider that reads and decodes on its own thread, so the render thread never waits: an
 // image is missing until it is ready. What was asked for last loads first, so while a list
@@ -45,6 +47,9 @@ public:
   BackgroundImages& operator=(const BackgroundImages&) = delete;
 
   [[nodiscard]] const ui::RgbaImage* find_image(std::string_view key) override;
+  // Clears a cached or previously-failed key so the next find_image() reloads it from disk
+  // (e.g. after a first-play thumbnail is captured for an imported preset).
+  void invalidate(std::string_view key);
 
 private:
   using Loaded = std::pair<std::string, std::optional<ui::RgbaImage>>;

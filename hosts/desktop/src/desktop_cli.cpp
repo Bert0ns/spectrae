@@ -58,7 +58,7 @@ std::string usage_text() {
          "                        [--engine auto|native|projectm|none] [--audio live|synthetic|"
          "PATH.wav]\n"
          "                        [--manifest PATH] [--prefs PATH] [--presets-dir DIR]\n"
-         "                        [--frames N] [--out TELEMETRY.json]\n"
+         "                        [--import PATH]... [--frames N] [--out TELEMETRY.json]\n"
          "       spectrae_desktop --selftest [--frames N] [--width W] [--height H] [--out PATH]\n"
          "                        [--screenshot PATH.png] [--engine ...] [--audio ...]\n"
          "                        [--manifest PATH]\n"
@@ -133,7 +133,8 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
       }
       opts.engine_given = true;
     } else if (arg == "--audio" || arg == "--manifest" || arg == "--prefs" ||
-               arg == "--presets-dir" || arg == "--out" || arg == "--screenshot") {
+               arg == "--presets-dir" || arg == "--out" || arg == "--screenshot" ||
+               arg == "--import") {
       const std::optional<std::string_view> text = value();
       if (!text || text->empty()) {
         return fail(std::format("{} needs a value", arg));
@@ -148,6 +149,8 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
         opts.presets_dir = std::filesystem::path(*text);
       } else if (arg == "--screenshot") {
         opts.screenshot = std::filesystem::path(*text);
+      } else if (arg == "--import") {
+        opts.import_paths.emplace_back(*text);
       } else {
         opts.out = std::filesystem::path(*text);
         opts.out_given = true;

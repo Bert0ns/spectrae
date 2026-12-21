@@ -56,7 +56,8 @@ Third-Party Software Notices
    - https://github.com/Omnibus-Type/Archivo
    - Copyright 2020 The Archivo Project Authors
 
-5. stb_truetype (1.28) and stb_image (2.32), compiled into spectrae_desktop.exe
+5. stb_truetype (1.28), stb_image (2.32), and stb_image_write (1.18), compiled into
+   spectrae_desktop.exe
    - License: public domain or MIT, used as public domain
    - https://github.com/nothings/stb
    - By Sean Barrett / RAD Game Tools.
@@ -65,3 +66,8 @@ Third-Party Software Notices
    - License: zlib License (nanosvg.txt)
    - https://github.com/memononen/nanosvg
    - Copyright (c) 2013-14 Mikko Mononen
+
+7. miniz (3.0.2), compiled into spectrae_desktop.exe
+   - License: MIT License (miniz.txt)
+   - https://github.com/richgel999/miniz
+   - Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC

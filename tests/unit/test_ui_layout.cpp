@@ -1688,17 +1688,16 @@ TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints ac
     CHECK(widget(top, "settings_keep_clean_title")->label == "Keep the screen clean");
     CHECK(widget(top, "settings_style_title")->label == "Style");
     CHECK(widget(top, "settings_style_subtitle")->label == "MilkDrop");
+    CHECK(widget(top, "settings_add_visuals_title")->label == "Add visuals");
+    CHECK(widget(top, "settings_export_liked_title")->label == "Export liked");
     CHECK(widget(top, "settings_restore_hidden_title")->label == "Hidden visuals");
     CHECK(widget(top, "settings_restore_hidden_subtitle")->label == "3 hidden");
     CHECK(widget(top, "settings_performance_title")->label == "Performance readout");
     CHECK(widget(top, "settings_performance_subtitle")->label ==
           "120 fps, scale 0.75, system sound");
 
-    // Unmerged rows must be omitted until their PRs land (#95, #70).
-    for (const std::string_view omitted :
-         {"settings_add_visuals", "settings_export_liked", "settings_about"}) {
-      CHECK(widget(top, omitted) == std::nullopt);
-    }
+    // Unmerged rows must be omitted until their PRs land (#70).
+    CHECK(widget(top, "settings_about") == std::nullopt);
 
     // Scrolled end also passes all lint rules.
     UiState scrolled_state = base;

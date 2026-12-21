@@ -110,6 +110,8 @@ enum class UiAction : std::uint8_t {
   HideVisual, // Never show this again. Offers Undo.
   Undo,
   UnhideAll,
+  ImportVisuals,
+  ExportLiked,
   SetPool,          // UiActionArgs::pool
   SetPace,          // UiActionArgs::seconds
   SetBassReaction,  // UiActionArgs::percent
@@ -153,6 +155,7 @@ enum class UiMessage : std::uint8_t {
   LikedPoolEmpty,
   MoodPoolEmpty,
   FirstRunHint,
+  Custom, // Uses UiState::custom_message.
 };
 
 [[nodiscard]] std::string_view message_text(UiMessage message, InputMode mode);
@@ -308,6 +311,7 @@ struct UiState {
   // Thumbnail keys for Calm, Flow, and Wild while What plays next is open.
   std::array<std::string, 3> mood_thumbnails{};
   std::size_t hidden_count = 0;
+  std::size_t liked_count = 0;
   bool skip_flashing = false;
   bool keep_screen_clean = false;
   int bass_reaction_percent = 100;
@@ -318,7 +322,8 @@ struct UiState {
   LibraryFilter library_filter = LibraryFilter::All;
 
   UiMessage message = UiMessage::None;
-  bool heart = false; // The large heart after a like.
+  std::string custom_message{}; // Shown when message == UiMessage::Custom.
+  bool heart = false;           // The large heart after a like.
 
   float fps = 60.0F;
   float internal_scale = 1.0F;

@@ -345,10 +345,10 @@ class NoticeTest(unittest.TestCase):
         mit_end = "THE SOFTWARE IS PROVIDED \"AS IS\""
         for platform_name in ("linux", "android"):
             notice = build_notice.build_notice(platform_name)
-            # projectm-eval, hlslparser, and GLM each carry the whole MIT permission text; the OFL
-            # opens its own with the same words.
-            self.assertEqual(notice.count("Permission is hereby granted, free of charge"), 4)
-            self.assertEqual(notice.count(mit_end), 3)
+            # projectm-eval, hlslparser, GLM, and miniz each carry the whole MIT permission text;
+            # the OFL opens its own with the same words.
+            self.assertEqual(notice.count("Permission is hereby granted, free of charge"), 5)
+            self.assertEqual(notice.count(mit_end), 4)
             for needle in ("Nullsoft", "Adrien Descamps", "Alan Ott", "Sam Lantinga",
                            "Mikko Mononen", "The Archivo Project Authors", "SIL OPEN FONT LICENSE Version 1.1",
                            "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"):  # fmt: skip

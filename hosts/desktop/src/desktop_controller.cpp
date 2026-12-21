@@ -33,8 +33,8 @@ constexpr double kPanelFloor = 0.05;
 // out: renderers read them when they draw. `visuals_same` tracks changes to `state_.visuals`
 // without deep-comparing or copying the vector.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
-  if (a.screen != b.screen || a.message != b.message || a.heart != b.heart ||
-      a.start_hint != b.start_hint || a.focused_id != b.focused_id ||
+  if (a.screen != b.screen || a.message != b.message || a.custom_message != b.custom_message ||
+      a.heart != b.heart || a.start_hint != b.start_hint || a.focused_id != b.focused_id ||
       a.focus_visible != b.focus_visible || a.hovered_id != b.hovered_id ||
       a.tooltip != b.tooltip || a.panel_leaving != b.panel_leaving ||
       a.show_performance != b.show_performance) {
@@ -72,7 +72,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   case UiScreen::Settings:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
            a.can_switch_style == b.can_switch_style && a.hidden_count == b.hidden_count &&
-           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
+           a.liked_count == b.liked_count && a.skip_flashing == b.skip_flashing &&
+           a.keep_screen_clean == b.keep_screen_clean &&
            a.bass_reaction_percent == b.bass_reaction_percent && a.audio_source == b.audio_source &&
            a.demo_mode == b.demo_mode && a.output_device == b.output_device &&
            a.audio_output_devices == b.audio_output_devices &&
@@ -195,6 +196,12 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "settings_style") {
     return ui_action(UiAction::ToggleEngine);
+  }
+  if (id == "settings_add_visuals") {
+    return ui_action(UiAction::ImportVisuals);
+  }
+  if (id == "settings_export_liked") {
+    return ui_action(UiAction::ExportLiked);
   }
   if (id == "settings_restore_hidden") {
     return ui_action(UiAction::UnhideAll);
@@ -882,11 +889,25 @@ void DesktopController::show_message(UiMessage message) {
 
 void DesktopController::clear_message() {
   message_ = UiMessage::None;
+  custom_message_.clear();
   message_left_ = 0.0;
   heart_left_ = 0.0;
   if (state_.focused_id == "undo") {
     state_.focused_id.clear();
   }
+}
+
+void DesktopController::show_status_message(std::string text) {
+  if (text.empty()) {
+    return;
+  }
+  if (message_ == UiMessage::Hidden) {
+    return; // Never clobber an active Undo toast.
+  }
+  custom_message_ = std::move(text);
+  message_ = UiMessage::Custom;
+  message_left_ = ui::message_seconds(UiMessage::Custom);
+  sync();
 }
 
 void DesktopController::hide_visual() {
@@ -1144,6 +1165,16 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::UnhideAll:
     if (visuals() != nullptr) {
       visuals()->unhide_all();
+    }
+    break;
+  case UiAction::ImportVisuals:
+    request = HostRequest::ImportVisuals;
+    break;
+  case UiAction::ExportLiked:
+    if (visuals() == nullptr || visuals()->liked_count() == 0U) {
+      show_message(UiMessage::LikedPoolEmpty);
+    } else {
+      request = HostRequest::ExportLiked;
     }
     break;
   case UiAction::SetPool:
@@ -1448,6 +1479,7 @@ void DesktopController::project_playback() {
   if (const app::Director* const source = visuals()) {
     state_.pool = source->pool();
     state_.hidden_count = source->hidden_count();
+    state_.liked_count = source->liked_count();
     if (state_.screen == UiScreen::Mood) {
       state_.mood_thumbnails = {
           mood_thumbnail_for(*source, core::Mood::Calm),
@@ -1458,6 +1490,7 @@ void DesktopController::project_playback() {
   } else {
     state_.pool = settings_.pool;
     state_.hidden_count = 0;
+    state_.liked_count = 0;
     state_.mood_thumbnails = {};
   }
   state_.interval_seconds = settings_.auto_advance_seconds;
@@ -1475,6 +1508,7 @@ void DesktopController::sync() {
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
+  state_.custom_message = state_.message == UiMessage::Custom ? custom_message_ : std::string{};
   state_.heart = !keep_clean && heart_left_ > 0.0;
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));

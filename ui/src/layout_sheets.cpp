@@ -1328,9 +1328,12 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     item.button_w = std::clamp(natural_btn_w, f.px(48.0F), std::max(f.px(48.0F), max_btn_w));
     const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
-    item.sub_density = f.text;
-    const float text_h = line_height(row_title_style, item.label_density) +
-                         (item.subtitle.empty() ? 0.0F : row_sub_lh);
+    item.sub_density = !item.subtitle.empty()
+                           ? fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d)
+                           : f.text;
+    const float text_h =
+        line_height(row_title_style, item.label_density) +
+        (item.subtitle.empty() ? 0.0F : line_height(row_sub_style, item.sub_density));
     item.height = std::max({f.px(56.0F), btn_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
     items.push_back(std::move(item));
   };
@@ -1383,6 +1386,12 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   push_button_row("settings_style", "Style", style_sub, "Change", false, state.can_switch_style);
 
   push_section("settings_section_visuals", "Your visuals", false);
+  push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add", false,
+                  true);
+  push_divider();
+  push_button_row("settings_export_liked", "Export liked", "One .zip", "Export", false,
+                  state.liked_count > 0U);
+  push_divider();
   push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub, "Restore all", false,
                   state.hidden_count > 0U);
 
