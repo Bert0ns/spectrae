@@ -6,6 +6,7 @@ add_library(spectrae_ui STATIC
   src/layout_controls.cpp
   src/layout_floating.cpp
   src/layout_sheets.cpp
+  src/layout_tv.cpp
   src/layout_lint.cpp
   src/scene_registry.cpp
   src/software_raster.cpp

@@ -138,8 +138,9 @@ LintReport lint_layout(const LayoutResult& layout) {
     const Rect shown = visible_rect(w);
     const bool clipped_away = w.clip_rect.has_value() && (shown.w <= 0.0F || shown.h <= 0.0F);
 
-    // 2. TV overscan safe area (5%)
-    if (layout.viewport.is_tv && !clipped_away) {
+    // 2. TV overscan safe area (5%). The picture and the cards that scroll past the edge may reach
+    // into it.
+    if (layout.viewport.is_tv && !clipped_away && !w.overscan_exempt) {
       const float x1 = shown.x;
       const float y1 = shown.y;
       const float x2 = shown.x + shown.w;
@@ -185,6 +186,23 @@ LintReport lint_layout(const LayoutResult& layout) {
 
     if (w.focusable) {
       focusable_ids.insert(w.id);
+    }
+
+    // The outline and the larger card of the focused widget stay inside the safe area, however
+    // far its row scrolls.
+    if (layout.viewport.is_tv && layout.focus_visible && !clipped_away && w.focusable &&
+        w.id == layout.focused_id) {
+      const Rect around = w.focus_rect.value_or(w.rect);
+      const float reach = layout.focus_outset_px;
+      if (around.x - reach < safe_min_x || around.y - reach < safe_min_y ||
+          around.x + around.w + reach > safe_max_x || around.y + around.h + reach > safe_max_y) {
+        report.tv_overscan_ok = false;
+        report.violations.push_back(LintViolation{
+            .rule = LintRule::TvOverscanSafeArea,
+            .widget_id = w.id,
+            .message = "focus outline outside 5% TV overscan safe area",
+        });
+      }
     }
   }
 

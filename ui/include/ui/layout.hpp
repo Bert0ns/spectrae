@@ -5,6 +5,7 @@
 #include "ui/theme.hpp"
 #include "ui/ui_state.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -59,6 +60,18 @@ struct WidgetBox {
   float ring_px = 0.0F;
   bool passive = false; // Only drawn: clicks and the pointer go to what is below.
   bool reveal = false;  // Fades and slides in with AnimationTag::Reveal, like the whole panel.
+
+  // TV focus. A button with `focus_fill` turns white with dark text while it has the focus, and so
+  // do the labels and icons that name it as `focus_owner`. `focus_scale` grows the widget and its
+  // owned ones around its center. `focus_rect` is what the outline goes around, `focus_ring_dp` a
+  // wider outline without a gap (the library cards).
+  bool focus_fill = false;
+  float focus_scale = 1.0F;
+  float focus_ring_dp = 0.0F;
+  std::optional<Rect> focus_rect{};
+  std::string focus_owner{};
+  // The picture and cards that scroll past the screen edge may reach into the TV overscan area.
+  bool overscan_exempt = false;
 };
 
 struct FocusLink {
@@ -84,6 +97,9 @@ struct LibraryScrollInfo {
   float chips_max_scroll = 0.0F;
   std::size_t filtered_count = 0;
   std::size_t laid_out_cards = 0;
+  // TV: where each row (by TvRow) is scrolled to once the focus is in view, and which rows exist.
+  std::array<float, kTvRowCount> tv_row_scroll{};
+  std::array<bool, kTvRowCount> tv_row_present{};
 };
 
 struct SettingsScrollInfo {
@@ -103,6 +119,8 @@ struct LayoutResult {
   bool overlay_visible = true;
   bool visual_covered = false; // An opaque background fills the viewport.
   bool focus_visible = false;  // Draw the ring around focused_id.
+  // How far the outline of the focused widget reaches past its box, in pixels.
+  float focus_outset_px = 0.0F;
   std::string initial_focus_id;
   std::string focused_id;
   LibraryScrollInfo library_scroll{};

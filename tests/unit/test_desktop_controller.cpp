@@ -7,6 +7,7 @@
 #include "ports/i_clock.hpp"
 #include "ports/i_settings_store.hpp"
 #include "ui/layout.hpp"
+#include "ui/layout_lint.hpp"
 #include "ui/software_raster.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
@@ -25,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -872,7 +874,7 @@ TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo"
   const std::string second = rig.current_id();
   controller.handle_key(Key::Left);
   CHECK(rig.current_id() == second);
-  CHECK(state.focused_id == "play_pause_lock");
+  CHECK(state.focused_id == "prev"); // Previous, then Next: the first focus is Next.
 
   controller.dispatch(UiAction::HideVisual);
   CHECK(state.focused_id == "undo");
@@ -2484,4 +2486,354 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
   CHECK(controller.state().screen == UiScreen::Controls);
   open(controller, UiScreen::Settings);
   CHECK(controller.state().settings_scroll_offset == 0.0F);
+}
+
+namespace {
+
+// 32 visuals as the starter pack has them, with thumbnails, moods, and a few likes.
+std::vector<core::PresetMetadata> tv_pack() {
+  std::vector<core::PresetMetadata> presets = numbered_presets(32);
+  for (std::size_t i = 0; i < presets.size(); ++i) {
+    presets[i].avg_motion = i % 3U == 0U ? 0.01F : i % 3U == 1U ? 0.03F : 0.08F;
+    presets[i].thumbnail = "thumb_" + std::to_string(i);
+    presets[i].favorite = i == 4 || i == 17 || i == 29;
+  }
+  return presets;
+}
+
+// A running session on a Fire TV with a remote.
+struct TvRig : Rig {
+  TvRig() : Rig(tv_pack()) {
+    controller.set_viewport(ui::tv_viewport());
+    controller.set_input_mode(ui::InputMode::DPad);
+    core::UserSettings settings;
+    settings.photosensitivity_accepted = true;
+    settings.first_run_done = true;
+    controller.set_settings(settings);
+  }
+
+  [[nodiscard]] ui::LayoutResult layout() const {
+    return ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
+  }
+  [[nodiscard]] std::string focus() const {
+    return layout().focused_id;
+  }
+  void press_key(Key key, int times = 1) {
+    for (int i = 0; i < times; ++i) {
+      controller.handle_key(key);
+    }
+  }
+  // Every screen of the TV passes every lint, however the focus got there.
+  void check_lint() const {
+    const ui::LintReport report = ui::lint_layout(layout());
+    for (const ui::LintViolation& violation : report.violations) {
+      FAIL_CHECK(violation.widget_id << ": " << violation.message);
+    }
+  }
+};
+
+} // namespace
+
+TEST_CASE("the TV hint shows for 8 seconds or until the first key", "[desktop][tv]") {
+  {
+    TvRig rig;
+    rig.controller.show_first_run_if_needed();
+    CHECK(rig.controller.state().start_hint);
+    CHECK(rig.controller.state().has_content());
+    rig.controller.tick(7.9);
+    CHECK(rig.controller.state().start_hint);
+    rig.controller.tick(0.2);
+    CHECK_FALSE(rig.controller.state().start_hint);
+    CHECK_FALSE(rig.controller.state().has_content());
+  }
+  {
+    // The first key ends it and still does its job.
+    TvRig rig;
+    rig.controller.show_first_run_if_needed();
+    const std::string first = rig.current_id();
+    rig.controller.handle_key(Key::Right);
+    CHECK_FALSE(rig.controller.state().start_hint);
+    CHECK(rig.current_id() != first);
+    CHECK(rig.controller.state().screen == UiScreen::None);
+  }
+  {
+    // OK shows the controls and the hint is gone.
+    TvRig rig;
+    rig.controller.show_first_run_if_needed();
+    rig.controller.handle_key(Key::Enter);
+    CHECK_FALSE(rig.controller.state().start_hint);
+    CHECK(rig.controller.state().screen == UiScreen::Controls);
+  }
+  {
+    // After the first-run screen, not before.
+    TvRig rig;
+    rig.controller.set_settings(core::UserSettings{});
+    rig.controller.show_first_run_if_needed();
+    REQUIRE(rig.controller.state().screen == UiScreen::FirstRun);
+    CHECK_FALSE(rig.controller.state().start_hint);
+    rig.controller.dispatch(UiAction::AcceptFirstRun);
+    CHECK(rig.controller.state().screen == UiScreen::None);
+    CHECK(rig.controller.state().start_hint);
+    CHECK(rig.controller.state().message == UiMessage::None);
+  }
+  {
+    // A phone has none.
+    Rig rig;
+    rig.controller.set_viewport(ui::mobile_viewport());
+    core::UserSettings settings;
+    settings.photosensitivity_accepted = true;
+    rig.controller.set_settings(settings);
+    rig.controller.show_first_run_if_needed();
+    CHECK_FALSE(rig.controller.state().start_hint);
+  }
+}
+
+TEST_CASE("with the controls hidden the remote changes, likes, opens, and leaves",
+          "[desktop][tv]") {
+  TvRig rig;
+  const std::string first = rig.current_id();
+  rig.press_key(Key::Right);
+  const std::string second = rig.current_id();
+  CHECK(second != first);
+  rig.press_key(Key::Left);
+  CHECK(rig.current_id() == first);
+  CHECK(rig.controller.state().screen == UiScreen::None);
+
+  const bool liked = rig.session.director().current_preset()->favorite;
+  rig.press_key(Key::Up);
+  CHECK(rig.session.director().current_preset()->favorite != liked);
+  CHECK(rig.controller.state().screen == UiScreen::None);
+
+  rig.press_key(Key::Enter); // OK.
+  CHECK(rig.controller.state().screen == UiScreen::Controls);
+  CHECK(rig.focus() == "next");
+  rig.press_key(Key::Escape); // Back hides the controls.
+  CHECK(rig.controller.state().screen == UiScreen::None);
+
+  rig.press_key(Key::Down);
+  CHECK(rig.controller.state().screen == UiScreen::Library);
+  rig.press_key(Key::Escape);
+  CHECK(rig.controller.state().screen == UiScreen::Controls);
+  rig.press_key(Key::Escape);
+  CHECK(rig.controller.state().screen == UiScreen::None);
+  CHECK(rig.controller.handle_key(Key::Escape) == HostRequest::Quit); // Back leaves.
+}
+
+TEST_CASE("the remote reaches every TV control and the focus returns after a sheet",
+          "[desktop][tv][focus]") {
+  TvRig rig;
+  rig.press_key(Key::Enter);
+  REQUIRE(rig.focus() == "next");
+
+  // Right walks the row; every control is one press away from the last.
+  const std::array<std::string_view, 7> row{
+      "prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"};
+  rig.press_key(Key::Left);
+  std::vector<std::string> seen;
+  for (std::size_t i = 0; i < row.size(); ++i) {
+    seen.push_back(rig.focus());
+    rig.press_key(Key::Right);
+  }
+  CHECK(seen == std::vector<std::string>(row.begin(), row.end()));
+  CHECK(rig.focus() == "prev"); // Wrapped.
+  rig.check_lint();
+
+  // OK on Library, Mood, and More opens them. Back closes them with the focus where it was.
+  for (const auto& [id, screen] :
+       {std::pair{"presets_drawer", UiScreen::Library}, std::pair{"mood", UiScreen::Mood},
+        std::pair{"more", UiScreen::More}}) {
+    INFO("button=" << id);
+    while (rig.focus() != id) {
+      rig.press_key(Key::Right);
+    }
+    rig.press_key(Key::Enter);
+    REQUIRE(rig.controller.state().screen == screen);
+    rig.check_lint();
+    rig.press_key(Key::Escape);
+    CHECK(rig.controller.state().screen == UiScreen::Controls);
+    CHECK(rig.focus() == id);
+  }
+
+  // Like, Stay, Previous, and Next act on the visual.
+  while (rig.focus() != "favorite") {
+    rig.press_key(Key::Left);
+  }
+  const bool liked = rig.session.director().current_preset()->favorite;
+  rig.press_key(Key::Enter);
+  CHECK(rig.session.director().current_preset()->favorite != liked);
+  rig.press_key(Key::Left);
+  CHECK(rig.focus() == "play_pause_lock");
+  rig.press_key(Key::Enter);
+  CHECK(rig.session.director().is_locked());
+  rig.press_key(Key::Left);
+  rig.press_key(Key::Enter);
+  const std::string after_next = rig.current_id();
+  rig.press_key(Key::Left);
+  rig.press_key(Key::Enter);
+  CHECK(rig.current_id() != after_next);
+}
+
+TEST_CASE("Mood and More on a TV: Back closes them, and Back leaves Settings",
+          "[desktop][tv][focus]") {
+  TvRig rig;
+  rig.press_key(Key::Enter);
+  for (const UiScreen sheet : {UiScreen::Mood, UiScreen::More, UiScreen::Library}) {
+    rig.controller.dispatch(UiAction::OpenScreen, {.screen = sheet});
+    rig.check_lint();
+    rig.press_key(Key::Escape);
+    CHECK(rig.controller.state().screen == UiScreen::Controls);
+  }
+  // More -> Settings -> Back: Controls, with More focused again.
+  while (rig.focus() != "more") {
+    rig.press_key(Key::Right);
+  }
+  rig.press_key(Key::Enter);
+  REQUIRE(rig.controller.state().screen == UiScreen::More);
+  rig.press_key(Key::Down); // Settings.
+  rig.press_key(Key::Enter);
+  REQUIRE(rig.controller.state().screen == UiScreen::Settings);
+  rig.check_lint();
+  rig.press_key(Key::Escape);
+  CHECK(rig.controller.state().screen == UiScreen::Controls);
+  CHECK(rig.focus() == "more");
+
+  // No sound yet, over the visual: Back closes it.
+  rig.controller.dispatch(UiAction::HideOverlay);
+  rig.controller.set_no_sound_enabled(true);
+  rig.controller.tick(10.5);
+  REQUIRE(rig.controller.state().screen == UiScreen::NoSound);
+  rig.check_lint();
+  rig.press_key(Key::Escape);
+  CHECK(rig.controller.state().screen == UiScreen::None); // Back to the visual.
+}
+
+TEST_CASE("a library of 32 on a TV: every visual is reachable and OK plays it",
+          "[desktop][tv][library]") {
+  TvRig rig;
+  rig.press_key(Key::Down);
+  REQUIRE(rig.controller.state().screen == UiScreen::Library);
+  REQUIRE(rig.controller.state().visuals.size() == 32U);
+  CHECK(rig.controller.state().library_cache != nullptr);
+
+  const auto visual_of = [&rig](const std::string& card) -> std::string {
+    const std::vector<ui::TvRowItems> rows =
+        ui::tv_rows(rig.controller.state().visuals, ui::LibraryFilter::All);
+    const std::optional<ui::TvCardRef> ref = ui::tv_card_ref(card);
+    REQUIRE(ref.has_value());
+    const std::optional<std::size_t> index = ui::tv_card_visual(rows, *ref);
+    REQUIRE(index.has_value());
+    return rig.controller.state().visuals[*index].id;
+  };
+
+  // The library opens on the playing visual.
+  CHECK(visual_of(rig.focus()) == rig.current_id());
+  rig.check_lint();
+
+  // Go to the top left, then walk every row to its end.
+  rig.press_key(Key::Up, 4);
+  rig.press_key(Key::Left, 40);
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Liked, 0));
+  std::set<std::string> visuals;
+  std::set<std::string> cards;
+  for (std::size_t row = 0; row < 4U; ++row) {
+    rig.press_key(Key::Left, 40);
+    for (int step = 0; step < 40; ++step) {
+      const std::string card = rig.focus();
+      cards.insert(card);
+      visuals.insert(visual_of(card));
+      rig.check_lint();
+      rig.press_key(Key::Right);
+      if (rig.focus() == card) {
+        break;
+      }
+    }
+    rig.press_key(Key::Down);
+  }
+  CHECK(visuals.size() == 32U);
+  CHECK(cards.size() == 35U); // 32 and the 3 liked ones again.
+
+  // Rows remember their column: three to the right in Calm, then Down, Right, and back Up.
+  rig.press_key(Key::Up, 4);
+  rig.press_key(Key::Down); // Calm.
+  rig.press_key(Key::Left, 40);
+  rig.press_key(Key::Right, 3);
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Calm, 3));
+  rig.press_key(Key::Down); // Flow had the focus in its last card, and still remembers it.
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 10));
+  rig.press_key(Key::Left, 4);
+  rig.press_key(Key::Up);
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Calm, 3));
+  rig.press_key(Key::Down);
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 6));
+  rig.check_lint();
+
+  // The preview is the focused card's thumbnail, and nothing is loaded yet.
+  const std::string focused_visual = visual_of(rig.focus());
+  const std::string playing = rig.current_id();
+  const ui::LayoutResult layout = rig.layout();
+  for (const ui::WidgetBox& w : layout.widgets) {
+    if (w.id == "tv_preview") {
+      CHECK(w.image_key == "thumb_" + focused_visual.substr(1));
+    }
+  }
+  CHECK(rig.current_id() == playing);
+
+  // OK plays it and shows the controls.
+  rig.press_key(Key::Enter);
+  CHECK(rig.current_id() == focused_visual);
+  CHECK(rig.controller.state().screen == UiScreen::Controls);
+}
+
+TEST_CASE("the TV library scrolls its rows and keeps the focus in view", "[desktop][tv][library]") {
+  TvRig rig;
+  rig.press_key(Key::Down);
+  rig.press_key(Key::Up, 4);
+  rig.press_key(Key::Down, 2); // Flow, 11 cards.
+  rig.press_key(Key::Left, 40);
+  const ui::UiState& state = rig.controller.state();
+  CHECK(state.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)] == 0.0F);
+  rig.press_key(Key::Right, 9);
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 9));
+  const float scrolled = state.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)];
+  CHECK(scrolled > 0.0F);
+  CHECK(state.tv_row_columns[static_cast<std::size_t>(ui::TvRow::Flow)] == 9U);
+  rig.check_lint();
+
+  // Going back one card does not move the row: it only scrolls when the focus would leave.
+  rig.press_key(Key::Left);
+  CHECK(state.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)] == Catch::Approx(scrolled));
+  rig.press_key(Key::Left, 8);
+  CHECK(state.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)] == 0.0F);
+
+  // Closing and reopening starts over at the playing visual.
+  rig.press_key(Key::Escape);
+  rig.press_key(Key::Escape);
+  rig.press_key(Key::Down);
+  CHECK(state.screen == UiScreen::Library);
+  CHECK(rig.focus() != ui::tv_card_id(ui::TvRow::Flow, 9));
+}
+
+TEST_CASE("on a TV the focus moves to Undo when it appears and OK presses it",
+          "[desktop][tv][focus]") {
+  TvRig rig;
+  const std::string playing = rig.current_id();
+  rig.press_key(Key::Enter);
+  while (rig.focus() != "more") {
+    rig.press_key(Key::Right);
+  }
+  rig.press_key(Key::Enter);
+  REQUIRE(rig.controller.state().screen == UiScreen::More);
+  CHECK(rig.focus() == "more_hide");
+  rig.press_key(Key::Enter); // Never show this again.
+  CHECK(rig.current_id() != playing);
+  CHECK(rig.controller.state().screen == UiScreen::Controls);
+  CHECK(rig.controller.state().message == UiMessage::Hidden);
+  CHECK(rig.focus() == "undo");
+  rig.check_lint();
+  // The panel waits for it for its full 6 seconds, even though the focus is on Undo.
+  rig.controller.tick(5.0);
+  CHECK(rig.controller.state().message == UiMessage::Hidden);
+  rig.press_key(Key::Enter);
+  CHECK(rig.current_id() == playing);
+  CHECK(rig.controller.state().message == UiMessage::None);
 }

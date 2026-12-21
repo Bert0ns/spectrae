@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -76,6 +77,15 @@ LayoutResult make_valid_layout(Viewport vp, InputMode mode) {
   return ui::compute_layout(state, vp, mode);
 }
 
+const WidgetBox* find_widget_ptr(const LayoutResult& layout, std::string_view id) {
+  for (const WidgetBox& w : layout.widgets) {
+    if (w.id == id) {
+      return &w;
+    }
+  }
+  return nullptr;
+}
+
 bool has_rule(const LintReport& report, LintRule rule) {
   return std::any_of(report.violations.begin(), report.violations.end(),
                      [rule](const ui::LintViolation& v) { return v.rule == rule; });
@@ -85,7 +95,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 26);
+  REQUIRE(scenes.size() == 28);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -298,22 +308,22 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and library cards
   CHECK(eval.layout.focused_id == "next");
   REQUIRE(eval.focus_chain.size() == 4);
   CHECK(eval.focus_chain[0] == "next"); // docs/ui/spec.md: the first focus on TV.
-  CHECK(eval.focus_chain[1] == "play_pause_lock");
+  CHECK(eval.focus_chain[1] == "prev"); // The TV row reads Previous, Next, Stay, Like, ...
   CHECK(eval.focus_chain[2] == "next");
   CHECK(eval.focus_chain[3] == "next");
 
   // Wrapping left from the first button lands on the last one.
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
-  CHECK(ui::apply_dpad_sequence(eval.layout, "favorite", left_key) == "more");
+  CHECK(ui::apply_dpad_sequence(eval.layout, "prev", left_key) == "more");
 
-  // In the library, Down walks from close -> chip -> cards, Right moves across columns, and Back
-  // returns to close.
+  // On a phone with a remote, Down walks from close -> chip -> cards, Right moves across columns,
+  // and Back returns to close.
   const auto library_it = std::find_if(scenes.begin(), scenes.end(), [](const SceneSpec& s) {
     return s.id == "library_first_page";
   });
   REQUIRE(library_it != scenes.end());
   const LayoutResult library_layout =
-      ui::compute_layout(library_it->state, ui::tv_viewport(), InputMode::DPad);
+      ui::compute_layout(library_it->state, ui::mobile_viewport(), InputMode::DPad);
   const std::array<DPadKey, 1> down{DPadKey::Down};
   const std::array<DPadKey, 1> up{DPadKey::Up};
   const std::array<DPadKey, 1> right{DPadKey::Right};
@@ -453,6 +463,8 @@ TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint
       } else if (screen == UiScreen::NoSound) {
         CHECK(has("got_it"));
         CHECK_FALSE(has("close"));
+      } else if (screen == UiScreen::Library && vp.is_tv) {
+        CHECK_FALSE(has("close")); // Back leaves the TV library.
       } else {
         CHECK(has("close"));
       }
@@ -669,6 +681,9 @@ TEST_CASE("Library virtualizes 2-column grid, shows counts, badges, and clips cl
   presets[2].author = "Some Author";
 
   for (const Viewport& vp : ui::default_viewports()) {
+    if (vp.is_tv) {
+      continue; // Rows of cards instead of a grid: see the TV library tests.
+    }
     UiState state = library_state(presets);
     state.visual_id = "0";
     state.skip_flashing = true;
@@ -1775,6 +1790,418 @@ TEST_CASE("Settings slider fill tracks bass reaction percentage", "[ui][layout][
   const float track_w = widget(l_full, "settings_bass_track")->rect.w;
   CHECK(widget(l_mid, "settings_bass_fill")->rect.w == Catch::Approx(track_w * 0.5F));
   CHECK(widget(l_full, "settings_bass_fill")->rect.w == Catch::Approx(track_w));
+}
+
+// A library of 32 visuals as the starter pack has them: 9 calm, 16 flow, 7 wild, some liked.
+std::vector<ui::VisualItem> pack_visuals() {
+  std::vector<ui::VisualItem> visuals;
+  for (std::size_t i = 0; i < 32; ++i) {
+    visuals.push_back({.id = "v" + std::to_string(i),
+                       .title = "Visual " + std::to_string(i),
+                       .author = "Author",
+                       .mood = i < 9    ? core::Mood::Calm
+                               : i < 25 ? core::Mood::Flow
+                                        : core::Mood::Wild,
+                       .liked = i == 3 || i == 12 || i == 30,
+                       .thumbnail = "thumb_" + std::to_string(i)});
+  }
+  return visuals;
+}
+
+UiState tv_library_state(std::string focused = {}) {
+  UiState state{.screen = UiScreen::Library};
+  state.visuals = pack_visuals();
+  state.visual_id = "v5";
+  state.title = "Visual 5";
+  state.focused_id = std::move(focused);
+  return state;
+}
+
+float to_dp(const Viewport& vp, float px) {
+  return px / vp.density_scale;
+}
+
+TEST_CASE("the TV controls are one row of labeled buttons, first focus on Next",
+          "[ui][tv][layout]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state{.screen = UiScreen::Controls,
+                .visual_id = "a",
+                .title = "Mashup (13)",
+                .author = "Royal",
+                .pool = core::PlaybackPool::Calm,
+                .seconds_left = 14};
+  const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+  CHECK(ui::lint_layout(layout).passed());
+  CHECK(layout.initial_focus_id == "next");
+  CHECK(layout.focused_id == "next");
+
+  const std::array<std::pair<std::string_view, std::string_view>, 7> expected{{
+      {"prev", "Previous"},
+      {"next", "Next"},
+      {"play_pause_lock", "Stay"},
+      {"favorite", "Like"},
+      {"presets_drawer", "Library"},
+      {"mood", "Mood"},
+      {"more", "More"},
+  }};
+  float last_x = 0.0F;
+  float row_y = -1.0F;
+  for (const auto& [id, word] : expected) {
+    const WidgetBox* button = nullptr;
+    const WidgetBox* label = nullptr;
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.id == id) {
+        button = &w;
+      } else if (w.id == std::string(id) + "_label") {
+        label = &w;
+      }
+    }
+    INFO("button=" << id);
+    REQUIRE(button != nullptr);
+    REQUIRE(label != nullptr);
+    CHECK(label->label == word);
+    CHECK(button->label.empty()); // The word is drawn by its own text.
+    CHECK(button->focusable);
+    CHECK(to_dp(vp, button->rect.h) == Catch::Approx(68.0F));
+    CHECK(button->rect.x > last_x); // One row, in this order.
+    last_x = button->rect.x;
+    row_y = row_y < 0.0F ? button->rect.y : row_y;
+    CHECK(button->rect.y == Catch::Approx(row_y));
+    CHECK(button->accessible_label != "Back");
+    CHECK(label->label != "Back");
+  }
+  // Name, ring, and the pool next to the countdown.
+  const auto text = [&layout](std::string_view id) {
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.id == id) {
+        return w.label;
+      }
+    }
+    return std::string();
+  };
+  CHECK(text("preset_title") == "Mashup (13)");
+  CHECK(text("preset_author") == "Royal");
+  CHECK(text("mood_name") == "Calm");
+  CHECK(text("mood_detail") == "next in 14 s");
+  CHECK(find_widget_ptr(layout, "stay_ring") != nullptr);
+
+  // The panel has radius 36 dp.
+  const WidgetBox* dock = find_widget_ptr(layout, "transport_dock");
+  REQUIRE(dock != nullptr);
+  CHECK(to_dp(vp, dock->corner_radius) == Catch::Approx(36.0F));
+}
+
+TEST_CASE("the focused TV button is white with dark text and the others are not",
+          "[ui][tv][layout]") {
+  const Viewport vp = ui::tv_viewport();
+  const ui::UiTheme theme = ui::default_dark_theme();
+  for (const std::string_view focused :
+       {"prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"}) {
+    UiState state{.screen = UiScreen::Controls, .title = "T", .focused_id = std::string(focused)};
+    const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+    INFO("focused=" << focused);
+    CHECK(ui::lint_layout(layout).passed());
+    for (const WidgetBox& w : layout.widgets) {
+      if (!w.focusable || w.id == "undo") {
+        continue;
+      }
+      const WidgetBox* label = find_widget_ptr(layout, w.id + "_label");
+      REQUIRE(label != nullptr);
+      const bool is_focused = w.id == focused;
+      CHECK((w.bg_rgba.r == theme.ink.r && w.bg_rgba.a == 255U) == is_focused);
+      CHECK(label->fg_rgba.r == (is_focused ? theme.ink_on_light.r : theme.ink.r));
+    }
+  }
+}
+
+TEST_CASE("the TV controls move the focus along the row and wrap", "[ui][tv][dpad]") {
+  const LayoutResult layout = ui::compute_layout(
+      UiState{.screen = UiScreen::Controls, .title = "T"}, ui::tv_viewport(), InputMode::DPad);
+  const std::array<std::string_view, 7> order{
+      "prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"};
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    const std::array<DPadKey, 1> right{DPadKey::Right};
+    const std::array<DPadKey, 1> left{DPadKey::Left};
+    CHECK(ui::apply_dpad_sequence(layout, std::string(order[i]), right) ==
+          order[(i + 1U) % order.size()]);
+    CHECK(ui::apply_dpad_sequence(layout, std::string(order[i]), left) ==
+          order[(i + order.size() - 1U) % order.size()]);
+  }
+}
+
+TEST_CASE("Undo takes the TV focus and stays inside the safe area", "[ui][tv][layout]") {
+  const Viewport vp = ui::tv_viewport();
+  for (const UiScreen screen : {UiScreen::Controls, UiScreen::None}) {
+    UiState state{
+        .screen = screen, .title = "T", .message = ui::UiMessage::Hidden, .focused_id = "undo"};
+    const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+    INFO("screen=" << static_cast<int>(screen));
+    CHECK(layout.focused_id == "undo");
+    CHECK(ui::lint_layout(layout).passed());
+    const std::array<DPadKey, 1> down{DPadKey::Down};
+    if (screen == UiScreen::Controls) {
+      CHECK(ui::apply_dpad_sequence(layout, "undo", down) != "undo");
+    }
+  }
+}
+
+TEST_CASE("the TV library shows the focused thumbnail above rows of cards", "[ui][tv][library]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state = tv_library_state();
+  state.visuals[5].thumbnail = "thumb_five";
+  const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+  CHECK(ui::lint_layout(layout).passed());
+  CHECK(layout.visual_covered);
+
+  // The picture fills the top 300 dp edge to edge and shows the thumbnail of the focused visual.
+  const WidgetBox* preview = find_widget_ptr(layout, "tv_preview");
+  REQUIRE(preview != nullptr);
+  CHECK(preview->rect.x == 0.0F);
+  CHECK(preview->rect.y == 0.0F);
+  CHECK(preview->rect.w == static_cast<float>(vp.width));
+  CHECK(to_dp(vp, preview->rect.h) == Catch::Approx(300.0F));
+  CHECK(preview->image_key == "thumb_five");
+  CHECK(layout.focused_id == ui::tv_card_id(ui::TvRow::Calm, 5)); // v5 is the sixth calm one.
+  CHECK(find_widget_ptr(layout, "tv_preview_name")->label == "Visual 5");
+  CHECK(find_widget_ptr(layout, "tv_preview_author")->label == "Author");
+
+  // Focusing another card changes the picture without loading anything.
+  state.focused_id = ui::tv_card_id(ui::TvRow::Flow, 2);
+  const LayoutResult other = ui::compute_layout(state, vp, InputMode::DPad);
+  CHECK(find_widget_ptr(other, "tv_preview")->image_key == "thumb_11");
+
+  // Cards are 226 x 127 dp, 20 dp apart.
+  const WidgetBox* first = find_widget_ptr(layout, ui::tv_card_id(ui::TvRow::Calm, 0));
+  const WidgetBox* second = find_widget_ptr(layout, ui::tv_card_id(ui::TvRow::Calm, 1));
+  REQUIRE(first != nullptr);
+  REQUIRE(second != nullptr);
+  CHECK(to_dp(vp, first->focus_rect->w) == Catch::Approx(226.0F));
+  CHECK(to_dp(vp, first->focus_rect->h) == Catch::Approx(127.0F));
+  CHECK(to_dp(vp, second->rect.x - first->rect.x - first->rect.w) == Catch::Approx(20.0F));
+}
+
+TEST_CASE("the TV library lists Liked (if any), Calm, Flow, and Wild", "[ui][tv][library]") {
+  const Viewport vp = ui::tv_viewport();
+  const auto titles = [](const LayoutResult& layout) {
+    std::vector<std::string> found;
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.id.rfind("tv_row_", 0) == 0) {
+        found.push_back(w.label);
+      }
+    }
+    return found;
+  };
+  // Scrolled to the top row, only that row and the next one are on screen.
+  UiState state = tv_library_state(ui::tv_card_id(ui::TvRow::Liked, 0));
+  CHECK(titles(ui::compute_layout(state, vp, InputMode::DPad)) ==
+        std::vector<std::string>{"Liked", "Calm"});
+  state.focused_id = ui::tv_card_id(ui::TvRow::Calm, 0);
+  CHECK(titles(ui::compute_layout(state, vp, InputMode::DPad)) ==
+        std::vector<std::string>{"Calm", "Flow"});
+  state.focused_id = ui::tv_card_id(ui::TvRow::Wild, 0);
+  CHECK(titles(ui::compute_layout(state, vp, InputMode::DPad)) == std::vector<std::string>{"Wild"});
+
+  // No liked visual, no Liked row.
+  for (ui::VisualItem& item : state.visuals) {
+    item.liked = false;
+  }
+  state.focused_id = ui::tv_card_id(ui::TvRow::Calm, 0);
+  const LayoutResult none_liked = ui::compute_layout(state, vp, InputMode::DPad);
+  CHECK(titles(none_liked) == std::vector<std::string>{"Calm", "Flow"});
+  CHECK(none_liked.library_scroll.tv_row_present ==
+        std::array<bool, ui::kTvRowCount>{false, true, true, true});
+  CHECK(ui::tv_card_ref(ui::tv_card_id(ui::TvRow::Flow, 7)) ==
+        std::optional(ui::TvCardRef{ui::TvRow::Flow, 7}));
+  CHECK_FALSE(ui::tv_card_ref("tv_card_9_1").has_value());
+  CHECK_FALSE(ui::tv_card_ref("library_card_1").has_value());
+}
+
+TEST_CASE("every TV library card can have the focus inside the safe area, at most 12 pictures",
+          "[ui][tv][library][lint]") {
+  const Viewport vp = ui::tv_viewport();
+  const UiState base = tv_library_state();
+  const std::vector<ui::TvRowItems> rows = ui::tv_rows(base.visuals, ui::LibraryFilter::All);
+  REQUIRE(rows.size() == 4U);
+  std::size_t cards = 0;
+  for (const ui::TvRowItems& row : rows) {
+    for (std::size_t column = 0; column < row.items.size(); ++column) {
+      UiState state = base;
+      state.focused_id = ui::tv_card_id(row.row, column);
+      const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+      INFO("card=" << state.focused_id);
+      const LintReport report = ui::lint_layout(layout);
+      CHECK(report.passed());
+      CHECK(layout.focused_id == state.focused_id);
+      // The picture, and at most two rows of cards: no more than about 12 more pictures.
+      std::size_t images = 0;
+      for (const ui::DrawImageCmd& cmd : commands_of<ui::DrawImageCmd>(layout.draw_list)) {
+        images +=
+            cmd.rect.x < static_cast<float>(vp.width) && cmd.rect.x + cmd.rect.w > 0.0F ? 1U : 0U;
+      }
+      CHECK(images <= 13U);
+      ++cards;
+    }
+  }
+  CHECK(cards == 32U + 3U); // The three liked ones are in a second row.
+}
+
+TEST_CASE("the TV library's outline is 5 dp and the card grows by 1.06", "[ui][tv][library]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state = tv_library_state(ui::tv_card_id(ui::TvRow::Calm, 1));
+  const LayoutResult focused = ui::compute_layout(state, vp, InputMode::DPad);
+  state.focused_id = ui::tv_card_id(ui::TvRow::Calm, 0);
+  const LayoutResult other = ui::compute_layout(state, vp, InputMode::DPad);
+  const std::string id = ui::tv_card_id(ui::TvRow::Calm, 1);
+  const WidgetBox* grown = find_widget_ptr(focused, id);
+  const WidgetBox* normal = find_widget_ptr(other, id);
+  REQUIRE(grown != nullptr);
+  REQUIRE(normal != nullptr);
+  CHECK(grown->rect.w == Catch::Approx(normal->rect.w * 1.06F));
+  CHECK(grown->focus_rect->w == Catch::Approx(normal->focus_rect->w * 1.06F));
+  // The name under it grows with it.
+  CHECK(find_widget_ptr(focused, id + "_title")->text_density ==
+        Catch::Approx(find_widget_ptr(other, id + "_title")->text_density * 1.06F));
+
+  std::optional<ui::DrawRectCmd> ring;
+  for (const ui::DrawRectCmd& cmd : commands_of<ui::DrawRectCmd>(focused.draw_list)) {
+    if (cmd.is_focus_ring) {
+      ring = cmd;
+    }
+  }
+  REQUIRE(ring.has_value());
+  CHECK(to_dp(vp, ring->border_width) == Catch::Approx(5.0F));
+  CHECK(ring->border_rgba.r == 255U);
+  CHECK(focused.focus_outset_px == Catch::Approx(5.0F * vp.density_scale));
+}
+
+TEST_CASE("TV rows scroll the focus into view and remember their column", "[ui][tv][library]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state = tv_library_state(ui::tv_card_id(ui::TvRow::Flow, 15));
+  const LayoutResult far = ui::compute_layout(state, vp, InputMode::DPad);
+  CHECK(far.library_scroll.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)] > 0.0F);
+  CHECK(far.library_scroll.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Calm)] == 0.0F);
+  CHECK(ui::lint_layout(far).passed());
+
+  // Up goes to the column the row above remembers, Down to the one below.
+  state.tv_row_columns[static_cast<std::size_t>(ui::TvRow::Calm)] = 6;
+  state.tv_row_columns[static_cast<std::size_t>(ui::TvRow::Wild)] = 2;
+  const LayoutResult remembered = ui::compute_layout(state, vp, InputMode::DPad);
+  const std::array<DPadKey, 1> up{DPadKey::Up};
+  const std::array<DPadKey, 1> down{DPadKey::Down};
+  CHECK(ui::apply_dpad_sequence(remembered, state.focused_id, up) ==
+        ui::tv_card_id(ui::TvRow::Calm, 6));
+  CHECK(ui::apply_dpad_sequence(remembered, state.focused_id, down) ==
+        ui::tv_card_id(ui::TvRow::Wild, 2));
+  // The row above scrolls to show that column.
+  CHECK(remembered.library_scroll.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Calm)] > 0.0F);
+}
+
+TEST_CASE("every TV library card is reachable with the D-pad from the first focus",
+          "[ui][tv][library][dpad]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state = tv_library_state(ui::tv_card_id(ui::TvRow::Liked, 0));
+  std::set<std::string> reached;
+  std::string focus = ui::compute_layout(state, vp, InputMode::DPad).focused_id;
+  CHECK(focus == ui::tv_card_id(ui::TvRow::Liked, 0));
+  // Walk right along each row, then down, the way the controller does, keeping the scroll state.
+  for (int guard = 0; guard < 200; ++guard) {
+    reached.insert(focus);
+    state.focused_id = focus;
+    LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+    if (const auto ref = ui::tv_card_ref(focus)) {
+      state.tv_row_columns[static_cast<std::size_t>(ref->row)] = ref->column;
+    }
+    for (std::size_t r = 0; r < ui::kTvRowCount; ++r) {
+      if (layout.library_scroll.tv_row_present[r]) {
+        state.tv_row_scroll[r] = layout.library_scroll.tv_row_scroll[r];
+      }
+    }
+    layout = ui::compute_layout(state, vp, InputMode::DPad);
+    const std::array<DPadKey, 1> right{DPadKey::Right};
+    const std::array<DPadKey, 1> down{DPadKey::Down};
+    std::string next = ui::apply_dpad_sequence(layout, focus, right);
+    if (next == focus) {
+      std::string first_of_next_row = ui::apply_dpad_sequence(layout, focus, down);
+      if (first_of_next_row == focus) {
+        break;
+      }
+      next = std::move(first_of_next_row);
+    }
+    focus = std::move(next);
+  }
+  CHECK(reached.size() > 20U);
+  // Every card of every row, wherever the walk went.
+  for (const ui::TvRowItems& row : ui::tv_rows(state.visuals, ui::LibraryFilter::All)) {
+    CHECK(reached.contains(ui::tv_card_id(row.row, row.items.size() - 1U)));
+  }
+}
+
+TEST_CASE("the TV overscan lint exempts the picture and scrolled cards, not the focus",
+          "[ui][tv][lint]") {
+  const Viewport vp = ui::tv_viewport();
+  UiState state = tv_library_state(ui::tv_card_id(ui::TvRow::Calm, 0));
+  LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+  REQUIRE(ui::lint_layout(layout).passed());
+  // The picture runs to every edge, and some card is cut by the screen edge.
+  CHECK(find_widget_ptr(layout, "tv_preview")->rect.x == 0.0F);
+  bool cut = false;
+  for (const WidgetBox& w : layout.widgets) {
+    cut = cut || (w.overscan_exempt && w.rect.x + w.rect.w > static_cast<float>(vp.width));
+  }
+  CHECK(cut);
+
+  // A label that is not a card may not.
+  LayoutResult label = layout;
+  for (WidgetBox& w : label.widgets) {
+    if (w.id == "tv_preview_name") {
+      w.rect.x = 40.0F;
+    }
+  }
+  CHECK_FALSE(ui::lint_layout(label).tv_overscan_ok);
+
+  // Nor may the focused card or its outline.
+  LayoutResult moved = layout;
+  for (WidgetBox& w : moved.widgets) {
+    if (w.id == layout.focused_id) {
+      w.focus_rect->x -= 20.0F;
+    }
+  }
+  CHECK_FALSE(ui::lint_layout(moved).tv_overscan_ok);
+  LayoutResult thick = layout;
+  thick.focus_outset_px += 40.0F;
+  CHECK_FALSE(ui::lint_layout(thick).tv_overscan_ok);
+}
+
+TEST_CASE("the TV library says so when there is nothing to show", "[ui][tv][library]") {
+  UiState empty{.screen = UiScreen::Library};
+  const LayoutResult layout = ui::compute_layout(empty, ui::tv_viewport(), InputMode::DPad);
+  CHECK(ui::lint_layout(layout).passed());
+  CHECK(find_widget_ptr(layout, "library_empty") != nullptr);
+  CHECK(layout.initial_focus_id.empty());
+}
+
+TEST_CASE("the TV start hint draws the remote's keys inside the safe area", "[ui][tv][layout]") {
+  const Viewport vp = ui::tv_viewport();
+  const LayoutResult layout = ui::compute_layout(UiState{.start_hint = true}, vp, InputMode::DPad);
+  CHECK(layout.overlay_visible);
+  CHECK(ui::lint_layout(layout).passed());
+  std::string words;
+  for (const WidgetBox& w : layout.widgets) {
+    words += w.label + "|";
+  }
+  for (const char* expected : {"Put some music on", "Previous", "Next", "Like", "Library", "OK"}) {
+    CHECK(words.find(expected) != std::string::npos);
+  }
+  CHECK(layout.widgets.front().id == "start_hint");
+  CHECK(UiState{.start_hint = true}.has_content());
+  CHECK_FALSE(UiState{.start_hint = true}.overlay_visible());
+  // Hidden again with the hint off.
+  CHECK(ui::compute_layout(UiState{}, vp, InputMode::DPad).widgets.empty());
+  // A controls panel replaces it.
+  CHECK(
+      find_widget_ptr(ui::compute_layout(UiState{.screen = UiScreen::Controls, .start_hint = true},
+                                         vp, InputMode::DPad),
+                      "start_hint") == nullptr);
 }
 
 } // namespace

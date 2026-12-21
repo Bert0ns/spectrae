@@ -61,6 +61,25 @@ float layout_controls(Frame& frame, FocusRows& rows);
 // The open sheet, with its focus links. Returns the sheet's bounds.
 Rect layout_sheet(Frame& frame, FocusRows& rows);
 
+// Greedily wraps `text` on spaces into lines that fit `max_width` pixels, and adds them as passive
+// text boxes `<id_prefix>_<n>`, one per line from `y` down. `y` moves below the last line.
+[[nodiscard]] std::vector<std::string> wrap_lines(TextStyle style, std::string_view text,
+                                                  float max_width, float density);
+void add_wrapped(Frame& f, std::string_view id_prefix, const std::vector<std::string>& lines,
+                 float x, float& y, float width, float line_h, ColorRgba color, TextStyle style,
+                 float density);
+
+// How far the TV focus outline, scaled card included, reaches past a widget, in dp. The library
+// keeps this much clear of the safe area at the edges of a row.
+inline constexpr float kTvFocusOutsetDp = 12.0F;
+
+// The TV library: the focused visual as a picture above rows of cards. Fills in the focus links
+// itself and returns the bounds of the screen.
+Rect layout_tv_library(Frame& frame);
+
+// The one-time hint with a drawing of the remote's keys.
+void layout_start_hint(Frame& frame);
+
 // What floats over the screens.
 [[nodiscard]] std::string_view sound_source_name(std::string_view label);
 [[nodiscard]] std::string format_performance_line(const UiState& state);

@@ -237,6 +237,45 @@ find_filtered_position(std::span<const VisualItem> visuals, LibraryFilter filter
 [[nodiscard]] std::string library_card_id(std::size_t filtered_index);
 [[nodiscard]] std::optional<std::size_t> library_card_index(std::string_view id) noexcept;
 
+// The rows of the TV library, in the order they are shown. Liked is left out while nothing is
+// liked, and a mood without visuals has no row.
+enum class TvRow : std::uint8_t {
+  Liked,
+  Calm,
+  Flow,
+  Wild,
+};
+inline constexpr std::size_t kTvRowCount = 4;
+
+[[nodiscard]] std::string_view tv_row_label(TvRow row) noexcept;
+// Whether `item` is listed in `row`. A liked visual is in Liked and in its mood's row.
+[[nodiscard]] bool tv_row_has(TvRow row, const VisualItem& item) noexcept;
+// A card of the TV library: `column` counts from the left of its row.
+[[nodiscard]] std::string tv_card_id(TvRow row, std::size_t column);
+struct TvCardRef {
+  TvRow row = TvRow::Calm;
+  std::size_t column = 0;
+
+  bool operator==(const TvCardRef&) const = default;
+};
+[[nodiscard]] std::optional<TvCardRef> tv_card_ref(std::string_view id) noexcept;
+
+// The visuals of each TV row as indices into `visuals`, in the order the rows are shown. Rows
+// without visuals are left out. The Liked filter leaves only Liked; the other filters are ignored.
+struct TvRowItems {
+  TvRow row = TvRow::Calm;
+  std::vector<std::size_t> items;
+};
+[[nodiscard]] std::vector<TvRowItems> tv_rows(std::span<const VisualItem> visuals,
+                                              LibraryFilter filter);
+// The first card that lists `visual_id`; the first card of all if none does. Empty without rows.
+[[nodiscard]] std::optional<TvCardRef> tv_first_card(std::span<const VisualItem> visuals,
+                                                     const std::vector<TvRowItems>& rows,
+                                                     std::string_view visual_id) noexcept;
+// The visual a card shows, as an index into the visuals `rows` were made from.
+[[nodiscard]] std::optional<std::size_t> tv_card_visual(const std::vector<TvRowItems>& rows,
+                                                        TvCardRef card) noexcept;
+
 // What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
 // full screen with nothing on top.
 struct UiState {
@@ -303,6 +342,14 @@ struct UiState {
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;
 
+  // The TV library: the column each row last had the focus in, and how far each row is scrolled
+  // to the left, in viewport pixels. Indexed by TvRow. The layout clamps both.
+  std::array<std::size_t, kTvRowCount> tv_row_columns{};
+  std::array<float, kTvRowCount> tv_row_scroll{};
+
+  // The one-time TV hint with a drawing of the remote's keys, over the bare visual.
+  bool start_hint = false;
+
   // The button under the pointer, and whether it has been there long enough for its tooltip.
   std::string hovered_id{};
   bool tooltip = false;
@@ -319,7 +366,7 @@ struct UiState {
   // True if there is anything to draw: a message can outlive the controls.
   [[nodiscard]] bool has_content() const {
     return overlay_visible() || message != UiMessage::None || heart || panel_leaving ||
-           show_performance;
+           show_performance || start_hint;
   }
   // Like, Stay, and Never show this again do nothing for a style without visuals to choose from.
   [[nodiscard]] bool visual_actions_enabled() const {

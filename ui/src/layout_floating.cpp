@@ -118,13 +118,15 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
       undo ? std::max(f.px(64.0F),
                       std::ceil(measure_text(TextStyle::Label, "Undo", f.text)) + 2.0F * pad)
            : 0.0F;
-  const float text_room = std::max(0.0F, room - undo_w - (undo ? pad : 2.0F * pad));
+  // The focus outline around Undo, always shown on TV, stands clear of the words.
+  const float undo_gap = undo && f.form == FormFactor::Tv ? f.px(12.0F) : 0.0F;
+  const float text_room = std::max(0.0F, room - undo_w - undo_gap - (undo ? pad : 2.0F * pad));
   // A long message shrinks before it is cut.
   const float density =
       fit_density(TextStyle::Label, text, text_room, f.text, std::min(f.dp, f.text));
   const float text_w =
       std::min(text_room, std::ceil(measure_text(TextStyle::Label, text, density)));
-  const float width = text_w + (undo ? pad + undo_w : 2.0F * pad);
+  const float width = text_w + (undo ? pad + undo_gap + undo_w : 2.0F * pad);
   const float clamped_bottom = std::max(area.y + height, bottom);
   const Rect pane{area.x + (area.w - width) * 0.5F, clamped_bottom - height, width, height};
   f.add(fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel)));

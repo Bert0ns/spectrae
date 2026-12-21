@@ -199,6 +199,27 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "library_navigated",
+          .description = "Library after Down, Right, Right, Down: on TV the focus walks the rows",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "2",
+                  .title = many_visuals[2].title,
+                  .author = many_visuals[2].author,
+                  .visuals = many_visuals,
+                  .skip_flashing = true,
+                  .library_filter = LibraryFilter::All,
+              },
+          .dpad_sequence = {DPadKey::Down, DPadKey::Right, DPadKey::Right, DPadKey::Down},
+      },
+      SceneSpec{
+          .id = "start_hint",
+          .description = "The one-time TV hint with the remote's keys",
+          .state = UiState{.start_hint = true},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "mood_sheet",
           .description = "What plays next: Everything selected, 20 s interval",
           .state = UiState{.screen = UiScreen::Mood,

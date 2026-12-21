@@ -23,6 +23,7 @@ using ui::UiMessage;
 using ui::UiScreen;
 
 constexpr double kHeartSeconds = 0.7;
+constexpr double kStartHintSeconds = 8.0;
 constexpr double kPanelMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
 // The faintest the controls are drawn.
@@ -33,9 +34,10 @@ constexpr double kPanelFloor = 0.05;
 // without deep-comparing or copying the vector.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
   if (a.screen != b.screen || a.message != b.message || a.heart != b.heart ||
-      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible ||
-      a.hovered_id != b.hovered_id || a.tooltip != b.tooltip ||
-      a.panel_leaving != b.panel_leaving || a.show_performance != b.show_performance) {
+      a.start_hint != b.start_hint || a.focused_id != b.focused_id ||
+      a.focus_visible != b.focus_visible || a.hovered_id != b.hovered_id ||
+      a.tooltip != b.tooltip || a.panel_leaving != b.panel_leaving ||
+      a.show_performance != b.show_performance) {
     return false;
   }
   if (b.show_performance && !ui::is_sheet(b.screen) &&
@@ -62,7 +64,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.visual_id == b.visual_id && visuals_same && a.skip_flashing == b.skip_flashing &&
            a.library_filter == b.library_filter &&
            a.library_scroll_offset == b.library_scroll_offset &&
-           a.library_chip_scroll_offset == b.library_chip_scroll_offset;
+           a.library_chip_scroll_offset == b.library_chip_scroll_offset &&
+           a.tv_row_columns == b.tv_row_columns && a.tv_row_scroll == b.tv_row_scroll;
   case UiScreen::Mood:
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds && a.style == b.style &&
            a.can_switch_style == b.can_switch_style && a.mood_thumbnails == b.mood_thumbnails;
@@ -417,6 +420,25 @@ void DesktopController::show_first_run_if_needed() {
   if (!settings_.photosensitivity_accepted && state_.screen == UiScreen::None) {
     set_screen(UiScreen::FirstRun);
     sync();
+  } else {
+    show_start_hint();
+  }
+}
+
+void DesktopController::show_start_hint() {
+  if (!viewport_.is_tv || state_.screen != UiScreen::None) {
+    return;
+  }
+  state_.start_hint = true;
+  start_hint_left_ = kStartHintSeconds;
+  sync();
+}
+
+void DesktopController::dismiss_start_hint() {
+  if (state_.start_hint) {
+    state_.start_hint = false;
+    start_hint_left_ = 0.0;
+    sync();
   }
 }
 
@@ -452,6 +474,7 @@ HostRequest DesktopController::exit_demo_mode() {
 }
 
 HostRequest DesktopController::handle_key(Key key) {
+  dismiss_start_hint();
   const std::optional<ui::DPadKey> direction = arrow(key);
   if (direction && state_.screen == UiScreen::Settings &&
       (direction == ui::DPadKey::Left || direction == ui::DPadKey::Right) &&
@@ -496,6 +519,13 @@ HostRequest DesktopController::go_back() {
 }
 
 HostRequest DesktopController::press(std::string_view widget_id) {
+  if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(widget_id)) {
+    const std::vector<ui::TvRowItems> rows = ui::tv_rows(state_.visuals, state_.library_filter);
+    if (const std::optional<std::size_t> index = ui::tv_card_visual(rows, *card)) {
+      return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*index].id});
+    }
+    return dispatch(UiAction::ShowOverlay);
+  }
   if (const std::optional<std::size_t> filtered = ui::library_card_index(widget_id)) {
     const std::optional<std::size_t> actual =
         (state_.library_filter != ui::LibraryFilter::All && state_.library_cache != nullptr &&
@@ -684,7 +714,27 @@ void DesktopController::open_screen(UiScreen screen) {
   }
   const bool from_settings = state_.screen == UiScreen::Settings && returns_to_settings(screen);
   return_to_ = from_settings ? UiScreen::Settings : UiScreen::Controls;
+  if (!ui::is_sheet(state_.screen) || state_.screen == UiScreen::Settings) {
+    remember_focus();
+  }
   set_screen(screen);
+}
+
+void DesktopController::remember_focus() {
+  const bool shown = input_mode_ == ui::InputMode::DPad || state_.focus_visible;
+  focus_stack_.push_back(shown && state_.screen != UiScreen::None ? layout().focused_id
+                                                                  : std::string());
+}
+
+void DesktopController::restore_focus() {
+  if (focus_stack_.empty()) {
+    return;
+  }
+  std::string id = std::move(focus_stack_.back());
+  focus_stack_.pop_back();
+  if (!id.empty()) {
+    state_.focused_id = std::move(id);
+  }
 }
 
 void DesktopController::close_screen() {
@@ -695,6 +745,7 @@ void DesktopController::close_screen() {
       no_sound_shown_ = true;
     }
     set_screen(std::exchange(return_to_, UiScreen::Controls));
+    restore_focus();
   } else {
     set_screen(UiScreen::None);
   }
@@ -725,7 +776,9 @@ void DesktopController::finish_first_run(bool demo) {
   }
   apply_skip_flashing();
   set_screen(UiScreen::None);
-  if (!viewport_.is_tv) {
+  if (viewport_.is_tv) {
+    show_start_hint();
+  } else {
     show_message(UiMessage::FirstRunHint);
   }
 }
@@ -759,7 +812,14 @@ void DesktopController::set_screen(UiScreen screen) {
   if (!returning_to_settings && screen == UiScreen::Settings) {
     state_.settings_scroll_offset = 0.0F;
   }
+  state_.tv_row_columns = {};
+  state_.tv_row_scroll = {};
   state_.focused_id.clear();
+  if (screen != UiScreen::None) {
+    dismiss_start_hint();
+  } else {
+    focus_stack_.clear();
+  }
   state_.focus_visible = state_.focus_visible && screen != UiScreen::None;
   if (screen == UiScreen::Library) {
     state_.library_filter = ui::LibraryFilter::All;
@@ -769,6 +829,7 @@ void DesktopController::set_screen(UiScreen screen) {
       rebuild_library_cache(state_.library_cache->counts);
     }
     scroll_library_to_current();
+    settle_tv_library();
   }
   if (ui::is_sheet(screen)) {
     clear_message();
@@ -805,6 +866,7 @@ void DesktopController::hide_visual() {
   director_->ban_current();
   if (ui::is_sheet(state_.screen)) {
     set_screen(UiScreen::Controls);
+    restore_focus();
   }
   show_message(UiMessage::Hidden);
   if (input_mode_ == ui::InputMode::DPad) {
@@ -912,6 +974,9 @@ void DesktopController::move_focus(ui::DPadKey direction) {
   if (!current.focus_visible) {
     state_.focus_visible = true;
     state_.focused_id = current.focused_id;
+  } else if (tv_library()) {
+    const ui::DPadKey keys[1]{direction};
+    state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
   } else if (card && direction == ui::DPadKey::Down && *card + 2U < count) {
     state_.focused_id = ui::library_card_id(*card + 2U);
   } else if (card && direction == ui::DPadKey::Down && (*card % 2U) == 1U && *card + 1U < count) {
@@ -924,7 +989,25 @@ void DesktopController::move_focus(ui::DPadKey direction) {
   }
   reveal_library_focus(current.library_scroll);
   reveal_settings_focus(current);
+  settle_tv_library();
   sync();
+}
+
+// The rows remember where the focus was and keep it in view, so the next layout starts from there.
+void DesktopController::settle_tv_library() {
+  if (!tv_library()) {
+    return;
+  }
+  const ui::LayoutResult current = layout();
+  if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current.focused_id)) {
+    state_.tv_row_columns[static_cast<std::size_t>(card->row)] = card->column;
+  }
+  const ui::LayoutResult settled = layout();
+  for (std::size_t row = 0; row < ui::kTvRowCount; ++row) {
+    if (settled.library_scroll.tv_row_present[row]) {
+      state_.tv_row_scroll[row] = settled.library_scroll.tv_row_scroll[row];
+    }
+  }
 }
 
 void DesktopController::focus_next() {
@@ -947,6 +1030,7 @@ void DesktopController::focus_next() {
   state_.focus_visible = true;
   reveal_library_focus(current.library_scroll);
   reveal_settings_focus(current);
+  settle_tv_library();
   sync();
 }
 
@@ -992,6 +1076,7 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::SelectPreset:
     if (visuals() != nullptr && visuals()->select_preset(args.visual_id)) {
       set_screen(UiScreen::Controls);
+      restore_focus();
       request = to_milkdrop;
     }
     break;
@@ -1155,6 +1240,12 @@ void DesktopController::tick(double dt_seconds) {
     set_screen(UiScreen::None);
   }
   advance_panel(dt);
+  if (state_.start_hint) {
+    start_hint_left_ -= dt;
+    if (start_hint_left_ <= 0.0) {
+      dismiss_start_hint();
+    }
+  }
   if (!state_.hovered_id.empty()) {
     hover_seconds_ += dt;
     state_.tooltip = hover_seconds_ >= kTooltipSeconds;
