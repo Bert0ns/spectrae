@@ -588,6 +588,39 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   return dispatch(UiAction::ShowOverlay);
 }
 
+HostRequest DesktopController::press_widget(std::string_view widget_id) {
+  if (widget_id == "settings_bass_slider") {
+    return HostRequest::None;
+  }
+  state_.focus_visible = false;
+  return press(widget_id);
+}
+
+void DesktopController::focus_widget(std::string_view widget_id) {
+  auto_hide_.restart();
+  const ui::LayoutResult current = layout();
+  const auto found = std::find_if(
+      current.widgets.begin(), current.widgets.end(), [widget_id](const ui::WidgetBox& widget) {
+        return widget.visible && widget.focusable && widget.id == widget_id;
+      });
+  if (found == current.widgets.end() || state_.focused_id == widget_id) {
+    return;
+  }
+  state_.focused_id = std::string(widget_id);
+  reveal_library_focus(current.library_scroll);
+  reveal_settings_focus(current);
+  settle_tv_library();
+  sync();
+}
+
+void DesktopController::set_screen_reader_active(bool active) {
+  screen_reader_active_ = active;
+  auto_hide_.restart();
+  if (active) {
+    dispatch(UiAction::ShowOverlay);
+  }
+}
+
 void DesktopController::handle_pointer_motion(float x, float y) {
   auto_hide_.restart();
   if (input_mode_ != ui::InputMode::Pointer) {
@@ -1236,7 +1269,8 @@ void DesktopController::advance_panel(double dt_seconds) {
 void DesktopController::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
-      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || message_ == UiMessage::Hidden)) {
+      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || message_ == UiMessage::Hidden ||
+                              screen_reader_active_)) {
     set_screen(UiScreen::None);
   }
   advance_panel(dt);

@@ -19,7 +19,7 @@ Build Spectrae with a modular **C++20 core (`namespace spectrae`)** and **SDL3**
 
 - Rendering writes straight to the native EGL or WGL surface (with one internal offscreen FBO for adaptive resolution scaling). No UI framework texture bridge sits between the renderer and the display.
 - UI overlays render in the same GL context (lightweight Immediate/retained overlay supporting mouse, touch, and D-pad focus) so desktop, mobile, and TV share one UI codebase and one headless gallery renderer.
-- Android Kotlin code under `hosts/android/` is restricted to permissions, the foreground service, audio capture, and a single JNI push call into a lock-free ring buffer.
+- Android Kotlin code under `hosts/android/` is restricted to permissions, the foreground service, audio capture, a single JNI push call into a lock-free ring buffer, and a thin screen reader bridge that exposes nodes computed in C++ to Android's accessibility framework (#97).
 - Toolchains and dependencies are pinned via `CMakePresets.json`, version-pinned CMake `FetchContent` for Catch2, SDL3, and Dear ImGui backed by `SPECTRAE_DEPS_CACHE`, Gradle wrapper with pinned NDK and AGP versions, and a pinned `libprojectM` git submodule. `SPECTRAE_DEPS_CACHE` defaults to `~/.cache/spectrae-deps` on POSIX and `%LOCALAPPDATA%/spectrae-deps` on Windows. No `sudo` or `vcpkg` bootstrap is required on the build path.
 - Windows builds use native **MSVC** on GitHub Actions `windows-latest` (and optional native host runs), not `llvm-mingw` cross-compilation from WSL, to avoid ABI and linker debugging traps for autonomous agents.
 

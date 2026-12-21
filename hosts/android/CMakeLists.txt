@@ -1,6 +1,7 @@
-# Touch gesture, selftest, and preset-pack extraction logic: no SDL, JNI, or GL, so desktop unit
-# tests cover it.
+# Touch gesture, screen reader mapping, selftest, and preset-pack extraction logic: no SDL, JNI,
+# or GL, so desktop unit tests cover it.
 add_library(spectrae_android_lib STATIC
+  src/accessibility.cpp
   src/pack_extractor.cpp
   src/selftest.cpp
   src/touch_input.cpp

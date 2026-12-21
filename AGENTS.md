@@ -24,7 +24,7 @@ AI coding agents write most of this repo. Read this first.
 - Enforce module boundaries (`core`, `ports`, `app`, `adapters`, `ui`, `hosts`) with `./x lint-deps`.
 - Keep `libprojectM` headers strictly inside `adapters/engine_projectm/`, linked dynamically (LGPL-2.1 `.so`/`.dll`). Never use projectM's playlist library; `core/` owns catalog and scheduler.
 - No wall-clock or global audio reads in `core/`, `app/`, or `adapters/engine_*`. Always inject `IClock`, `IRng`, and `IAudioSource`.
-- Limit Android Kotlin (`hosts/android/`) to permissions, foreground service, audio capture, and the JNI ring-buffer bridge. Keep all other logic in C++20.
+- Limit Android Kotlin (`hosts/android/`) to permissions, foreground service, audio capture, the JNI ring-buffer bridge, and the thin screen reader bridge (`ScreenReaderBridge.kt`, which only translates nodes and actions computed in C++). Keep all other logic in C++20.
 - Stay store-compliant by default (`MediaProjection` consent + `foregroundServiceType=mediaProjection` on API 34+). Keep `adb appops` helpers under `./x dev` only.
 
 ## Checks

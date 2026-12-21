@@ -10,11 +10,14 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import org.libsdl.app.SDLActivity
 
 /**
  * SDLActivity running the native host (libspectrae.so). Kotlin only asks for permissions, starts
- * capture, and hands the native audio source to the host; everything else is C++.
+ * capture, hands the native audio source to the host, and relays the overlay to screen readers
+ * ([ScreenReaderBridge]); everything else is C++.
  *
  * The capture source comes from the "audio" extra (the launcher shortcuts set it):
  * "visualizer" (default), "playback" (MediaProjection consent), or "mic".
@@ -23,6 +26,9 @@ class SpectraeActivity : SDLActivity() {
 
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
+    private var screenReader: ScreenReaderBridge? = null
+    private val accessibilityUpdatePending = AtomicBoolean(false)
+    private val accessibilityAnnouncements = ConcurrentLinkedQueue<String>()
     private val permissionPrefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     override fun getLibraries(): Array<String> = arrayOf("SDL3", "projectM-4", "spectrae")
@@ -36,6 +42,9 @@ class SpectraeActivity : SDLActivity() {
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        mSurface?.let { surface ->
+            screenReader = ScreenReaderBridge(surface).also { it.install() }
+        }
         val audio = AudioCapture(this)
         capture = audio
         AudioCapture.active = audio
@@ -77,6 +86,8 @@ class SpectraeActivity : SDLActivity() {
     }
 
     override fun onDestroy() {
+        screenReader?.uninstall()
+        screenReader = null
         val audio = capture
         capture = null
         if (AudioCapture.active === audio) {
@@ -113,6 +124,25 @@ class SpectraeActivity : SDLActivity() {
             applyPendingSource() // onResume, which follows, starts the capture.
         } else {
             Log.w(TAG, "RECORD_AUDIO denied; the visualizer runs without audio")
+        }
+    }
+
+    /**
+     * Called over JNI from the render thread when the screen reader nodes changed or a message
+     * should be read out (null for none).
+     */
+    @Suppress("unused")
+    fun onAccessibilityUpdate(announcement: String?) {
+        // Posts coalesce: one queued run reads the latest nodes and every announcement since.
+        if (!announcement.isNullOrEmpty()) {
+            accessibilityAnnouncements.add(announcement)
+        }
+        if (accessibilityUpdatePending.compareAndSet(false, true)) {
+            runOnUiThread {
+                accessibilityUpdatePending.set(false)
+                val spoken = generateSequence { accessibilityAnnouncements.poll() }.joinToString(". ")
+                screenReader?.onNativeUpdate(spoken.ifEmpty { null })
+            }
         }
     }
 

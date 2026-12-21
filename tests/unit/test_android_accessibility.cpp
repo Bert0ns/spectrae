@@ -1,0 +1,369 @@
+#include "app/session.hpp"
+#include "hosts/android/accessibility.hpp"
+#include "hosts/desktop/desktop_controller.hpp"
+#include "hosts/desktop/host_support.hpp"
+#include "ports/i_clock.hpp"
+#include "ui/layout.hpp"
+
+#include "contract/null_visualizer_engine.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace spectrae;
+using hosts::android::accessibility_nodes;
+using hosts::android::accessibility_virtual_id;
+using hosts::android::AccessibilityAction;
+using hosts::android::AccessibilityBridge;
+using hosts::android::AccessibilityNode;
+using hosts::android::AccessibilityRole;
+using hosts::android::kAccessibilityClick;
+using hosts::android::kAccessibilityFocus;
+using hosts::android::kAccessibilityScrollBackward;
+using hosts::android::kAccessibilityScrollForward;
+using hosts::android::perform_accessibility_action;
+using hosts::desktop::DesktopController;
+
+namespace {
+
+std::vector<core::PresetMetadata> test_presets(int count = 3) {
+  std::vector<core::PresetMetadata> presets;
+  for (int i = 0; i < count; ++i) {
+    const std::string id = "p" + std::to_string(i);
+    presets.push_back(
+        {.id = id, .name = "VISUAL " + id, .path = id, .tier = core::PresetTier::TvSafe});
+  }
+  return presets;
+}
+
+struct Rig {
+  ports::FixedClock clock;
+  contract::NullVisualizerEngine engine;
+  hosts::desktop::BuiltinPresetRepository repository;
+  app::Session session{clock, nullptr, &engine, &repository};
+  DesktopController controller;
+
+  explicit Rig(int presets = 3) : repository(test_presets(presets)) {
+    session.start();
+    session.tick({0, 1080, 2400});
+    controller.set_viewport(ui::mobile_viewport());
+    controller.set_input_mode(ui::InputMode::Touch);
+    controller.bind_director(&session.director());
+  }
+
+  [[nodiscard]] std::string current_id() const {
+    const core::PresetMetadata* preset = session.director().current_preset();
+    return preset == nullptr ? std::string() : preset->id;
+  }
+  // One second of frames at 60 FPS.
+  void advance_second() {
+    for (int i = 0; i < 60; ++i) {
+      session.tick({0, 1080, 2400});
+    }
+    controller.tick(1.0);
+  }
+  [[nodiscard]] std::vector<AccessibilityNode> nodes() const {
+    return accessibility_nodes(controller.layout());
+  }
+};
+
+const AccessibilityNode* find(const std::vector<AccessibilityNode>& nodes, std::string_view id) {
+  const auto it = std::find_if(nodes.begin(), nodes.end(), [id](const AccessibilityNode& node) {
+    return node.widget_id == id;
+  });
+  return it == nodes.end() ? nullptr : &*it;
+}
+
+const ui::WidgetBox& widget(const ui::LayoutResult& layout, std::string_view id) {
+  for (const ui::WidgetBox& w : layout.widgets) {
+    if (w.id == id && w.visible) {
+      return w;
+    }
+  }
+  FAIL("widget not found: " << id);
+  return layout.widgets.front();
+}
+
+} // namespace
+
+TEST_CASE("virtual ids are stable, distinct, and never View.NO_ID", "[android][a11y]") {
+  CHECK(accessibility_virtual_id("next") == accessibility_virtual_id("next"));
+  CHECK(accessibility_virtual_id("next") != accessibility_virtual_id("prev"));
+  for (const std::string_view id : {"", "next", "prev", "favorite", "a11y_visual"}) {
+    CHECK(accessibility_virtual_id(id) >= 0);
+  }
+}
+
+TEST_CASE("hidden controls expose one node that shows them", "[android][a11y]") {
+  Rig rig;
+  REQUIRE_FALSE(rig.controller.state().overlay_visible());
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+  REQUIRE(nodes.size() == 1U);
+  CHECK(nodes[0].label == "Show controls");
+  CHECK(nodes[0].role == AccessibilityRole::Button);
+  CHECK(nodes[0].actions == kAccessibilityClick);
+  CHECK(nodes[0].bounds.right == 1080);
+  CHECK(nodes[0].bounds.bottom == 2400);
+
+  perform_accessibility_action(rig.controller, nodes[0].widget_id, AccessibilityAction::Click);
+  CHECK(rig.controller.state().screen == ui::UiScreen::Controls);
+}
+
+TEST_CASE("controls map to labeled buttons with bounds and actions", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  const ui::LayoutResult layout = rig.controller.layout();
+  const std::vector<AccessibilityNode> nodes = accessibility_nodes(layout);
+
+  for (const std::string_view id :
+       {"favorite", "prev", "next", "play_pause_lock", "more", "presets_drawer", "mood"}) {
+    INFO(id);
+    const AccessibilityNode* node = find(nodes, id);
+    REQUIRE(node != nullptr);
+    const ui::WidgetBox& w = widget(layout, id);
+    CHECK(node->virtual_id == accessibility_virtual_id(id));
+    CHECK(node->role == AccessibilityRole::Button);
+    if (id != "mood") { // Its countdown is left out; see below.
+      CHECK(node->label == w.accessible_label);
+    }
+    CHECK_FALSE(node->label.empty());
+    CHECK(node->actions == (kAccessibilityClick | kAccessibilityFocus));
+    CHECK(node->bounds.left == static_cast<int>(w.rect.x));
+    CHECK(node->bounds.top == static_cast<int>(w.rect.y));
+    CHECK(node->bounds.right == static_cast<int>(w.rect.x + w.rect.w));
+    CHECK(node->bounds.bottom == static_cast<int>(w.rect.y + w.rect.h));
+  }
+  // The title is read on its own; the texts inside the mood button are part of it.
+  const AccessibilityNode* title = find(nodes, "preset_title");
+  REQUIRE(title != nullptr);
+  CHECK(title->role == AccessibilityRole::Text);
+  CHECK(title->actions == 0U);
+  CHECK(find(nodes, "mood_name") == nullptr);
+  CHECK(find(nodes, "mood_detail") == nullptr);
+  // Panels and decorations without text are not nodes.
+  CHECK(find(nodes, "transport_dock") == nullptr);
+  CHECK(find(nodes, "a11y_visual") == nullptr);
+}
+
+TEST_CASE("labels leave the countdown out", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  const ui::LayoutResult layout = rig.controller.layout();
+  REQUIRE(widget(layout, "mood").accessible_label.find("next in") != std::string::npos);
+  const std::vector<AccessibilityNode> first = accessibility_nodes(layout);
+  const AccessibilityNode* mood = find(first, "mood");
+  REQUIRE(mood != nullptr);
+  CHECK(mood->label == "What plays next: Everything");
+
+  // A second later the countdown moved, but the nodes are the same, so TalkBack hears nothing new.
+  const std::string before = widget(layout, "mood").accessible_label;
+  rig.advance_second();
+  REQUIRE(widget(rig.controller.layout(), "mood").accessible_label != before);
+  CHECK(rig.nodes() == first);
+}
+
+TEST_CASE("states follow the widgets", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  CHECK_FALSE(find(rig.nodes(), "play_pause_lock")->selected);
+  rig.controller.dispatch(ui::UiAction::ToggleLock);
+  const ui::LayoutResult layout = rig.controller.layout();
+  CHECK(find(accessibility_nodes(layout), "play_pause_lock")->selected ==
+        widget(layout, "play_pause_lock").active);
+}
+
+TEST_CASE("click runs the same action as a tap", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  const std::string first = rig.current_id();
+  perform_accessibility_action(rig.controller, "next", AccessibilityAction::Click);
+  CHECK(rig.current_id() != first);
+  perform_accessibility_action(rig.controller, "prev", AccessibilityAction::Click);
+  CHECK(rig.current_id() == first);
+
+  perform_accessibility_action(rig.controller, "favorite", AccessibilityAction::Click);
+  CHECK(rig.session.director().current_preset()->favorite);
+  perform_accessibility_action(rig.controller, "play_pause_lock", AccessibilityAction::Click);
+  CHECK(rig.controller.state().locked);
+
+  perform_accessibility_action(rig.controller, "presets_drawer", AccessibilityAction::Click);
+  REQUIRE(rig.controller.state().screen == ui::UiScreen::Library);
+  const std::vector<AccessibilityNode> library = rig.nodes();
+  const auto card = std::find_if(library.begin(), library.end(), [](const AccessibilityNode& n) {
+    return ui::library_card_index(n.widget_id).has_value();
+  });
+  REQUIRE(card != library.end());
+  CHECK(card->role == AccessibilityRole::Button);
+  perform_accessibility_action(rig.controller, card->widget_id, AccessibilityAction::Click);
+  CHECK(rig.controller.state().screen != ui::UiScreen::Library);
+
+  // Unknown or stale ids do nothing.
+  const std::string now = rig.current_id();
+  perform_accessibility_action(rig.controller, "no_such_widget", AccessibilityAction::Click);
+  CHECK(rig.current_id() == now);
+}
+
+TEST_CASE("focus moves the UI focus without the ring", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  perform_accessibility_action(rig.controller, "next", AccessibilityAction::Focus);
+  CHECK(rig.controller.state().focused_id == "next");
+  CHECK_FALSE(rig.controller.layout().focus_visible);
+  // Text cannot take the UI focus.
+  perform_accessibility_action(rig.controller, "preset_title", AccessibilityAction::Focus);
+  CHECK(rig.controller.state().focused_id == "next");
+}
+
+TEST_CASE("scroll actions scroll the library and settings and step the slider", "[android][a11y]") {
+  Rig rig(40);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  // The library opens scrolled to the current visual; start from the top.
+  while (perform_accessibility_action(rig.controller, "a11y_library_grid",
+                                      AccessibilityAction::ScrollBackward),
+         rig.controller.state().library_scroll_offset > 0.0F) {
+  }
+  std::vector<AccessibilityNode> nodes = rig.nodes();
+  const AccessibilityNode* grid = find(nodes, "a11y_library_grid");
+  REQUIRE(grid != nullptr);
+  CHECK(grid->role == AccessibilityRole::List);
+  CHECK(grid->actions == kAccessibilityScrollForward);
+  perform_accessibility_action(rig.controller, "a11y_library_grid",
+                               AccessibilityAction::ScrollForward);
+  CHECK(rig.controller.state().library_scroll_offset > 0.0F);
+  CHECK(find(rig.nodes(), "a11y_library_grid")->actions ==
+        (kAccessibilityScrollForward | kAccessibilityScrollBackward));
+  perform_accessibility_action(rig.controller, "a11y_library_grid",
+                               AccessibilityAction::ScrollBackward);
+  CHECK(rig.controller.state().library_scroll_offset == 0.0F);
+
+  rig.controller.dispatch(ui::UiAction::CloseScreen);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  REQUIRE(rig.controller.state().screen == ui::UiScreen::Settings);
+  nodes = rig.nodes();
+  if (const AccessibilityNode* settings = find(nodes, "a11y_settings")) {
+    perform_accessibility_action(rig.controller, "a11y_settings",
+                                 AccessibilityAction::ScrollForward);
+    CHECK(rig.controller.state().settings_scroll_offset > 0.0F);
+    CHECK(settings->role == AccessibilityRole::List);
+  }
+  // Bring the slider on screen, then step it.
+  for (int i = 0; i < 10 && find(rig.nodes(), "settings_bass_slider") == nullptr; ++i) {
+    perform_accessibility_action(rig.controller, "a11y_settings",
+                                 AccessibilityAction::ScrollForward);
+  }
+  const AccessibilityNode* slider = find(rig.nodes(), "settings_bass_slider");
+  REQUIRE(slider != nullptr);
+  CHECK(slider->role == AccessibilityRole::Slider);
+  CHECK((slider->actions & kAccessibilityClick) == 0U);
+  const int before = rig.controller.settings().bass_reaction_percent;
+  perform_accessibility_action(rig.controller, "settings_bass_slider",
+                               AccessibilityAction::ScrollForward);
+  CHECK(rig.controller.settings().bass_reaction_percent == before + 10);
+  perform_accessibility_action(rig.controller, "settings_bass_slider",
+                               AccessibilityAction::ScrollBackward);
+  CHECK(rig.controller.settings().bass_reaction_percent == before);
+  perform_accessibility_action(rig.controller, "settings_bass_slider", AccessibilityAction::Click);
+  CHECK(rig.controller.settings().bass_reaction_percent == before);
+}
+
+TEST_CASE("an inactive bridge costs nothing and changes nothing", "[android][a11y]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.queue_action(accessibility_virtual_id("a11y_visual"), AccessibilityAction::Click);
+  const AccessibilityBridge::Update update = bridge.update(rig.controller);
+  CHECK_FALSE(update.nodes_changed);
+  CHECK(update.announcement.empty());
+  CHECK(bridge.apply_actions(rig.controller).empty());
+  CHECK(bridge.nodes().empty());
+  CHECK_FALSE(rig.controller.screen_reader_active());
+  CHECK_FALSE(rig.controller.state().overlay_visible());
+}
+
+TEST_CASE("an active screen reader keeps the controls open", "[android][a11y]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  AccessibilityBridge::Update update = bridge.update(rig.controller);
+  CHECK(update.nodes_changed);
+  CHECK(rig.controller.state().screen == ui::UiScreen::Controls);
+  CHECK(find(bridge.nodes(), "next") != nullptr);
+
+  rig.controller.tick(60.0);
+  CHECK(rig.controller.state().overlay_visible());
+
+  // Without it, the usual 5 s auto-hide comes back.
+  bridge.set_active(false);
+  update = bridge.update(rig.controller);
+  CHECK(update.nodes_changed);
+  CHECK(bridge.nodes().empty());
+  rig.controller.tick(5.1);
+  CHECK_FALSE(rig.controller.state().overlay_visible());
+}
+
+TEST_CASE("a restarted app keeps the screen reader state", "[android][a11y]") {
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  {
+    Rig first;
+    (void)bridge.update(first.controller);
+    CHECK(first.controller.screen_reader_active());
+    CHECK_FALSE(bridge.nodes().empty());
+  }
+
+  // The app restarts in the same process: TalkBack is still on, the controller is new.
+  bridge.reset();
+  CHECK(bridge.active());
+  CHECK(bridge.nodes().empty());
+  Rig second;
+  CHECK_FALSE(second.controller.screen_reader_active());
+  const AccessibilityBridge::Update update = bridge.update(second.controller);
+  CHECK(update.nodes_changed);
+  CHECK(second.controller.screen_reader_active());
+  CHECK(find(bridge.nodes(), "next") != nullptr);
+  second.controller.tick(60.0);
+  CHECK(second.controller.state().overlay_visible());
+}
+
+TEST_CASE("queued actions run on the next frame", "[android][a11y]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  (void)bridge.update(rig.controller);
+  const std::string first = rig.current_id();
+  bridge.queue_action(accessibility_virtual_id("next"), AccessibilityAction::Click);
+  bridge.queue_action(12345, AccessibilityAction::Click); // Not a node: ignored.
+  CHECK(rig.current_id() == first);
+  (void)bridge.apply_actions(rig.controller);
+  CHECK(rig.current_id() != first);
+}
+
+TEST_CASE("messages are announced once, the countdown never", "[android][a11y]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  (void)bridge.update(rig.controller);
+
+  rig.controller.dispatch(ui::UiAction::HideVisual);
+  AccessibilityBridge::Update update = bridge.update(rig.controller);
+  CHECK(update.announcement == "Hidden");
+  CHECK(bridge.update(rig.controller).announcement.empty());
+
+  // Time passes and the countdown changes: no announcement, no node change.
+  for (int i = 0; i < 7; ++i) {
+    rig.advance_second();
+  }
+  (void)bridge.update(rig.controller);
+  for (int i = 0; i < 3; ++i) {
+    rig.advance_second();
+    update = bridge.update(rig.controller);
+    CHECK(update.announcement.empty());
+    CHECK_FALSE(update.nodes_changed);
+  }
+
+  perform_accessibility_action(rig.controller, "favorite", AccessibilityAction::Click);
+  CHECK(bridge.update(rig.controller).announcement == "Liked. It will come up more often");
+}
