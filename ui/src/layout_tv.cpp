@@ -23,7 +23,6 @@ constexpr float kNameGapDp = 6.0F;
 constexpr float kRowGapDp = 22.0F;
 constexpr float kRowsTopGapDp = 16.0F;
 constexpr float kFocusScale = 1.06F;
-constexpr float kFocusRingDp = 5.0F;
 
 using Row = TvRowItems;
 
@@ -218,7 +217,8 @@ Rect layout_tv_library(Frame& f) {
       card.active = current;
       card.clip_rect = rows_area;
       card.focus_scale = kFocusScale;
-      card.focus_ring_dp = kFocusRingDp;
+      card.focus_fill = false;
+      card.focus_ring_dp = kCardFocusRingDp;
       card.focus_rect = thumb;
       card.overscan_exempt = !focused;
       f.add(std::move(card));
@@ -247,8 +247,7 @@ Rect layout_tv_library(Frame& f) {
         WidgetBox picture = fill_box(id + "_picture", thumb, {0, 0, 0, 0}, radius);
         picture.image_key = item.thumbnail;
         if (current) {
-          picture.border_rgba = f.theme.accent;
-          picture.border_width = f.px(3.0F);
+          mark_on(f, picture);
         }
         picture.passive = true;
         part(std::move(picture));

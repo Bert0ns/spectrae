@@ -40,9 +40,12 @@ struct Frame {
 // A fill behind other widgets.
 [[nodiscard]] WidgetBox fill_box(std::string id, Rect rect, ColorRgba color, float radius);
 
-// A focusable touch target, `label` said but not drawn.
+// A focusable touch target, `label` said but not drawn. It turns white while it shows the focus.
 [[nodiscard]] WidgetBox button_box(std::string id, std::string label, Rect rect, ColorRgba fg,
                                    float radius);
+
+// Marks what is selected or on with the `accent` outline. The white fill belongs to the focus.
+void mark_on(const Frame& f, WidgetBox& box);
 
 // One line of text, cut with an ellipsis to the width of `rect`. Passive.
 [[nodiscard]] WidgetBox text_box(std::string id, std::string_view text, Rect rect, ColorRgba fg,
@@ -68,6 +71,12 @@ Rect layout_sheet(Frame& frame, FocusRows& rows);
 void add_wrapped(Frame& f, std::string_view id_prefix, const std::vector<std::string>& lines,
                  float x, float& y, float width, float line_h, ColorRgba color, TextStyle style,
                  float density);
+
+// The focus outline around a picture card on TV, which has no white fill to show it.
+inline constexpr float kCardFocusRingDp = 5.0F;
+
+// How far a focused row reaches past text that starts at its edge.
+inline constexpr float kRowFocusPadDp = 8.0F;
 
 // How far the TV focus outline, scaled card included, reaches past a widget, in dp. The library
 // keeps this much clear of the safe area at the edges of a row.

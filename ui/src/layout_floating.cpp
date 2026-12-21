@@ -147,6 +147,7 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     button.passive = false;
     button.focusable = true;
     button.touch_target = true;
+    button.focus_fill = true;
     button.corner_radius = f.px(f.theme.radius_panel);
     f.add(std::move(button));
     // Beside the row it came from, so a remote keeps its place in Settings; else above all.

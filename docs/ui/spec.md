@@ -43,17 +43,27 @@ All sizes are dp. `Viewport::density_scale` converts them to pixels. TV sizes ar
 | `solid` | `#110F15` | Library, settings, sheets |
 | `raised` | `rgba(255, 255, 255, 0.12)` | Buttons and chips on a panel |
 | `line` | `rgba(255, 255, 255, 0.16)` | Dividers |
-| `ink` | `#FFFFFF` | Text, icons, selected fill |
+| `ink` | `#FFFFFF` | Text, icons, focus fill |
 | `ink_secondary` | `rgba(255, 255, 255, 0.76)` | Second line of text |
-| `ink_on_light` | `#110F15` | Text on a white fill |
-| `accent` | `#FF7A1A` | Time to the next change, current visual, switches that are on, the main first-run button |
+| `ink_on_light` | `#110F15` | Text on the focus fill |
+| `ink_on_light_secondary` | `rgba(17, 15, 21, 0.76)` | Second line of text on the focus fill |
+| `raised_on_light` | `rgba(17, 15, 21, 0.59)` | Switch and slider tracks on the focus fill |
+| `accent` | `#FF7A1A` | What is selected or on, time to the next change, the main first-run button and `Allow` |
 | `ink_on_accent` | `#170A00` | Text on `accent` |
 | `accent_text` | `#FF9A4D` | "Undo" |
 
 - Text and icons never sit directly on the visual. The performance readout, the heart badge on cards, mood names on pictures, and the `Flashes` label have a `pane` background. The large heart after a like has a `solid` outline instead.
 - Panels are flat. No blur, gradients, or shadows: they cost fill rate on Fire TV GPUs.
 - Contrast is checked with `pane` composited over pure white, the worst case: at least 4.5:1 for all text.
-- Selected means a white fill with `ink_on_light` text. Orange never means "selected", except for the outline of the visual that is playing and of the chosen mood.
+
+### Selected, on, and focused
+
+Two marks, never mixed, so one control can carry both:
+
+- **Selected or on is orange.** A 3 dp `accent` outline around chips, `Everything` and `Liked`, the pace parts, mood cards, the chosen source under `Listening to`, the playing visual, Like once liked, and Stay while on. A switch that is on has an `accent` track with the knob on the right. Full screen is not marked: it changes the window, its label already says which way, and the app opens full screen.
+- **Focus is white.** With a keyboard, D-pad, or remote, the focused button, chip, or row fills white with `ink_on_light` content inside a white outline. Nothing else ever fills a button with white. A picture card (library, mood) keeps its picture and gets the outline only.
+- A button that is focused and on is white with the orange outline. Neither mark relies on color alone: the outline and the fill are shapes, and Like, Stay, and switches also change their icon or knob.
+- A focused switch or slider row grows 8 dp on each side, so its text does not touch the edge of the fill. The slider knob turns dark.
 
 ### Type
 
@@ -126,7 +136,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
 - Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
 - More opens Settings, as on the phone.
-- Focus is a white fill with dark text. On a library card it is a 5 dp white outline and a 1.06 scale. Focus never depends on color alone.
+- Focus is a white fill with dark text, in the controls and in every sheet. On a mood card it is a 5 dp white outline, on a library card also a 1.06 scale. See [Selected, on, and focused](#selected-on-and-focused).
 - Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.
 
 ![TV library](mockups/tv-library.jpg)
@@ -165,7 +175,7 @@ Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp a
 
 - Every 20 seconds by default; choices are 10 s, 20 s, 1 min, 5 min.
 - The orange ring around Stay fills from 0 to 100% over that time. The text counts down in whole seconds, or minutes above 90 s.
-- Stay on: the ring button turns white with a closed lock, and the text reads `staying on this one`. Next and Previous still work and Stay remains on.
+- Stay on: the ring button gets the orange outline and a closed lock, and the text reads `staying on this one`. Next and Previous still work and Stay remains on.
 - Any change of visual restarts the timer. An open sheet pauses it.
 
 ### What plays next

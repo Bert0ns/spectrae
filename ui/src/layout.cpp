@@ -100,8 +100,26 @@ void scale_widget(WidgetBox& w, float scale, float cx, float cy) {
   }
 }
 
-// What the focus does to the focused widget of the TV screens: it turns white with dark text, or
-// the card grows. Both reach the labels and icons that belong to it.
+bool same_color(ColorRgba a, ColorRgba b) {
+  return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+// Recolors a widget for the white fill behind it. Orange stays, so what is on still shows.
+void paint_on_light(WidgetBox& w, const UiTheme& theme) {
+  w.fg_rgba = same_color(w.fg_rgba, theme.ink_secondary) ? theme.ink_on_light_secondary
+                                                         : theme.ink_on_light;
+  if (w.focus_bg_rgba.has_value()) {
+    w.bg_rgba = *w.focus_bg_rgba;
+  } else if (same_color(w.bg_rgba, theme.raised)) {
+    w.bg_rgba = theme.raised_on_light;
+  }
+  if (same_color(w.track_rgba, theme.line)) {
+    w.track_rgba = theme.raised_on_light;
+  }
+}
+
+// What the focus does to the focused widget: it turns white with dark text, or the TV card grows.
+// Both reach the widgets that belong to it.
 void apply_focus_style(LayoutResult& result, const UiTheme& theme) {
   result.focus_outset_px = 0.0F;
   if (!result.focus_visible || result.focused_id.empty()) {
@@ -126,6 +144,16 @@ void apply_focus_style(LayoutResult& result, const UiTheme& theme) {
   if (!fill && scale == 1.0F) {
     return;
   }
+  if (fill) {
+    const float pad = focused->focus_pad_dp * dp;
+    focused->rect.x -= pad;
+    focused->rect.w += 2.0F * pad;
+    if (focused->focus_rect.has_value()) {
+      focused->focus_rect->x -= pad;
+      focused->focus_rect->w += 2.0F * pad;
+    }
+  }
+  const Rect area = focused->rect;
   const float cx = focused->rect.x + focused->rect.w * 0.5F;
   const float cy = focused->rect.y + focused->rect.h * 0.5F;
   for (WidgetBox& w : result.widgets) {
@@ -134,7 +162,13 @@ void apply_focus_style(LayoutResult& result, const UiTheme& theme) {
       continue;
     }
     if (fill) {
-      w.fg_rgba = theme.ink_on_light;
+      // A row's subtitle names its button but sits beside it, not on it.
+      const float x = w.rect.x + w.rect.w * 0.5F;
+      const float y = w.rect.y + w.rect.h * 0.5F;
+      if (x < area.x || x > area.x + area.w || y < area.y || y > area.y + area.h) {
+        continue;
+      }
+      paint_on_light(w, theme);
       if (is_focused) {
         w.bg_rgba = theme.ink;
       }
@@ -197,7 +231,14 @@ WidgetBox button_box(std::string id, std::string label, Rect rect, ColorRgba fg,
   box.fg_rgba = fg;
   box.focusable = true;
   box.touch_target = true;
+  box.focus_fill = true;
   return box;
+}
+
+void mark_on(const Frame& f, WidgetBox& box) {
+  box.active = true;
+  box.border_rgba = f.theme.accent;
+  box.border_width = f.px(f.theme.on_outline_width);
 }
 
 WidgetBox text_box(std::string id, std::string_view text, Rect rect, ColorRgba fg, TextStyle style,
@@ -273,8 +314,9 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     }
     const std::size_t first = dl.commands.size();
     if (w.bg_rgba.a > 0U) {
+      const bool white = w.focus_fill && layout.focus_visible && w.id == layout.focused_id;
       dl.commands.push_back(DrawRectCmd{
-          .rect = w.rect,
+          .rect = white ? w.focus_rect.value_or(w.rect) : w.rect,
           .clip_rect = w.clip_rect,
           .fill_rgba = w.bg_rgba,
           .border_rgba = {0, 0, 0, 0},

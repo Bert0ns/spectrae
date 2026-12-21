@@ -182,23 +182,28 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
   WidgetBox target =
       button_box("skip_flashing", on ? "Skip flashing visuals, on" : "Skip flashing visuals, off",
                  {x, y, width, height}, f.theme.ink, f.px(f.theme.radius_card));
+  target.focus_pad_dp = kRowFocusPadDp;
   f.add(std::move(target));
-  f.add(text_box("skip_flashing_label", label, {x, text_top, text_w, label_h}, f.theme.ink,
-                 TextStyle::Body, label_density));
-  f.add(text_box("skip_flashing_desc", desc, {x, text_top + label_h, text_w, desc_h},
-                 f.theme.ink_secondary, TextStyle::Secondary, desc_density));
+  const auto part = [&f](WidgetBox box) {
+    box.focus_owner = "skip_flashing";
+    f.add(std::move(box));
+  };
+  part(text_box("skip_flashing_label", label, {x, text_top, text_w, label_h}, f.theme.ink,
+                TextStyle::Body, label_density));
+  part(text_box("skip_flashing_desc", desc, {x, text_top + label_h, text_w, desc_h},
+                f.theme.ink_secondary, TextStyle::Secondary, desc_density));
 
   const float track_x = x + width - track_w;
   const float track_y = y + (height - track_h) * 0.5F;
   WidgetBox track = fill_box("skip_flashing_track", {track_x, track_y, track_w, track_h},
                              on ? f.theme.accent : f.theme.raised, track_h * 0.5F);
   track.passive = true;
-  f.add(std::move(track));
+  part(std::move(track));
   const float knob_x = on ? track_x + track_w - knob_pad - knob : track_x + knob_pad;
   WidgetBox knob_box = fill_box("skip_flashing_knob", {knob_x, track_y + knob_pad, knob, knob},
                                 f.theme.ink, knob * 0.5F);
   knob_box.passive = true;
-  f.add(std::move(knob_box));
+  part(std::move(knob_box));
 }
 
 WidgetBox action_button(std::string id, std::string_view label, Rect rect, ColorRgba fg,
@@ -210,6 +215,7 @@ WidgetBox action_button(std::string id, std::string_view label, Rect rect, Color
   box.passive = false;
   box.focusable = true;
   box.touch_target = true;
+  box.focus_fill = true;
   return box;
 }
 
@@ -415,8 +421,8 @@ Rect layout_no_sound(Frame& f) {
   if (!has_alt_button) {
     const float ok_d = fit_density(TextStyle::Label, ok_text, inner_w - f.px(16.0F), f.text,
                                    std::min(f.dp, f.text));
-    f.add(action_button("got_it", ok_text, {x, y, inner_w, btn_h}, f.theme.ink_on_light,
-                        f.theme.ink, TextStyle::Label, ok_d));
+    f.add(action_button("got_it", ok_text, {x, y, inner_w, btn_h}, f.theme.ink, f.theme.raised,
+                        TextStyle::Label, ok_d));
     links.push_back(FocusLink{.from = "got_it"});
   } else if (side_by_side) {
     const float half_w = (inner_w - btn_gap) * 0.5F;
@@ -424,8 +430,8 @@ Rect layout_no_sound(Frame& f) {
     const float ok_w = inner_w - btn_gap - alt_w;
     f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
                         f.text));
-    f.add(action_button("got_it", ok_text, {x + alt_w + btn_gap, y, ok_w, btn_h},
-                        f.theme.ink_on_light, f.theme.ink, TextStyle::Label, f.text));
+    f.add(action_button("got_it", ok_text, {x + alt_w + btn_gap, y, ok_w, btn_h}, f.theme.ink,
+                        f.theme.raised, TextStyle::Label, f.text));
     links.push_back(FocusLink{.from = alt_id, .left = "got_it", .right = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .left = alt_id, .right = alt_id});
   } else {
@@ -435,8 +441,8 @@ Rect layout_no_sound(Frame& f) {
                                    std::min(f.dp, f.text));
     f.add(action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, TextStyle::Label,
                         alt_d));
-    f.add(action_button("got_it", ok_text, {x, y + btn_h + btn_gap, inner_w, btn_h},
-                        f.theme.ink_on_light, f.theme.ink, TextStyle::Label, ok_d));
+    f.add(action_button("got_it", ok_text, {x, y + btn_h + btn_gap, inner_w, btn_h}, f.theme.ink,
+                        f.theme.raised, TextStyle::Label, ok_d));
     links.push_back(FocusLink{.from = alt_id, .down = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .up = alt_id});
   }
@@ -548,11 +554,11 @@ void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, fl
 
 // A full-width button centered on one line of text.
 WidgetBox sheet_button(const Frame& f, std::string id, std::string_view label, Rect rect,
-                       TextStyle style, ColorRgba fg, ColorRgba bg, float text_pad_x, float radius,
+                       TextStyle style, ColorRgba bg, float text_pad_x, float radius,
                        bool selected) {
   const float avail = std::max(0.0F, rect.w - 2.0F * text_pad_x);
   const float density = fit_density(style, label, avail, f.text, std::min(f.dp, f.text) * 0.65F);
-  WidgetBox box = text_box(std::move(id), label, rect, fg, style, density, true);
+  WidgetBox box = text_box(std::move(id), label, rect, f.theme.ink, style, density, true);
   box.available_text_width_px = avail;
   box.label = ellipsize(style, label, avail, density);
   box.text_width_px = measure_text(style, box.label, density);
@@ -561,7 +567,10 @@ WidgetBox sheet_button(const Frame& f, std::string id, std::string_view label, R
   box.passive = false;
   box.focusable = true;
   box.touch_target = true;
-  box.active = selected;
+  box.focus_fill = true;
+  if (selected) {
+    mark_on(f, box);
+  }
   return box;
 }
 
@@ -629,10 +638,10 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     if (card.image_key.empty()) {
       card.bg_rgba = f.theme.raised;
     }
+    card.focus_fill = false;
+    card.focus_ring_dp = tv ? kCardFocusRingDp : 0.0F;
     if (selected) {
-      card.border_rgba = f.theme.accent;
-      card.border_width = f.px(3.0F);
-      card.active = true;
+      mark_on(f, card);
     }
     f.add(std::move(card));
 
@@ -669,8 +678,7 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     f.add(
         sheet_button(f, std::string(spec.id), spec.label,
                      {item_x + static_cast<float>(i) * (pool_w + card_gap), pool_y, pool_w, btn_h},
-                     btn_style, selected ? f.theme.ink_on_light : f.theme.ink,
-                     selected ? f.theme.ink : f.theme.raised, f.px(8.0F), radius_card, selected));
+                     btn_style, f.theme.raised, f.px(8.0F), radius_card, selected));
   }
 
   const float pace_label_y = pool_y + btn_h + gap;
@@ -697,9 +705,7 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     const bool selected = state.interval_seconds == spec.seconds;
     f.add(sheet_button(f, std::string(spec.id), spec.label,
                        {item_x + static_cast<float>(i) * seg_w, pace_y, seg_w, btn_h}, btn_style,
-                       selected ? f.theme.ink_on_light : f.theme.ink,
-                       selected ? f.theme.ink : ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius_card,
-                       selected));
+                       ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius_card, selected));
   }
 
   rows = {
@@ -831,10 +837,11 @@ Rect layout_library(Frame& f) {
       WidgetBox chip = button_box(id,
                                   std::string(library_filter_label(filter)) + ", " +
                                       std::to_string(counts.count_for(filter)) + " visuals",
-                                  {cx, chips_y, cw, chip_h},
-                                  selected ? f.theme.ink_on_light : f.theme.ink, chip_h * 0.5F);
-      chip.bg_rgba = selected ? f.theme.ink : f.theme.raised;
-      chip.active = selected;
+                                  {cx, chips_y, cw, chip_h}, f.theme.ink, chip_h * 0.5F);
+      chip.bg_rgba = f.theme.raised;
+      if (selected) {
+        mark_on(f, chip);
+      }
       chip.text_style = chip_style;
       chip.text_density = f.text;
       chip.center_text = true;
@@ -870,7 +877,6 @@ Rect layout_library(Frame& f) {
     }
 
     const float radius_card = f.px(f.theme.radius_card);
-    const float border_w = f.px(3.0F);
     const float badge_inset = f.px(6.0F);
     const float heart_side = f.px(28.0F);
     const float heart_icon = f.px(16.0F);
@@ -890,6 +896,7 @@ Rect layout_library(Frame& f) {
       // Interactive card target (covers thumbnail + title + author).
       WidgetBox card = button_box(id, card_accessible_label(item, current, show_flashes),
                                   {card_x, card_y, card_w, card_h}, f.theme.ink, radius_card);
+      card.focus_fill = false;
       card.active = current;
       card.clip_rect = grid_rect;
       f.add(std::move(card));
@@ -918,8 +925,7 @@ Rect layout_library(Frame& f) {
                                    {0, 0, 0, 0}, radius_card);
         thumb.image_key = item.thumbnail;
         if (current) {
-          thumb.border_rgba = f.theme.accent;
-          thumb.border_width = border_w;
+          mark_on(f, thumb);
         }
         thumb.passive = true;
         thumb.clip_rect = grid_rect;
@@ -1491,6 +1497,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       btn.passive = false;
       btn.focusable = true;
       btn.touch_target = true;
+      btn.focus_fill = true;
       btn.clip_rect = content_rect;
       f.add(std::move(btn));
       rows.push_back({std::string(item.id)});
@@ -1510,6 +1517,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
         target.accessible_label += ", " + std::string(item.subtitle);
       }
       target.active = item.toggled;
+      target.focus_pad_dp = kRowFocusPadDp;
       target.clip_rect = content_rect;
       f.add(std::move(target));
 
@@ -1517,6 +1525,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                  {content_x, text_y, text_w, title_h}, f.theme.ink, row_title_style,
                                  item.label_density);
       title.clip_rect = content_rect;
+      title.focus_owner = std::string(item.id);
       f.add(std::move(title));
       add_subtitle_lines(f, item.id, item.sub_lines, content_x, text_y + title_h, text_w, sub_h,
                          row_sub_style, item.sub_density, content_rect);
@@ -1528,6 +1537,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                    item.toggled ? f.theme.accent : f.theme.raised, switch_h * 0.5F);
       track.passive = true;
       track.clip_rect = content_rect;
+      track.focus_owner = std::string(item.id);
       f.add(std::move(track));
       const float knob_pad = (switch_h - switch_knob) * 0.5F;
       const float knob_x =
@@ -1537,6 +1547,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                 switch_knob * 0.5F);
       knob.passive = true;
       knob.clip_rect = content_rect;
+      knob.focus_owner = std::string(item.id);
       f.add(std::move(knob));
       rows.push_back({std::string(item.id)});
       y += item.height;
@@ -1562,6 +1573,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       WidgetBox slider = button_box("settings_bass_slider",
                                     "Reaction to bass, " + std::to_string(bass_pct) + " percent",
                                     bass_slider_rect, f.theme.ink, f.px(f.theme.radius_card));
+      slider.focus_pad_dp = kRowFocusPadDp;
+      // The title sits right above: the fill and its outline stay inside the slider to clear it.
+      const float inset = f.px(f.theme.focus_ring_gap + f.theme.focus_ring_width);
+      slider.focus_rect = Rect{bass_slider_rect.x, bass_slider_rect.y + inset, bass_slider_rect.w,
+                               bass_slider_rect.h - 2.0F * inset};
       slider.clip_rect = content_rect;
       f.add(std::move(slider));
 
@@ -1576,6 +1592,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                  f.theme.raised, slider_track_h * 0.5F);
       track.passive = true;
       track.clip_rect = content_rect;
+      track.focus_owner = "settings_bass_slider";
       f.add(std::move(track));
       const float fill_w = std::clamp(frac, 0.0F, 1.0F) * track_w;
       if (fill_w > 0.0F) {
@@ -1583,6 +1600,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                   f.theme.accent, slider_track_h * 0.5F);
         fill.passive = true;
         fill.clip_rect = content_rect;
+        fill.focus_owner = "settings_bass_slider";
         f.add(std::move(fill));
       }
       const float knob_x = track_x + fill_w - slider_knob_d * 0.5F;
@@ -1592,6 +1610,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                    f.theme.ink, slider_knob_d * 0.5F);
       knob.passive = true;
       knob.clip_rect = content_rect;
+      knob.focus_owner = "settings_bass_slider";
+      knob.focus_bg_rgba = f.theme.ink_on_light;
       f.add(std::move(knob));
       rows.push_back({"settings_bass_slider"});
       y += item.height;
@@ -1712,24 +1732,25 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   for (std::size_t i = 0; i < options.size(); ++i) {
     const Option& opt = options[i];
     const Measured& m = measured[i];
-    const ColorRgba bg = opt.selected ? f.theme.ink : f.theme.raised;
-    const ColorRgba title_fg = opt.selected ? f.theme.ink_on_light : f.theme.ink;
-    const ColorRgba sub_fg = opt.selected ? f.theme.ink_on_light : f.theme.ink_secondary;
     WidgetBox row =
-        button_box(opt.id, opt.title, {item_x, y, inner_w, m.height}, title_fg, radius_card);
-    row.bg_rgba = bg;
-    row.active = opt.selected;
+        button_box(opt.id, opt.title, {item_x, y, inner_w, m.height}, f.theme.ink, radius_card);
+    row.bg_rgba = f.theme.raised;
+    if (opt.selected) {
+      mark_on(f, row);
+    }
     row.clip_rect = list_clip;
     f.add(std::move(row));
     const float text_y = y + (m.height - m.title_h - m.sub_h) * 0.5F;
     WidgetBox title = text_box(opt.id + "_title", opt.title, {text_x, text_y, text_w, m.title_h},
-                               title_fg, row_title_style, m.title_d);
+                               f.theme.ink, row_title_style, m.title_d);
     title.clip_rect = list_clip;
+    title.focus_owner = opt.id;
     f.add(std::move(title));
     WidgetBox sub =
         text_box(opt.id + "_subtitle", opt.subtitle, {text_x, text_y + m.title_h, text_w, m.sub_h},
-                 sub_fg, row_sub_style, m.sub_d);
+                 f.theme.ink_secondary, row_sub_style, m.sub_d);
     sub.clip_rect = list_clip;
+    sub.focus_owner = opt.id;
     f.add(std::move(sub));
     rows.push_back({opt.id});
     y += m.height + row_gap;
