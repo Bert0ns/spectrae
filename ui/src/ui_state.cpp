@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <span>
 #include <system_error>
+#include <utility>
 
 namespace spectrae::ui {
 
@@ -299,6 +301,112 @@ std::optional<std::size_t> library_card_index(std::string_view id) noexcept {
     return std::nullopt;
   }
   return index;
+}
+
+std::string_view tv_row_label(TvRow row) noexcept {
+  switch (row) {
+  case TvRow::Liked:
+    return "Liked";
+  case TvRow::Calm:
+    return "Calm";
+  case TvRow::Flow:
+    return "Flow";
+  case TvRow::Wild:
+    return "Wild";
+  }
+  return "";
+}
+
+bool tv_row_has(TvRow row, const VisualItem& item) noexcept {
+  switch (row) {
+  case TvRow::Liked:
+    return item.liked;
+  case TvRow::Calm:
+    return item.mood == core::Mood::Calm;
+  case TvRow::Flow:
+    return item.mood == core::Mood::Flow;
+  case TvRow::Wild:
+    return item.mood == core::Mood::Wild;
+  }
+  return false;
+}
+
+std::string tv_card_id(TvRow row, std::size_t column) {
+  return "tv_card_" + std::to_string(static_cast<unsigned>(row)) + "_" + std::to_string(column);
+}
+
+std::optional<TvCardRef> tv_card_ref(std::string_view id) noexcept {
+  constexpr std::string_view kPrefix = "tv_card_";
+  if (!id.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view rest = id.substr(kPrefix.size());
+  const std::size_t split = rest.find('_');
+  if (split == std::string_view::npos || split == 0U) {
+    return std::nullopt;
+  }
+  unsigned row = 0;
+  std::size_t column = 0;
+  const std::string_view row_text = rest.substr(0, split);
+  const std::string_view column_text = rest.substr(split + 1U);
+  const auto [row_end, row_ec] =
+      std::from_chars(row_text.data(), row_text.data() + row_text.size(), row);
+  const auto [col_end, col_ec] =
+      std::from_chars(column_text.data(), column_text.data() + column_text.size(), column);
+  if (row_ec != std::errc{} || row_end != row_text.data() + row_text.size() ||
+      col_ec != std::errc{} || col_end != column_text.data() + column_text.size() ||
+      row >= kTvRowCount || column_text.empty()) {
+    return std::nullopt;
+  }
+  return TvCardRef{static_cast<TvRow>(row), column};
+}
+
+std::vector<TvRowItems> tv_rows(std::span<const VisualItem> visuals, LibraryFilter filter) {
+  std::vector<TvRowItems> rows;
+  for (std::size_t r = 0; r < kTvRowCount; ++r) {
+    const auto row = static_cast<TvRow>(r);
+    if (filter == LibraryFilter::Liked && row != TvRow::Liked) {
+      continue;
+    }
+    TvRowItems found{.row = row, .items = {}};
+    for (std::size_t i = 0; i < visuals.size(); ++i) {
+      if (tv_row_has(row, visuals[i])) {
+        found.items.push_back(i);
+      }
+    }
+    if (!found.items.empty()) {
+      rows.push_back(std::move(found));
+    }
+  }
+  return rows;
+}
+
+std::optional<TvCardRef> tv_first_card(std::span<const VisualItem> visuals,
+                                       const std::vector<TvRowItems>& rows,
+                                       std::string_view visual_id) noexcept {
+  if (rows.empty()) {
+    return std::nullopt;
+  }
+  if (!visual_id.empty()) {
+    for (const TvRowItems& row : rows) {
+      for (std::size_t column = 0; column < row.items.size(); ++column) {
+        if (visuals[row.items[column]].id == visual_id) {
+          return TvCardRef{row.row, column};
+        }
+      }
+    }
+  }
+  return TvCardRef{rows.front().row, 0};
+}
+
+std::optional<std::size_t> tv_card_visual(const std::vector<TvRowItems>& rows,
+                                          TvCardRef card) noexcept {
+  for (const TvRowItems& row : rows) {
+    if (row.row == card.row) {
+      return card.column < row.items.size() ? std::optional(row.items[card.column]) : std::nullopt;
+    }
+  }
+  return std::nullopt;
 }
 
 Viewport desktop_viewport() {

@@ -52,9 +52,6 @@ Rect sheet_area(const Frame& f) {
     return f.safe;
   }
   if (f.form == FormFactor::Tv) {
-    if (screen == UiScreen::Library) {
-      return f.safe;
-    }
     const float width = std::min(f.px(440.0F), f.safe.w);
     return {f.safe.x + f.safe.w - width, f.safe.y, width, f.safe.h};
   }
@@ -78,6 +75,8 @@ TextStyle header_style(const Frame& f) {
   return screen == UiScreen::Library || screen == UiScreen::Settings ? TextStyle::Title
                                                                      : TextStyle::SheetTitle;
 }
+
+} // namespace
 
 // Greedily wraps `text` on spaces into lines fitting `max_width` pixels.
 std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, float max_width,
@@ -123,6 +122,8 @@ void add_wrapped(Frame& f, std::string_view id_prefix, const std::vector<std::st
     y += line_h;
   }
 }
+
+namespace {
 
 void layout_first_run_switch(Frame& f, float x, float y, float width, float height) {
   const bool on = f.state.skip_flashing;
@@ -761,6 +762,9 @@ Rect layout_more_sheet(Frame& f, FocusRows& rows) {
 }
 
 Rect layout_library(Frame& f) {
+  if (f.form == FormFactor::Tv) {
+    return layout_tv_library(f);
+  }
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
   const Rect sheet = sheet_area(f);

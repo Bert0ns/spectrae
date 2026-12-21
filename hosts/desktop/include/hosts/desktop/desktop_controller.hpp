@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spectrae::hosts::desktop {
 
@@ -96,6 +97,10 @@ public:
   // Shows the first-run screen if the photosensitivity warning has not been accepted yet.
   // Hosts skip this in selftests and headless tools.
   void show_first_run_if_needed();
+  // The one-time TV hint with the remote's keys, for 8 seconds or until the first key. Only on a
+  // TV viewport with nothing open. Hosts call show_first_run_if_needed() first, which starts it
+  // when there is no first-run screen; accepting the first-run screen starts it too.
+  void show_start_hint();
   // Enables the 10 s silence timer that opens No sound yet once. Hosts leave this off in
   // selftests and headless tools.
   void set_no_sound_enabled(bool enabled);
@@ -202,6 +207,15 @@ private:
   void finish_first_run(bool demo);
   void open_no_sound();
   void move_focus(ui::DPadKey direction);
+  // TV library: what each row last had the focus on and how far it is scrolled follows the focus.
+  void settle_tv_library();
+  [[nodiscard]] bool tv_library() const {
+    return viewport_.is_tv && state_.screen == ui::UiScreen::Library;
+  }
+  // Focus goes back to the button that opened a sheet when the sheet closes.
+  void remember_focus();
+  void restore_focus();
+  void dismiss_start_hint();
   void focus_next();
   void forget_visuals();
   void scroll_library_to_current();
@@ -234,6 +248,9 @@ private:
   bool awaiting_permission_ = false;
   bool demo_mode_ = false;
   double silence_seconds_ = 0.0;
+  double start_hint_left_ = 0.0;
+  // The focus before each sheet opened from the controls or Settings, innermost last.
+  std::vector<std::string> focus_stack_;
 
   ui::UiState state_;
   ui::UiState last_synced_; // state_ as of the last revision bump (without visuals/cache).

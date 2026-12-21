@@ -81,6 +81,72 @@ detail::Frame frame_for(LayoutResult& result, const UiState& state, const UiThem
   return frame;
 }
 
+// Grows `w` around `center`: its box, and what is drawn in it.
+void scale_widget(WidgetBox& w, float scale, float cx, float cy) {
+  const auto grow = [&](Rect& r) {
+    r = {cx + (r.x - cx) * scale, cy + (r.y - cy) * scale, r.w * scale, r.h * scale};
+  };
+  grow(w.rect);
+  if (w.focus_rect.has_value()) {
+    grow(*w.focus_rect);
+  }
+  w.corner_radius *= scale;
+  w.border_width *= scale;
+  w.icon_px *= scale;
+  w.text_density *= scale;
+  w.available_text_width_px *= scale;
+  if (!w.label.empty()) {
+    w.text_width_px = measure_text(w.text_style, w.label, w.text_density);
+  }
+}
+
+// What the focus does to the focused widget of the TV screens: it turns white with dark text, or
+// the card grows. Both reach the labels and icons that belong to it.
+void apply_focus_style(LayoutResult& result, const UiTheme& theme) {
+  result.focus_outset_px = 0.0F;
+  if (!result.focus_visible || result.focused_id.empty()) {
+    return;
+  }
+  WidgetBox* focused = nullptr;
+  for (WidgetBox& w : result.widgets) {
+    if (w.visible && w.focusable && w.id == result.focused_id) {
+      focused = &w;
+      break;
+    }
+  }
+  if (focused == nullptr) {
+    return;
+  }
+  const float dp = density_of(result.viewport);
+  result.focus_outset_px = focused->focus_ring_dp > 0.0F
+                               ? focused->focus_ring_dp * dp
+                               : (theme.focus_ring_gap + theme.focus_ring_width) * dp;
+  const bool fill = focused->focus_fill;
+  const float scale = focused->focus_scale;
+  if (!fill && scale == 1.0F) {
+    return;
+  }
+  const float cx = focused->rect.x + focused->rect.w * 0.5F;
+  const float cy = focused->rect.y + focused->rect.h * 0.5F;
+  for (WidgetBox& w : result.widgets) {
+    const bool is_focused = &w == focused;
+    if (!is_focused && w.focus_owner != result.focused_id) {
+      continue;
+    }
+    if (fill) {
+      w.fg_rgba = theme.ink_on_light;
+      if (is_focused) {
+        w.bg_rgba = theme.ink;
+      }
+    } else if (w.fg_rgba.r == theme.ink_secondary.r && w.fg_rgba.a == theme.ink_secondary.a) {
+      w.fg_rgba = theme.ink;
+    }
+    if (scale != 1.0F) {
+      scale_widget(w, scale, cx, cy);
+    }
+  }
+}
+
 // Left and Right wrap inside a row; Up and Down go to the nearest widget of the next row.
 void link_rows(LayoutResult& layout, const detail::FocusRows& rows) {
   const auto center = [&layout](const std::string& id) {
@@ -258,8 +324,12 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     }
 
     if (layout.focus_visible && w.focusable && w.id == layout.focused_id) {
-      const float ring_width = theme.focus_ring_width * layout.viewport.density_scale;
-      const float expand = theme.focus_ring_gap * layout.viewport.density_scale + ring_width;
+      // A card's outline hugs its picture; every other outline stands off a little.
+      const float dp = layout.viewport.density_scale;
+      const bool hugging = w.focus_ring_dp > 0.0F;
+      const float ring_width = (hugging ? w.focus_ring_dp : theme.focus_ring_width) * dp;
+      const float expand = (hugging ? 0.0F : theme.focus_ring_gap * dp) + ring_width;
+      const Rect around = w.focus_rect.value_or(w.rect);
       std::optional<Rect> ring_clip = w.clip_rect;
       if (ring_clip.has_value()) {
         float x0 = ring_clip->x - expand;
@@ -277,8 +347,8 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
         ring_clip = Rect{x0, y0, std::max(0.0F, x1 - x0), std::max(0.0F, y1 - y0)};
       }
       dl.commands.push_back(DrawRectCmd{
-          .rect = {w.rect.x - expand, w.rect.y - expand, w.rect.w + 2.0F * expand,
-                   w.rect.h + 2.0F * expand},
+          .rect = {around.x - expand, around.y - expand, around.w + 2.0F * expand,
+                   around.h + 2.0F * expand},
           .clip_rect = ring_clip,
           .fill_rgba = {0, 0, 0, 0},
           .border_rgba = theme.ink,
@@ -356,7 +426,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   detail::Frame frame = frame_for(result, state, theme);
   detail::FocusRows rows;
   Rect message_area = frame.safe;
-  float message_bottom = frame.safe.y + frame.safe.h - (viewport.is_tv ? 0.0F : frame.px(20.0F));
+  float message_bottom = frame.safe.y + frame.safe.h - frame.px(viewport.is_tv ? 8.0F : 20.0F);
   const bool leaving = state.screen == UiScreen::None && state.panel_leaving;
   if (state.screen == UiScreen::Controls || leaving) {
     message_bottom = detail::layout_controls(frame, rows) - frame.px(12.0F);
@@ -381,6 +451,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     } else {
       message_bottom = sheet.y - frame.px(12.0F);
     }
+  } else if (state.start_hint) {
+    detail::layout_start_hint(frame);
   }
   detail::layout_performance(frame);
   detail::layout_heart(frame, message_bottom);
@@ -394,6 +466,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   } else {
     result.focused_id = result.initial_focus_id;
   }
+
+  apply_focus_style(result, theme);
 
   if (input_mode == InputMode::Pointer) {
     for (WidgetBox& w : result.widgets) {

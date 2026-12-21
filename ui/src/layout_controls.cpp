@@ -4,8 +4,10 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <vector>
 
-// The controls: a dock on phones and foldables, a bar in landscape, on desktop, and for now on TV.
+// The controls: a dock on phones and foldables, a bar in landscape and on desktop, and the labeled
+// TV panel.
 namespace spectrae::ui::detail {
 namespace {
 
@@ -23,11 +25,8 @@ struct Styles {
   TextStyle detail = TextStyle::Secondary;
 };
 
-Styles styles_for(const Frame& f) {
-  if (f.form != FormFactor::Tv) {
-    return {};
-  }
-  return {TextStyle::TvRowTitle, TextStyle::TvCardName, TextStyle::TvButton, TextStyle::TvCardName};
+Styles styles_for(const Frame&) {
+  return {};
 }
 
 std::string_view pool_name(core::PlaybackPool pool) {
@@ -254,14 +253,13 @@ float layout_dock(Frame& f, FocusRows& rows) {
 
 // One row: name and Like, the transport, then mood, Library, More, and on desktop Full screen.
 float layout_bar(Frame& f, FocusRows& rows) {
-  const bool tv = f.form == FormFactor::Tv;
-  const float margin = tv ? 0.0F : f.px(f.pointer() ? 28.0F : 14.0F);
+  const float margin = f.px(f.pointer() ? 28.0F : 14.0F);
   const float x = f.safe.x + margin;
   const float panel_w = f.safe.w - 2.0F * margin;
   const float pad_left = f.px(24.0F);
   const float pad_right = f.px(14.0F);
   const float pad_y = f.px(12.0F);
-  const bool stacked = !tv && f.width_dp < kStackedMoodWidthDp;
+  const bool stacked = f.width_dp < kStackedMoodWidthDp;
   const bool fullscreen_button = f.pointer();
 
   const Styles styles = styles_for(f);
@@ -273,8 +271,8 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float height = 2.0F * pad_y + row;
   const float y = f.safe.y + f.safe.h - margin - height;
 
-  f.add(fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane,
-                 f.px(tv ? f.theme.radius_tv : f.theme.radius_bar)));
+  f.add(
+      fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_bar)));
 
   // The mood button keeps its width while the countdown runs and when Stay changes its text.
   const float detail_w = std::max(
@@ -331,11 +329,161 @@ float layout_bar(Frame& f, FocusRows& rows) {
   return y;
 }
 
+// One labeled button of the TV panel: an icon and a word on a `raised` pill. It turns white with
+// dark text while it has the focus (see `focus_fill`) and while it is on, like Stay.
+struct TvControl {
+  std::string id;
+  std::string label;
+  std::string accessible;
+  IconId icon;
+  bool dimmed = false;
+  bool on = false;
+};
+
+constexpr float kTvButtonHeightDp = 68.0F;
+constexpr float kTvIconDp = 24.0F;
+constexpr float kTvIconGapDp = 10.0F;
+
+void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
+  const ColorRgba fg = button.on       ? f.theme.ink_on_light
+                       : button.dimmed ? f.theme.ink_secondary
+                                       : f.theme.ink;
+  WidgetBox box = button_box(button.id, button.accessible, rect, fg, rect.h * 0.5F);
+  box.bg_rgba = button.on ? f.theme.ink : f.theme.raised;
+  box.focus_fill = true;
+  box.active = button.on;
+  f.add(std::move(box));
+  const float icon = f.px(kTvIconDp);
+  const float text_x = rect.x + pad + icon + f.px(kTvIconGapDp);
+  const float text_w = std::max(0.0F, rect.x + rect.w - pad - text_x);
+  WidgetBox icon_widget =
+      icon_box(button.id + "_icon", button.icon, {rect.x + pad, rect.y, icon, rect.h}, fg, icon);
+  icon_widget.focus_owner = button.id;
+  f.add(std::move(icon_widget));
+  WidgetBox label = text_box(button.id + "_label", button.label, {text_x, rect.y, text_w, rect.h},
+                             fg, TextStyle::TvButton, f.text);
+  label.focus_owner = button.id;
+  f.add(std::move(label));
+}
+
+// The TV panel: name, author, and the countdown on top, then one row of labeled buttons.
+float layout_tv(Frame& f, FocusRows& rows) {
+  const MoodText mood = mood_text(f);
+  const float pad_x = f.px(36.0F);
+  const float pad_top = f.px(26.0F);
+  const float pad_bottom = f.px(28.0F);
+  const float gap = f.px(18.0F);
+  const float button_h = f.px(kTvButtonHeightDp);
+  const float name_h = f.line(TextStyle::TvName);
+  const float author_h = f.line(TextStyle::TvAuthor);
+  const float head_h = name_h + author_h;
+  const float height = pad_top + head_h + gap + button_h + pad_bottom;
+  const Rect panel{f.safe.x, f.safe.y + f.safe.h - height, f.safe.w, height};
+  f.add(fill_box("transport_dock", panel, f.theme.pane, f.px(f.theme.radius_tv)));
+
+  // Time to the next change, on the right: ring, pool, and what happens next.
+  const float inner_left = panel.x + pad_x;
+  const float inner_right = panel.x + panel.w - pad_x;
+  const float head_y = panel.y + pad_top;
+  const float mid_y = head_y + head_h * 0.5F;
+  const float ring = f.px(40.0F);
+  const float detail_w =
+      std::ceil(std::max({measure_text(TextStyle::TvAuthor, mood.detail, f.text),
+                          measure_text(TextStyle::TvAuthor, "next in 88 s", f.text),
+                          measure_text(TextStyle::TvAuthor, kStaying, f.text)}));
+  const float mood_w = std::ceil(measure_text(TextStyle::TvButton, mood.mood, f.text));
+  const float text_gap = f.px(10.0F);
+  const bool spectrum = !f.state.visual_actions_enabled();
+  float right = inner_right;
+  if (!spectrum) {
+    right -= detail_w;
+    f.add(text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
+                   f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
+    right -= text_gap + mood_w;
+  } else {
+    right -= mood_w;
+  }
+  f.add(text_box("mood_name", mood.mood, {right, head_y, mood_w, head_h}, f.theme.ink,
+                 TextStyle::TvButton, f.text));
+  if (!spectrum) {
+    right -= f.px(14.0F) + ring;
+    WidgetBox ring_box =
+        fill_box("stay_ring", {right, mid_y - ring * 0.5F, ring, ring}, {0, 0, 0, 0}, ring * 0.5F);
+    ring_box.track_rgba = f.theme.line;
+    ring_box.ring_px = f.px(5.0F);
+    if (f.state.visual_actions_enabled() && f.state.seconds_left && !f.state.locked) {
+      ring_box.arc_rgba = f.theme.accent;
+    }
+    ring_box.passive = true;
+    f.add(std::move(ring_box));
+  }
+
+  const float name_w = std::max(0.0F, right - f.px(28.0F) - inner_left);
+  f.add(text_box("preset_title", f.state.title, {inner_left, head_y, name_w, name_h}, f.theme.ink,
+                 TextStyle::TvName, f.text));
+  if (!f.state.author.empty()) {
+    f.add(text_box("preset_author", f.state.author, {inner_left, head_y + name_h, name_w, author_h},
+                   f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
+  }
+
+  const bool held = f.state.locked && f.state.visual_actions_enabled();
+  const bool dim = !f.state.visual_actions_enabled();
+  std::string mood_label = "What plays next: " + mood.mood;
+  if (!mood.detail.empty()) {
+    mood_label += ", " + mood.detail;
+  }
+  const std::vector<TvControl> buttons{
+      {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
+      {"next", "Next", "Next visual", IconId::ChevronRight},
+      {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
+       held ? IconId::Lock : IconId::LockOpen, dim, held},
+      {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
+       f.state.liked ? IconId::HeartFilled : IconId::Heart, dim},
+      {"presets_drawer", "Library", "Library", IconId::Grid},
+      {"mood", "Mood", mood_label, IconId::Mood},
+      {"more", "More", "More", IconId::More},
+  };
+  // Spread over the width: the pad shrinks before the words would not fit.
+  const float inner_w = inner_right - inner_left;
+  const float icon_block = f.px(kTvIconDp + kTvIconGapDp);
+  std::vector<float> text_widths;
+  float text_total = 0.0F;
+  for (const TvControl& button : buttons) {
+    text_widths.push_back(std::ceil(measure_text(TextStyle::TvButton, button.label, f.text)));
+    text_total += text_widths.back();
+  }
+  const float count = static_cast<float>(buttons.size());
+  const float min_gap = f.px(10.0F);
+  const float fixed = count * icon_block + text_total + (count - 1.0F) * min_gap;
+  const float pad = std::clamp((inner_w - fixed) / (2.0F * count), f.px(8.0F), f.px(26.0F));
+  const float total = fixed + 2.0F * count * pad - (count - 1.0F) * min_gap;
+  const float between = std::max(min_gap, (inner_w - total) / (count - 1.0F));
+  const float row_y = panel.y + pad_top + head_h + gap;
+  float x = inner_left;
+  std::vector<std::string> row;
+  for (std::size_t i = 0; i < buttons.size(); ++i) {
+    const float width = 2.0F * pad + icon_block + text_widths[i];
+    tv_control(f, buttons[i], {x, row_y, width, button_h}, pad);
+    row.push_back(buttons[i].id);
+    x += width + between;
+  }
+  rows = {std::move(row)};
+  return panel.y;
+}
+
 } // namespace
 
 float layout_controls(Frame& frame, FocusRows& rows) {
-  return frame.form == FormFactor::Bar || frame.form == FormFactor::Tv ? layout_bar(frame, rows)
-                                                                       : layout_dock(frame, rows);
+  switch (frame.form) {
+  case FormFactor::Tv:
+    return layout_tv(frame, rows);
+  case FormFactor::Bar:
+    return layout_bar(frame, rows);
+  case FormFactor::WideDock:
+  case FormFactor::Dock:
+    break;
+  }
+  return layout_dock(frame, rows);
 }
 
 } // namespace spectrae::ui::detail
