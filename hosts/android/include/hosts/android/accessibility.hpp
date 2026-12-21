@@ -64,7 +64,7 @@ struct AccessibilityNode {
 [[nodiscard]] int accessibility_virtual_id(std::string_view widget_id) noexcept;
 
 // The nodes of a layout, in drawing order:
-// - every visible widget a tap can trigger, labeled by its text or `accessible_label`;
+// - every visible widget a tap can trigger, labeled by its `accessible_label`, else its text;
 // - every visible line of text that is not part of such a widget and names no focus owner;
 // - the scrollable areas that can scroll;
 // - with nothing on screen, one node covering the visual that shows the controls.
@@ -126,6 +126,7 @@ private:
   bool was_active_ = false;
   std::optional<std::uint64_t> seen_revision_;
   ui::UiMessage seen_message_ = ui::UiMessage::None;
+  std::uint64_t seen_status_serial_ = 0;
 };
 
 } // namespace spectrae::hosts::android

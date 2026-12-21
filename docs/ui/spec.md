@@ -1,6 +1,6 @@
 # Spectrae UI specification
 
-Approved on 2026-12-16 and revised the same day after an independent review. This is the target for the UI redesign tracked by [#64](https://github.com/Bert0ns/spectrae/issues/64). [`docs/design.md`](../design.md) describes what the code does today; each pull request that implements a part of this spec updates it.
+Approved on 2026-12-16 and revised the same day after an independent review. The redesign it describes ([#64](https://github.com/Bert0ns/spectrae/issues/64)) shipped in December 2026, apart from the About screen (#70). [`docs/design.md`](../design.md) describes what the code does; a change to the UI updates both.
 
 The mockups in [`mockups/`](mockups/) show the intended look. Where a mockup and this text disagree, this text wins. The visuals in them are real frames of the bundled presets.
 
@@ -284,7 +284,7 @@ Same as the bar layout, plus: hover lightens a button to `rgba(255, 255, 255, 0.
 ## Quality gates
 
 - `./x gallery` covers phone portrait (360 and 320 wide), phone landscape, foldable, desktop, and TV, plus phone portrait at text scale 1.3, with zero violations: no text overflow, contrast, touch targets of at least 48 dp, focus reachability, TV safe area.
-- Every control has an accessible label in the widget model, even when it shows only an icon. The app draws its own UI, so TalkBack cannot read these labels until a bridge exists (#97).
+- Every control has an accessible label in the widget model, even when it shows only an icon. The app draws its own UI; on Android the screen reader bridge exposes these labels to TalkBack (see [`docs/design.md`](../design.md)).
 - Showing or updating the overlay never drops a frame on the reference phone (Samsung SM-F966B).
 
 ## Rejected alternatives

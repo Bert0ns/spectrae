@@ -502,6 +502,9 @@ HostRequest DesktopController::handle_key(Key key) {
   if (key == Key::Enter && (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
     return press(layout().focused_id);
   }
+  if (key == Key::Enter && state_.screen == UiScreen::FirstRun) {
+    return press("allow_and_start"); // The one main action, before any Tab.
+  }
   const KeyBinding binding = binding_for(key);
   switch (binding.kind) {
   case KeyBinding::Kind::Ui:
@@ -905,6 +908,7 @@ void DesktopController::show_status_message(std::string text) {
     return; // Never clobber an active Undo toast.
   }
   custom_message_ = std::move(text);
+  ++status_message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
   sync();
@@ -1389,8 +1393,8 @@ void DesktopController::set_audio_output_devices(std::vector<ui::AudioDeviceOpti
 }
 
 void DesktopController::set_frame_stats(float fps, float internal_scale) {
-  // Kept at the precision the HUD prints ("60 FPS | 0.75x"), so jitter below it never bumps the
-  // revision and re-rasterizes an overlay that would look the same.
+  // Kept at the precision the performance readout prints ("120 fps, scale 1.00"), so jitter below
+  // it never bumps the revision and re-rasterizes an overlay that would look the same.
   state_.fps = std::round(fps);
   state_.internal_scale = std::round(internal_scale * 100.0F) / 100.0F;
   sync();
@@ -1467,13 +1471,11 @@ void DesktopController::project_playback() {
     state_.visual_id = current->id;
     state_.title = title_of(*current);
     state_.author = current->author;
-    state_.tier = current->tier;
     state_.liked = current->favorite;
   } else {
     state_.visual_id.clear();
     state_.title = spectrum_bars() ? "Spectrum bars" : "";
     state_.author.clear();
-    state_.tier = core::PresetTier::TvSafe;
     state_.liked = false;
   }
   if (const app::Director* const source = visuals()) {

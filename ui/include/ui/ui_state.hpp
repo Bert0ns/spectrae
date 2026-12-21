@@ -289,7 +289,6 @@ struct UiState {
   std::string visual_id{};
   std::string title{};
   std::string author{};
-  core::PresetTier tier = core::PresetTier::TvSafe;
   bool liked = false;
   bool locked = false;
 

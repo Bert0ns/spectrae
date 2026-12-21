@@ -275,6 +275,17 @@ def run_hw_phone(args: argparse.Namespace) -> tuple[int, dict[str, Any], list[st
             f"{frame_ms.get('p99')} ms, dropped {report.get('dropped_frames')}",
             f"overlay shown: {overlay.get('visible_frames')} frames, p50/p95/p99 {overlay_ms.get('p50')}/"
             f"{overlay_ms.get('p95')}/{overlay_ms.get('p99')} ms, dropped {overlay.get('dropped_frames')}",
+        ]
+        screens = report.get("screens") or {}
+        if screens:
+            lines.append(
+                "screens p95 ms (dropped): "
+                + ", ".join(
+                    f"{name} {(times.get('frame_ms') or {}).get('p95')} ({times.get('dropped_frames')})"
+                    for name, times in screens.items()
+                )
+            )
+        lines += [
             f"audio: {audio.get('mode')}, {audio.get('callbacks_per_second')} callbacks/s, "
             f"nonzero {audio.get('nonzero_frame_ratio')}, peak {audio.get('peak')}, "
             f"rms {audio.get('rms')}, underruns {audio.get('underruns')}",

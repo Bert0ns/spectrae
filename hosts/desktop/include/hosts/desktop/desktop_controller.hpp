@@ -177,6 +177,10 @@ public:
   void set_frame_stats(float fps, float internal_scale);
   // Displays a one-line status message (e.g. import/export result or preset load failure).
   void show_status_message(std::string text);
+  // Goes up with every status message shown, so a repeated one still counts as new.
+  [[nodiscard]] std::uint64_t status_message_serial() const {
+    return status_message_serial_;
+  }
 
   [[nodiscard]] const ui::UiState& state() const {
     return state_;
@@ -251,6 +255,7 @@ private:
   ui::UiScreen return_to_ = ui::UiScreen::Controls;
   ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
   std::string custom_message_;
+  std::uint64_t status_message_serial_ = 0;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
   std::string undo_id_;       // The visual Undo brings back.

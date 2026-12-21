@@ -113,6 +113,29 @@ std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, floa
   return lines;
 }
 
+namespace {
+
+// A settings row's subtitle: `<id>_subtitle`, then `<id>_subtitle_1` for a second line. The lines
+// name the row's control as `focus_owner`, which reads the whole subtitle out in one piece.
+void add_subtitle_lines(Frame& f, std::string_view id, const std::vector<std::string>& lines,
+                        float x, float y, float width, float line_h, TextStyle style, float density,
+                        const Rect& clip) {
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    std::string line_id = std::string(id) + "_subtitle";
+    if (i > 0U) {
+      line_id += "_" + std::to_string(i);
+    }
+    WidgetBox sub = text_box(std::move(line_id), lines[i],
+                             {x, y + static_cast<float>(i) * line_h, width, line_h},
+                             f.theme.ink_secondary, style, density);
+    sub.clip_rect = clip;
+    sub.focus_owner = std::string(id);
+    f.add(std::move(sub));
+  }
+}
+
+} // namespace
+
 void add_wrapped(Frame& f, std::string_view id_prefix, const std::vector<std::string>& lines,
                  float x, float& y, float width, float line_h, ColorRgba color, TextStyle style,
                  float density) {
@@ -1297,6 +1320,24 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     float btn_density = 1.0F;
     float label_density = 1.0F;
     float sub_density = 1.0F;
+    // The subtitle wraps to two lines at most, so larger text is never cut mid-sentence.
+    std::vector<std::string> sub_lines{};
+  };
+
+  const auto wrap_subtitle = [&](std::string_view text, float width) {
+    std::vector<std::string> lines = wrap_lines(row_sub_style, text, width, f.text);
+    if (lines.size() > 2U) {
+      std::string rest = lines[1];
+      for (std::size_t i = 2; i < lines.size(); ++i) {
+        rest += " " + lines[i];
+      }
+      lines.resize(2);
+      lines[1] = std::move(rest);
+    }
+    for (std::string& line : lines) {
+      line = ellipsize(row_sub_style, line, width, f.text);
+    }
+    return lines;
   };
 
   std::vector<Item> items;
@@ -1328,12 +1369,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     item.button_w = std::clamp(natural_btn_w, f.px(48.0F), std::max(f.px(48.0F), max_btn_w));
     const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
-    item.sub_density = !item.subtitle.empty()
-                           ? fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d)
-                           : f.text;
-    const float text_h =
-        line_height(row_title_style, item.label_density) +
-        (item.subtitle.empty() ? 0.0F : line_height(row_sub_style, item.sub_density));
+    item.sub_density = f.text;
+    item.sub_lines = wrap_subtitle(item.subtitle, text_w);
+    const float text_h = line_height(row_title_style, item.label_density) +
+                         static_cast<float>(item.sub_lines.size()) * row_sub_lh;
     item.height = std::max({f.px(56.0F), btn_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
     items.push_back(std::move(item));
   };
@@ -1346,12 +1385,20 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
               .toggled = on};
     const float text_w = std::max(0.0F, inner_w - switch_w - control_gap);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
-    item.sub_density = fit_subtitle && !item.subtitle.empty()
-                           ? fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d)
-                           : f.text;
+    if (fit_subtitle) { // A live readout: one line, shrunk to fit.
+      item.sub_density = !item.subtitle.empty()
+                             ? fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d)
+                             : f.text;
+      if (!item.subtitle.empty()) {
+        item.sub_lines = {item.subtitle};
+      }
+    } else {
+      item.sub_density = f.text;
+      item.sub_lines = wrap_subtitle(item.subtitle, text_w);
+    }
     const float text_h =
         line_height(row_title_style, item.label_density) +
-        (item.subtitle.empty() ? 0.0F : line_height(row_sub_style, item.sub_density));
+        static_cast<float>(item.sub_lines.size()) * line_height(row_sub_style, item.sub_density);
     item.height = std::max({f.px(56.0F), switch_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
     items.push_back(std::move(item));
   };
@@ -1442,20 +1489,15 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     if (item.kind == ItemKind::ButtonRow) {
       const float text_w = std::max(0.0F, inner_w - item.button_w - control_gap);
       const float title_h = line_height(row_title_style, item.label_density);
-      const float text_h = title_h + (item.subtitle.empty() ? 0.0F : row_sub_lh);
+      const float text_h = title_h + static_cast<float>(item.sub_lines.size()) * row_sub_lh;
       const float text_y = y + (item.height - text_h) * 0.5F;
       WidgetBox title = text_box(std::string(item.id) + "_title", item.title,
                                  {content_x, text_y, text_w, title_h}, f.theme.ink, row_title_style,
                                  item.label_density);
       title.clip_rect = content_rect;
       f.add(std::move(title));
-      if (!item.subtitle.empty()) {
-        WidgetBox sub = text_box(std::string(item.id) + "_subtitle", item.subtitle,
-                                 {content_x, text_y + title_h, text_w, row_sub_lh},
-                                 f.theme.ink_secondary, row_sub_style, item.sub_density);
-        sub.clip_rect = content_rect;
-        f.add(std::move(sub));
-      }
+      add_subtitle_lines(f, item.id, item.sub_lines, content_x, text_y + title_h, text_w,
+                         row_sub_lh, row_sub_style, item.sub_density, content_rect);
 
       const Rect btn_rect{content_x + inner_w - item.button_w, y + (item.height - btn_h) * 0.5F,
                           item.button_w, btn_h};
@@ -1465,7 +1507,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                               : f.theme.ink_secondary;
       WidgetBox btn = text_box(std::string(item.id), item.button_label, btn_rect, fg, btn_style,
                                item.btn_density, true);
-      btn.accessible_label = std::string(item.title) + ", " + std::string(item.button_label);
+      btn.accessible_label = std::string(item.title);
+      if (!item.subtitle.empty()) {
+        btn.accessible_label += ", " + std::string(item.subtitle);
+      }
+      btn.accessible_label += ", " + std::string(item.button_label);
       btn.bg_rgba = bg;
       btn.corner_radius = btn_h * 0.5F;
       btn.passive = false;
@@ -1481,11 +1527,14 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       const float text_w = std::max(0.0F, inner_w - switch_w - control_gap);
       const float title_h = line_height(row_title_style, item.label_density);
       const float sub_h = line_height(row_sub_style, item.sub_density);
-      const float text_h = title_h + (item.subtitle.empty() ? 0.0F : sub_h);
+      const float text_h = title_h + static_cast<float>(item.sub_lines.size()) * sub_h;
       const float text_y = y + (item.height - text_h) * 0.5F;
       WidgetBox target = button_box(
           std::string(item.id), std::string(item.title) + (item.toggled ? ", on" : ", off"),
           {content_x, y, inner_w, item.height}, f.theme.ink, f.px(f.theme.radius_card));
+      if (!item.subtitle.empty()) {
+        target.accessible_label += ", " + std::string(item.subtitle);
+      }
       target.active = item.toggled;
       target.clip_rect = content_rect;
       f.add(std::move(target));
@@ -1495,13 +1544,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                  item.label_density);
       title.clip_rect = content_rect;
       f.add(std::move(title));
-      if (!item.subtitle.empty()) {
-        WidgetBox sub = text_box(std::string(item.id) + "_subtitle", item.subtitle,
-                                 {content_x, text_y + title_h, text_w, sub_h},
-                                 f.theme.ink_secondary, row_sub_style, item.sub_density);
-        sub.clip_rect = content_rect;
-        f.add(std::move(sub));
-      }
+      add_subtitle_lines(f, item.id, item.sub_lines, content_x, text_y + title_h, text_w, sub_h,
+                         row_sub_style, item.sub_density, content_rect);
 
       const float track_x = content_x + inner_w - switch_w;
       const float track_y = y + (item.height - switch_h) * 0.5F;

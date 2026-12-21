@@ -125,7 +125,8 @@ TEST_CASE("black and frozen output fail the run", "[android][selftest]") {
   Selftest black(short_run());
   DesktopController first(true);
   drive(black, first, 0, 8);
-  REQUIRE(contains(black.failures().front(), "all-black frames: 5 of 5"));
+  // The samples at frames 30 to 90 follow the scripted visual change within a second.
+  REQUIRE(black.failures().front() == "all-black frames: 2 of 5 samples, first at frame 120");
 
   Selftest frozen(short_run());
   DesktopController second(true);
@@ -197,4 +198,77 @@ TEST_CASE("audio counters separate underruns, silence, and signal", "[android][s
   REQUIRE(contains(json, "\"nonzero_frame_ratio\": 0.500"));
   REQUIRE(contains(json, "\"peak\": 0.500"));
   REQUIRE(contains(json, "\"rms\": 0.354"));
+}
+
+TEST_CASE("the script walks every screen a person opens most and times each one",
+          "[android][selftest]") {
+  Selftest test(short_run());
+  DesktopController controller(true);
+  std::vector<spectrae::ui::UiScreen> seen;
+  bool odd = false;
+  while (!test.finished()) {
+    test.before_frame(controller);
+    if (seen.empty() || seen.back() != controller.state().screen) {
+      seen.push_back(controller.state().screen);
+    }
+    if (test.wants_pixel_sample()) {
+      test.add_pixel_sample(solid(odd ? 40 : 200));
+      odd = !odd;
+    }
+    controller.tick(kFrame);
+    test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
+  }
+
+  using spectrae::ui::UiScreen;
+  REQUIRE(seen == std::vector{UiScreen::None, UiScreen::Controls, UiScreen::Mood,
+                              UiScreen::Settings, UiScreen::Controls, UiScreen::Library,
+                              UiScreen::Controls, UiScreen::None});
+  REQUIRE(test.failures().empty());
+  const std::string json = test.json({});
+  // 180 frames: the script steps at 1/6, 1/4, 1/3, 5/12, 1/2, 7/12, and 2/3 of them.
+  REQUIRE(contains(json, "\"screens\": {\"visual\": {\"frames\": 60, \"dropped_frames\": 0, "
+                         "\"frame_ms\": {\"p50\": 16.667"));
+  REQUIRE(contains(json, "\"controls\": {\"frames\": 45, "));
+  REQUIRE(contains(json, "\"mood\": {\"frames\": 15, "));
+  REQUIRE(contains(json, "\"settings\": {\"frames\": 15, "));
+  REQUIRE(contains(json, "\"library\": {\"frames\": 15, "));
+}
+
+TEST_CASE("a finished run that never reached a scripted screen fails", "[android][selftest]") {
+  Selftest test(short_run());
+  for (int i = 0; i < 180; ++i) {
+    test.add_frame(kFrame, 1.0, i % 2 == 0); // Overlay shown and hidden, but no script ran.
+  }
+  test.add_pixel_sample(solid(40));
+  test.add_pixel_sample(solid(200));
+  const std::vector<std::string> failures = test.failures();
+  REQUIRE(failures.size() == 1U);
+  REQUIRE(failures.front() == "screens never shown: controls, mood, settings, library");
+}
+
+TEST_CASE("a dark start right after a scripted visual change does not fail the run",
+          "[android][selftest]") {
+  const auto run = [](std::uint64_t black_frame) {
+    Selftest test(short_run());
+    DesktopController controller(true);
+    bool odd = false;
+    while (!test.finished()) {
+      test.before_frame(controller);
+      if (test.wants_pixel_sample()) {
+        test.add_pixel_sample(solid(test.frames() == black_frame ? 0 : (odd ? 40 : 200)));
+        odd = !odd;
+      }
+      controller.tick(kFrame);
+      test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
+    }
+    return test;
+  };
+  // The script changes the visual at frame 30; the sample at frame 60 is 0.5 s later.
+  const Selftest settling = run(60);
+  CHECK(settling.failures().empty());
+  CHECK(contains(settling.json({}), "\"settling_black_samples\": 1"));
+
+  const Selftest late = run(120);
+  REQUIRE_FALSE(late.failures().empty());
+  CHECK(late.failures().front() == "all-black frames: 1 of 5 samples, first at frame 120");
 }

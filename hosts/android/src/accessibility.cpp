@@ -132,12 +132,13 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
              s.max_scroll);
   }
 
-  std::vector<ui::Rect> targets;
+  std::vector<const ui::WidgetBox*> targets;
   for (const ui::WidgetBox& widget : layout.widgets) {
     if (actionable(widget)) {
-      targets.push_back(widget.rect);
+      targets.push_back(&widget);
     }
   }
+  // Text drawn on a button (a switch row's title and explanation) is read as part of it.
   for (const ui::WidgetBox& widget : layout.widgets) {
     if (!widget.visible) {
       continue;
@@ -148,7 +149,9 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     node.selected = widget.active;
     node.focused = layout.focus_visible && widget.id == layout.focused_id;
     if (actionable(widget)) {
-      node.label = without_countdown(widget.label.empty() ? widget.accessible_label : widget.label);
+      // The accessible label names the row a short button such as "Change" belongs to.
+      node.label = without_countdown(widget.accessible_label.empty() ? widget.label
+                                                                     : widget.accessible_label);
       if (widget.id == kBassSliderId) {
         node.role = AccessibilityRole::Slider;
         node.actions = kAccessibilityScrollForward | kAccessibilityScrollBackward;
@@ -165,9 +168,11 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
       }
       const float cx = widget.rect.x + widget.rect.w * 0.5F;
       const float cy = widget.rect.y + widget.rect.h * 0.5F;
-      if (std::any_of(targets.begin(), targets.end(),
-                      [cx, cy](const ui::Rect& rect) { return contains(rect, cx, cy); })) {
-        continue; // Read as part of the button it sits on.
+      const auto target = std::find_if(targets.rbegin(), targets.rend(), [cx, cy](const auto* w) {
+        return contains(w->rect, cx, cy);
+      });
+      if (target != targets.rend()) {
+        continue; // The target's own label already names what is drawn on it.
       }
       node.label = without_countdown(widget.label);
       node.role = AccessibilityRole::Text;
@@ -288,6 +293,7 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
     controller.set_screen_reader_active(active);
     seen_revision_.reset();
     seen_message_ = controller.state().message;
+    seen_status_serial_ = controller.status_message_serial();
     const std::lock_guard lock(mutex_);
     pending_.clear(); // Taps from before the switch.
     if (!active) {
@@ -300,9 +306,14 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
   }
   Update result;
   const ui::UiMessage message = controller.state().message;
-  if (message != seen_message_) {
+  const std::uint64_t serial = controller.status_message_serial();
+  if (message != seen_message_ ||
+      (message == ui::UiMessage::Custom && serial != seen_status_serial_)) {
     seen_message_ = message;
-    result.announcement = announcement_text(message, controller.input_mode());
+    seen_status_serial_ = serial;
+    result.announcement = message == ui::UiMessage::Custom
+                              ? controller.state().custom_message
+                              : announcement_text(message, controller.input_mode());
   }
   if (seen_revision_ != controller.revision()) {
     seen_revision_ = controller.revision();
