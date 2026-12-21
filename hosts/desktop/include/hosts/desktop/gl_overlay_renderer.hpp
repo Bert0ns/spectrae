@@ -38,6 +38,7 @@ public:
     std::uint64_t layouts = 0; // Draw lists turned into geometry.
     std::uint64_t draw_calls = 0;
     std::uint64_t texture_uploads = 0;
+    std::uint64_t atlas_overflows = 0; // Rebuilds where glyphs or icons still did not fit.
   };
 
   // `images`, if given, must outlive the renderer.

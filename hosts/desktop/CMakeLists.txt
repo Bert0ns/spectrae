@@ -1,6 +1,6 @@
-# Pure host control logic (CLI, controller, overlay layer, image loading, selftest report). No SDL or GL, so its
-# unit tests run anywhere, including Windows CI without a display. The Android host reuses the
-# controller and overlay layer in touch mode.
+# Pure host control logic (CLI, controller, overlay layer, image loading, selftest report). No SDL
+# or GL, so its unit tests run anywhere, including Windows CI without a display. The Android host
+# reuses the controller and overlay layer in touch mode.
 add_library(spectrae_desktop_lib STATIC
   src/background_images.cpp
   src/desktop_cli.cpp

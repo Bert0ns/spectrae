@@ -81,6 +81,60 @@ TEST_CASE("Pack thumbnails decode to RGBA", "[images]") {
   CHECK(image->rgba[3] == 255U);
 }
 
+std::vector<std::uint8_t> make_gray_png(std::uint32_t width) {
+  std::vector<std::uint8_t> png{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+  const auto push_be32 = [](std::vector<std::uint8_t>& out, std::uint32_t v) {
+    out.push_back(static_cast<std::uint8_t>(v >> 24U));
+    out.push_back(static_cast<std::uint8_t>(v >> 16U));
+    out.push_back(static_cast<std::uint8_t>(v >> 8U));
+    out.push_back(static_cast<std::uint8_t>(v));
+  };
+  const auto crc32 = [](const std::uint8_t* data, std::size_t size) {
+    std::uint32_t crc = 0xFFFFFFFFU;
+    for (std::size_t i = 0; i < size; ++i) {
+      crc ^= data[i];
+      for (int bit = 0; bit < 8; ++bit) {
+        crc = (crc & 1U) != 0U ? (crc >> 1U) ^ 0xEDB88320U : (crc >> 1U);
+      }
+    }
+    return ~crc;
+  };
+  const auto add_chunk = [&](const char (&type)[5], const std::vector<std::uint8_t>& data) {
+    push_be32(png, static_cast<std::uint32_t>(data.size()));
+    const std::size_t start = png.size();
+    png.insert(png.end(), type, type + 4);
+    png.insert(png.end(), data.begin(), data.end());
+    push_be32(png, crc32(png.data() + start, png.size() - start));
+  };
+  std::vector<std::uint8_t> ihdr;
+  push_be32(ihdr, width);
+  push_be32(ihdr, 1U);
+  ihdr.insert(ihdr.end(), {8, 0, 0, 0, 0}); // 8-bit grayscale, non-interlaced.
+  add_chunk("IHDR", ihdr);
+
+  const std::uint16_t raw_len = static_cast<std::uint16_t>(width + 1U);
+  std::vector<std::uint8_t> idat{0x78,
+                                 0x01,
+                                 0x01,
+                                 static_cast<std::uint8_t>(raw_len & 0xFFU),
+                                 static_cast<std::uint8_t>(raw_len >> 8U),
+                                 static_cast<std::uint8_t>(~raw_len & 0xFFU),
+                                 static_cast<std::uint8_t>((~raw_len >> 8U) & 0xFFU)};
+  idat.insert(idat.end(), raw_len, 0U);
+  push_be32(idat, 1U); // Adler-32 of all-zero bytes is s1=1, s2=0.
+  add_chunk("IDAT", idat);
+  add_chunk("IEND", {});
+  return png;
+}
+
+TEST_CASE("decode_image rejects dimensions above 2048", "[images]") {
+  const std::optional<RgbaImage> ok = hosts::desktop::decode_image(make_gray_png(2048U));
+  REQUIRE(ok.has_value());
+  CHECK(ok->width == 2048U);
+  CHECK(ok->height == 1U);
+  CHECK_FALSE(hosts::desktop::decode_image(make_gray_png(2049U)).has_value());
+}
+
 TEST_CASE("Broken and missing files are no image", "[images]") {
   CHECK_FALSE(hosts::desktop::decode_image({}).has_value());
   const std::vector<std::uint8_t> junk(100, 7);
