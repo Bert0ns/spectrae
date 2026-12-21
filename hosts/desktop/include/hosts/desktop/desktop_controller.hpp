@@ -220,6 +220,8 @@ private:
   void show_message(ui::UiMessage message);
   void clear_message();
   void hide_visual();
+  void restore_hidden();
+  void focus_undo();
   void apply_skip_flashing();
   void apply_bass_reaction();
   void finish_first_run(bool demo);
@@ -258,10 +260,11 @@ private:
   std::uint64_t status_message_serial_ = 0;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
-  std::string undo_id_;       // The visual Undo brings back.
-  double panel_reveal_ = 0.0; // Of the controls' slide and fade, 0 to 1.
-  double panel_from_ = 0.0;   // panel_reveal_ when the running motion began.
-  double panel_time_ = 0.0;   // How much of that motion has passed, 0 to 1.
+  std::string undo_id_;                   // The visual Undo brings back.
+  std::vector<std::string> restored_ids_; // What Undo of Restore all hides again.
+  double panel_reveal_ = 0.0;             // Of the controls' slide and fade, 0 to 1.
+  double panel_from_ = 0.0;               // panel_reveal_ when the running motion began.
+  double panel_time_ = 0.0;               // How much of that motion has passed, 0 to 1.
   double hover_seconds_ = 0.0;
   bool no_sound_enabled_ = false;
   bool no_sound_shown_ = false;

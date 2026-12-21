@@ -240,14 +240,8 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
-          .id = "more_sheet",
-          .description = "More menu: Never show this again, Settings, and Close",
-          .state = UiState{.screen = UiScreen::More, .focused_id = "more_hide"},
-          .dpad_sequence = {},
-      },
-      SceneSpec{
           .id = "settings_top",
-          .description = "Settings screen at the top with Sound, Playback, and controls",
+          .description = "Settings from More: Never show this again first, then Sound and Playback",
           .state =
               UiState{
                   .screen = UiScreen::Settings,
@@ -256,7 +250,7 @@ std::vector<SceneSpec> default_scenes() {
                   .fps = 120.0F,
                   .internal_scale = 1.0F,
                   .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
-                  .focused_id = "settings_listening",
+                  .focused_id = "settings_hide",
               },
           .dpad_sequence = {},
       },
@@ -276,6 +270,21 @@ std::vector<SceneSpec> default_scenes() {
                   .show_performance = true,
                   .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
                   .focused_id = "settings_performance",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "settings_restored",
+          .description = "Restore all just pressed: its message with Undo over Settings",
+          .state =
+              UiState{
+                  .screen = UiScreen::Settings,
+                  .can_switch_style = true,
+                  .message = UiMessage::Restored,
+                  .custom_message = "Restored 12 visuals",
+                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .settings_scroll_offset = 100000.0F,
+                  .focused_id = "undo",
               },
           .dpad_sequence = {},
       },

@@ -448,7 +448,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     if (sheet.x > frame.safe.x + frame.px(1.0F)) {
       message_area = {frame.safe.x, frame.safe.y,
                       std::max(0.0F, sheet.x - frame.px(12.0F) - frame.safe.x), frame.safe.h};
-    } else {
+    } else if (!result.visual_covered) { // Else over the bottom of the screen.
       message_bottom = sheet.y - frame.px(12.0F);
     }
   } else if (state.start_hint) {

@@ -236,10 +236,6 @@ HostRequest perform_accessibility_action(DesktopController& controller, std::str
   return HostRequest::None;
 }
 
-std::string announcement_text(ui::UiMessage message, ui::InputMode mode) {
-  return std::string(ui::message_text(message, mode));
-}
-
 std::vector<AccessibilityNode> AccessibilityBridge::nodes() const {
   const std::lock_guard lock(mutex_);
   return nodes_;
@@ -311,9 +307,7 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
       (message == ui::UiMessage::Custom && serial != seen_status_serial_)) {
     seen_message_ = message;
     seen_status_serial_ = serial;
-    result.announcement = message == ui::UiMessage::Custom
-                              ? controller.state().custom_message
-                              : announcement_text(message, controller.input_mode());
+    result.announcement = ui::message_text(controller.state(), controller.input_mode());
   }
   if (seen_revision_ != controller.revision()) {
     seen_revision_ = controller.revision();
