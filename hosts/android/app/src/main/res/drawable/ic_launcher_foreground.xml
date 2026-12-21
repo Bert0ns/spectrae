@@ -1,36 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Spectrae hooded spectre foreground (A4-1: electric violet + vivid tangerine, transparent face cutout). -->
+<!-- Same drawing as assets/icons/spectrae_foreground.svg, scaled into the 66dp adaptive icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="512"
     android:viewportHeight="512">
     <group
-        android:translateX="85.33"
-        android:translateY="85.33"
-        android:scaleX="0.6667"
-        android:scaleY="0.6667">
-
-        <!-- Lower cloak clipped to the 3-lobe sine-wave hem; face void above stays transparent. -->
-        <group>
-            <clip-path android:pathData="M181,272 L141,296 L112,385 C122,368 138,368 148,386 C158,404 164,410 173,410 C182,410 188,404 198,386 C208,368 222,368 232,386 C242,404 248,410 256,410 C264,410 270,404 280,386 C290,368 304,368 314,386 C324,404 330,410 339,410 C348,410 354,404 364,386 C374,368 390,368 400,385 L371,296 L331,272 L256,322 Z" />
-            <path android:fillColor="#FFB45CFF" android:pathData="M90,260 H256 V430 H90 Z" />
-            <path android:fillColor="#FFFF7A1A" android:pathData="M256,260 H422 V430 H256 Z" />
-            <path android:fillColor="#FFFF7A1A" android:pathData="M159,285 L189,297 L171,322 L141,296 Z" />
-            <path android:fillColor="#FFFF7A1A" android:pathData="M171,322 L187,420 L144,420 Z" />
-            <path android:fillColor="#FFB45CFF" android:pathData="M331,272 L353,285 L256,322 Z" />
-            <path android:fillColor="#FFB45CFF" android:pathData="M341,322 L368,420 L341,420 Z" />
-        </group>
-
-        <!-- Hood facets (inner face cavity intentionally open so the background shows through). -->
-        <path android:fillColor="#FFB45CFF" android:pathData="M256,102 L192,144 L153,240 L192,212 L256,165 Z" />
-        <path android:fillColor="#FFFF7A1A" android:pathData="M153,240 L192,212 L202,261 L256,322 L181,272 Z" />
-        <path android:fillColor="#FFFF7A1A" android:pathData="M256,102 L320,144 L359,240 L320,212 L256,165 Z" />
-        <path android:fillColor="#FFB45CFF" android:pathData="M320,144 L359,240 L320,212 L299,165 Z" />
-        <path android:fillColor="#FFFF7A1A" android:pathData="M359,240 L320,212 L310,261 L256,322 L331,272 Z" />
-
-        <!-- Eyes floating over the transparent face void. -->
-        <path android:fillColor="#FFFFFFFF" android:pathData="M213,216 L245,228 C238,240 214,238 213,216 Z" />
-        <path android:fillColor="#FFFFFFFF" android:pathData="M299,216 L267,228 C274,240 298,238 299,216 Z" />
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.7585"
+        android:scaleY="0.7585">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M118 232A138 138 0 0 1 394 232V390.4A27.6 27.6 0 0 1 338.8 390.4A27.6 27.6 0 0 0 283.6 390.4A27.6 27.6 0 0 1 228.4 390.4A27.6 27.6 0 0 0 173.2 390.4A27.6 27.6 0 0 1 118 390.4Z" />
+        <path android:fillColor="#FF7A2BE0" android:pathData="M145.6 229.6A15.6 15.6 0 0 1 176.8 229.6V246.4A15.6 15.6 0 0 1 145.6 246.4Z" />
+        <path android:fillColor="#FFB5269E" android:pathData="M193 193.6A15.6 15.6 0 0 1 224.2 193.6V282.4A15.6 15.6 0 0 1 193 282.4Z" />
+        <path android:fillColor="#FFDB2B62" android:pathData="M240.4 223.6A15.6 15.6 0 0 1 271.6 223.6V252.4A15.6 15.6 0 0 1 240.4 252.4Z" />
+        <path android:fillColor="#FFE8481F" android:pathData="M287.8 193.6A15.6 15.6 0 0 1 319 193.6V282.4A15.6 15.6 0 0 1 287.8 282.4Z" />
+        <path android:fillColor="#FFE07400" android:pathData="M335.2 229.6A15.6 15.6 0 0 1 366.4 229.6V246.4A15.6 15.6 0 0 1 335.2 246.4Z" />
     </group>
 </vector>
