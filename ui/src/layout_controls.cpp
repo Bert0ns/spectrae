@@ -81,6 +81,9 @@ void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect 
 void like_button(Frame& f, Rect rect) {
   icon_button(f, "favorite", f.state.liked ? "Remove like" : "Like",
               f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, action_color(f), 28.0F);
+  if (f.state.liked && f.state.visual_actions_enabled()) {
+    mark_on(f, f.result.widgets.back());
+  }
 }
 
 void previous_button(Frame& f, Rect rect) {
@@ -91,18 +94,17 @@ void next_button(Frame& f, Rect rect) {
   icon_button(f, "next", "Next visual", IconId::ChevronRight, rect, f.theme.ink, 32.0F);
 }
 
-// The ring fills with the time the visual has played. A held visual is a white button.
+// The ring fills with the time the visual has played. A held visual has a closed lock.
 void stay_button(Frame& f, Rect rect) {
   const bool held = f.state.locked && f.state.visual_actions_enabled();
   WidgetBox box = button_box("play_pause_lock", held ? "Stop staying" : "Stay on this visual", rect,
-                             held ? f.theme.ink_on_light : action_color(f), rect.w * 0.5F);
+                             action_color(f), rect.w * 0.5F);
   box.icon = held ? IconId::Lock : IconId::LockOpen;
   box.icon_px = f.px(28.0F);
-  box.active = held;
+  box.bg_rgba = f.theme.raised;
   if (held) {
-    box.bg_rgba = f.theme.ink;
+    mark_on(f, box);
   } else {
-    box.bg_rgba = f.theme.raised;
     box.track_rgba = f.theme.line;
     box.ring_px = f.px(4.0F);
     if (f.state.visual_actions_enabled() && f.state.seconds_left) {
@@ -140,6 +142,11 @@ void mood_target(Frame& f, const MoodText& text, Rect rect) {
                    std::min(rect.h * 0.5F, f.px(24.0F))));
 }
 
+void add_mood_part(Frame& f, WidgetBox part) {
+  part.focus_owner = "mood";
+  f.add(std::move(part));
+}
+
 constexpr float kMoodGapDp = 8.0F;
 constexpr float kChevronDp = 20.0F;
 
@@ -160,16 +167,16 @@ void mood_inline(Frame& f, const MoodText& text, Rect rect) {
   const float detail_w =
       std::min(room - mood_w, std::ceil(measure_text(styles.detail, text.detail, density)));
   float x = rect.x + (rect.w - mood_w - gaps - detail_w - gap - chevron) * 0.5F;
-  f.add(text_box("mood_name", text.mood, {x, rect.y, mood_w, rect.h}, f.theme.ink, styles.mood,
-                 density));
+  add_mood_part(f, text_box("mood_name", text.mood, {x, rect.y, mood_w, rect.h}, f.theme.ink,
+                            styles.mood, density));
   x += mood_w + gaps;
   if (!text.detail.empty()) {
-    f.add(text_box("mood_detail", text.detail, {x, rect.y, detail_w, rect.h}, f.theme.ink_secondary,
-                   styles.detail, density));
+    add_mood_part(f, text_box("mood_detail", text.detail, {x, rect.y, detail_w, rect.h},
+                              f.theme.ink_secondary, styles.detail, density));
   }
   x += detail_w + gap;
-  f.add(icon_box("mood_chevron", IconId::ChevronUp, {x, rect.y, chevron, rect.h}, f.theme.ink,
-                 chevron));
+  add_mood_part(f, icon_box("mood_chevron", IconId::ChevronUp, {x, rect.y, chevron, rect.h},
+                            f.theme.ink, chevron));
 }
 
 // Pool over detail with the chevron beside them.
@@ -182,17 +189,19 @@ void mood_stacked(Frame& f, const MoodText& text, Rect rect) {
   const float mood_h = f.line(styles.mood);
   const float detail_h = text.detail.empty() ? 0.0F : f.line(styles.detail);
   const float top = rect.y + (rect.h - mood_h - detail_h) * 0.5F;
-  f.add(text_box("mood_name", text.mood, {x, top, w, mood_h}, f.theme.ink, styles.mood, f.text));
+  add_mood_part(
+      f, text_box("mood_name", text.mood, {x, top, w, mood_h}, f.theme.ink, styles.mood, f.text));
   if (!text.detail.empty()) {
-    f.add(text_box("mood_detail", text.detail, {x, top + mood_h, w, detail_h},
-                   f.theme.ink_secondary, styles.detail, f.text));
+    add_mood_part(f, text_box("mood_detail", text.detail, {x, top + mood_h, w, detail_h},
+                              f.theme.ink_secondary, styles.detail, f.text));
   }
   // The chevron follows the longer text; the button itself keeps its width.
   const float text_w =
       std::min(w, std::ceil(std::max(measure_text(styles.mood, text.mood, f.text),
                                      measure_text(styles.detail, text.detail, f.text))));
-  f.add(icon_box("mood_chevron", IconId::ChevronUp,
-                 {x + text_w + f.px(kMoodGapDp), rect.y, chevron, rect.h}, f.theme.ink, chevron));
+  add_mood_part(f, icon_box("mood_chevron", IconId::ChevronUp,
+                            {x + text_w + f.px(kMoodGapDp), rect.y, chevron, rect.h}, f.theme.ink,
+                            chevron));
 }
 
 // Every layout shows, focuses, and reads its buttons in one order: Like, Library, Previous, Stay,
@@ -333,7 +342,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
 }
 
 // One labeled button of the TV panel: an icon and a word on a `raised` pill. It turns white with
-// dark text while it has the focus (see `focus_fill`) and while it is on, like Stay.
+// dark text while it has the focus (see `focus_fill`), and is outlined while on, like Stay.
 struct TvControl {
   std::string id;
   std::string label;
@@ -348,13 +357,12 @@ constexpr float kTvIconDp = 24.0F;
 constexpr float kTvIconGapDp = 10.0F;
 
 void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
-  const ColorRgba fg = button.on       ? f.theme.ink_on_light
-                       : button.dimmed ? f.theme.ink_secondary
-                                       : f.theme.ink;
+  const ColorRgba fg = button.dimmed ? f.theme.ink_secondary : f.theme.ink;
   WidgetBox box = button_box(button.id, button.accessible, rect, fg, rect.h * 0.5F);
-  box.bg_rgba = button.on ? f.theme.ink : f.theme.raised;
-  box.focus_fill = true;
-  box.active = button.on;
+  box.bg_rgba = f.theme.raised;
+  if (button.on) {
+    mark_on(f, box);
+  }
   f.add(std::move(box));
   const float icon = f.px(kTvIconDp);
   const float text_x = rect.x + pad + icon + f.px(kTvIconGapDp);
@@ -437,7 +445,7 @@ float layout_tv(Frame& f, FocusRows& rows) {
   }
   const std::vector<TvControl> buttons{
       {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
-       f.state.liked ? IconId::HeartFilled : IconId::Heart, dim},
+       f.state.liked ? IconId::HeartFilled : IconId::Heart, dim, f.state.liked && !dim},
       {"presets_drawer", "Library", "Library", IconId::Grid},
       {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
       {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",

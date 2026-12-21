@@ -95,7 +95,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 28);
+  REQUIRE(scenes.size() == 34);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1114,6 +1114,7 @@ TEST_CASE("Every text color of the theme is readable on the fills it belongs to"
       {"ink_secondary on pane", theme.ink_secondary, {theme.pane}},
       {"ink_secondary on raised", theme.ink_secondary, {theme.pane, theme.raised}},
       {"ink_on_light on ink", theme.ink_on_light, {theme.ink}},
+      {"ink_on_light_secondary on ink", theme.ink_on_light_secondary, {theme.ink}},
       {"ink_on_accent on accent", theme.ink_on_accent, {theme.accent}},
       {"accent_text on pane", theme.accent_text, {theme.pane}},
   };
@@ -1406,7 +1407,7 @@ TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]")
         widget(narrow, "close")->rect.y + widget(narrow, "close")->rect.h);
 }
 
-TEST_CASE("Stay shows the elapsed time, or a white button while on", "[ui][layout]") {
+TEST_CASE("Stay shows the elapsed time, or an outlined button while on", "[ui][layout]") {
   UiState state = ui::default_scenes().front().state;
   const Viewport phone = ui::mobile_viewport();
   const LayoutResult playing = controls_on(phone, state);
@@ -1420,7 +1421,9 @@ TEST_CASE("Stay shows the elapsed time, or a white button while on", "[ui][layou
   const LayoutResult held = controls_on(phone, state);
   const WidgetBox stay = *widget(held, "play_pause_lock");
   CHECK(stay.icon == ui::IconId::Lock);
-  CHECK(stay.bg_rgba.r == 255);
+  CHECK(stay.border_rgba.g == ui::default_dark_theme().accent.g);
+  CHECK(stay.border_width > 0.0F);
+  CHECK(stay.bg_rgba.a == ui::default_dark_theme().raised.a);
   CHECK(commands_of<ui::DrawArcCmd>(held.draw_list).empty());
   CHECK(widget(held, "mood_name")->label == "Calm");
   CHECK(widget(held, "mood_detail")->label == "staying on this one");
@@ -1590,8 +1593,7 @@ TEST_CASE("every button says what it does, and internals stay off the screen", "
         CHECK(w.id != "tier_badge");
         CHECK(w.label.find("AUDIO") == std::string::npos);
         CHECK(w.label.find("SPECTRAE") == std::string::npos);
-        if (scene.id != "performance" && scene.id != "settings_top" &&
-            scene.id != "settings_scrolled" && scene.id != "settings_restored") {
+        if (scene.id != "performance" && scene.state.screen != UiScreen::Settings) {
           CHECK(w.label.find("fps") == std::string::npos);
         }
       }
@@ -1709,8 +1711,9 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
   CHECK_FALSE(widget(phone, "pool_everything")->active);
   CHECK_FALSE(widget(phone, "pool_liked")->active);
   CHECK(widget(phone, "pace_60")->active);
-  CHECK(widget(phone, "pace_60")->bg_rgba.r == 255);
-  CHECK(widget(phone, "pace_60")->fg_rgba.r == ui::default_dark_theme().ink_on_light.r);
+  CHECK(widget(phone, "pace_60")->border_rgba.g == ui::default_dark_theme().accent.g);
+  CHECK(widget(phone, "pace_60")->bg_rgba.a == 0U);
+  CHECK(widget(phone, "pace_20")->border_width == 0.0F);
   CHECK_FALSE(widget(phone, "pace_20")->active);
 
   // Non-standard stored interval leaves every switch part unselected.
@@ -1719,7 +1722,7 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
   custom.interval_seconds = 45;
   const LayoutResult custom_layout = controls_on(ui::desktop_viewport(), custom);
   CHECK(widget(custom_layout, "pool_everything")->active);
-  CHECK(widget(custom_layout, "pool_everything")->bg_rgba.r == 255);
+  CHECK(widget(custom_layout, "pool_everything")->border_width > 0.0F);
   for (const std::string_view id : {"pace_10", "pace_20", "pace_60", "pace_300"}) {
     CHECK_FALSE(widget(custom_layout, id)->active);
     CHECK(widget(custom_layout, id)->bg_rgba.a == 0U);
@@ -2048,6 +2051,142 @@ TEST_CASE("the focused TV button is white with dark text and the others are not"
       CHECK(label->fg_rgba.r == (is_focused ? theme.ink_on_light.r : theme.ink.r));
     }
   }
+}
+
+namespace {
+
+bool is_color(ColorRgba a, ColorRgba b) {
+  return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+bool outlined_on(const WidgetBox& w) {
+  return w.active && w.border_width > 0.0F &&
+         is_color(w.border_rgba, ui::default_dark_theme().accent);
+}
+
+} // namespace
+
+TEST_CASE("only the focus turns a button white", "[ui][theme][focus]") {
+  const ui::UiTheme theme = ui::default_dark_theme();
+  for (const Viewport& vp : ui::default_viewports()) {
+    for (const SceneSpec& scene : ui::default_scenes()) {
+      const LayoutResult layout = ui::evaluate_scene(scene, vp).layout;
+      for (const WidgetBox& w : layout.widgets) {
+        if (w.focusable && is_color(w.bg_rgba, theme.ink)) {
+          INFO("viewport=" << vp.name << " scene=" << scene.id << " widget=" << w.id);
+          CHECK(layout.focus_visible);
+          CHECK(w.id == layout.focused_id);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("what is selected or on has the accent outline on every layout", "[ui][theme]") {
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    UiState controls{.screen = UiScreen::Controls, .title = "T", .liked = true, .locked = true};
+    LayoutResult layout = controls_on(vp, controls);
+    CHECK(outlined_on(*widget(layout, "play_pause_lock")));
+    CHECK(outlined_on(*widget(layout, "favorite")));
+    CHECK_FALSE(outlined_on(*widget(layout, "next")));
+
+    controls.liked = false;
+    controls.locked = false;
+    layout = controls_on(vp, controls);
+    CHECK_FALSE(outlined_on(*widget(layout, "play_pause_lock")));
+    CHECK_FALSE(outlined_on(*widget(layout, "favorite")));
+
+    layout = controls_on(vp, {.screen = UiScreen::Mood, .pool = core::PlaybackPool::Liked});
+    CHECK(outlined_on(*widget(layout, "pool_liked")));
+    CHECK_FALSE(outlined_on(*widget(layout, "pool_everything")));
+    CHECK(outlined_on(*widget(layout, "pace_20")));
+
+    layout = controls_on(vp, {.screen = UiScreen::SoundSource});
+    CHECK(outlined_on(*widget(layout, "sound_device_0")));
+    CHECK_FALSE(outlined_on(*widget(layout, "sound_demo_beat")));
+    if (!vp.is_tv) {
+      UiState library = library_state(numbered_visuals(4, "v"));
+      library.library_filter = ui::LibraryFilter::All;
+      layout = controls_on(vp, library);
+      CHECK(outlined_on(*widget(layout, "library_chip_all")));
+      CHECK_FALSE(outlined_on(*widget(layout, "library_chip_liked")));
+    }
+  }
+}
+
+TEST_CASE("a button that is focused and on shows both", "[ui][theme][focus]") {
+  const ui::UiTheme theme = ui::default_dark_theme();
+  for (const Viewport& vp : {ui::desktop_viewport(), ui::mobile_viewport(), ui::tv_viewport()}) {
+    INFO("viewport=" << vp.name);
+    const UiState state{.screen = UiScreen::Controls,
+                        .title = "T",
+                        .locked = true,
+                        .focused_id = "play_pause_lock",
+                        .focus_visible = true};
+    const LayoutResult layout = controls_on(vp, state);
+    const WidgetBox stay = *widget(layout, "play_pause_lock");
+    CHECK(is_color(stay.bg_rgba, theme.ink));
+    CHECK(is_color(stay.fg_rgba, theme.ink_on_light));
+    CHECK(outlined_on(stay));
+    CHECK(ui::lint_layout(layout).passed());
+  }
+}
+
+TEST_CASE("the white fill recolors what is on the focused widget", "[ui][theme][focus]") {
+  const ui::UiTheme theme = ui::default_dark_theme();
+  const Viewport phone = ui::mobile_viewport();
+  UiState state{.screen = UiScreen::Settings, .can_switch_style = true, .focus_visible = true};
+
+  // A switch row that is off: the track stays visible on white, the knob stays white.
+  state.focused_id = "settings_keep_clean";
+  const LayoutResult plain = controls_on(phone, {.screen = UiScreen::Settings});
+  LayoutResult layout = controls_on(phone, state);
+  CHECK(is_color(widget(layout, "settings_keep_clean")->bg_rgba, theme.ink));
+  CHECK(widget(layout, "settings_keep_clean")->rect.x <
+        widget(plain, "settings_keep_clean")->rect.x);
+  CHECK(is_color(widget(layout, "settings_keep_clean_title")->fg_rgba, theme.ink_on_light));
+  CHECK(is_color(widget(layout, "settings_keep_clean_subtitle")->fg_rgba,
+                 theme.ink_on_light_secondary));
+  CHECK(is_color(widget(layout, "settings_keep_clean_track")->bg_rgba, theme.raised_on_light));
+  CHECK(is_color(widget(layout, "settings_keep_clean_knob")->bg_rgba, theme.ink));
+  CHECK(is_color(widget(layout, "settings_skip_flashing_title")->fg_rgba, theme.ink));
+  CHECK(ui::lint_layout(layout).passed());
+
+  // A switch that is on keeps its orange track.
+  state.skip_flashing = true;
+  state.focused_id = "settings_skip_flashing";
+  layout = controls_on(phone, state);
+  CHECK(is_color(widget(layout, "settings_skip_flashing_track")->bg_rgba, theme.accent));
+
+  // A row's subtitle sits beside its button, on the dark panel.
+  state.focused_id = "settings_mood";
+  layout = controls_on(phone, state);
+  CHECK(is_color(widget(layout, "settings_mood")->fg_rgba, theme.ink_on_light));
+  CHECK(is_color(widget(layout, "settings_mood_subtitle")->fg_rgba, theme.ink_secondary));
+
+  state.focused_id = "settings_bass_slider";
+  layout = controls_on(phone, state);
+  CHECK(is_color(widget(layout, "settings_bass_knob")->bg_rgba, theme.ink_on_light));
+  CHECK(is_color(widget(layout, "settings_bass_track")->bg_rgba, theme.raised_on_light));
+
+  const LayoutResult mood = controls_on(
+      phone,
+      {.screen = UiScreen::Controls, .title = "T", .focused_id = "mood", .focus_visible = true});
+  CHECK(is_color(widget(mood, "mood_name")->fg_rgba, theme.ink_on_light));
+  CHECK(is_color(widget(mood, "mood_chevron")->fg_rgba, theme.ink_on_light));
+}
+
+TEST_CASE("a focused picture card keeps its picture and gets an outline", "[ui][tv][focus]") {
+  const Viewport tv = ui::tv_viewport();
+  const UiState state{
+      .screen = UiScreen::Mood, .pool = core::PlaybackPool::Calm, .focused_id = "mood_calm"};
+  const LayoutResult layout = ui::compute_layout(state, tv, InputMode::DPad);
+  const WidgetBox calm = *widget(layout, "mood_calm");
+  CHECK_FALSE(is_color(calm.bg_rgba, ui::default_dark_theme().ink));
+  CHECK(outlined_on(calm));
+  CHECK(layout.focus_outset_px == Catch::Approx(5.0F * tv.density_scale));
+  CHECK(ui::lint_layout(layout).passed());
 }
 
 TEST_CASE("the TV controls move the focus along the row and wrap", "[ui][tv][dpad]") {
