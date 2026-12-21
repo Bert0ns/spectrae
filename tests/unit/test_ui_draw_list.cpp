@@ -355,16 +355,20 @@ TEST_CASE("The logo keeps its own colors and its cut-out shape", "[ui][raster][i
                 512);
   };
   const RgbaImage img = logo(kGreen);
-  CHECK(same(pixel(img, 215, 350), {0xB4, 0x5C, 0xFF, 255}));
-  CHECK(same(pixel(img, 300, 350), {0xFF, 0x7A, 0x1A, 255}));
-  CHECK(same(pixel(img, 225, 227), kWhite));
-  // Outside the scalloped cloak: beside it, under an arch, and below it.
-  CHECK(pixel(img, 100, 300).a == 0U);
-  CHECK(pixel(img, 215, 395).a == 0U);
-  CHECK(pixel(img, 165, 418).a == 0U);
-  CHECK(pixel(img, 300, 425).a == 0U);
+  CHECK(same(pixel(img, 256, 330), kWhite));
+  // The face: five bars from violet to orange.
+  CHECK(same(pixel(img, 161, 238), {0x7A, 0x2B, 0xE0, 255}));
+  CHECK(same(pixel(img, 209, 238), {0xB5, 0x26, 0x9E, 255}));
+  CHECK(same(pixel(img, 256, 238), {0xDB, 0x2B, 0x62, 255}));
+  CHECK(same(pixel(img, 303, 238), {0xE8, 0x48, 0x1F, 255}));
+  CHECK(same(pixel(img, 351, 238), {0xE0, 0x74, 0x00, 255}));
+  // Outside the body: beside the head, under both arches of the hem, and below it.
+  CHECK(pixel(img, 125, 110).a == 0U);
+  CHECK(pixel(img, 201, 395).a == 0U);
+  CHECK(pixel(img, 311, 395).a == 0U);
+  CHECK(pixel(img, 256, 425).a == 0U);
 
-  CHECK(pixel(logo({0, 0, 0, 128}), 300, 350).a == 128U);
+  CHECK(pixel(logo({0, 0, 0, 128}), 256, 330).a == 128U);
 }
 
 // Image -------------------------------------------------------------------------------------------
