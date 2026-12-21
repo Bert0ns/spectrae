@@ -65,7 +65,8 @@ struct WidgetBox {
   // do the widgets inside it that name it as `focus_owner`. `focus_pad_dp` widens a row whose text
   // starts at its edge, and `focus_bg_rgba` is what an owned fill turns into on the white one.
   // `focus_scale` grows the widget and its owned ones around its center. `focus_rect` is what the
-  // outline goes around, `focus_ring_dp` a wider outline without a gap (the picture cards).
+  // outline goes around, and the white fill if there is one; `focus_ring_dp` is a wider outline
+  // without a gap (the picture cards).
   bool focus_fill = false;
   float focus_pad_dp = 0.0F;
   std::optional<ColorRgba> focus_bg_rgba{};

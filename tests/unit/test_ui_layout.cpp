@@ -2177,6 +2177,57 @@ TEST_CASE("the white fill recolors what is on the focused widget", "[ui][theme][
   CHECK(is_color(widget(mood, "mood_chevron")->fg_rgba, theme.ink_on_light));
 }
 
+TEST_CASE("no icon stays white on the white fill", "[ui][theme][focus]") {
+  const ui::UiTheme theme = ui::default_dark_theme();
+  for (const Viewport& vp : ui::default_viewports()) {
+    for (const SceneSpec& scene : ui::default_scenes()) {
+      const InputMode mode = ui::default_input_mode(vp);
+      for (const WidgetBox& button : ui::compute_layout(scene.state, vp, mode).widgets) {
+        if (!button.focusable || !button.focus_fill) {
+          continue;
+        }
+        UiState state = scene.state;
+        state.focused_id = button.id;
+        state.focus_visible = true;
+        const LayoutResult layout = ui::compute_layout(state, vp, mode);
+        const WidgetBox filled = *widget(layout, button.id);
+        const auto inside = [](const ui::Rect& r, float x, float y) {
+          return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+        };
+        for (const WidgetBox& w : layout.widgets) {
+          const float x = w.rect.x + w.rect.w * 0.5F;
+          const float y = w.rect.y + w.rect.h * 0.5F;
+          // Scrolled-away widgets share the place but are not drawn there.
+          if (w.icon.has_value() && inside(filled.rect, x, y) &&
+              (!filled.clip_rect || inside(*filled.clip_rect, x, y)) &&
+              (!w.clip_rect || inside(*w.clip_rect, x, y))) {
+            INFO("viewport=" << vp.name << " scene=" << scene.id << " focused=" << button.id
+                             << " icon=" << w.id);
+            CHECK_FALSE(is_color(w.fg_rgba, theme.ink));
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("the focused bass slider keeps its outline and clears the title", "[ui][focus]") {
+  const Viewport phone = ui::mobile_viewport();
+  const UiState state{
+      .screen = UiScreen::Settings, .focused_id = "settings_bass_slider", .focus_visible = true};
+  const LayoutResult layout = controls_on(phone, state);
+  const WidgetBox slider = *widget(layout, "settings_bass_slider");
+  REQUIRE(slider.focus_rect.has_value());
+  CHECK(slider.rect.h / phone.density_scale >= 48.0F);
+  const float reach = slider.focus_rect->h + 2.0F * layout.focus_outset_px;
+  CHECK(reach <= slider.rect.h + 0.01F);
+  const auto rects = commands_of<ui::DrawRectCmd>(layout.draw_list);
+  CHECK(std::any_of(rects.begin(), rects.end(), [&](const ui::DrawRectCmd& cmd) {
+    return is_color(cmd.fill_rgba, ui::default_dark_theme().ink) &&
+           cmd.rect.h == Catch::Approx(slider.focus_rect->h);
+  }));
+}
+
 TEST_CASE("a focused picture card keeps its picture and gets an outline", "[ui][tv][focus]") {
   const Viewport tv = ui::tv_viewport();
   const UiState state{

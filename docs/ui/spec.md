@@ -60,7 +60,7 @@ All sizes are dp. `Viewport::density_scale` converts them to pixels. TV sizes ar
 
 Two marks, never mixed, so one control can carry both:
 
-- **Selected or on is orange.** A 3 dp `accent` outline around chips, `Everything` and `Liked`, the pace parts, mood cards, the chosen source under `Listening to`, the playing visual, Like once liked, and Stay while on. A switch that is on has an `accent` track with the knob on the right.
+- **Selected or on is orange.** A 3 dp `accent` outline around chips, `Everything` and `Liked`, the pace parts, mood cards, the chosen source under `Listening to`, the playing visual, Like once liked, and Stay while on. A switch that is on has an `accent` track with the knob on the right. Full screen is not marked: it changes the window, its label already says which way, and the app opens full screen.
 - **Focus is white.** With a keyboard, D-pad, or remote, the focused button, chip, or row fills white with `ink_on_light` content inside a white outline. Nothing else ever fills a button with white. A picture card (library, mood) keeps its picture and gets the outline only.
 - A button that is focused and on is white with the orange outline. Neither mark relies on color alone: the outline and the fill are shapes, and Like, Stay, and switches also change their icon or knob.
 - A focused switch or slider row grows 8 dp on each side, so its text does not touch the edge of the fill. The slider knob turns dark.

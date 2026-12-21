@@ -213,6 +213,11 @@ TEST_CASE("states follow the widgets", "[android][a11y]") {
   const ui::LayoutResult layout = rig.controller.layout();
   CHECK(find(accessibility_nodes(layout), "play_pause_lock")->selected ==
         widget(layout, "play_pause_lock").active);
+
+  // A liked visual reads as selected, like Stay while on.
+  CHECK_FALSE(find(rig.nodes(), "favorite")->selected);
+  rig.controller.dispatch(ui::UiAction::ToggleFavorite);
+  CHECK(find(rig.nodes(), "favorite")->selected);
 }
 
 TEST_CASE("click runs the same action as a tap", "[android][a11y]") {

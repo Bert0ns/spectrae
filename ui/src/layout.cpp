@@ -148,6 +148,10 @@ void apply_focus_style(LayoutResult& result, const UiTheme& theme) {
     const float pad = focused->focus_pad_dp * dp;
     focused->rect.x -= pad;
     focused->rect.w += 2.0F * pad;
+    if (focused->focus_rect.has_value()) {
+      focused->focus_rect->x -= pad;
+      focused->focus_rect->w += 2.0F * pad;
+    }
   }
   const Rect area = focused->rect;
   const float cx = focused->rect.x + focused->rect.w * 0.5F;
@@ -310,8 +314,9 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     }
     const std::size_t first = dl.commands.size();
     if (w.bg_rgba.a > 0U) {
+      const bool white = w.focus_fill && layout.focus_visible && w.id == layout.focused_id;
       dl.commands.push_back(DrawRectCmd{
-          .rect = w.rect,
+          .rect = white ? w.focus_rect.value_or(w.rect) : w.rect,
           .clip_rect = w.clip_rect,
           .fill_rgba = w.bg_rgba,
           .border_rgba = {0, 0, 0, 0},

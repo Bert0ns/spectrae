@@ -247,8 +247,7 @@ Rect layout_tv_library(Frame& f) {
         WidgetBox picture = fill_box(id + "_picture", thumb, {0, 0, 0, 0}, radius);
         picture.image_key = item.thumbnail;
         if (current) {
-          picture.border_rgba = f.theme.accent;
-          picture.border_width = f.px(3.0F);
+          mark_on(f, picture);
         }
         picture.passive = true;
         part(std::move(picture));

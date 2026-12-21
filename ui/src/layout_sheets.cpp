@@ -877,7 +877,6 @@ Rect layout_library(Frame& f) {
     }
 
     const float radius_card = f.px(f.theme.radius_card);
-    const float border_w = f.px(3.0F);
     const float badge_inset = f.px(6.0F);
     const float heart_side = f.px(28.0F);
     const float heart_icon = f.px(16.0F);
@@ -926,8 +925,7 @@ Rect layout_library(Frame& f) {
                                    {0, 0, 0, 0}, radius_card);
         thumb.image_key = item.thumbnail;
         if (current) {
-          thumb.border_rgba = f.theme.accent;
-          thumb.border_width = border_w;
+          mark_on(f, thumb);
         }
         thumb.passive = true;
         thumb.clip_rect = grid_rect;
@@ -1576,8 +1574,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                     "Reaction to bass, " + std::to_string(bass_pct) + " percent",
                                     bass_slider_rect, f.theme.ink, f.px(f.theme.radius_card));
       slider.focus_pad_dp = kRowFocusPadDp;
-      // The title sits right above: the outline hugs the slider to stay clear of it.
-      slider.focus_ring_dp = f.theme.focus_ring_width;
+      // The title sits right above: the fill and its outline stay inside the slider to clear it.
+      const float inset = f.px(f.theme.focus_ring_gap + f.theme.focus_ring_width);
+      slider.focus_rect = Rect{bass_slider_rect.x, bass_slider_rect.y + inset, bass_slider_rect.w,
+                               bass_slider_rect.h - 2.0F * inset};
       slider.clip_rect = content_rect;
       f.add(std::move(slider));
 
