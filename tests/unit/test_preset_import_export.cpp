@@ -210,7 +210,7 @@ TEST_CASE("preset import: valid .zip with presets and projectM textures", "[impo
   const std::vector<std::uint8_t> zip_bytes = make_zip({
       {"presets/Artist - Pulse.milk", std::string(kSampleMilkA)},
       {"presets/Second.milk", std::string(kSampleMilkB)},
-      {"textures/clouds.jpg", "\xFF\xD8\xFF\xE0" "fakejpegdata"},
+      {"textures/clouds.jpg", "\xFF\xD8\xFF\xE0jpegdata"},
   });
   const fs::path zip_path = tmp.path / "pack.zip";
   write_bytes(zip_path,
