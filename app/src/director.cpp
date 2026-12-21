@@ -168,9 +168,18 @@ bool Director::ban_current() {
   if (preset == nullptr) {
     return false;
   }
-  catalog_.set_banned(preset->id, true);
-  const bool saved = save_preference(preset->id);
-  if (!next_preset()) {
+  const std::string id = preset->id;
+  return hide({&id, 1});
+}
+
+bool Director::hide(std::span<const std::string> ids) {
+  bool saved = true;
+  for (const std::string& id : ids) {
+    catalog_.set_banned(id, true);
+    saved = save_preference(id) && saved;
+  }
+  const core::PresetMetadata* current = current_preset();
+  if (current != nullptr && current->banned && !next_preset()) {
     active_preset_id_.clear();
   }
   return saved;

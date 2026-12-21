@@ -40,8 +40,6 @@ std::string_view sheet_title(UiScreen screen) {
     return "Library";
   case UiScreen::Mood:
     return "What plays next";
-  case UiScreen::More:
-    return "More";
   case UiScreen::Settings:
     return "Settings";
   case UiScreen::FirstRun:
@@ -714,91 +712,6 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   return sheet;
 }
 
-Rect layout_more_sheet(Frame& f, FocusRows& rows) {
-  const UiState& state = f.state;
-  const bool tv = f.form == FormFactor::Tv;
-  const Rect area = sheet_area(f);
-  const float pad = f.px(16.0F);
-  const float row_gap = f.px(10.0F);
-  const TextStyle title_style = header_style(f);
-  const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
-  const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
-  const float header_h = std::max(f.px(48.0F), f.line(title_style));
-
-  struct MoreRowSpec {
-    std::string_view id;
-    IconId icon;
-    std::string_view title;
-    std::string_view subtitle;
-    bool enabled;
-  };
-  const std::array<MoreRowSpec, 3> specs{{
-      {"more_hide", IconId::Hide, "Never show this again", "You can bring it back from Settings",
-       state.visual_actions_enabled()},
-      {"more_settings", IconId::Settings, "Settings", "Sound, pace, your visuals", true},
-      {"more_close", IconId::Close, "Close", "Back to the visual", true},
-  }};
-
-  const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
-  const float row_pad_x = f.px(16.0F);
-  const float row_pad_y = f.px(10.0F);
-  const float icon_px = f.px(24.0F);
-  const float icon_gap = f.px(14.0F);
-  const float text_w = std::max(0.0F, inner_w - 2.0F * row_pad_x - icon_px - icon_gap);
-  const float min_density = std::min(f.dp, f.text) * 0.65F;
-
-  struct MeasuredRow {
-    float title_density = 1.0F;
-    float sub_density = 1.0F;
-    float title_h = 0.0F;
-    float sub_h = 0.0F;
-    float height = 0.0F;
-  };
-  std::array<MeasuredRow, 3> measured{};
-  float rows_total_h = 0.0F;
-  for (std::size_t i = 0; i < specs.size(); ++i) {
-    MeasuredRow& m = measured[i];
-    m.title_density = fit_density(row_title_style, specs[i].title, text_w, f.text, min_density);
-    m.sub_density = fit_density(row_sub_style, specs[i].subtitle, text_w, f.text, min_density);
-    m.title_h = line_height(row_title_style, m.title_density);
-    m.sub_h = line_height(row_sub_style, m.sub_density);
-    m.height = std::max(f.px(64.0F), m.title_h + m.sub_h + 2.0F * row_pad_y);
-    rows_total_h += m.height;
-  }
-  rows_total_h += static_cast<float>(specs.size() - 1U) * row_gap;
-
-  const float height = std::min(area.h, 2.0F * pad + header_h + row_gap + rows_total_h);
-  const Rect sheet{area.x, area.y + area.h - height, area.w, height};
-  add_sheet_chrome(f, sheet, pad, header_h, row_gap, title_style);
-
-  const float item_x = sheet.x + pad;
-  const float text_x = item_x + row_pad_x + icon_px + icon_gap;
-  const float radius_card = f.px(f.theme.radius_card);
-  float y = sheet.y + pad + header_h + row_gap;
-  for (std::size_t i = 0; i < specs.size(); ++i) {
-    const MoreRowSpec& spec = specs[i];
-    const MeasuredRow& m = measured[i];
-    const ColorRgba title_fg = spec.enabled ? f.theme.ink : f.theme.ink_secondary;
-    WidgetBox row = button_box(std::string(spec.id), std::string(spec.title),
-                               {item_x, y, inner_w, m.height}, title_fg, radius_card);
-    row.bg_rgba = f.theme.raised;
-    f.add(std::move(row));
-    f.add(icon_box(std::string(spec.id) + "_icon", spec.icon,
-                   {item_x + row_pad_x, y, icon_px, m.height}, title_fg, icon_px));
-    const float text_y = y + (m.height - m.title_h - m.sub_h) * 0.5F;
-    f.add(text_box(std::string(spec.id) + "_title", spec.title, {text_x, text_y, text_w, m.title_h},
-                   title_fg, row_title_style, m.title_density));
-    f.add(text_box(std::string(spec.id) + "_subtitle", spec.subtitle,
-                   {text_x, text_y + m.title_h, text_w, m.sub_h}, f.theme.ink_secondary,
-                   row_sub_style, m.sub_density));
-    y += m.height + row_gap;
-  }
-
-  rows = {{"close"}, {"more_hide"}, {"more_settings"}, {"more_close"}};
-  f.result.initial_focus_id = "more_hide";
-  return sheet;
-}
-
 Rect layout_library(Frame& f) {
   if (f.form == FormFactor::Tv) {
     return layout_tv_library(f);
@@ -1328,7 +1241,6 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const float row_sub_lh = f.line(row_sub_style);
   const float section_lh = f.line(section_style);
   const float section_top_gap = f.px(20.0F);
-  const float first_section_top_gap = f.px(6.0F);
   const float section_bottom_gap = f.px(8.0F);
   const float row_pad_y = f.px(compact ? 4.0F : 10.0F);
   const float divider_h = std::max(1.0F, f.px(1.0F));
@@ -1400,17 +1312,15 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const auto push_divider = [&]() {
     items.push_back(Item{.kind = ItemKind::Divider, .height = divider_h});
   };
-  const auto push_section = [&](std::string_view id, std::string_view title, bool first) {
+  const auto push_section = [&](std::string_view id, std::string_view title) {
     if (compact) { // Rows matter more than headers here: only a divider between sections.
-      if (!first) {
-        push_divider();
-      }
+      push_divider();
       return;
     }
     Item item{.kind = ItemKind::Section, .id = id, .title = title};
     item.label_density = fit_density(section_style, title, inner_w, f.text, min_d);
-    item.height = (first ? first_section_top_gap : section_top_gap) +
-                  line_height(section_style, item.label_density) + section_bottom_gap;
+    item.height =
+        section_top_gap + line_height(section_style, item.label_density) + section_bottom_gap;
     items.push_back(std::move(item));
   };
   const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
@@ -1476,13 +1386,17 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     items.push_back(std::move(item));
   };
 
-  push_section("settings_section_sound", "Sound", true);
+  // What More is opened for most, so it comes first.
+  push_button_row("settings_hide", "Never show this again", "You can bring it back below", "Hide",
+                  false, state.visual_actions_enabled());
+
+  push_section("settings_section_sound", "Sound");
   push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
                   state.audio_permission_missing, true);
   push_divider();
   push_bass_slider();
 
-  push_section("settings_section_playback", "Playback", false);
+  push_section("settings_section_playback", "Playback");
   push_button_row("settings_mood", "What plays next", mood_sub, "Change", false, true);
   push_divider();
   push_switch_row("settings_skip_flashing", "Skip flashing visuals",
@@ -1493,7 +1407,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   push_divider();
   push_button_row("settings_style", "Style", style_sub, "Change", false, state.can_switch_style);
 
-  push_section("settings_section_visuals", "Your visuals", false);
+  push_section("settings_section_visuals", "Your visuals");
   push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add", false,
                   true);
   push_divider();
@@ -1503,7 +1417,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub, "Restore all", false,
                   state.hidden_count > 0U);
 
-  push_section("settings_section_advanced", "Advanced", false);
+  push_section("settings_section_advanced", "Advanced");
   push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
                   true);
 
@@ -1537,11 +1451,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       continue;
     }
     if (item.kind == ItemKind::Section) {
-      const float top_gap = (i == 0U) ? first_section_top_gap : section_top_gap;
       const float text_h = line_height(section_style, item.label_density);
-      WidgetBox hdr =
-          text_box(std::string(item.id), item.title, {content_x, y + top_gap, inner_w, text_h},
-                   f.theme.ink, section_style, item.label_density);
+      WidgetBox hdr = text_box(std::string(item.id), item.title,
+                               {content_x, y + section_top_gap, inner_w, text_h}, f.theme.ink,
+                               section_style, item.label_density);
       hdr.clip_rect = content_rect;
       f.add(std::move(hdr));
       y += item.height;
@@ -1695,7 +1608,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       .max_scroll = max_scroll,
       .item_stride = row_title_lh + row_sub_lh + 2.0F * row_pad_y,
   };
-  f.result.initial_focus_id = "settings_listening";
+  f.result.initial_focus_id =
+      state.visual_actions_enabled() ? "settings_hide" : "settings_listening";
   (void)section_lh;
   return sheet;
 }
@@ -1827,7 +1741,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
 
 } // namespace
 
-// The library, mood, more, settings, sound-source, first-run, and no-sound sheets; About has no
+// The library, mood, settings, sound-source, first-run, and no-sound sheets; About has no
 // content yet.
 Rect layout_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
@@ -1836,9 +1750,6 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
   }
   if (state.screen == UiScreen::Mood) {
     return layout_mood_sheet(f, rows);
-  }
-  if (state.screen == UiScreen::More) {
-    return layout_more_sheet(f, rows);
   }
   if (state.screen == UiScreen::Settings) {
     return layout_settings(f, rows);

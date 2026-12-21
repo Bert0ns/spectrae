@@ -120,9 +120,8 @@ void open(DesktopController& controller, UiScreen screen) {
   REQUIRE(controller.state().screen == screen);
 }
 
-constexpr std::array kSheets{UiScreen::Library,  UiScreen::Mood,    UiScreen::More,
-                             UiScreen::Settings, UiScreen::NoSound, UiScreen::SoundSource,
-                             UiScreen::About};
+constexpr std::array kSheets{UiScreen::Library, UiScreen::Mood,        UiScreen::Settings,
+                             UiScreen::NoSound, UiScreen::SoundSource, UiScreen::About};
 
 hosts::desktop::CliParseResult parse(std::initializer_list<std::string_view> args) {
   const std::vector<std::string_view> list(args);
@@ -419,17 +418,17 @@ TEST_CASE("messages show one at a time, for their own time", "[desktop][messages
   CHECK(state.message == UiMessage::Liked);
 
   // Opening a sheet clears the message.
-  open(controller, UiScreen::More);
+  open(controller, UiScreen::Settings);
   CHECK(state.message == UiMessage::None);
   CHECK_FALSE(state.heart);
 }
 
-TEST_CASE("Never show this again leaves More and offers Undo", "[desktop][messages]") {
+TEST_CASE("Never show this again leaves Settings and offers Undo", "[desktop][messages]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::string hidden = rig.current_id();
-  open(controller, UiScreen::More);
+  open(controller, UiScreen::Settings);
   controller.dispatch(UiAction::HideVisual);
   CHECK(state.screen == UiScreen::Controls);
   CHECK(state.message == UiMessage::Hidden);
@@ -1442,7 +1441,7 @@ TEST_CASE("the buttons of the controls open their sheets", "[desktop]") {
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
   for (const auto& [id, screen] :
-       {std::pair{"mood", UiScreen::Mood}, std::pair{"more", UiScreen::More},
+       {std::pair{"mood", UiScreen::Mood}, std::pair{"more", UiScreen::Settings},
         std::pair{"presets_drawer", UiScreen::Library}}) {
     INFO(id);
     controller.handle_key(Key::H);
@@ -1931,17 +1930,14 @@ TEST_CASE("What plays next empty mood changes nothing and shows No visuals in th
         "No visuals in this mood");
 }
 
-TEST_CASE("More menu rows hide with Undo, open Settings, and close", "[desktop][more]") {
+TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
+          "[desktop][settings]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
-  open(controller, UiScreen::More);
-  click(controller, "more_close");
-  CHECK(state.screen == UiScreen::Controls);
-
-  open(controller, UiScreen::More);
-  click(controller, "more_settings");
+  controller.handle_key(Key::Space);
+  click(controller, "more");
   CHECK(state.screen == UiScreen::Settings);
 
   // Opening Mood from Settings returns to Settings when closed by Close or clicking outside.
@@ -1952,11 +1948,10 @@ TEST_CASE("More menu rows hide with Undo, open Settings, and close", "[desktop][
   controller.handle_pointer_click(10.0F, 10.0F);
   CHECK(state.screen == UiScreen::Settings);
 
-  // Never show this again closes More, advances, shows Controls with Hidden + Undo, and Undo
+  // Never show this again closes Settings, advances, shows Controls with Hidden + Undo, and Undo
   // restores the visual.
   const std::string hidden = rig.current_id();
-  open(controller, UiScreen::More);
-  click(controller, "more_hide");
+  click(controller, "settings_hide");
   CHECK(state.screen == UiScreen::Controls);
   CHECK(rig.current_id() != hidden);
   CHECK(state.message == UiMessage::Hidden);
@@ -1965,6 +1960,104 @@ TEST_CASE("More menu rows hide with Undo, open Settings, and close", "[desktop][
   CHECK(rig.current_id() == hidden);
   CHECK(rig.director().hidden_count() == 0U);
   CHECK(state.message == UiMessage::None);
+
+  // Spectrum bars have no visual to hide.
+  open(controller, UiScreen::Settings);
+  controller.bind_director(&rig.director(), core::VisualStyle::Spectrum, true);
+  click(controller, "settings_hide");
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK(rig.director().hidden_count() == 0U);
+}
+
+namespace {
+
+std::set<std::string> hidden_ids(const app::Director& director) {
+  std::set<std::string> ids;
+  for (const core::PresetMetadata& preset : director.catalog().presets()) {
+    if (preset.banned) {
+      ids.insert(preset.id);
+    }
+  }
+  return ids;
+}
+
+std::vector<core::PresetMetadata> three_of_eight_hidden() {
+  std::vector<core::PresetMetadata> presets = numbered_presets(8);
+  for (const std::size_t i : {1U, 4U, 6U}) {
+    presets[i].banned = true;
+  }
+  return presets;
+}
+
+} // namespace
+
+TEST_CASE("Restore all says how many came back, and Undo hides exactly those again",
+          "[desktop][settings][messages]") {
+  Rig rig(three_of_eight_hidden());
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const std::set<std::string> before{"p1", "p4", "p6"};
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.scroll_settings(10000.0F);
+
+  click(controller, "settings_restore_hidden");
+  CHECK(hidden_ids(rig.director()).empty());
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK(state.message == UiMessage::Restored);
+  CHECK(state.custom_message == "Restored 3 visuals");
+
+  // The message takes the taps meant for it, not the rows under it.
+  const ui::Rect text = widget_rect(controller, "message_text");
+  controller.handle_pointer_click(text.x + 1.0F, text.y + text.h / 2.0F);
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK_FALSE(controller.settings().show_performance);
+
+  // Pressing again with nothing hidden, or an import result, keeps this Undo. The result waits.
+  controller.dispatch(UiAction::UnhideAll);
+  controller.show_status_message("Added 2 visuals");
+  CHECK(state.custom_message == "Restored 3 visuals");
+
+  click(controller, "undo");
+  CHECK(hidden_ids(rig.director()) == before);
+  CHECK(state.hidden_count == 3U);
+  CHECK(state.message == UiMessage::Custom);
+  CHECK(state.custom_message == "Added 2 visuals");
+  CHECK(state.screen == UiScreen::Settings);
+  controller.tick(4.1);
+  CHECK(state.message == UiMessage::None);
+
+  // It outlives Settings and a clean screen, and a restored visual that plays by then goes away.
+  controller.handle_key(Key::Space);
+  controller.dispatch(UiAction::ToggleKeepScreenClean);
+  controller.dispatch(UiAction::UnhideAll);
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::Escape);
+  REQUIRE(state.screen == UiScreen::None);
+  CHECK(state.message == UiMessage::Restored);
+  CHECK(state.custom_message == "Restored 3 visuals");
+  REQUIRE(rig.director().select_preset("p4"));
+  controller.handle_key(Key::Z);
+  CHECK(hidden_ids(rig.director()) == before);
+  CHECK_FALSE(before.contains(rig.current_id()));
+
+  // After 6 seconds the visuals stay restored.
+  controller.dispatch(UiAction::UnhideAll);
+  controller.tick(6.1);
+  CHECK(state.message == UiMessage::None);
+  controller.handle_key(Key::Z);
+  CHECK(hidden_ids(rig.director()).empty());
+
+  // Never show this again right after Restore all: the newer Undo wins.
+  controller.handle_key(Key::B);
+  controller.dispatch(UiAction::UnhideAll);
+  CHECK(state.custom_message == "Restored 1 visual");
+  controller.handle_key(Key::B);
+  CHECK(state.message == UiMessage::Hidden);
+  CHECK(state.custom_message.empty());
+  controller.handle_key(Key::Z);
+  CHECK(hidden_ids(rig.director()).empty());
 }
 
 TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
@@ -2356,6 +2449,7 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
     CHECK(rig.director().bass_reaction_percent() == 0);
 
     // Arrow keys step the focused slider by 10 without leaving it.
+    rig.controller.handle_key(Key::Down); // focus settings_hide
     rig.controller.handle_key(Key::Down); // focus settings_listening
     rig.controller.handle_key(Key::Down); // focus settings_bass_slider
     rig.controller.handle_key(Key::Right);
@@ -2648,7 +2742,7 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
   // OK on Library, Mood, and More opens them. Back closes them with the focus where it was.
   for (const auto& [id, screen] :
        {std::pair{"presets_drawer", UiScreen::Library}, std::pair{"mood", UiScreen::Mood},
-        std::pair{"more", UiScreen::More}}) {
+        std::pair{"more", UiScreen::Settings}}) {
     INFO("button=" << id);
     while (rig.focus() != id) {
       rig.press_key(Key::Right);
@@ -2684,11 +2778,11 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
   CHECK(rig.current_id() != after_next);
 }
 
-TEST_CASE("Mood and More on a TV: Back closes them, and Back leaves Settings",
+TEST_CASE("sheets on a TV: Back closes them, with More focused again after Settings",
           "[desktop][tv][focus]") {
   TvRig rig;
   rig.press_key(Key::Enter);
-  for (const UiScreen sheet : {UiScreen::Mood, UiScreen::More, UiScreen::Library}) {
+  for (const UiScreen sheet : {UiScreen::Mood, UiScreen::Settings, UiScreen::Library}) {
     rig.controller.dispatch(UiAction::OpenScreen, {.screen = sheet});
     rig.check_lint();
     rig.press_key(Key::Escape);
@@ -2698,9 +2792,6 @@ TEST_CASE("Mood and More on a TV: Back closes them, and Back leaves Settings",
   while (rig.focus() != "more") {
     rig.press_key(Key::Right);
   }
-  rig.press_key(Key::Enter);
-  REQUIRE(rig.controller.state().screen == UiScreen::More);
-  rig.press_key(Key::Down); // Settings.
   rig.press_key(Key::Enter);
   REQUIRE(rig.controller.state().screen == UiScreen::Settings);
   rig.check_lint();
@@ -2824,6 +2915,67 @@ TEST_CASE("the TV library scrolls its rows and keeps the focus in view", "[deskt
   CHECK(rig.focus() != ui::tv_card_id(ui::TvRow::Flow, 9));
 }
 
+TEST_CASE("the bass slider does not react under a message", "[desktop][settings][messages]") {
+  Rig rig(three_of_eight_hidden());
+  DesktopController& controller = rig.controller;
+  ui::Viewport split = ui::mobile_viewport();
+  split.height = 750; // Split screen: the slider starts below the message.
+  controller.set_viewport(split);
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.dispatch(UiAction::UnhideAll);
+  const ui::Rect message = widget_rect(controller, "message");
+  const float x = message.x + message.w / 2.0F;
+  const float y = message.y + message.h / 2.0F;
+  controller.scroll_settings(widget_rect(controller, "settings_bass_slider").y +
+                             widget_rect(controller, "settings_bass_slider").h / 2.0F - y);
+  CHECK_FALSE(controller.is_point_in_settings_slider(x, y));
+  controller.tick(6.1);
+  CHECK(controller.is_point_in_settings_slider(x, y));
+}
+
+TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
+          "[desktop][tv][focus]") {
+  TvRig rig;
+  rig.director().ban_current();
+  const std::set<std::string> before = hidden_ids(rig.director());
+  REQUIRE(before.size() == 1U);
+  const ui::UiState& state = rig.controller.state();
+  rig.controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::Settings});
+  const auto to_restore = [&rig] {
+    for (int i = 0; i < 20 && rig.focus() != "settings_restore_hidden"; ++i) {
+      rig.press_key(Key::Down);
+      rig.check_lint();
+    }
+    REQUIRE(rig.focus() == "settings_restore_hidden");
+  };
+  to_restore();
+  rig.press_key(Key::Enter);
+  CHECK(rig.focus() == "undo");
+  CHECK(hidden_ids(rig.director()).empty());
+  rig.check_lint();
+  // Leaving Undo keeps the place in the list.
+  rig.press_key(Key::Right);
+  CHECK(rig.focus() == "settings_restore_hidden");
+  rig.press_key(Key::Left);
+  CHECK(rig.focus() == "undo");
+  rig.press_key(Key::Enter);
+  CHECK(hidden_ids(rig.director()) == before);
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK(rig.focus() == "settings_restore_hidden");
+  CHECK(state.settings_scroll_offset > 0.0F);
+  rig.check_lint();
+
+  // The focus also goes back when the time is up, and Back still leads to the controls.
+  rig.press_key(Key::Enter);
+  REQUIRE(rig.focus() == "undo");
+  rig.controller.tick(6.1);
+  CHECK(rig.focus() == "settings_restore_hidden");
+  rig.check_lint();
+  rig.press_key(Key::Escape);
+  CHECK(state.screen == UiScreen::Controls);
+}
+
 TEST_CASE("on a TV the focus moves to Undo when it appears and OK presses it",
           "[desktop][tv][focus]") {
   TvRig rig;
@@ -2833,8 +2985,8 @@ TEST_CASE("on a TV the focus moves to Undo when it appears and OK presses it",
     rig.press_key(Key::Right);
   }
   rig.press_key(Key::Enter);
-  REQUIRE(rig.controller.state().screen == UiScreen::More);
-  CHECK(rig.focus() == "more_hide");
+  REQUIRE(rig.controller.state().screen == UiScreen::Settings);
+  CHECK(rig.focus() == "settings_hide");
   rig.press_key(Key::Enter); // Never show this again.
   CHECK(rig.current_id() != playing);
   CHECK(rig.controller.state().screen == UiScreen::Controls);

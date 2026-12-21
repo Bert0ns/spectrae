@@ -425,11 +425,33 @@ TEST_CASE("status messages such as import results are announced", "[android][a11
   CHECK(bridge.update(rig.controller).announcement.empty());
 }
 
+TEST_CASE("Restore all is announced, and its Undo is a button", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::HideVisual);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  (void)bridge.update(rig.controller);
+  rig.controller.dispatch(ui::UiAction::UnhideAll);
+  CHECK(bridge.update(rig.controller).announcement == "Restored 1 visual");
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+  const AccessibilityNode* undo = find(nodes, "undo");
+  REQUIRE(undo != nullptr);
+  CHECK(undo->role == AccessibilityRole::Button);
+  CHECK(find(nodes, "message") == nullptr);
+  perform_accessibility_action(rig.controller, "undo", AccessibilityAction::Click);
+  CHECK(rig.controller.state().hidden_count == 1U);
+  CHECK(rig.controller.state().screen == ui::UiScreen::Settings);
+}
+
 TEST_CASE("settings buttons and switches carry their row", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
   const std::vector<AccessibilityNode> nodes = rig.nodes();
 
+  const AccessibilityNode* hide = find(nodes, "settings_hide");
+  REQUIRE(hide != nullptr);
+  CHECK(hide->label == "Never show this again, You can bring it back below, Hide");
   const AccessibilityNode* mood = find(nodes, "settings_mood");
   REQUIRE(mood != nullptr);
   CHECK(mood->label == "What plays next, Everything, every 20 s, Change");

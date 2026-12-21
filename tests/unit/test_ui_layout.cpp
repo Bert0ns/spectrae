@@ -426,7 +426,7 @@ TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
     CHECK(covers_visual(UiScreen::Library, vp) == (vp.name == "mobile" || vp.is_tv));
     CHECK(covers_visual(UiScreen::Settings, vp) == (vp.name == "mobile"));
     for (const UiScreen screen : {UiScreen::None, UiScreen::Controls, UiScreen::Mood,
-                                  UiScreen::More, UiScreen::NoSound, UiScreen::SoundSource}) {
+                                  UiScreen::NoSound, UiScreen::SoundSource}) {
       CHECK_FALSE(covers_visual(screen, vp));
     }
   }
@@ -445,7 +445,7 @@ TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
 TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint]") {
   using ui::UiScreen;
   for (const UiScreen screen :
-       {UiScreen::Library, UiScreen::Mood, UiScreen::More, UiScreen::Settings, UiScreen::FirstRun,
+       {UiScreen::Library, UiScreen::Mood, UiScreen::Settings, UiScreen::FirstRun,
         UiScreen::NoSound, UiScreen::SoundSource, UiScreen::About}) {
     for (const Viewport& vp : ui::default_viewports()) {
       const LayoutResult layout =
@@ -533,7 +533,8 @@ TEST_CASE("first-run and no-sound screens match platform controls and copy", "[u
   }
 }
 
-TEST_CASE("every message fits on every screen, and only Hidden offers Undo", "[ui][layout][lint]") {
+TEST_CASE("every message fits on every screen, and Hidden and Restored offer Undo",
+          "[ui][layout][lint]") {
   using ui::UiMessage;
   std::vector<Viewport> viewports{{"narrow", 960, 2100, 3.0F, false}};
   for (const Viewport& vp : ui::default_viewports()) {
@@ -541,14 +542,18 @@ TEST_CASE("every message fits on every screen, and only Hidden offers Undo", "[u
   }
   for (const UiMessage message :
        {UiMessage::Liked, UiMessage::Unliked, UiMessage::Hidden, UiMessage::LikedPoolEmpty,
-        UiMessage::MoodPoolEmpty, UiMessage::FirstRunHint}) {
+        UiMessage::MoodPoolEmpty, UiMessage::FirstRunHint, UiMessage::Restored}) {
     for (const Viewport& vp : viewports) {
       const InputMode mode = ui::default_input_mode(vp);
-      const LayoutResult layout = ui::compute_layout(UiState{.message = message}, vp, mode);
-      INFO("viewport=" << vp.name << " message=" << ui::message_text(message, mode));
+      UiState state{.message = message};
+      if (message == UiMessage::Restored) {
+        state.custom_message = "Restored 1234 visuals";
+      }
+      const LayoutResult layout = ui::compute_layout(state, vp, mode);
+      INFO("viewport=" << vp.name << " message=" << ui::message_text(state, mode));
       CHECK(ui::lint_layout(layout).passed());
-      REQUIRE(layout.widgets.size() == (message == UiMessage::Hidden ? 3U : 2U));
-      CHECK(layout.widgets[1].label == ui::message_text(message, mode));
+      REQUIRE(layout.widgets.size() == (ui::offers_undo(message) ? 3U : 2U));
+      CHECK(layout.widgets[1].label == ui::message_text(state, mode));
     }
   }
   CHECK(ui::message_text(UiMessage::FirstRunHint, InputMode::Pointer) == "Click for controls");
@@ -1533,7 +1538,7 @@ TEST_CASE("below 320 dp the panel is laid out at 320 and scaled down", "[ui][lay
 
 TEST_CASE("larger text never cuts the title of a sheet", "[ui][layout]") {
   for (const ui::UiScreen screen :
-       {ui::UiScreen::Library, ui::UiScreen::Mood, ui::UiScreen::More, ui::UiScreen::Settings}) {
+       {ui::UiScreen::Library, ui::UiScreen::Mood, ui::UiScreen::Settings}) {
     UiState state = library_state(numbered_visuals(3, "Visual "));
     state.screen = screen;
     for (const Viewport& vp : {ui::large_text_phone_viewport(), ui::narrow_phone_viewport()}) {
@@ -1586,7 +1591,7 @@ TEST_CASE("every button says what it does, and internals stay off the screen", "
         CHECK(w.label.find("AUDIO") == std::string::npos);
         CHECK(w.label.find("SPECTRAE") == std::string::npos);
         if (scene.id != "performance" && scene.id != "settings_top" &&
-            scene.id != "settings_scrolled") {
+            scene.id != "settings_scrolled" && scene.id != "settings_restored") {
           CHECK(w.label.find("fps") == std::string::npos);
         }
       }
@@ -1737,35 +1742,40 @@ TEST_CASE("empty pool messages stay clear of What plays next", "[ui][layout][moo
   }
 }
 
-TEST_CASE("More menu has three rows at least 64 dp high with icons and disables hide on Spectrum",
-          "[ui][layout][more]") {
-  const UiState milkdrop{.screen = UiScreen::More};
+TEST_CASE("Never show this again is the first row of Settings, disabled on Spectrum bars",
+          "[ui][layout][settings]") {
+  const UiState milkdrop{.screen = UiScreen::Settings};
   for (const Viewport& vp : ui::default_viewports()) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = controls_on(vp, milkdrop);
-    CHECK(ui::lint_layout(layout).passed());
-    CHECK(widget(layout, "sheet_header")->label == "More");
-    for (const std::string_view id : {"more_hide", "more_settings", "more_close"}) {
-      const WidgetBox row = *widget(layout, id);
-      CHECK(row.rect.h / vp.density_scale >= 64.0F - 0.01F);
-      CHECK(row.focusable);
-      CHECK(row.touch_target);
-    }
-    CHECK(widget(layout, "more_hide_icon")->icon == ui::IconId::Hide);
-    CHECK(widget(layout, "more_hide_title")->label == "Never show this again");
-    CHECK(widget(layout, "more_hide_subtitle")->label == "You can bring it back from Settings");
-    CHECK(widget(layout, "more_settings_icon")->icon == ui::IconId::Settings);
-    CHECK(widget(layout, "more_settings_title")->label == "Settings");
-    CHECK(widget(layout, "more_settings_subtitle")->label == "Sound, pace, your visuals");
-    CHECK(widget(layout, "more_close_icon")->icon == ui::IconId::Close);
-    CHECK(widget(layout, "more_close_title")->label == "Close");
-    CHECK(widget(layout, "more_close_subtitle")->label == "Back to the visual");
+    CHECK(widget(layout, "settings_hide_title")->label == "Never show this again");
+    CHECK(widget(layout, "settings_hide")->rect.y < widget(layout, "settings_listening")->rect.y);
+    CHECK(layout.initial_focus_id == "settings_hide");
   }
 
   const UiState spectrum{
-      .screen = UiScreen::More, .style = core::VisualStyle::Spectrum, .can_switch_style = true};
+      .screen = UiScreen::Settings, .style = core::VisualStyle::Spectrum, .can_switch_style = true};
   const LayoutResult disabled = controls_on(ui::mobile_viewport(), spectrum);
-  CHECK(widget(disabled, "more_hide_title")->fg_rgba.a == ui::default_dark_theme().ink_secondary.a);
+  CHECK(widget(disabled, "settings_hide")->fg_rgba.a == ui::default_dark_theme().ink_secondary.a);
+  CHECK(disabled.initial_focus_id == "settings_listening");
+}
+
+TEST_CASE("a message over Settings stays clear of its header and its close button",
+          "[ui][layout][settings]") {
+  const UiState state{.screen = UiScreen::Settings,
+                      .message = ui::UiMessage::Restored,
+                      .custom_message = "Restored 1234 visuals",
+                      .settings_scroll_offset = 10000.0F};
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    CHECK(ui::lint_layout(layout).passed());
+    const ui::Rect message = widget(layout, "message")->rect;
+    const ui::Rect panel = layout.settings_scroll.panel_rect;
+    const bool beside = message.x + message.w <= panel.x;
+    CHECK((beside || message.y >= panel.y + panel.h * 0.5F));
+    CHECK(message.y + message.h <= static_cast<float>(vp.height) - vp.insets.bottom);
+  }
 }
 
 TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints across viewports",

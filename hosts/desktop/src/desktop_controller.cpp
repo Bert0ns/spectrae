@@ -144,7 +144,7 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
     return open_action(UiScreen::Library);
   }
   if (id == "more") {
-    return open_action(UiScreen::More);
+    return open_action(UiScreen::Settings);
   }
   if (id == "mood") {
     return open_action(UiScreen::Mood);
@@ -176,14 +176,8 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "pace_300") {
     return ui_action(UiAction::SetPace, {.seconds = 300});
   }
-  if (id == "more_hide") {
+  if (id == "settings_hide") {
     return ui_action(UiAction::HideVisual);
-  }
-  if (id == "more_settings") {
-    return open_action(UiScreen::Settings);
-  }
-  if (id == "more_close") {
-    return ui_action(UiAction::CloseScreen);
   }
   if (id == "settings_mood") {
     return open_action(UiScreen::Mood);
@@ -711,8 +705,10 @@ bool DesktopController::is_point_in_settings_slider(float x, float y) const {
   if (state_.screen != UiScreen::Settings) {
     return false;
   }
-  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
-  return contains(scroll.content_rect, x, y) && contains(scroll.bass_slider_rect, x, y);
+  const ui::LayoutResult current = layout();
+  const auto top = std::find_if(current.widgets.rbegin(), current.widgets.rend(),
+                                [x, y](const ui::WidgetBox& w) { return hit_widget(w, x, y); });
+  return top != current.widgets.rend() && top->id == "settings_bass_slider";
 }
 
 bool DesktopController::set_bass_slider_at(float x) {
@@ -883,9 +879,10 @@ void DesktopController::show_message(UiMessage message) {
   if (message == UiMessage::Liked) {
     heart_left_ = kHeartSeconds;
   }
-  if (message_ == UiMessage::Hidden && message != UiMessage::Hidden) {
-    return; // Nothing takes Undo away before its time is up.
+  if (ui::offers_undo(message_) && !ui::offers_undo(message)) {
+    return; // Only another Undo takes Undo away before its time is up.
   }
+  custom_message_.clear();
   message_ = message;
   message_left_ = ui::message_seconds(message);
 }
@@ -897,6 +894,10 @@ void DesktopController::clear_message() {
   heart_left_ = 0.0;
   if (state_.focused_id == "undo") {
     state_.focused_id.clear();
+    if (state_.screen == UiScreen::Settings) {
+      state_.focused_id = "settings_restore_hidden"; // The row it came from.
+      reveal_settings_focus(layout());
+    }
   }
 }
 
@@ -904,14 +905,19 @@ void DesktopController::show_status_message(std::string text) {
   if (text.empty()) {
     return;
   }
-  if (message_ == UiMessage::Hidden) {
-    return; // Never clobber an active Undo toast.
+  if (ui::offers_undo(message_)) {
+    pending_status_ = std::move(text); // sync() shows it after the Undo.
+    return;
   }
+  set_status_message(std::move(text));
+  sync();
+}
+
+void DesktopController::set_status_message(std::string text) {
   custom_message_ = std::move(text);
   ++status_message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
-  sync();
 }
 
 void DesktopController::hide_visual() {
@@ -927,6 +933,32 @@ void DesktopController::hide_visual() {
     restore_focus();
   }
   show_message(UiMessage::Hidden);
+  focus_undo();
+}
+
+void DesktopController::restore_hidden() {
+  if (visuals() == nullptr) {
+    return;
+  }
+  std::vector<std::string> hidden;
+  for (const core::PresetMetadata& preset : visuals()->catalog().presets()) {
+    if (preset.banned) {
+      hidden.push_back(preset.id);
+    }
+  }
+  if (hidden.empty()) {
+    return; // Keeps the Undo of the last time.
+  }
+  restored_ids_ = std::move(hidden);
+  visuals()->unhide_all();
+  show_message(UiMessage::Restored);
+  custom_message_ = "Restored " + std::to_string(restored_ids_.size()) +
+                    (restored_ids_.size() == 1U ? " visual" : " visuals");
+  focus_undo();
+}
+
+// A remote gets to a new Undo at once.
+void DesktopController::focus_undo() {
   if (input_mode_ == ui::InputMode::DPad) {
     state_.focused_id = "undo";
   }
@@ -1006,8 +1038,10 @@ void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
     if (w.id != state_.focused_id || !w.clip_rect.has_value()) {
       continue;
     }
-    const float view_top = scroll.content_rect.y;
-    const float view_bottom = view_top + scroll.content_rect.h;
+    // With room for the focus outline.
+    const float view_top = scroll.content_rect.y + current.focus_outset_px;
+    const float view_bottom =
+        scroll.content_rect.y + scroll.content_rect.h - current.focus_outset_px;
     float next = scroll.scroll_offset;
     if (w.rect.y < view_top) {
       next -= view_top - w.rect.y;
@@ -1164,12 +1198,15 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
         visuals()->select_preset(undo_id_);
         request = to_milkdrop;
       }
+    } else if (message_ == UiMessage::Restored) {
+      clear_message();
+      if (visuals() != nullptr) {
+        visuals()->hide(restored_ids_);
+      }
     }
     break;
   case UiAction::UnhideAll:
-    if (visuals() != nullptr) {
-      visuals()->unhide_all();
-    }
+    restore_hidden();
     break;
   case UiAction::ImportVisuals:
     request = HostRequest::ImportVisuals;
@@ -1304,7 +1341,7 @@ void DesktopController::advance_panel(double dt_seconds) {
 void DesktopController::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
-      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || message_ == UiMessage::Hidden ||
+      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(message_) ||
                               screen_reader_active_)) {
     set_screen(UiScreen::None);
   }
@@ -1414,7 +1451,7 @@ void DesktopController::forget_visuals() {
   if (had_visuals) {
     ++visuals_revision_;
   }
-  if (message_ == UiMessage::Hidden) {
+  if (ui::offers_undo(message_)) {
     clear_message();
   }
 }
@@ -1499,6 +1536,9 @@ void DesktopController::project_playback() {
 }
 
 void DesktopController::sync() {
+  if (message_ == UiMessage::None && !pending_status_.empty()) {
+    set_status_message(std::exchange(pending_status_, {}));
+  }
   // Never quite 0 while open, so the first frame already draws something.
   state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;
@@ -1509,8 +1549,8 @@ void DesktopController::sync() {
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
-  state_.message = keep_clean && message_ != UiMessage::Hidden ? UiMessage::None : message_;
-  state_.custom_message = state_.message == UiMessage::Custom ? custom_message_ : std::string{};
+  state_.message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
+  state_.custom_message = state_.message == message_ ? custom_message_ : std::string{};
   state_.heart = !keep_clean && heart_left_ > 0.0;
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));

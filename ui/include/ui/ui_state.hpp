@@ -68,7 +68,6 @@ enum class UiScreen : std::uint8_t {
   Controls,
   Library,
   Mood,
-  More,
   Settings,
   FirstRun,
   NoSound,
@@ -109,7 +108,7 @@ enum class UiAction : std::uint8_t {
   LikeOnly,   // Adds a like, never removes one.
   HideVisual, // Never show this again. Offers Undo.
   Undo,
-  UnhideAll,
+  UnhideAll, // Restores every hidden visual. Offers Undo.
   ImportVisuals,
   ExportLiked,
   SetPool,          // UiActionArgs::pool
@@ -151,13 +150,20 @@ enum class UiMessage : std::uint8_t {
   None,
   Liked,
   Unliked,
-  Hidden, // Comes with Undo.
+  Hidden,   // Comes with Undo.
+  Restored, // Comes with Undo. Uses UiState::custom_message.
   LikedPoolEmpty,
   MoodPoolEmpty,
   FirstRunHint,
   Custom, // Uses UiState::custom_message.
 };
 
+// Messages with an Undo button.
+[[nodiscard]] constexpr bool offers_undo(UiMessage message) {
+  return message == UiMessage::Hidden || message == UiMessage::Restored;
+}
+
+// The fixed words of a message; empty for those that use UiState::custom_message.
 [[nodiscard]] std::string_view message_text(UiMessage message, InputMode mode);
 [[nodiscard]] double message_seconds(UiMessage message);
 
@@ -321,7 +327,7 @@ struct UiState {
   LibraryFilter library_filter = LibraryFilter::All;
 
   UiMessage message = UiMessage::None;
-  std::string custom_message{}; // Shown when message == UiMessage::Custom.
+  std::string custom_message{}; // Shown for UiMessage::Custom and Restored.
   bool heart = false;           // The large heart after a like.
 
   float fps = 60.0F;
@@ -377,6 +383,9 @@ struct UiState {
     return !can_switch_style || style == core::VisualStyle::Milkdrop;
   }
 };
+
+// The words of the message on screen.
+[[nodiscard]] std::string_view message_text(const UiState& state, InputMode mode);
 
 [[nodiscard]] Viewport desktop_viewport();
 [[nodiscard]] Viewport mobile_viewport();

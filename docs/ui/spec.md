@@ -82,7 +82,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 Pick the first rule that matches. Sizes are in dp after removing display cutouts and system insets.
 
-| Layout | When | Controls | Library, Settings | Mood, More |
+| Layout | When | Controls | Library, Settings | Mood |
 |---|---|---|---|---|
 | TV | `Viewport::is_tv` | TV panel | Full screen | Panel replaces the controls |
 | Bar | Landscape, height < 600, and width >= 680; or pointer input and width >= 840 | One row along the bottom | Right panel | Right panel, bottom aligned |
@@ -125,7 +125,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
 - Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
-- More holds Never show this again and Settings, as on the phone.
+- More opens Settings, as on the phone.
 - Focus is a white fill with dark text. On a library card it is a 5 dp white outline and a 1.06 scale. Focus never depends on color alone.
 - Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.
 
@@ -209,9 +209,9 @@ This style has no visuals to choose from. The panel shows `Spectrum bars` withou
 
 ### More
 
-A sheet with three rows, each at least 64 high with an icon: `Never show this again` (`You can bring it back from Settings`), `Settings` (`Sound, pace, your visuals`), `Close` (`Back to the visual`).
+Opens [Settings](#settings). There is no menu in between. Back returns to the controls, with the focus on More.
 
-Never show this again closes the sheet, moves to the next visual, and shows the controls with `Hidden` and `Undo`.
+The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away; with Spectrum bars it is disabled and the focus starts on `Listening to`. It closes Settings, moves to the next visual, and shows the controls with `Hidden` and `Undo`.
 
 ### Messages
 
@@ -222,11 +222,12 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 | `Liked. It will come up more often` | Like added; also a large heart for 700 ms, centered or just above the message when space is short | 2.2 s |
 | `Removed from Liked` | Like removed | 2.2 s |
 | `Hidden` + `Undo` | After Never show this again | 6 s |
+| `Restored 12 visuals` + `Undo` | After Restore all in Settings | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
-Opening a sheet clears the message. A newer message replaces the current one, except that only another `Hidden` replaces `Hidden`, so Undo is never lost early (a like during that time still shows the heart). Undo restores the visual and goes back to it. It works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except `Hidden` with `Undo`, and "No sound yet" does not open by itself.
+Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and returns to the `Hidden visuals` row when it goes while Settings is open; Left and Right move between the two. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
 
 ### No sound
 
@@ -271,7 +272,7 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | | Style | Change: toggles MilkDrop and Spectrum bars | MilkDrop |
 | Your visuals | Add visuals | `.milk` files or a `.zip` | |
 | | Export liked | One `.zip` | |
-| | Hidden visuals | Restore all, with a count | |
+| | Hidden visuals | Restore all, with a count; offers Undo | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
 | | About | Opens About (#70) | |
 

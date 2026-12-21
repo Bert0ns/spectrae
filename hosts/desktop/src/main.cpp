@@ -359,7 +359,7 @@ public:
                                           .insets = size.insets});
     const ui::UiState& state = controller_.state();
     const bool show_cursor =
-        state.overlay_visible() || state.message == ui::UiMessage::Hidden || !state.fullscreen;
+        state.overlay_visible() || ui::offers_undo(state.message) || !state.fullscreen;
     if (show_cursor != cursor_visible_) {
       if (show_cursor) {
         SDL_ShowCursor();

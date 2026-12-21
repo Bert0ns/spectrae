@@ -668,6 +668,34 @@ TEST_CASE("Director unhide restores user bans and persists them", "[app][directo
   REQUIRE(director.unhide_all());
 }
 
+TEST_CASE("Director hide bans a set, persists it, and leaves a hidden current preset",
+          "[app][director]") {
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo(
+      {with_motion("a", 0.01F), with_motion("b", 0.01F), with_motion("c", 0.01F)});
+  ports::DeterministicRng rng(7);
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
+  app::Director& director = session.director();
+  session.start();
+  session.tick(kTarget);
+
+  REQUIRE(director.select_preset("a"));
+  REQUIRE(director.hide(std::vector<std::string>{"b"}));
+  REQUIRE(director.current_preset()->id == "a"); // Not hidden, so it stays.
+  REQUIRE(director.unhide_all());
+  REQUIRE(director.hide(std::vector<std::string>{"a", "b"}));
+  REQUIRE(director.current_preset()->id == "c");
+  REQUIRE(repo.saved_preferences_.at("a").second);
+  REQUIRE(repo.saved_preferences_.at("b").second);
+  REQUIRE_FALSE(director.hide(std::vector<std::string>{"missing"}));
+
+  // Nothing is left to play.
+  REQUIRE(director.hide(std::vector<std::string>{"c"}));
+  REQUIRE(director.current_preset() == nullptr);
+  REQUIRE(director.emptied_by_user());
+}
+
 TEST_CASE("Director keeps broken presets out of the hidden ones", "[app][director]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;

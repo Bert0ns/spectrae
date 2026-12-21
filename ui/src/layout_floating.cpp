@@ -20,9 +20,8 @@ std::string tooltip_text(const WidgetBox& widget) {
                                : id == "mood"            ? "M"
                                : id == "fullscreen"      ? "F"
                                : id == "close"           ? "Esc"
-                               : id == "more_hide"       ? "B"
-                               : id == "more_settings"   ? "S"
-                               : id == "more_close"      ? "Esc"
+                               : id == "more"            ? "S"
+                               : id == "settings_hide"   ? "B"
                                : id == "undo"            ? "Z"
                                                          : "";
   std::string text = id == "mood"           ? "What plays next"
@@ -109,10 +108,8 @@ void layout_heart(Frame& f, float message_bottom) {
 }
 
 void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
-  const bool undo = f.state.message == UiMessage::Hidden;
-  const std::string_view text = f.state.message == UiMessage::Custom
-                                    ? std::string_view(f.state.custom_message)
-                                    : message_text(f.state.message, f.result.input_mode);
+  const bool undo = offers_undo(f.state.message);
+  const std::string_view text = message_text(f.state, f.result.input_mode);
   if (text.empty()) {
     return;
   }
@@ -134,7 +131,14 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   const float width = text_w + (undo ? pad + undo_gap + undo_w : 2.0F * pad);
   const float clamped_bottom = std::max(area.y + height, bottom);
   const Rect pane{area.x + (area.w - width) * 0.5F, clamped_bottom - height, width, height};
-  f.add(fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel)));
+  WidgetBox panel = fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel));
+  if (f.result.visual_covered) {
+    // Over the rows of a full-screen list: they neither show through nor take its taps.
+    f.add(fill_box("message_back", pane, f.theme.solid, f.px(f.theme.radius_panel)));
+    panel.bg_rgba = f.theme.raised;
+    panel.passive = false;
+  }
+  f.add(std::move(panel));
   f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink,
                  TextStyle::Label, density));
   if (undo) {
@@ -145,7 +149,15 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     button.touch_target = true;
     button.corner_radius = f.px(f.theme.radius_panel);
     f.add(std::move(button));
-    rows.insert(rows.begin(), {"undo"});
+    // Beside the row it came from, so a remote keeps its place in Settings; else above all.
+    const auto origin = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+      return row.front() == "settings_restore_hidden";
+    });
+    if (origin != rows.end()) {
+      origin->insert(origin->begin(), "undo");
+    } else {
+      rows.insert(rows.begin(), {"undo"});
+    }
     if (f.state.screen == UiScreen::None) {
       f.result.initial_focus_id = "undo";
     }

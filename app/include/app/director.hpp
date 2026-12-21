@@ -72,6 +72,9 @@ public:
   // Returns false if the id is unknown or the change could not be persisted.
   bool set_favorite(std::string_view id, bool favorite);
   bool ban_current();
+  // Hides presets and persists it, then changes away from the current one if it is among them.
+  // Returns false if an id is unknown or a change could not be persisted.
+  bool hide(std::span<const std::string> ids);
   // Lifts a user ban and persists it; does not change the current preset. Returns false if the
   // preset is not hidden or the change could not be persisted.
   bool unhide(std::string_view id);
