@@ -142,6 +142,8 @@ private:
   // When the scheduler has nothing left to play, switches to the last resort, or to no preset.
   // step() picks again as soon as a preset may play.
   void leave_stopped_preset();
+  // Hands the last resort back to the scheduler once it is not hidden, so its time and Stay count.
+  void adopt_last_resort();
   bool try_load_single(const core::PresetChange& change);
   bool apply_preset_change(const core::PresetChange& initial_change,
                            bool fallback_to_previous = false);

@@ -726,6 +726,14 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
   CHECK(state.liked);
   CHECK(director.hidden_count() == 3U);
   CHECK(state.can_hide);
+
+  // So does the double tap when it is liked already.
+  controller.handle_key(Key::B);
+  REQUIRE(playing() == kBars);
+  REQUIRE(director.hidden_count() == 4U);
+  controller.dispatch(UiAction::LikeOnly);
+  CHECK(state.liked);
+  CHECK(director.hidden_count() == 3U);
 }
 
 TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",

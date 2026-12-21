@@ -83,6 +83,7 @@ std::size_t Director::consume_audio(const core::FrameTime& time) {
 std::size_t Director::step_covered(const core::FrameTime& time) {
   const std::size_t samples = consume_audio(time);
   if (!scheduler_.current().empty()) {
+    adopt_last_resort();
     if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
       apply_preset_change(*change);
     }
@@ -96,6 +97,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   StepResult result{};
   result.audio_samples_consumed = consume_audio(time);
 
+  adopt_last_resort();
   if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
     result.preset_loaded = apply_preset_change(*change);
   }
@@ -396,6 +398,14 @@ void Director::leave_stopped_preset() {
     return;
   }
   active_preset_id_.clear();
+}
+
+void Director::adopt_last_resort() {
+  const core::PresetMetadata* preset = current_preset();
+  if (preset != nullptr && preset->id == last_resort_id_ && !preset->banned &&
+      scheduler_.current().empty()) {
+    (void)scheduler_.select_preset(last_resort_id_); // Loaded already.
+  }
 }
 
 bool Director::try_load_single(const core::PresetChange& change) {

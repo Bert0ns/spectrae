@@ -893,8 +893,21 @@ TEST_CASE("Director plays the last resort while the user's choices leave nothing
   session.tick(kTarget);
   CHECK(playing() == "strobe");
 
-  // One that does not work is no last resort.
+  // With Stay on, Restore all leaves it on like any visual.
   REQUIRE(director.ban_current());
+  REQUIRE(playing() == "bars");
+  director.toggle_lock();
+  REQUIRE(director.unhide_all());
+  for (int second = 0; second < 45; ++second) {
+    session.tick(kTarget);
+    REQUIRE(playing() == "bars");
+  }
+  director.toggle_lock();
+  session.tick(kTarget);
+  CHECK(playing() != "bars");
+
+  // One that does not work is no last resort.
+  REQUIRE(director.hide(std::vector<std::string>{"strobe", "a", "bars"}));
   REQUIRE(playing() == "bars");
   CHECK_FALSE(director.skip_broken_current());
   CHECK(playing().empty());

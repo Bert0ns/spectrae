@@ -1422,7 +1422,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   push_button_row("settings_export_liked", "Export liked",
                   can_export                ? "One .zip"
                   : state.liked_count == 0U ? "Nothing liked yet"
-                                            : "Spectrum bars has no file to export",
+                                            : "Built-in visuals have no file",
                   can_export ? "Export" : "");
   push_divider();
   push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,

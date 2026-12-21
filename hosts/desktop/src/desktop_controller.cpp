@@ -1162,8 +1162,11 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::LikeOnly: {
     const core::PresetMetadata* current =
         director_ != nullptr ? director_->current_preset() : nullptr;
-    if (current != nullptr && (action == UiAction::ToggleFavorite || !current->favorite)) {
-      director_->toggle_favorite();
+    if (current != nullptr &&
+        (action == UiAction::ToggleFavorite || !current->favorite || current->banned)) {
+      if (action == UiAction::ToggleFavorite || !current->favorite) {
+        director_->toggle_favorite();
+      }
       if (current->favorite) {
         director_->unhide(current->id); // Only a last resort can be hidden and still play.
       }

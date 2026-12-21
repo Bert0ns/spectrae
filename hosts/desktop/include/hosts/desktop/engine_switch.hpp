@@ -11,7 +11,8 @@ namespace spectrae::hosts::desktop {
 
 // Plays the app's own visuals (ids starting with "native:") next to the MilkDrop presets as one
 // engine, so the director and the UI treat them all alike. Loading a preset shows the engine that
-// draws it. The other engine keeps its state, and its time stands still meanwhile.
+// draws it. The other engine keeps its state, and the time of the MilkDrop one stands still
+// meanwhile.
 class EngineSwitch final : public ports::IVisualizerEngine {
 public:
   EngineSwitch(std::unique_ptr<ports::IVisualizerEngine> milkdrop,

@@ -91,7 +91,17 @@ make_repository(EngineKind kind, const DesktopCliOptions& options,
       std::cerr << "spectrae_desktop: --manifest lists MilkDrop presets; the "
                 << engine_kind_name(kind) << " engine plays its built-in presets\n";
     }
-    return std::make_unique<BuiltinPresetRepository>(native_builtin_presets());
+    // The likes and hidden visuals of the same file as with projectM.
+    std::filesystem::path stored;
+    if (kind == EngineKind::Native && !options.selftest) {
+      if (manifest) {
+        stored = preferences_path(options, *manifest);
+      } else if (const auto imported = imported_dir_for(options, manifest); !imported.empty()) {
+        stored = imported.parent_path() / "preferences.json";
+      }
+    }
+    return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
+        nullptr, std::filesystem::path{}, stored, native_builtin_presets());
   }
   std::unique_ptr<ports::IPresetRepository> bundled;
   std::filesystem::path prefs;

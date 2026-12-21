@@ -1778,7 +1778,7 @@ TEST_CASE("Settings rows with nothing to act on say why and have no button",
       const LayoutResult built_in = controls_on(vp, state);
       CHECK_FALSE(widget(built_in, "settings_export_liked").has_value());
       CHECK(widget(built_in, "settings_export_liked_subtitle")->label ==
-            "Spectrum bars has no file to export");
+            "Built-in visuals have no file");
       CHECK(ui::lint_layout(built_in).passed());
 
       state.liked_count = 2;
