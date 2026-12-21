@@ -77,9 +77,6 @@ desktop::HostRequest perform_accessibility_action(desktop::DesktopController& co
                                                   std::string_view widget_id,
                                                   AccessibilityAction action);
 
-// What TalkBack says when `message` appears: its text. Nothing for no message.
-[[nodiscard]] std::string announcement_text(ui::UiMessage message, ui::InputMode mode);
-
 // Connects the UI on SDL's thread with Android's accessibility framework on the UI thread. While no
 // screen reader is active, update() and apply_actions() return at once and nothing is laid out.
 class AccessibilityBridge {

@@ -705,8 +705,10 @@ bool DesktopController::is_point_in_settings_slider(float x, float y) const {
   if (state_.screen != UiScreen::Settings) {
     return false;
   }
-  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
-  return contains(scroll.content_rect, x, y) && contains(scroll.bass_slider_rect, x, y);
+  const ui::LayoutResult current = layout();
+  const auto top = std::find_if(current.widgets.rbegin(), current.widgets.rend(),
+                                [x, y](const ui::WidgetBox& w) { return hit_widget(w, x, y); });
+  return top != current.widgets.rend() && top->id == "settings_bass_slider";
 }
 
 bool DesktopController::set_bass_slider_at(float x) {
@@ -904,13 +906,18 @@ void DesktopController::show_status_message(std::string text) {
     return;
   }
   if (ui::offers_undo(message_)) {
-    return; // Never clobber an active Undo toast.
+    pending_status_ = std::move(text); // sync() shows it after the Undo.
+    return;
   }
+  set_status_message(std::move(text));
+  sync();
+}
+
+void DesktopController::set_status_message(std::string text) {
   custom_message_ = std::move(text);
   ++status_message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
-  sync();
 }
 
 void DesktopController::hide_visual() {
@@ -1529,6 +1536,9 @@ void DesktopController::project_playback() {
 }
 
 void DesktopController::sync() {
+  if (message_ == UiMessage::None && !pending_status_.empty()) {
+    set_status_message(std::exchange(pending_status_, {}));
+  }
   // Never quite 0 while open, so the first frame already draws something.
   state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;

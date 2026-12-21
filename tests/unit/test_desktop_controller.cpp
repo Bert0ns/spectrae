@@ -2014,7 +2014,7 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   CHECK(state.screen == UiScreen::Settings);
   CHECK_FALSE(controller.settings().show_performance);
 
-  // Pressing again with nothing hidden, or another message, keeps this Undo.
+  // Pressing again with nothing hidden, or an import result, keeps this Undo. The result waits.
   controller.dispatch(UiAction::UnhideAll);
   controller.show_status_message("Added 2 visuals");
   CHECK(state.custom_message == "Restored 3 visuals");
@@ -2022,8 +2022,11 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   click(controller, "undo");
   CHECK(hidden_ids(rig.director()) == before);
   CHECK(state.hidden_count == 3U);
-  CHECK(state.message == UiMessage::None);
+  CHECK(state.message == UiMessage::Custom);
+  CHECK(state.custom_message == "Added 2 visuals");
   CHECK(state.screen == UiScreen::Settings);
+  controller.tick(4.1);
+  CHECK(state.message == UiMessage::None);
 
   // It outlives Settings and a clean screen, and a restored visual that plays by then goes away.
   controller.handle_key(Key::Space);
@@ -2912,6 +2915,25 @@ TEST_CASE("the TV library scrolls its rows and keeps the focus in view", "[deskt
   CHECK(rig.focus() != ui::tv_card_id(ui::TvRow::Flow, 9));
 }
 
+TEST_CASE("the bass slider does not react under a message", "[desktop][settings][messages]") {
+  Rig rig(three_of_eight_hidden());
+  DesktopController& controller = rig.controller;
+  ui::Viewport split = ui::mobile_viewport();
+  split.height = 750; // Split screen: the slider starts below the message.
+  controller.set_viewport(split);
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.dispatch(UiAction::UnhideAll);
+  const ui::Rect message = widget_rect(controller, "message");
+  const float x = message.x + message.w / 2.0F;
+  const float y = message.y + message.h / 2.0F;
+  controller.scroll_settings(widget_rect(controller, "settings_bass_slider").y +
+                             widget_rect(controller, "settings_bass_slider").h / 2.0F - y);
+  CHECK_FALSE(controller.is_point_in_settings_slider(x, y));
+  controller.tick(6.1);
+  CHECK(controller.is_point_in_settings_slider(x, y));
+}
+
 TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
           "[desktop][tv][focus]") {
   TvRig rig;
@@ -2932,6 +2954,11 @@ TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
   CHECK(rig.focus() == "undo");
   CHECK(hidden_ids(rig.director()).empty());
   rig.check_lint();
+  // Leaving Undo keeps the place in the list.
+  rig.press_key(Key::Right);
+  CHECK(rig.focus() == "settings_restore_hidden");
+  rig.press_key(Key::Left);
+  CHECK(rig.focus() == "undo");
   rig.press_key(Key::Enter);
   CHECK(hidden_ids(rig.director()) == before);
   CHECK(state.screen == UiScreen::Settings);

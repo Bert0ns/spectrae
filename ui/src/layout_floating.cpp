@@ -149,7 +149,15 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     button.touch_target = true;
     button.corner_radius = f.px(f.theme.radius_panel);
     f.add(std::move(button));
-    rows.insert(rows.begin(), {"undo"});
+    // Beside the row it came from, so a remote keeps its place in Settings; else above all.
+    const auto origin = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+      return row.front() == "settings_restore_hidden";
+    });
+    if (origin != rows.end()) {
+      origin->insert(origin->begin(), "undo");
+    } else {
+      rows.insert(rows.begin(), {"undo"});
+    }
     if (f.state.screen == UiScreen::None) {
       f.result.initial_focus_id = "undo";
     }

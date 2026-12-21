@@ -222,6 +222,7 @@ private:
   void hide_visual();
   void restore_hidden();
   void focus_undo();
+  void set_status_message(std::string text);
   void apply_skip_flashing();
   void apply_bass_reaction();
   void finish_first_run(bool demo);
@@ -257,6 +258,7 @@ private:
   ui::UiScreen return_to_ = ui::UiScreen::Controls;
   ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
   std::string custom_message_;
+  std::string pending_status_; // A status message that waits for an Undo to end.
   std::uint64_t status_message_serial_ = 0;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
