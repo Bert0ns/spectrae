@@ -1,0 +1,193 @@
+/* The app's look: tokens from docs/ui/spec.md, flat panels, no gradients or shadows. */
+
+@font-face { font-family: Archivo; font-weight: 400; font-display: swap; src: url("fonts/Archivo-Regular.ttf") format("truetype"); }
+@font-face { font-family: Archivo; font-weight: 600 700; font-display: swap; src: url("fonts/Archivo-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Archivo Wide"; font-weight: 700; font-display: swap; src: url("fonts/Archivo-WideBold.ttf") format("truetype"); }
+
+:root {
+  color-scheme: dark;
+  --pane: rgba(12, 10, 15, 0.86);
+  --solid: #110f15;
+  --raised: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.16);
+  --ink: #fff;
+  --ink-secondary: rgba(255, 255, 255, 0.76);
+  --ink-on-light: #110f15;
+  --accent: #ff7a1a;
+  --ink-on-accent: #170a00;
+  --accent-text: #ff9a4d;
+  --gutter: clamp(16px, 4vw, 48px);
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--solid);
+  color: var(--ink-secondary);
+  font: 400 1.0625rem/1.55 Archivo, system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3, h4, strong { color: var(--ink); }
+h1, h2, h3 { font-family: "Archivo Wide", Archivo, system-ui, sans-serif; font-weight: 700; line-height: 1.1; }
+h2 { font-size: clamp(1.75rem, 3.5vw, 2.5rem); margin: 0 0 0.75rem; }
+h3 { font-size: 1.5rem; margin: 0 0 0.75rem; }
+h4 { font-size: 1.0625rem; margin: 1.5rem 0 0.25rem; }
+p { margin: 0 0 0.75rem; }
+img { display: block; max-width: 100%; height: auto; }
+figure { margin: 0; }
+figcaption { margin-top: 0.5rem; font-size: 0.9375rem; }
+code, pre, kbd { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 0.9em; color: var(--ink); }
+
+a { color: var(--accent-text); text-underline-offset: 0.2em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+/* Clear the top edge when an anchor or the keyboard scrolls to something. */
+h2[id] { scroll-margin-top: 2rem; }
+
+/* First screen: one visual, one panel at the bottom. */
+
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100vh;
+  min-height: 100svh;
+  /* The visual keeps the top of the screen; the download still fits on a 320x640 phone. */
+  padding: max(24vh, 4rem) clamp(8px, 2vw, 32px) clamp(8px, 2vw, 32px);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero-visual {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--solid) url("media/poster.webp") center / cover;
+}
+
+.panel {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: clamp(16px, 2.5vw, 28px);
+  background: var(--pane);
+  border-radius: 24px;
+}
+
+.panel-main { display: grid; gap: 1.25rem; }
+
+h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  margin: 0 0 0.5rem;
+  font-size: clamp(2.25rem, 6vw, 3.5rem);
+}
+h1 img { width: 1em; height: 1em; }
+
+.lede { max-width: 34rem; margin: 0; color: var(--ink); font-size: clamp(1.0625rem, 1.8vw, 1.3125rem); line-height: 1.4; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.button {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0.5rem 1.25rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--ink);
+  font: 600 1.0625rem/1.25 Archivo, system-ui, sans-serif;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button[hidden] { display: none; }
+.button.primary { background: var(--accent); color: var(--ink-on-accent); }
+.button:hover { color: var(--ink); background: rgba(255, 255, 255, 0.22); }
+.button.primary:hover { color: var(--ink-on-accent); background: var(--accent-text); }
+/* Focus is a white fill with dark text, as in the app. */
+.button:focus-visible { background: var(--ink); color: var(--ink-on-light); }
+.button.small { flex: none; min-height: 40px; padding: 0.25rem 1rem; font-size: 0.9375rem; }
+
+.panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1.5rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.9375rem;
+}
+.panel-foot p { margin: 0; }
+.credit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+
+@media (min-width: 900px) {
+  .panel-main { grid-template-columns: 1fr auto; align-items: end; column-gap: 2rem; }
+  .actions { justify-content: flex-end; }
+  .button { flex: none; }
+}
+
+/* The rest of the page. */
+
+main, footer { max-width: 1200px; margin: 0 auto; padding-inline: var(--gutter); }
+section { padding-top: clamp(4rem, 8vw, 7rem); }
+.intro { max-width: 42rem; margin-bottom: 2rem; }
+
+.shots img, .library img { width: 100%; border: 1px solid var(--line); border-radius: 16px; }
+.shots { display: grid; gap: 1.5rem; }
+.shot-tall { width: min(100%, 300px); justify-self: center; }
+
+@media (min-width: 700px) {
+  /* Column widths in the ratio of the two pictures, so they end at the same height. */
+  .shots { grid-template-columns: 1.778fr 0.45fr; align-items: end; }
+  .shot-tall { width: auto; }
+}
+
+.features { margin: 1.5rem 0 2.5rem; padding: 0; list-style: none; }
+.features li { padding: 0.9rem 0; border-top: 1px solid var(--line); }
+
+@media (min-width: 900px) {
+  .features { display: grid; grid-template-columns: 1fr 1fr; column-gap: 3rem; }
+}
+
+.warning p { max-width: 46rem; margin: 0; }
+.warning { margin-top: clamp(4rem, 8vw, 7rem); padding: clamp(20px, 3vw, 32px); border: 2px solid var(--ink); border-radius: 20px; color: var(--ink); }
+
+.platform, .keys { display: grid; gap: 0.5rem 3rem; padding: 2rem 0; border-top: 1px solid var(--line); }
+.platform > div { min-width: 0; }
+.platform ol { margin: 0; padding-left: 1.25rem; }
+.platform li { margin-bottom: 0.5rem; }
+.platform h4:first-child { margin-top: 0; }
+.file code { overflow-wrap: anywhere; font-size: 0.9375rem; }
+.note { margin-top: 1.25rem; padding: 0.75rem 1rem; border-radius: 12px; background: var(--raised); }
+
+pre { margin: 0; padding: 1rem; overflow-x: auto; border-radius: 12px; background: #000; line-height: 1.6; }
+
+@media (min-width: 800px) {
+  .platform { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+.keys dl { display: flex; flex-wrap: wrap; gap: 0.75rem 1.75rem; margin: 0 0 1rem; }
+.keys dl div { display: flex; align-items: center; gap: 0.5rem; }
+.keys dd { margin: 0; }
+kbd { display: inline-block; min-width: 2em; padding: 0.15em 0.5em; border-radius: 8px; background: var(--raised); text-align: center; }
+.keys p { max-width: 46rem; margin: 0; }
+
+footer { margin-top: clamp(3rem, 6vw, 5rem); padding-bottom: 3rem; font-size: 0.9375rem; }
+footer p { padding-top: 2rem; border-top: 1px solid var(--line); }
+footer ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0; padding: 0; list-style: none; }
+footer a { display: inline-block; padding: 0.25rem 0; }
