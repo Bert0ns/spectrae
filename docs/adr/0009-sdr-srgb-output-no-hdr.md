@@ -1,4 +1,4 @@
-# ADR-0008: SDR sRGB output, no HDR or wide gamut
+# ADR-0009: SDR sRGB output, no HDR or wide gamut
 
 - **Status:** Proposed
 - **Date:** 2026-12-22

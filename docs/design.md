@@ -67,7 +67,7 @@ See [ADR-0001](adr/0001-cpp20-sdl3-native-host.md) and [ADR-0002](adr/0002-proje
 
 ### Output color and range
 
-Spectrae outputs SDR: 8-bit sRGB values, clamped to [0, 1], on every platform. [ADR-0008](adr/0008-sdr-srgb-output-no-hdr.md) (proposed) keeps it that way and lists what was not measured on a device. From the preset to the screen:
+Spectrae outputs SDR: 8-bit sRGB values, clamped to [0, 1], on every platform. [ADR-0009](adr/0009-sdr-srgb-output-no-hdr.md) (proposed) keeps it that way and lists what was not measured on a device. From the preset to the screen:
 
 | Stage | Format | Notes |
 |---|---|---|
