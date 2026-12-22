@@ -13,6 +13,7 @@
 
 #include "contract/null_visualizer_engine.hpp"
 
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -151,29 +152,37 @@ RgbaImage picture(std::uint32_t width, std::uint32_t height) {
   return img;
 }
 
-TEST_CASE("GlOverlayRenderer draws the gallery scenes like the software renderer",
-          "[render][overlay]") {
+// One test per viewport: together they take minutes on a software GPU, so CTest runs them in
+// parallel and its time limit applies to each.
+constexpr std::size_t kViewportCount = 7;
+
+TEST_CASE("The gallery scenes are compared in every viewport", "[render][overlay]") {
+  CHECK(ui::default_viewports().size() == kViewportCount);
+}
+
+TEMPLATE_TEST_CASE_SIG("GlOverlayRenderer draws the gallery scenes like the software renderer",
+                       "[render][overlay]", ((std::size_t Index), Index), 0, 1, 2, 3, 4, 5, 6) {
   // Rounding to 8 bits happens once on the GPU and in several steps in software.
   constexpr int kTolerance = 3;
-  for (const ui::Viewport& viewport : ui::default_viewports()) {
-    const RgbaImage background = ui::make_test_pattern(viewport.width, viewport.height);
-    const ui::InputMode mode = ui::default_input_mode(viewport);
-    for (const ui::SceneSpec& scene : ui::default_scenes()) {
-      RgbaImage expected = background;
-      ui::SoftwareOverlayRenderer(expected).render_overlay(scene.state, viewport, mode);
-      for (const HeadlessGlApi api : {HeadlessGlApi::Gles30, HeadlessGlApi::GlCore33}) {
-        INFO(viewport.name << " " << scene.id << " core33=" << (api == HeadlessGlApi::GlCore33));
-        context(api);
-        const Canvas canvas(background);
-        GlOverlayRenderer renderer;
-        renderer.set_frame(canvas.target(), 1);
-        renderer.render_overlay(scene.state, viewport, mode);
-        const Difference diff = compare(canvas.pixels().rgba, expected.rgba);
-        INFO("worst at x=" << diff.worst_at % viewport.width
-                           << " y=" << diff.worst_at / viewport.width);
-        CHECK(diff.worst <= kTolerance);
-        CHECK(glGetError() == GL_NO_ERROR);
-      }
+  static_assert(Index < kViewportCount);
+  const ui::Viewport viewport = ui::default_viewports().at(Index);
+  const RgbaImage background = ui::make_test_pattern(viewport.width, viewport.height);
+  const ui::InputMode mode = ui::default_input_mode(viewport);
+  for (const ui::SceneSpec& scene : ui::default_scenes()) {
+    RgbaImage expected = background;
+    ui::SoftwareOverlayRenderer(expected).render_overlay(scene.state, viewport, mode);
+    for (const HeadlessGlApi api : {HeadlessGlApi::Gles30, HeadlessGlApi::GlCore33}) {
+      INFO(viewport.name << " " << scene.id << " core33=" << (api == HeadlessGlApi::GlCore33));
+      context(api);
+      const Canvas canvas(background);
+      GlOverlayRenderer renderer;
+      renderer.set_frame(canvas.target(), 1);
+      renderer.render_overlay(scene.state, viewport, mode);
+      const Difference diff = compare(canvas.pixels().rgba, expected.rgba);
+      INFO("worst at x=" << diff.worst_at % viewport.width
+                         << " y=" << diff.worst_at / viewport.width);
+      CHECK(diff.worst <= kTolerance);
+      CHECK(glGetError() == GL_NO_ERROR);
     }
   }
 }
