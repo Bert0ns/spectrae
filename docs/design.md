@@ -65,6 +65,25 @@ See [ADR-0001](adr/0001-cpp20-sdl3-native-host.md) and [ADR-0002](adr/0002-proje
 
   `manifest.json` (schema version 1, read by `PresetManifestRepository`) holds `version`, `generated_by`, `counts` (`tv_safe`, `desktop_only`, `blocked`), and `presets` sorted by path, each with `id` (relative path without extension), `name`, `path` (relative to `--presets-dir`, forward slashes), `tier`, `complexity_score`, `mean_luminance`, `avg_motion`, and `reason` (empty unless blocked). With `--flashes`, measured presets also have `flashes_per_second`. The app also reads the optional fields `flashes_per_second`, `author`, and `thumbnail` (path relative to the manifest). It splits `name` at the first ` - ` into author and title (`split_preset_name`); an explicit `author` wins. Host timings are advisory and go to a separate file (`--timings-out`, `out/triage/timings.json` from `./x triage`): per preset `load_ms` (includes creating the projectM instance) and the median render-thread CPU `render_ms` over frames 1-29 (frame 0 pays for lazy shader compilation). `./x triage` deletes both files before each run, so a failed run never leaves stale output. `LP_NUM_THREADS` defaults to `0` (a caller's value wins), which renders these small targets faster with identical pixels. The app ships only the curated manifest and allowlisted presets.
 
+### Output color and range
+
+Spectrae outputs SDR: 8-bit sRGB values, clamped to [0, 1], on every platform. [ADR-0009](adr/0009-sdr-srgb-output-no-hdr.md) (proposed) keeps it that way and lists what was not measured on a device. From the preset to the screen:
+
+| Stage | Format | Notes |
+|---|---|---|
+| libprojectM preset, flip, and composite buffers | `GL_RGBA`, `GL_UNSIGNED_BYTE` | Clamp and round on every pass; feedback presets depend on both. Shaders compute in float in between. Only the motion vector map is `GL_RG16F`, and it holds coordinates. |
+| libprojectM blur textures | `GL_RGB`, `GL_UNSIGNED_BYTE` | Scaled into the preset's blur range before the clamp. |
+| `OffscreenFramebuffer` (internal FBO) | `GL_RGBA8` | The native engine clamps in its shader too. |
+| `GlCompositor` and `GlOverlayRenderer` | none of their own | `glBlitFramebuffer`, then blending, both on the gamma-encoded values. |
+| Swapchain, Android | 8 bits per channel, no alpha requested | EGL through SDL on a `SurfaceView`. |
+| Swapchain, Linux | 8 bits per channel (SDL's default) | EGL through SDL. |
+| Swapchain, Windows | at least 8 bits per channel (SDL's default) | WGL through SDL; the driver picks the pixel format. |
+
+SDL takes the EGL config closest to the requested sizes, so it does not pick a 10-bit one while an 8-bit one exists. No host requests an sRGB-capable framebuffer or enables `GL_FRAMEBUFFER_SRGB`, so nothing converts the values twice. No host tags its surface with a color space or sets Android's `colorMode`, so the system decides how to show them:
+
+- **Color-managed** (Android, Windows with HDR or Auto Color Management on, most Wayland compositors with color management): untagged content counts as sRGB, so wide-gamut and HDR screens show the intended colors at SDR brightness.
+- **Not managed** (Windows with both off, X11, other compositors): a wide-gamut monitor stretches the colors to its own gamut, so they look oversaturated, as in any other unmanaged app.
+
 ## Preset scheduling
 
 `core::Scheduler` picks what plays next from injected `FrameTime` and a seeded `SplitMix64` only, so the same seed and inputs give the same picks. `app::Director` exposes it to the hosts, loads the picks into the engine, and persists likes and bans.
