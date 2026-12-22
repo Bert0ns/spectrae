@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="docs/images/desktop-controls.jpg" width="76%" alt="Desktop: a teal visual with the control bar along the bottom">
-  <img src="docs/images/phone-controls.jpg" width="19%" alt="Phone: an orange visual with the control panel at the bottom">
+  <img src="docs/images/phone-controls.jpg" width="19%" alt="Phone: an orange and black visual with the control panel at the bottom">
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ cd spectrae-<version>-linux-x86_64
 
 **How it hears the music:** it records the monitor of your audio output through PulseAudio or PipeWire. No permission or setup is needed.
 
-On Windows and Linux, press `H` for the controls, `D` for the library, the arrow keys to change visual, `F` for full screen, and `Q` to quit. If audio capture fails, the app plays a demo beat and shows a banner.
+On Windows and Linux, press `H` for the controls, `D` for the library, `S` for settings, the left and right arrow keys to change visual, `F` for full screen, and `Q` to quit. If audio capture fails, the visuals follow a built-in demo beat instead. There is no on-screen warning: **Listening to** in the settings reads `(using demo beat)`.
 
 ## Build from source
 
