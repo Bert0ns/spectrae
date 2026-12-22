@@ -26,7 +26,7 @@ android {
     defaultConfig {
         applicationId = "io.github.bert0ns.spectrae"
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         // ./x android --release --tag passes both from the release tag. A debug build gets only the
         // name, from cmake/BuildVersion.cmake.
         val releaseCode = providers.gradleProperty("spectrae.versionCode").orNull
