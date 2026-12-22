@@ -17,11 +17,11 @@ extern const std::span<const unsigned char> kIconHeart;
 extern const std::span<const unsigned char> kIconHeartFilled;
 extern const std::span<const unsigned char> kIconHide;
 extern const std::span<const unsigned char> kIconImport;
-extern const std::span<const unsigned char> kIconLock;
-extern const std::span<const unsigned char> kIconLockOpen;
 extern const std::span<const unsigned char> kIconMood;
 extern const std::span<const unsigned char> kIconMore;
 extern const std::span<const unsigned char> kIconMute;
+extern const std::span<const unsigned char> kIconPin;
+extern const std::span<const unsigned char> kIconPinFilled;
 extern const std::span<const unsigned char> kIconSettings;
 extern const std::span<const unsigned char> kIconLogo;
 

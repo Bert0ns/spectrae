@@ -82,7 +82,9 @@ std::size_t Director::consume_audio(const core::FrameTime& time) {
 
 std::size_t Director::step_covered(const core::FrameTime& time) {
   const std::size_t samples = consume_audio(time);
-  if (!scheduler_.current().empty()) {
+  // Not the first pick, which waits until a visual can be seen. Later, the schedule can be empty
+  // because everything was hidden, and it picks again once visuals are back.
+  if (presets_loaded_ > 0) {
     adopt_last_resort();
     if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
       apply_preset_change(*change);

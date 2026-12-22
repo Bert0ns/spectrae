@@ -173,8 +173,8 @@ public:
   // Displays a one-line status message (e.g. import/export result or preset load failure).
   void show_status_message(std::string text);
   // Goes up with every status message shown, so a repeated one still counts as new.
-  [[nodiscard]] std::uint64_t status_message_serial() const {
-    return status_message_serial_;
+  [[nodiscard]] std::uint64_t message_serial() const {
+    return message_serial_;
   }
 
   [[nodiscard]] const ui::UiState& state() const {
@@ -248,7 +248,7 @@ private:
   ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
   std::string custom_message_;
   std::string pending_status_; // A status message that waits for an Undo to end.
-  std::uint64_t status_message_serial_ = 0;
+  std::uint64_t message_serial_ = 0;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
   std::string undo_id_;                   // The visual Undo brings back.

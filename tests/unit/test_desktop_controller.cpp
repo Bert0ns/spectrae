@@ -426,10 +426,12 @@ TEST_CASE("Never show this again leaves Settings and offers Undo", "[desktop][me
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::string hidden = rig.current_id();
+  const std::string name = rig.director().current_preset()->name;
   open(controller, UiScreen::Settings);
   controller.dispatch(UiAction::HideVisual);
   CHECK(state.screen == UiScreen::Controls);
   CHECK(state.message == UiMessage::Hidden);
+  CHECK(state.custom_message == "Hidden: " + name);
   CHECK(state.hidden_count == 1U);
   CHECK(rig.current_id() != hidden);
   CHECK_FALSE(rig.director().is_paused());
@@ -2314,7 +2316,7 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   CHECK(state.custom_message == "Restored 1 visual");
   controller.handle_key(Key::B);
   CHECK(state.message == UiMessage::Hidden);
-  CHECK(state.custom_message.empty());
+  CHECK(state.custom_message.starts_with("Hidden: Preset "));
   controller.handle_key(Key::Z);
   CHECK(hidden_ids(rig.director()).empty());
 }
@@ -3467,4 +3469,52 @@ TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]")
   controller.handle_key(Key::Escape);
   controller.handle_key(Key::D);
   CHECK(state.library_filter == ui::LibraryFilter::Calm);
+}
+
+TEST_CASE("after Restore all on a phone, Never show this again works with Settings still open",
+          "[desktop][settings][spectrum]") {
+  for (const bool with_last_resort : {true, false}) {
+    CAPTURE(with_last_resort);
+    ports::FixedClock clock(1.0);
+    contract::NullVisualizerEngine engine;
+    hosts::desktop::BuiltinPresetRepository repository(presets_and_bars());
+    app::DirectorConfig config;
+    if (with_last_resort) {
+      config.last_resort_id = kBars;
+    }
+    app::Session session(clock, nullptr, &engine, &repository, nullptr, nullptr, config);
+    app::Director& director = session.director();
+    session.start();
+    session.tick({0, 640, 360});
+    DesktopController controller;
+    controller.set_viewport(ui::mobile_viewport());
+    controller.set_input_mode(ui::InputMode::Touch);
+    controller.bind_director(&director);
+    const ui::UiState& state = controller.state();
+    // A phone's Settings cover the visual: the host steps the session without drawing it.
+    const auto frame = [&] {
+      controller.visual_covered() ? session.tick_covered() : session.tick({0, 640, 360});
+      controller.tick(0.016);
+    };
+    for (int i = 0; i < 4; ++i) {
+      controller.handle_key(Key::B);
+    }
+    REQUIRE(director.hidden_count() == 4U);
+    REQUIRE((director.current_preset() != nullptr) == with_last_resort);
+    open(controller, UiScreen::Settings);
+    REQUIRE(controller.visual_covered());
+    frame();
+
+    controller.dispatch(UiAction::UnhideAll);
+    frame();
+    REQUIRE(director.hidden_count() == 0U);
+    REQUIRE(director.current_preset() != nullptr);
+    REQUIRE(state.can_hide);
+    const std::string playing = director.current_preset()->id;
+    click(controller, "settings_hide");
+    CHECK(director.hidden_count() == 1U);
+    CHECK(state.screen == UiScreen::Controls);
+    CHECK(state.message == UiMessage::Hidden);
+    CHECK(director.current_preset()->id != playing);
+  }
 }

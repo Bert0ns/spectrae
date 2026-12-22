@@ -353,7 +353,7 @@ Rect layout_first_run(Frame& f) {
     const float secondary_d = fit_density(btn_style, secondary_text, right_w - f.px(24.0F), text_d,
                                           std::min(f.dp, text_d));
     f.add(action_button("demo_beat", secondary_text, {right_x, ry, right_w, secondary_h},
-                        f.theme.ink, {0, 0, 0, 0}, btn_style, secondary_d));
+                        f.theme.ink, f.theme.raised, btn_style, secondary_d));
     links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
     links.push_back(
         FocusLink{.from = "allow_and_start", .up = "skip_flashing", .down = "demo_beat"});
@@ -459,10 +459,11 @@ Rect layout_no_sound(Frame& f) {
   return card;
 }
 
-std::string_view empty_library_text(LibraryFilter filter, bool tv) {
+// Names the way to like that the input has. The TV rows have their own empty text.
+std::string_view empty_library_text(LibraryFilter filter, bool pointer) {
   if (filter == LibraryFilter::Liked) {
-    return tv ? "Press Up while a visual plays and it shows up here."
-              : "Nothing liked yet. Double-tap a visual while it plays and it shows up here.";
+    return pointer ? "Nothing liked yet. Click the heart while a visual plays and it shows up here."
+                   : "Nothing liked yet. Double-tap a visual while it plays and it shows up here.";
   }
   if (filter == LibraryFilter::All) {
     return "No visuals available.";
@@ -594,6 +595,13 @@ WidgetBox sheet_button(const Frame& f, std::string id, std::string_view label, R
   return box;
 }
 
+std::string pace_label(int seconds) {
+  if (seconds > 0 && seconds % 60 == 0) {
+    return std::to_string(seconds / 60) + " min";
+  }
+  return std::to_string(seconds) + " s";
+}
+
 Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
@@ -609,9 +617,26 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float btn_h = std::max(f.px(48.0F), f.line(btn_style) + f.px(16.0F));
   const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
-  constexpr std::string_view kPacePrompt = "Change visual every";
+  struct PaceSpec {
+    std::string_view id;
+    std::string_view label;
+    int seconds;
+  };
+  constexpr std::array<PaceSpec, 4> kPaces{{
+      {"pace_10", "10 s", 10},
+      {"pace_20", "20 s", 20},
+      {"pace_60", "1 min", 60},
+      {"pace_300", "5 min", 300},
+  }};
+  // A saved pace that no part offers lights none up, so the label says it.
+  std::string pace_prompt = "Change visual every";
+  if (std::none_of(kPaces.begin(), kPaces.end(), [&state](const PaceSpec& spec) {
+        return spec.seconds == state.interval_seconds;
+      })) {
+    pace_prompt += ": " + pace_label(state.interval_seconds);
+  }
   const float pace_label_density =
-      fit_density(pace_label_style, kPacePrompt, inner_w, f.text, std::min(f.dp, f.text) * 0.75F);
+      fit_density(pace_label_style, pace_prompt, inner_w, f.text, std::min(f.dp, f.text) * 0.75F);
   const float pace_label_h = line_height(pace_label_style, pace_label_density);
   const float pace_label_gap = f.px(8.0F);
   const float card_w = std::max(f.px(48.0F), (inner_w - 2.0F * card_gap) / 3.0F);
@@ -702,23 +727,12 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   }
 
   const float pace_label_y = pool_y + btn_h + gap;
-  f.add(text_box("pace_label", kPacePrompt, {item_x, pace_label_y, inner_w, pace_label_h},
+  f.add(text_box("pace_label", pace_prompt, {item_x, pace_label_y, inner_w, pace_label_h},
                  f.theme.ink, pace_label_style, pace_label_density));
 
   const float pace_y = pace_label_y + pace_label_h + pace_label_gap;
   f.add(fill_box("pace_track", {item_x, pace_y, inner_w, btn_h}, f.theme.raised, radius_card));
 
-  struct PaceSpec {
-    std::string_view id;
-    std::string_view label;
-    int seconds;
-  };
-  constexpr std::array<PaceSpec, 4> kPaces{{
-      {"pace_10", "10 s", 10},
-      {"pace_20", "20 s", 20},
-      {"pace_60", "1 min", 60},
-      {"pace_300", "5 min", 300},
-  }};
   const float seg_w = inner_w * 0.25F;
   for (std::size_t i = 0; i < kPaces.size(); ++i) {
     const PaceSpec& spec = kPaces[i];
@@ -902,7 +916,6 @@ Rect layout_library(Frame& f) {
     const float heart_icon = f.px(16.0F);
     const float flash_h = std::max(f.px(22.0F), f.line(TextStyle::Caption) + f.px(4.0F));
     const float flash_pad_x = f.px(8.0F);
-    const float placeholder_pad_x = f.px(10.0F);
 
     const auto emit_card = [&](std::size_t filtered_idx, const VisualItem& item) {
       const std::size_t row = filtered_idx / kGridColumns;
@@ -923,23 +936,15 @@ Rect layout_library(Frame& f) {
 
       const Rect thumb_rect{card_x, card_y, card_w, thumb_h};
 
-      // Placeholder fill and centered title (covered completely when the thumbnail image loads).
+      // Placeholder fill, covered when the thumbnail image loads. The name is below.
       WidgetBox thumb_bg = fill_box("library_thumb_bg_" + std::to_string(filtered_idx), thumb_rect,
                                     f.theme.raised, radius_card);
       thumb_bg.passive = true;
       thumb_bg.clip_rect = grid_rect;
       f.add(std::move(thumb_bg));
 
-      WidgetBox placeholder =
-          text_box("library_thumb_name_" + std::to_string(filtered_idx), item.title,
-                   {thumb_rect.x + placeholder_pad_x, thumb_rect.y,
-                    std::max(0.0F, thumb_rect.w - 2.0F * placeholder_pad_x), thumb_rect.h},
-                   f.theme.ink, TextStyle::Caption, f.text, true);
-      placeholder.clip_rect = grid_rect;
-      f.add(std::move(placeholder));
-
-      // Thumbnail image (transparent placeholder when missing so the name above remains visible)
-      // and optional 3 dp orange outline on the playing visual.
+      // Thumbnail image (transparent while missing, so the fill shows) and optional 3 dp orange
+      // outline on the playing visual.
       if (!item.thumbnail.empty() || current) {
         WidgetBox thumb = fill_box("library_thumb_" + std::to_string(filtered_idx), thumb_rect,
                                    {0, 0, 0, 0}, radius_card);
@@ -1035,7 +1040,7 @@ Rect layout_library(Frame& f) {
       visible_row_offset = visible_idx - first_idx;
     }
   } else if (filtered_count == 0U && grid_h > 0.0F) {
-    const std::string_view message = empty_library_text(state.library_filter, tv);
+    const std::string_view message = empty_library_text(state.library_filter, f.pointer());
     const float max_text_w = std::max(0.0F, inner_w - 2.0F * pad);
     const std::vector<std::string> lines = wrap_text(TextStyle::Body, message, max_text_w, f.text);
     const float line_h = f.line(TextStyle::Body);
@@ -1224,13 +1229,6 @@ std::string listening_to_subtitle(const UiState& state, bool pointer) {
     }
   }
   return chosen;
-}
-
-std::string pace_label(int seconds) {
-  if (seconds >= 60 && seconds % 60 == 0) {
-    return std::to_string(seconds / 60) + " min";
-  }
-  return countdown_text(seconds);
 }
 
 std::string hidden_visuals_subtitle(std::size_t count) {

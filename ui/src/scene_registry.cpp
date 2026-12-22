@@ -78,7 +78,7 @@ std::vector<SceneSpec> default_scenes() {
 
   std::vector<SceneSpec> scenes{
       scene("controls", "The controls over a playing visual", [](UiState&) {}),
-      scene("staying", "Stay on: orange outline, closed lock",
+      scene("staying", "Stay on: orange outline, filled pin",
             [](UiState& s) {
               s.title = "Planet escher";
               s.author = "amandio c, flexi, martin";
@@ -104,12 +104,22 @@ std::vector<SceneSpec> default_scenes() {
       scene("message_undo", "Visual just hidden, with Undo above the controls",
             [](UiState& s) {
               s.message = UiMessage::Hidden;
+              s.custom_message = "Hidden: Cerebral Demons";
+              s.focused_id = "undo";
+            }),
+      scene("message_hidden_long", "A long hidden name is cut and leaves Undo in place",
+            [](UiState& s) {
+              s.message = UiMessage::Hidden;
+              s.custom_message = "Hidden: Flexi, Rovastar & Geiss - hyperkaleidoscope glow mix, "
+                                 "extended remix for very wide screens, second edition";
               s.focused_id = "undo";
             }),
       SceneSpec{
           .id = "message_undo_alone",
           .description = "Undo outlives the controls",
-          .state = UiState{.message = UiMessage::Hidden, .focused_id = "undo"},
+          .state = UiState{.message = UiMessage::Hidden,
+                           .custom_message = "Hidden: molten glass wrap",
+                           .focused_id = "undo"},
           .dpad_sequence = {},
       },
       scene("spectrum_bars", "Spectrum bars play like any visual, liked and without an author",

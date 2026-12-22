@@ -123,7 +123,7 @@ Radius 30, `pane` fill, 20 from the bottom (28 in the wide dock), padding 18 top
 
 1. Name and author on the left, Like (52) on the right.
 2. Library (52), Previous (56), Stay (76), Next (56), More (52), spread evenly.
-3. A 48 high full-width button: mood in bold, then `next in 13 s`, then a chevron. It opens the mood sheet.
+3. A 48 high full-width button: mood in bold, a dot, then `13 s` (`Everything · 13 s`), then a chevron. It opens the mood sheet.
 
 Below 380 wide the row above does not fit. There the panel sits 8 from the sides with 8 padding, and the buttons shrink to 48, 48, 64, 48, 48. That leaves gaps of 8 at 320 and 18 at 360.
 
@@ -134,7 +134,6 @@ Below 380 wide the row above does not fit. There the panel sits 8 from the sides
 Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like (48); Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
 
 - Below 1000 wide, the mood button stacks its two texts.
-- Below 840 wide, `staying on this one` becomes `staying`.
 
 ### TV
 
@@ -142,7 +141,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 - The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
-- Controls: name (40) and author on the left, ring and `Calm next in 14 s` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
+- Controls: name (40) and author on the left, ring and `14 s · Calm` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
 - More opens Settings, as on the phone. The panels on the right are 520 wide.
 - Focus is a white fill with dark text, in the controls and in every sheet. On a mood card it is a 5 dp white outline, on a library card also a 1.06 scale. See [Selected, on, and focused](#selected-on-and-focused).
 - Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.
@@ -181,9 +180,9 @@ Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp a
 
 ### Changing by itself
 
-- Every 20 seconds by default; choices are 10 s, 20 s, 1 min, 5 min.
+- Every 20 seconds by default; choices are 10 s, 20 s, 1 min, 5 min. Another stored interval selects none and shows in the label: `Change visual every: 45 s`.
 - The orange ring around Stay fills from 0 to 100% over that time. The text counts down in whole seconds, or minutes above 90 s.
-- Stay on: the ring button gets the orange outline and a closed lock, and the text reads `staying on this one`. Next and Previous still work and Stay remains on.
+- Stay on: the ring button gets the orange outline, its pin is filled (an outlined pin when off), and the text reads `Staying` (`Everything · Staying`). Next and Previous still work and Stay remains on.
 - Any change of visual restarts the timer. An open sheet pauses it.
 
 ### What plays next
@@ -227,14 +226,14 @@ One visual among the others: a card in the library with a picture, a name, and n
 - Chips: All, Liked, Calm, Flow, Wild, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that.
 - Two columns of 16:9 cards (radius 14): thumbnail, name, author, and a heart badge when liked. The visual that is playing has a 3 dp orange outline.
 - A tap plays the visual, closes the library, and shows the controls.
-- Hidden visuals are not listed. A visual without a thumbnail shows its name on `raised`.
-- Empty Liked: `Nothing liked yet. Double-tap a visual while it plays and it shows up here.` On TV: `Press Up while a visual plays and it shows up here.`
+- Hidden visuals are not listed. A visual without a thumbnail has a plain `raised` picture, with its name below as usual.
+- Empty Liked names the gesture of the input. Phone: `Nothing liked yet. Double-tap a visual while it plays and it shows up here.` Desktop: `Nothing liked yet. Click the heart while a visual plays and it shows up here.` TV has no chips to reach an empty Liked view, so it has no such text.
 
 ### More
 
 Opens [Settings](#settings). There is no menu in between. Back returns to the controls, with the focus on More.
 
-The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away. It closes Settings, moves to the next visual, and shows the controls with `Hidden` and `Undo`.
+The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away. It closes Settings, moves to the next visual, and shows the controls with `Hidden: <name>` and `Undo`.
 
 ### Messages
 
@@ -244,7 +243,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 |---|---|---|
 | `Liked. It will come up more often` | Like added; also a large heart for 700 ms, centered or just above the message when space is short | 2.2 s |
 | `Removed from Liked` | Like removed | 2.2 s |
-| `Hidden` + `Undo` | After Never show this again | 6 s |
+| `Hidden: <name>` + `Undo` | After Never show this again. A long name ends in an ellipsis and never pushes Undo out | 6 s |
 | `Restored 12 visuals` + `Undo` | After Restore all in Settings | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
@@ -270,7 +269,7 @@ One screen, before any visual moves, that covers both the audio permission (#69)
 - Title `Let the visuals hear your music`. Text `Your device will ask for microphone access. Spectrae needs it to follow what's playing. Sound stays on this device.`
 - Warning: `Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.` It is `ink`, at least `body` size, and above the buttons.
 - Below the warning, the switch `Skip flashing visuals`, off. It is the same setting as in Settings and applies before the first visual is picked.
-- `Allow and start` accepts the warning and then shows the system dialog. `Try it with a demo beat` accepts the warning and starts on the synthetic click track without asking.
+- `Allow and start` accepts the warning and then shows the system dialog. `Try it with a demo beat`, a `raised` button under it, accepts the warning and starts on the synthetic click track without asking.
 - The demo beat plays until the user picks another source under `Listening to` or closes the app. It is not stored. The next start listens to the device, and without the permission ends in `No sound yet` with `Allow access`.
 - Denied: start anyway, then show `No sound yet` with `Allow access`.
 - Desktop needs no permission: it shows the warning, the switch, and one `Start` button. Selftests and headless runs never show this screen.

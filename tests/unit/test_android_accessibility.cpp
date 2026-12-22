@@ -205,6 +205,23 @@ TEST_CASE("labels leave the countdown out", "[android][a11y]") {
   CHECK(rig.nodes() == first);
 }
 
+TEST_CASE("the TV panel reads its mood without the dot or the running countdown",
+          "[android][a11y]") {
+  Rig rig;
+  rig.controller.set_viewport(ui::tv_viewport());
+  rig.controller.set_input_mode(ui::InputMode::DPad);
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  std::vector<AccessibilityNode> nodes = rig.nodes();
+  CHECK(find(nodes, "mood_name")->label == "Everything");
+  CHECK(find(nodes, "mood_detail") == nullptr);
+  CHECK(find(nodes, "mood_separator") == nullptr);
+
+  rig.controller.dispatch(ui::UiAction::ToggleLock);
+  nodes = rig.nodes();
+  CHECK(find(nodes, "mood_detail")->label == "staying");
+  CHECK(find(nodes, "mood")->label == "What plays next: Everything, staying");
+}
+
 TEST_CASE("states follow the widgets", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::ShowOverlay);
@@ -417,8 +434,14 @@ TEST_CASE("messages are announced once, the countdown never", "[android][a11y]")
 
   rig.controller.dispatch(ui::UiAction::HideVisual);
   AccessibilityBridge::Update update = bridge.update(rig.controller);
-  CHECK(update.announcement == "Hidden");
+  const std::string first = update.announcement;
+  CHECK(first.starts_with("Hidden: "));
   CHECK(bridge.update(rig.controller).announcement.empty());
+  // Hiding the next one while the message still shows says which one.
+  rig.controller.dispatch(ui::UiAction::HideVisual);
+  update = bridge.update(rig.controller);
+  CHECK(update.announcement.starts_with("Hidden: "));
+  CHECK(update.announcement != first);
 
   // Time passes and the countdown changes: no announcement, no node change.
   for (int i = 0; i < 7; ++i) {
