@@ -11,17 +11,16 @@
 
 namespace spectrae::adapters::audio_android {
 
-// Active backend of the ADR-0003 fallback chain. The values are part of the JNI bridge
+// Active capture backend (ADR-0003). The values are part of the JNI bridge
 // (nativeSetMode), so keep AudioCapture.kt in step when changing them.
 enum class AndroidCaptureMode {
   None = 0,
-  PlaybackCapture = 1,
-  VisualizerSession0 = 2,
-  Microphone = 3,
+  VisualizerSession0 = 1,
+  Microphone = 2,
 };
 
 // Reason AudioCapture.kt passes with VisualizerSession0 when Visualizer(0) is the chosen default
-// (ADR-0003), not a downgrade from playback capture.
+// (ADR-0003), not a fallback from the microphone.
 inline constexpr std::string_view kDefaultModeReason = "default";
 
 struct AndroidAudioConfig {

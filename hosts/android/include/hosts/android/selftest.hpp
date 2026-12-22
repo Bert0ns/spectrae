@@ -46,7 +46,7 @@ struct SelftestDevice {
   std::uint64_t engine_switches = 0;
   std::string gl_renderer;
   std::string gl_version;
-  std::string capture_mode = "none"; // none | visualizer | playback | mic
+  std::string capture_mode = "none"; // none | visualizer | mic
   std::string capture_reason;
   std::uint32_t width = 0;
   std::uint32_t height = 0;

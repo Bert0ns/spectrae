@@ -49,6 +49,16 @@ def write_apk(path: Path, libs: dict[str, bytes], align: int | None = 16384) -> 
             archive.writestr(info, data)
 
 
+def permission_listing(*names: str) -> str:
+    """What `aapt2 dump permissions` prints."""
+    return "".join(
+        ["package: io.github.bert0ns.spectrae\n", *(f"uses-permission: name='{n}'\n" for n in names)]
+    )
+
+
+RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+
+
 def make_sdk(root: Path, ndk: bool = True) -> Path:
     sdk = root / "Sdk"
     (sdk / "platforms" / "android-36").mkdir(parents=True)
@@ -132,18 +142,24 @@ class XAndroidTest(unittest.TestCase):
         apk_bytes: bytes | None = None,
         zip_align: int | None = 16384,
         zipalign_rc: int | None = None,
+        permissions: tuple[str, ...] = (RECORD_AUDIO,),
+        manifest_tree: str = "E: manifest (line=2)\n",
     ):
         """Runs ./x android with Gradle faked. `zipalign_rc` None means no zipalign in the SDK."""
         sdk = make_sdk(tmp)
         apk = tmp / "app-debug.apk"
         out_dir = tmp / "out"
         zipalign = tmp / "zipalign"
+        aapt2 = tmp / "aapt2"
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
             if cmd[0] == str(zipalign):
                 return subprocess.CompletedProcess(cmd, zipalign_rc, stdout="")
+            if cmd[0] == str(aapt2):
+                out = permission_listing(*permissions) if cmd[2] == "permissions" else manifest_tree
+                return subprocess.CompletedProcess(cmd, 0, stdout=out)
             if apk_bytes is not None:
                 apk.write_bytes(apk_bytes)
             elif apk_libs is not None:
@@ -197,6 +213,44 @@ class XAndroidTest(unittest.TestCase):
         self.assertTrue(any("What went wrong" in line for line in lines))
         self.assertLessEqual(len(lines), 10)
 
+    def test_run_android_records_the_manifest_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384])}
+            rc, _payload, _lines, report, _calls = self._run(Path(tmp), 0, libs, zipalign_rc=0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["permissions"], [RECORD_AUDIO])
+
+    def test_run_android_rejects_a_foreground_service_or_its_permissions(self) -> None:
+        libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384])}
+        forbidden = (
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+            "android.permission.POST_NOTIFICATIONS",
+        )
+        for name in forbidden:
+            with self.subTest(permission=name), tempfile.TemporaryDirectory() as tmp:
+                rc, _payload, _lines, report, _calls = self._run(
+                    Path(tmp), 0, libs, zipalign_rc=0, permissions=(RECORD_AUDIO, name)
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn(name, report["error"])
+        tree = "A: http://schemas.android.com/apk/res/android:foregroundServiceType(0x01010599)=0x20\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, _lines, report, _calls = self._run(
+                Path(tmp), 0, libs, zipalign_rc=0, manifest_tree=tree
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("foreground service", report["error"])
+
+    def test_run_android_rejects_an_unreadable_permission_listing(self) -> None:
+        libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384])}
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _payload, _lines, report, _calls = self._run(
+                Path(tmp), 0, libs, zipalign_rc=0, permissions=()
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("no permissions", report["error"])
+
     def test_run_android_rejects_libraries_not_aligned_for_16k_pages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             libs = {
@@ -249,7 +303,7 @@ class XAndroidTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rc, _payload, _lines, report, calls = self._run(Path(tmp), 0, libs, zipalign_rc=0)
         self.assertEqual(rc, 0)
-        self.assertEqual(calls[-1][1:4], ["-c", "-P", "16"])
+        self.assertIn(["-c", "-P", "16"], [cmd[1:4] for cmd in calls])
         self.assertEqual(report["zipalign_rc"], 0)
         with tempfile.TemporaryDirectory() as tmp:
             rc, _payload, _lines, report, _calls = self._run(Path(tmp), 0, libs, zipalign_rc=1)

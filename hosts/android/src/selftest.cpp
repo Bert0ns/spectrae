@@ -155,7 +155,6 @@ SelftestArgs parse_selftest_args(std::span<const char* const> argv) {
       ok = value == "auto" || value == "projectm" || value == "native";
       options.engine = value;
     } else if (flag == "--audio") {
-      // Playback capture needs a consent tap, so an unattended run cannot use it.
       ok = value == "visualizer" || value == "mic";
       options.audio = value;
     } else if (flag == "--run-id") {

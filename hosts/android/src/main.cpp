@@ -2,7 +2,7 @@
 // thread through the SDL3 main callbacks. It owns the GLES 3.0 window and wires ProjectMEngine
 // (with a bundled curated .milk pack extracted into cache) plus instant fallback/toggle to
 // NativeShaderEngine, the audio that AudioCapture.kt pushes over JNI, and the touch overlay.
-// Kotlin only handles permissions, the foreground service, capture, the JNI bridge, and the thin
+// Kotlin only handles permissions, capture, the JNI bridge, and the thin
 // screen reader bridge.
 
 #define SDL_MAIN_USE_CALLBACKS 1
