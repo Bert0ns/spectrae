@@ -1,0 +1,87 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fDecay=1.000000
+fGammaAdj=1.000000
+nWaveMode=0
+bAdditiveWaves=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+bTexWrap=0
+zoom=1.000000
+rot=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=0.000000
+wave_g=0.000000
+wave_b=0.000000
+ob_size=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_a=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+b1ed=0.000000
+per_frame_init_1=bs = 1; ms = 1; hs = 1; ph = 0; sp = 0; wv = 0;
+per_frame_1=k = 60 / max(fps, 10);
+per_frame_2=b = min(bass, 2.6); m = min(mid, 2.6); h = min(treb, 2.6);
+per_frame_3=bs = bs + (b - bs) * (1 - pow(if(above(b, bs), 0.72, 0.93), k));
+per_frame_4=ms = ms + (m - ms) * (1 - pow(if(above(m, ms), 0.80, 0.95), k));
+per_frame_5=hs = hs + (h - hs) * (1 - pow(if(above(h, hs), 0.60, 0.88), k));
+per_frame_6=ph = ph + k * (0.0016 + 0.0022 * max(bs - 0.6, 0));
+per_frame_7=sp = sp + k * (0.0005 + 0.0008 * ms);
+per_frame_8=wv = wv + k * 0.022;
+per_frame_9=q1 = bs; q2 = ms; q3 = hs; q4 = ph; q5 = sp; q6 = wv;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    // A lotus seen from above: rings of glassy petals open from the center, front ring first.
+warp_4=`    float2 p = (uv_orig - 0.5) * aspect.xy * 2 / min(aspect.x, aspect.y);
+warp_5=`    float r = length(p), a = atan2(p.y, p.x), px = 3.0 * texsize.w * aspect.y / min(aspect.x, aspect.y);
+warp_6=`    float3 col = 0;
+warp_7=`    float cover = 1, shade = 1, first = floor(q4), f = frac(q4), sec = 0.7853982;
+warp_8=`    for (int i = 0; i < 10; i++)
+warp_9=`    {
+warp_10=`        float t = i + f;
+warp_11=`        float R = 0.12 * exp2(t * 0.52) * (1 + 0.04 * (q1 - 1) * sin(t * 1.3 - q6));
+warp_12=`        float s = a + (i - first) * sec * 0.5 + 0.12 * sin(q5 * 3 + t * 0.6) + q5 * 0.5;
+warp_13=`        float jit = frac(sin(fmod(floor(s / sec) + 64, 8) * 12.7 + (i - first) * 4.1) * 43.7) - 0.5;
+warp_14=`        s = (frac(s / sec) - 0.5) * 2;
+warp_15=`        float w = abs(s), s2 = s * s;
+warp_16=`        float edge = R * (1 + 0.10 * jit) * (1 - 0.40 * pow(w, 2.8) - 0.24 * w);
+warp_17=`        float d = (edge - r) / R, u = saturate(r / edge);
+warp_18=`        float mask = saturate(d * R / (px * 0.7 * (1 + (2.85 * pow(w, 1.8) + 0.61) * R / r))) * saturate(t * 1.5);
+warp_19=`        float hue = 1.04 - 0.042 * t - 0.07 * u + 0.05 * jit + 0.06 * sin(q5 * 1.7);
+warp_20=`        float3 base = 0.5 + 0.5 * cos(6.2831853 * (hue - float3(0, 0.36, 0.69)));
+warp_21=`        float3 rim = lerp(base, float3(1.0, 0.86, 0.80), 0.45);
+warp_22=`        float fan = s * (1.0 + 0.5 * u);
+warp_23=`        float vein = pow(0.5 + 0.5 * cos(fan * 44), 5) * saturate(R * 5 - 0.6) * (1 - s2) * u;
+warp_24=`        float sheen = exp(-pow((s + 0.42 - 0.25 * u) * 4.2, 2)) * u * u;
+warp_25=`        float pulse = pow(0.5 + 0.5 * sin(t * 1.05 - q6), 6) * saturate(q1 - 0.5);
+warp_26=`        float3 petal = base * base * (0.05 + 0.50 * u * u * u + 0.18 * u * (1 - s2) - 0.16 * s * u);
+warp_27=`        petal += rim * vein * (0.04 + 0.32 * q3 * u) + rim * sheen * (0.05 + 0.28 * q2);
+warp_28=`        petal += rim * (exp(-d * 70) * 0.95 + exp(-d * 11) * 0.22) + rim * exp(-w * 45) * 0.22 * u;
+warp_29=`        petal += base * float3(1.0, 0.45, 0.2) * exp(-r * 3.2) * 0.30;
+warp_30=`        petal *= 0.70 + 1.15 * pulse;
+warp_31=`        col += petal * mask * cover * shade * exp(-0.10 * t);
+warp_32=`        shade *= lerp(1 - 0.88 * exp(min(d, 0) * 5.5), 1, mask);
+warp_33=`        cover *= 1 - mask;
+warp_34=`        if (cover < 0.01) break;
+warp_35=`    }
+warp_36=`    float ring = r * 60, seed = 0.5 + 0.5 * cos(a * 13 + floor(ring / 2) * 2.4 + q5 * 9);
+warp_37=`    float3 core = float3(1.0, 0.66, 0.26) * exp(-r * r * 170) * (0.75 + 0.6 * q1);
+warp_38=`    col += core * (0.7 + 0.9 * seed * (0.5 - 0.5 * cos(ring * 3.1415927)));
+warp_39=`    ret = sqrt(saturate(col * 0.62));
+warp_40=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float3 c = tex2D(sampler_main, uv).xyz, g = GetBlur1(uv);
+comp_4=`    c = c * c * 1.30 + g * g * 1.15;
+comp_5=`    float2 v = uv - 0.5;
+comp_6=`    c = 1 - exp(-c * (2.1 - 2.0 * dot(v, v)));
+comp_7=`    c = lerp(dot(c, float3(0.3, 0.59, 0.11)), c, 1.18);
+comp_8=`    ret = pow(max(c, 0), 0.70) + (tex2D(sampler_noise_lq, uv * texsize.xy / 256).x - 0.5) / 160;
+comp_9=`}

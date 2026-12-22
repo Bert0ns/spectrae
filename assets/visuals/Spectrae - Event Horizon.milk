@@ -1,0 +1,98 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fDecay=1.000000
+fGammaAdj=1.000000
+nWaveMode=0
+bAdditiveWaves=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+bTexWrap=0
+zoom=1.000000
+rot=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=0.000000
+wave_g=0.000000
+wave_b=0.000000
+ob_size=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_a=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+b1ed=0.000000
+per_frame_init_1=bs = 1; ms = 1; hs = 1; ph = 0; wv = 0;
+per_frame_1=k = 60 / max(fps, 10);
+per_frame_2=b = min(bass, 2.6); m = min(mid, 2.6); h = min(treb, 2.6);
+per_frame_3=bs = bs + (b - bs) * (1 - pow(if(above(b, bs), 0.72, 0.93), k));
+per_frame_4=ms = ms + (m - ms) * (1 - pow(if(above(m, ms), 0.80, 0.95), k));
+per_frame_5=hs = hs + (h - hs) * (1 - pow(if(above(h, hs), 0.60, 0.88), k));
+per_frame_6=ph = ph + k * (0.0035 + 0.0045 * max(bs - 0.5, 0));
+per_frame_7=wv = wv + k * 0.045;
+per_frame_8=q1 = bs; q2 = ms; q3 = hs; q4 = ph;
+per_frame_9=q5 = 0.23 + 0.12 * sin(time * 0.07); q6 = -0.34 + 0.34 * sin(time * 0.045); q7 = time * 0.012; q8 = wv;
+warp_1=`float disk(float2 c, float rc, float flow)
+warp_2=`{
+warp_3=`    float2 st = float2(rc * 0.11, atan2(c.y, c.x) * 0.1591549 + flow * 0.9 / rc);
+warp_4=`    return tex2D(sampler_noise_hq, st).x * 0.55 + tex2D(sampler_noise_hq, st * float2(3.1, 2)).y * 0.45;
+warp_5=`}
+warp_6=`shader_body
+warp_7=`{
+warp_8=`    // Light bent by a black hole (Schwarzschild, radius 1), with a thin turbulent disk around it.
+warp_9=`    float2 jit = frac(tex2D(sampler_noise_lq, uv_orig * texsize.xy / 256).xy + frame * float2(0.7548777, 0.5698403));
+warp_10=`    float2 p = (uv_orig + (jit - 0.5) * texsize.zw - 0.5) * aspect.xy * 2 / min(aspect.x, aspect.y);
+warp_11=`    p = float2(p.x * cos(q6) - p.y * sin(q6), p.x * sin(q6) + p.y * cos(q6));
+warp_12=`    float3 ro = float3(0, 12.5 * sin(q5), -12.5 * cos(q5));
+warp_13=`    float3 fw = normalize(-ro), up = float3(0, fw.z, -fw.y), v = normalize(fw * (1.55 + 0.07 * min(q1 - 1, 1.2)) - up * p.y + float3(p.x, 0, 0));
+warp_14=`    float3 pos = ro + v * (5.0 + jit.x * 0.9), old, col = 0, cr = cross(pos, v);
+warp_15=`    float h2 = dot(cr, cr), trans = 1, near = 99, a1 = frac(q4 * 0.25), a2 = frac(q4 * 0.25 + 0.5);
+warp_16=`    for (int i = 0; i < 42; i++)
+warp_17=`    {
+warp_18=`        float r2 = dot(pos, pos), r = sqrt(r2), dt = 0.13 * r;
+warp_19=`        old = pos; v -= pos * (1.5 * h2 * dt / (r2 * r2 * r));
+warp_20=`        pos += v * dt; near = min(near, r);
+warp_21=`        if (old.y * pos.y < 0)
+warp_22=`        {
+warp_23=`            float3 c = lerp(old, pos, old.y / (old.y - pos.y));
+warp_24=`            float rc = length(c), n = lerp(disk(c.xz, rc, a1 * 8), disk(c.xz, rc, a2 * 8 + 5), abs(1 - 2 * a1));
+warp_25=`            float band = smoothstep(2.3, 3.0, rc) * smoothstep(8.4, 4.0, rc);
+warp_26=`            float heat = pow(3.0 / rc, 1.6), beam = 1 + 0.62 * c.x / rc;
+warp_27=`            float dens = band * smoothstep(0.22, 0.75, n + 0.25 * heat);
+warp_28=`            float3 hot = lerp(float3(0.90, 0.06, 0.45), float3(1.0, 0.36, 0.07), saturate(heat * 1.7 - 0.25));
+warp_29=`            hot = lerp(hot, float3(1.0, 0.72, 0.36), saturate(heat * heat * 1.1 - 0.30));
+warp_30=`            col += trans * dens * hot * heat * beam * beam * (0.08 + 2.7 * n * n) * (0.30 + 0.50 * q1 + 3.2 * q3 * n * n * n * n + 1.5 * saturate(q1 - 0.6) * pow(0.5 + 0.5 * sin(rc * 1.7 - q8), 4));
+warp_31=`            trans *= 1 - 0.80 * dens;
+warp_32=`        }
+warp_33=`        if (r < 1.0 || (r > 9.0 && dot(pos, v) > 0)) break;
+warp_34=`    }
+warp_35=`    trans *= step(1.0, near); float2 s = v.xy / (abs(v.z) + 0.6) + float2(q7, 0);
+warp_36=`    float4 w = tex2D(sampler_noise_hq, s * 0.05 + 0.2) - 0.5;
+warp_37=`    float2 sw = s + w.xy * 1.1;
+warp_38=`    float4 g1 = tex2D(sampler_noise_hq, sw * 0.085), g2 = tex2D(sampler_noise_hq, sw * 0.21 + g1.xy * 0.03), g3 = tex2D(sampler_noise_hq, sw * 0.55 + g2.zw * 0.04);
+warp_39=`    float gas = g1.x * 0.52 + g2.y * 0.30 + g3.z * 0.18, lane = 1 - abs(g1.w * 0.6 + g2.x * 0.28 + g3.y * 0.12 - 0.5) * 2;
+warp_40=`    float3 sky = lerp(float3(0.03, 0.16, 0.75), float3(0.75, 0.05, 0.55), smoothstep(0.30, 0.70, g1.z + w.z * 0.5)) * pow(gas, 4) * (0.65 + 0.50 * q2);
+warp_41=`    sky += float3(0.35, 0.40, 1.0) * pow(lane, 16) * gas * 0.10 + float3(0.006, 0.006, 0.022);
+warp_42=`    for (int j = 1; j < 4; j++)
+warp_43=`    {
+warp_44=`        float2 gp = s * (6.0 + j * 9.0) + j * 7.3, id = floor(gp);
+warp_45=`        float4 rnd = tex2D(sampler_pw_noise_lq, (id + 0.5) / 256);
+warp_46=`        float2 f = frac(gp) - 0.5 - (rnd.xy - 0.5) * 0.6;
+warp_47=`        float tw = 0.25 + 0.75 * q3 * (0.6 + 0.4 * sin(time * (1.5 + 3 * rnd.x) + rnd.y * 40));
+warp_48=`        sky += pow(rnd.z, 11) * tw * 0.0032 / (dot(f, f) + 0.0007) * smoothstep(0.4, 0.05, length(f)) * lerp(float3(1, 0.7, 0.5), float3(0.6, 0.8, 1), rnd.w);
+warp_49=`    }
+warp_50=`    col += trans * sky + float3(1.0, 0.62, 0.35) * exp(-abs(near - 1.52) * 16) * trans * 0.6;
+warp_51=`    float3 was = tex2D(sampler_main, uv_orig).xyz;
+warp_52=`    ret = lerp(was, sqrt(saturate(col * 0.35)), 0.25) + (jit.y - 0.5) / 255;
+warp_53=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float3 c = tex2D(sampler_main, uv).xyz, g = GetBlur1(uv);
+comp_4=`    c = c * c * 2.4 + g * g * 1.1;
+comp_5=`    c = 1 - exp(-c * 1.7);
+comp_6=`    ret = pow(max(c, 0), 0.72) + (tex2D(sampler_noise_lq, uv * texsize.xy / 256).x - 0.5) / 160;
+comp_7=`}
