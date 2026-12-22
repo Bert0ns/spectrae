@@ -984,10 +984,11 @@ void render_visual(App& app, double dt) {
   }
   desktop::GlCompositor::blit(target.framebuffer, dims.width, dims.height, 0, app.width,
                               app.height);
-  if (app.selftest && app.selftest->test().wants_pixel_sample()) {
+  if (app.selftest) {
     const auto start = std::chrono::steady_clock::now();
-    app.selftest->sample(app.width, app.height);
-    app.frame_work.probe_ms = desktop::elapsed_ms(start);
+    if (app.selftest->sample(app.width, app.height)) {
+      app.frame_work.probe_ms = desktop::elapsed_ms(start);
+    }
   }
   if (app.controller.state().has_content()) {
     draw_overlay(app);

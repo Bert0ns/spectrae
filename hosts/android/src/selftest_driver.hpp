@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -23,8 +24,9 @@ public:
     return test_;
   }
 
-  // Samples framebuffer 0, which must hold the visualization without the overlay.
-  void sample(std::uint32_t width, std::uint32_t height);
+  // Call every frame with the visualization, without the overlay, in framebuffer 0. Copies it to
+  // the probe when a sample is due and maps that copy a few frames later. True if it did either.
+  bool sample(std::uint32_t width, std::uint32_t height);
 
   struct FrameInfo {
     const app::Director& director;
@@ -57,6 +59,8 @@ private:
   std::string error_;
   SelftestDevice device_;
   std::unique_ptr<adapters::render_gl::OffscreenFramebuffer> probe_;
+  std::uint32_t probe_pixels_ = 0;           // GL pixel buffer of the last probe.
+  std::optional<std::uint64_t> probe_frame_; // When the probe was filled, until it is read.
   adapters::audio_android::AndroidAudioStats baseline_;
   bool written_ = false;
   double held_seconds_ = 0.0;
