@@ -327,7 +327,9 @@ public:
         break;
       }
       case HostRequest::OpenSourceCode:
-        if (!SDL_OpenURL(ui::kSourceUrl.data())) {
+      case HostRequest::OpenPrivacyPolicy:
+        if (!SDL_OpenURL(request == HostRequest::OpenSourceCode ? ui::kSourceUrl.data()
+                                                                : ui::kPrivacyPolicyUrl.data())) {
           controller_.show_status_message(std::string(kNoBrowserMessage));
         }
         break;

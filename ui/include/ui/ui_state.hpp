@@ -144,7 +144,8 @@ enum class UiAction : std::uint8_t {
   PreviousSong,
   PlayPauseMusic,
   NextSong,
-  OpenSourceCode, // In the browser.
+  OpenSourceCode,    // In the browser.
+  OpenPrivacyPolicy, // In the browser.
 };
 
 struct UiActionArgs {
@@ -309,6 +310,8 @@ struct TvRowItems {
                                                         TvCardRef card) noexcept;
 
 inline constexpr std::string_view kSourceUrl = "https://github.com/Bert0ns/spectrae";
+// The page in site/privacy/. Store listings and released apps point to it: never move it.
+inline constexpr std::string_view kPrivacyPolicyUrl = "https://bert0ns.github.io/spectrae/privacy/";
 
 // The warning of the first run, repeated in About.
 inline constexpr std::string_view kFlashingWarning =

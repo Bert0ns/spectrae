@@ -188,10 +188,27 @@ TEST_CASE("Source code asks the host for the browser and shows the address", "[d
   }
 }
 
+TEST_CASE("Privacy policy asks the host for the browser and shows the address",
+          "[desktop][about]") {
+  for (const ui::Viewport& viewport : ui::default_viewports()) {
+    INFO("viewport=" << viewport.name);
+    About about(viewport);
+    CHECK(about.controller.press_widget("about_privacy") == HostRequest::OpenPrivacyPolicy);
+    CHECK(about.controller.state().screen == UiScreen::About);
+    about.controller.handle_key(Key::Down); // Scrolls the row into view where it is below the fold.
+    const ui::LayoutResult layout = about.controller.layout();
+    CHECK(ui::lint_layout(layout).passed());
+    // The address a store listing names, whole, for a device without a browser.
+    CHECK(find(layout, "about_privacy_subtitle")->label == "bert0ns.github.io/spectrae/privacy/");
+  }
+}
+
 TEST_CASE("a remote reaches all of About and scrolls a license", "[desktop][about]") {
   About about(ui::tv_viewport());
   DesktopController& controller = about.controller;
   CHECK(controller.layout().focused_id == "about_source");
+  controller.handle_key(Key::Down);
+  CHECK(controller.layout().focused_id == "about_privacy");
   controller.handle_key(Key::Down);
   controller.handle_key(Key::Down);
   controller.handle_key(Key::Down);
@@ -218,7 +235,7 @@ TEST_CASE("a remote reaches all of About and scrolls a license", "[desktop][abou
   CHECK(controller.state().screen == UiScreen::About);
   CHECK(controller.layout().focused_id == "about_license_2");
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     controller.handle_key(Key::Up);
   }
   CHECK(controller.layout().focused_id == "close");
@@ -282,6 +299,8 @@ TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[androi
   const std::vector<std::string> buttons = labels(AccessibilityRole::Button);
   CHECK(std::count(buttons.begin(), buttons.end(),
                    "Source code, github.com/Bert0ns/spectrae, Open") == 1);
+  CHECK(std::count(buttons.begin(), buttons.end(),
+                   "Privacy policy, bert0ns.github.io/spectrae/privacy/, Open") == 1);
 
   controller.press_widget("about_license_0");
   const auto& paragraphs = controller.state().app_info->licenses[0].text->paragraphs();

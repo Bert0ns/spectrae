@@ -861,7 +861,10 @@ void handle_host_request(App& app, desktop::HostRequest request) {
     call_activity_void("openExportPicker");
     break;
   case desktop::HostRequest::OpenSourceCode:
-    if (!SDL_OpenURL(spectrae::ui::kSourceUrl.data())) {
+  case desktop::HostRequest::OpenPrivacyPolicy:
+    if (!SDL_OpenURL(request == desktop::HostRequest::OpenSourceCode
+                         ? spectrae::ui::kSourceUrl.data()
+                         : spectrae::ui::kPrivacyPolicyUrl.data())) {
       app.controller.show_status_message(std::string(desktop::kNoBrowserMessage));
     }
     break;

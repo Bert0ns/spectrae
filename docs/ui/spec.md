@@ -266,7 +266,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 | `Restored 12 visuals` + `Undo` | After Restore all in Settings | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
-| `Could not open a browser` | `Source code` in About found no browser, as on many TVs. The row shows the address | 2.2 s |
+| `Could not open a browser` | `Source code` or `Privacy policy` in About found no browser, as on many TVs. The row shows the address | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
 Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and Left and Right move between it and the list. When it goes while Settings is open, the focus returns to the `Hidden visuals` row, or to `Performance readout` while nothing is hidden. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
@@ -328,12 +328,11 @@ A list like Settings, with the same panel, rows, and scrolling. From top to bott
 - The logo, `Spectrae`, and the exact version: `Version 0.2.0` in a release, `Version 0.2.0-dev (abc1234)` in a build from source, where the commit is the one it was built from and `modified` follows it when files had changed.
 - The copyright, the license (`AGPL-3.0-only`), and that there is no warranty.
 - `Source code`, with the address as text for devices without a browser. `Open` shows it in the browser.
+- `Privacy policy`, in the same way, on every platform. It is the page on the website (`site/privacy/`), whose address never changes.
 - `Flashing images`: the warning of the first-run screen, in the same words.
 - `Licenses`: `GNU AGPL 3.0`, `GNU LGPL 2.1`, and `Notices`, each with `Read`. A copy of the app without the files has no button there, and the row says `Not in this copy of the app, see the source code`.
 
 `Read` opens the whole text offline in the same panel, with the name of the license as the title. It is one more level because the texts are tens of screens long: inside About they would bury every row below them. Up and Down scroll it by half a screen while the focus stays on Close, and closing it returns to the same row of About.
-
-There is no privacy policy to link to yet (#69).
 
 ## Desktop
 

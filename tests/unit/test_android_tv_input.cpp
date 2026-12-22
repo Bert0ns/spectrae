@@ -298,8 +298,8 @@ TEST_CASE("every TV screen is walked with the D-pad, OK, and Back alone", "[andr
 
   choose(tv, "settings_about");
   REQUIRE(tv.screen() == UiScreen::About);
-  check_walk(tv,
-             {"close", "about_source", "about_license_0", "about_license_1", "about_license_2"});
+  check_walk(tv, {"close", "about_source", "about_privacy", "about_license_0", "about_license_1",
+                  "about_license_2"});
 
   choose(tv, "about_license_0");
   REQUIRE(tv.screen() == UiScreen::License);
