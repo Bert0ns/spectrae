@@ -25,8 +25,6 @@ using adapters::audio_android::AndroidCaptureMode;
 
 const char* mode_name(AndroidCaptureMode mode) {
   switch (mode) {
-  case AndroidCaptureMode::PlaybackCapture:
-    return "playback";
   case AndroidCaptureMode::VisualizerSession0:
     return "visualizer";
   case AndroidCaptureMode::Microphone:

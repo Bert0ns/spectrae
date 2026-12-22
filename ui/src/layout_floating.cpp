@@ -49,7 +49,7 @@ std::string_view sound_source_name(std::string_view label) {
   if (has(".WAV")) {
     return "audio file";
   }
-  if (has("PULSE") || has("WASAPI") || has("CAPTURE") || has("VISUALIZER")) {
+  if (has("PULSE") || has("WASAPI") || has("VISUALIZER")) {
     return "system sound";
   }
   return "no sound";
