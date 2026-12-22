@@ -1,6 +1,6 @@
 # ADR-0009: SDR sRGB output, no HDR or wide gamut
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Issue:** [#48](https://github.com/Bert0ns/spectrae/issues/48)
 
