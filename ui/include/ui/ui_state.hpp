@@ -242,6 +242,8 @@ find_filtered_position(std::span<const VisualItem> visuals, LibraryFilter filter
 [[nodiscard]] std::string_view library_filter_label(LibraryFilter filter) noexcept;
 [[nodiscard]] std::string library_chip_id(LibraryFilter filter);
 [[nodiscard]] std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexcept;
+// The chip that lists what `pool` plays: Everything is All, the others their own chip.
+[[nodiscard]] LibraryFilter library_filter_for_pool(core::PlaybackPool pool) noexcept;
 [[nodiscard]] std::string library_card_id(std::size_t filtered_index);
 [[nodiscard]] std::optional<std::size_t> library_card_index(std::string_view id) noexcept;
 

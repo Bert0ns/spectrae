@@ -227,6 +227,7 @@ private:
   void focus_next();
   void forget_visuals();
   void scroll_library_to_current();
+  void open_library_filter();
   void reveal_library_chip(ui::LibraryFilter filter);
   void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
   void reveal_settings_focus(const ui::LayoutResult& current);

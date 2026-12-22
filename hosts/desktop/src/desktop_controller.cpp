@@ -865,10 +865,9 @@ void DesktopController::set_screen(UiScreen screen) {
     state_.library_filter = ui::LibraryFilter::All;
     project_playback();
     refresh_visuals();
-    if (state_.library_cache != nullptr && state_.library_cache->filter != ui::LibraryFilter::All) {
-      rebuild_library_cache(state_.library_cache->counts);
-    }
+    open_library_filter();
     scroll_library_to_current();
+    reveal_library_chip(state_.library_filter);
     settle_tv_library();
   }
   if (ui::is_sheet(screen)) {
@@ -989,6 +988,25 @@ void DesktopController::scroll_library_to_current() {
   const float row_top = static_cast<float>(row) * scroll.row_stride;
   const float target = row_top - (scroll.grid_rect.h - scroll.row_height) * 0.5F;
   state_.library_scroll_offset = std::clamp(target, 0.0F, scroll.max_scroll);
+}
+
+// The Library opens on the chip of the pool that is playing. A pool whose list is empty (no
+// visual of that mood, nothing liked) opens on All, and so does the TV, whose rows have no chips.
+void DesktopController::open_library_filter() {
+  ui::LibraryFilter filter = ui::LibraryFilter::All;
+  if (!tv_library() && state_.library_cache != nullptr) {
+    const ui::LibraryFilter wanted = ui::library_filter_for_pool(state_.pool);
+    if (state_.library_cache->counts.count_for(wanted) > 0U) {
+      filter = wanted;
+    }
+  }
+  state_.library_filter = filter;
+  if (state_.library_cache == nullptr || state_.library_cache->filter != filter) {
+    const std::optional<ui::LibraryCounts> known_counts =
+        state_.library_cache != nullptr ? std::optional(state_.library_cache->counts)
+                                        : std::nullopt;
+    rebuild_library_cache(known_counts);
+  }
 }
 
 void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {

@@ -293,6 +293,22 @@ std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexce
   return std::nullopt;
 }
 
+LibraryFilter library_filter_for_pool(core::PlaybackPool pool) noexcept {
+  switch (pool) {
+  case core::PlaybackPool::Everything:
+    return LibraryFilter::All;
+  case core::PlaybackPool::Liked:
+    return LibraryFilter::Liked;
+  case core::PlaybackPool::Calm:
+    return LibraryFilter::Calm;
+  case core::PlaybackPool::Flow:
+    return LibraryFilter::Flow;
+  case core::PlaybackPool::Wild:
+    return LibraryFilter::Wild;
+  }
+  return LibraryFilter::All;
+}
+
 std::string library_card_id(std::size_t filtered_index) {
   return "library_card_" + std::to_string(filtered_index);
 }

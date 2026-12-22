@@ -224,7 +224,7 @@ One visual among the others: a card in the library with a picture, a name, and n
 
 ![Library](mockups/phone-library.jpg)
 
-- Chips: All, Liked, Calm, Flow, Wild, each with its count. They filter the grid and do not change the pool. They scroll sideways when they do not fit, with the last one cut to show that.
+- Chips: All, Liked, Calm, Flow, Wild, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that.
 - Two columns of 16:9 cards (radius 14): thumbnail, name, author, and a heart badge when liked. The visual that is playing has a 3 dp orange outline.
 - A tap plays the visual, closes the library, and shows the controls.
 - Hidden visuals are not listed. A visual without a thumbnail shows its name on `raised`.
