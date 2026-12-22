@@ -15,7 +15,8 @@
   video.addEventListener("play", label);
   video.addEventListener("pause", label);
   // No playable source: nothing to pause.
-  video.querySelector("source").addEventListener("error", () => (button.hidden = true));
+  // The browser reports an error on the last source only when it could play none of them.
+  video.querySelector("source:last-of-type").addEventListener("error", () => (button.hidden = true));
   button.addEventListener("click", () => (video.paused ? play() : video.pause()));
   reduced.addEventListener("change", () => (reduced.matches ? video.pause() : play()));
   button.hidden = false;
