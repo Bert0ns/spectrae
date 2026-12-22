@@ -731,7 +731,7 @@ TEST_CASE("a drag scrolls Listening to and its momentum goes on", "[android]") {
   CHECK(delta.dy == 40.0F);
   CHECK(f.rig.controller.scroll_settings(delta.dy));
   touch_up(f.rig.controller, f.tracker, 1, end, (f.now_ms + 21) * kMs, kDensity);
-  CHECK(f.rig.controller.state().audio_source == core::AudioInput::Device); // No row was pressed.
+  CHECK_FALSE(f.rig.controller.state().demo_mode); // No row was pressed.
   touch_tick(f.rig.controller, f.tracker, (f.now_ms + 60) * kMs, kDensity);
   CHECK(f.rig.controller.state().sound_source_scroll_offset > 40.0F);
 }

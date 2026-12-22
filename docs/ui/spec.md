@@ -290,7 +290,7 @@ One screen, before any visual moves, that covers both the audio permission (#69)
 - Warning: `Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.` It is `ink`, at least `body` size, and above the buttons.
 - Below the warning, the switch `Skip flashing visuals`, off. It is the same setting as in Settings and applies before the first visual is picked.
 - `Allow and start` accepts the warning and then shows the system dialog. `Try it with a demo beat`, a `raised` button under it, accepts the warning and starts on the synthetic click track without asking.
-- The demo beat plays until the user picks another source under `Listening to` or closes the app. It is not stored. The next start listens to the device, and without the permission ends in `No sound yet` with `Allow access`.
+- The demo beat plays until the user picks another source under `Listening to`, starts the `Microphone` shortcut, or closes the app. It is not stored. The next start listens to the device, and without the permission ends in `No sound yet` with `Allow access`.
 - Denied: start anyway, then show `No sound yet` with `Allow access`.
 - Desktop needs no permission: it shows the warning, the switch, and one `Start` button. Selftests and headless runs never show this screen.
 
@@ -317,7 +317,7 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
 | | About | Open: shows [About](#about). The row reads `Version 0.2.0` | |
 
-Changes apply at once and survive a restart.
+Changes apply at once and survive a restart, except the source under `Listening to`. Every start listens to this device, and the microphone runs only after it is chosen in that run, in the app or with the `Microphone` shortcut. Desktop keeps the chosen output device. The mark in the list and the name in the row are the source in use: when the microphone cannot start or stops working, they go back to this device. Choosing the demo beat stops the microphone.
 
 On an Android phone, long-pressing the app icon offers two shortcuts, `Default capture` and `Microphone`. `Microphone` starts Spectrae on the microphone. That shortcut and the choices in the app are the only ways to the microphone: another app cannot select it.
 

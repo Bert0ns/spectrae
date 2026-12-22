@@ -67,6 +67,7 @@
 namespace {
 
 using spectrae::adapters::audio_android::AndroidAudioSource;
+using spectrae::adapters::audio_android::AndroidCaptureMode;
 namespace desktop = spectrae::hosts::desktop;
 namespace android = spectrae::hosts::android;
 
@@ -414,6 +415,7 @@ struct App {
   SharedAudioSource audio;
   desktop::DemoAudioSource demo_audio{&audio};
   std::uint64_t seen_permission_seq = 0;
+  AndroidCaptureMode seen_capture_mode = AndroidCaptureMode::None;
   std::optional<spectrae::adapters::media_android::AndroidMediaControl> media;
   desktop::DesktopController controller{true};
   android::TouchTracker touch;
@@ -835,6 +837,11 @@ void handle_host_request(App& app, desktop::HostRequest request) {
     break;
   case desktop::HostRequest::StartDemoBeat:
     app.demo_audio.set_demo(true);
+    // The microphone does not record behind the demo beat.
+    if (AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
+        source != nullptr && source->capture_mode() == AndroidCaptureMode::Microphone) {
+      call_activity_void("useDevice");
+    }
     refresh_audio_status(app);
     break;
   case desktop::HostRequest::AllowAudioAccess:
@@ -1077,6 +1084,18 @@ SDL_AppResult render_frame(App& app) {
     app.seen_permission_seq = seq;
     app.controller.set_audio_permission_granted(
         g_audio_permission_granted.load(std::memory_order_acquire));
+  }
+  // Capture switches on Android's side and takes a moment, so the overlay follows what it reports.
+  AndroidAudioSource* const audio = g_audio.load(std::memory_order_acquire);
+  const AndroidCaptureMode capture_mode =
+      audio != nullptr ? audio->capture_mode() : AndroidCaptureMode::None;
+  if (capture_mode != app.seen_capture_mode) {
+    app.seen_capture_mode = capture_mode;
+    // A microphone that starts during the demo beat was chosen with its launcher shortcut.
+    if (capture_mode == AndroidCaptureMode::Microphone) {
+      handle_host_request(app, app.controller.exit_demo_mode());
+    }
+    refresh_audio_status(app);
   }
   if (!app.selftest) {
     for (const desktop::HostRequest request : g_accessibility.apply_actions(app.controller)) {

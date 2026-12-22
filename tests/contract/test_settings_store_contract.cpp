@@ -57,7 +57,6 @@ UserSettings changed_settings() {
           .bass_reaction_percent = 150,
           .skip_flashing = true,
           .keep_screen_clean = true,
-          .audio_source = core::AudioInput::Microphone,
           .output_device = "{0.0.0}.\"Caf\xC3\xA9\" \\ 2",
           .show_performance = true,
           .photosensitivity_accepted = true,
@@ -92,7 +91,6 @@ TEST_CASE("Settings store without a file gives the defaults", "[contract][settin
   CHECK(settings.auto_advance_seconds == 20);
   CHECK(settings.bass_reaction_percent == 100);
   CHECK_FALSE(settings.open_on_spectrum_bars);
-  CHECK(settings.audio_source == core::AudioInput::Device);
   CHECK_FALSE(settings.photosensitivity_accepted);
   CHECK_FALSE(std::filesystem::exists(path)); // Loading never writes.
 }
@@ -149,6 +147,21 @@ TEST_CASE("Settings store never overwrites a corrupt file it cannot move", "[con
   CHECK(read_text(path) == "{oops");
 }
 
+TEST_CASE("Settings store loads a 0.3.0 file and drops its sound source", "[contract][settings]") {
+  TempDir tmp;
+  const std::filesystem::path path = tmp.path / "settings.json";
+  write_text(path, R"({"version": 1, "audio_source": "microphone", "output_device": "14",
+    "first_run_done": true})");
+  SettingsJsonStore store(path);
+  UserSettings expected;
+  expected.output_device = "14";
+  expected.first_run_done = true;
+  CHECK(store.load() == expected);
+  REQUIRE(store.save(store.load()));
+  CHECK(read_text(path).find("audio_source") == std::string::npos);
+  CHECK(store.load() == expected);
+}
+
 TEST_CASE("Settings store replaces invalid fields one by one", "[contract][settings]") {
   TempDir tmp;
   const std::filesystem::path path = tmp.path / "settings.json";
@@ -195,7 +208,7 @@ TEST_CASE("Settings store keeps unknown fields", "[contract][settings]") {
   const auto json = core::parse_json(read_text(path));
   REQUIRE(json.has_value());
   const auto& root = std::get<core::JsonObject>(json->data);
-  CHECK(root.size() == 14U); // 11 settings, the version, and the two unknown fields.
+  CHECK(root.size() == 13U); // 10 settings, the version, and the two unknown fields.
   REQUIRE(core::find_field(root, "future") != nullptr);
   CHECK(core::write_json(*core::find_field(root, "future")) ==
         core::write_json(*core::parse_json(R"({"list": [1, 0.25, "x", null]})")));

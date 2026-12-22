@@ -78,9 +78,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
            a.liked_count == b.liked_count && a.exportable_count == b.exportable_count &&
            a.can_hide == b.can_hide && a.skip_flashing == b.skip_flashing &&
            a.keep_screen_clean == b.keep_screen_clean &&
-           a.bass_reaction_percent == b.bass_reaction_percent && a.audio_source == b.audio_source &&
-           a.demo_mode == b.demo_mode && a.output_device == b.output_device &&
-           a.audio_output_devices == b.audio_output_devices &&
+           a.bass_reaction_percent == b.bass_reaction_percent && a.demo_mode == b.demo_mode &&
+           a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices &&
            a.audio_permission_missing == b.audio_permission_missing &&
            a.audio_source_label == b.audio_source_label &&
            a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
@@ -88,7 +87,7 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
            a.settings_scroll_offset == b.settings_scroll_offset;
   case UiScreen::SoundSource:
     return a.sound_source_scroll_offset == b.sound_source_scroll_offset &&
-           a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
+           a.audio_source_label == b.audio_source_label && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
   case UiScreen::About:
     return a.app_info == b.app_info && a.about_scroll_offset == b.about_scroll_offset;
@@ -230,7 +229,7 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
     return ui_action(UiAction::OpenScreen, {.screen = UiScreen::License, .license = *license});
   }
   if (id == "sound_microphone") {
-    return ui_action(UiAction::SelectAudioSource, {.audio_source = core::AudioInput::Microphone});
+    return ui_action(UiAction::UseMicrophone);
   }
   if (id == "sound_demo_beat") {
     return ui_action(UiAction::StartDemoBeat);
@@ -615,8 +614,7 @@ HostRequest DesktopController::press(std::string_view widget_id) {
     if (*device_idx > 0U && *device_idx - 1U < state_.audio_output_devices.size()) {
       device_id = state_.audio_output_devices[*device_idx - 1U].id;
     }
-    return dispatch(UiAction::SelectAudioSource, {.audio_source = core::AudioInput::Device,
-                                                  .output_device = std::move(device_id)});
+    return dispatch(UiAction::SelectAudioSource, {.output_device = std::move(device_id)});
   }
   if (const std::optional<KeyBinding> action = action_for_widget(widget_id)) {
     return dispatch(action->action, action->args);
@@ -1386,15 +1384,10 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     settings_.show_performance = !settings_.show_performance;
     break;
   case UiAction::SelectAudioSource:
-    settings_.audio_source = args.audio_source;
     demo_mode_ = false;
     silence_seconds_ = 0.0;
-    if (args.audio_source == core::AudioInput::Device) {
-      settings_.output_device = args.output_device;
-      request = HostRequest::UseDevice;
-    } else {
-      request = HostRequest::UseMicrophone;
-    }
+    settings_.output_device = args.output_device;
+    request = HostRequest::UseDevice;
     break;
   case UiAction::AcceptFirstRun:
     finish_first_run(false);
@@ -1417,7 +1410,6 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     request = HostRequest::AllowAudioAccess;
     break;
   case UiAction::UseMicrophone:
-    settings_.audio_source = core::AudioInput::Microphone;
     demo_mode_ = false;
     no_sound_shown_ = true;
     silence_seconds_ = 0.0;
@@ -1740,8 +1732,6 @@ void DesktopController::sync() {
   state_.skip_flashing = settings_.skip_flashing;
   state_.keep_screen_clean = settings_.keep_screen_clean;
   state_.bass_reaction_percent = settings_.bass_reaction_percent;
-  state_.audio_source =
-      state_.microphone_supported ? settings_.audio_source : core::AudioInput::Device;
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;

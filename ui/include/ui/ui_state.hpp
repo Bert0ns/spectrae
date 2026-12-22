@@ -135,7 +135,7 @@ enum class UiAction : std::uint8_t {
   ToggleSkipFlashing,
   ToggleKeepScreenClean,
   ToggleShowPerformance,
-  SelectAudioSource, // UiActionArgs::audio_source, output_device
+  SelectAudioSource, // This device or an output device: UiActionArgs::output_device
   AcceptFirstRun,
   StartDemoBeat,
   AllowAudioAccess,
@@ -155,7 +155,6 @@ struct UiActionArgs {
   LibraryFilter filter = LibraryFilter::All;
   int seconds = 0;
   int percent = 100;
-  core::AudioInput audio_source = core::AudioInput::Device;
   std::string output_device{};
   std::size_t license = 0; // Index into AppInfo::licenses.
 };
@@ -365,7 +364,6 @@ struct UiState {
   bool skip_flashing = false;
   bool keep_screen_clean = false;
   int bass_reaction_percent = 100;
-  core::AudioInput audio_source = core::AudioInput::Device;
   // Set by the host when it can listen through a microphone. Device audio and the demo beat work
   // on every host.
   bool microphone_supported = false;
@@ -390,7 +388,8 @@ struct UiState {
   // Android reports missing RECORD_AUDIO; switches the No sound yet sheet to Allow access.
   bool audio_permission_missing = false;
 
-  // The host's words for the capture in use and for a fallback. Only the readout shows the source.
+  // The host's words for the capture in use and for a fallback. The label is what `Listening to`
+  // marks and names, and what the readout shows.
   std::string audio_source_label{};
   std::string audio_status_banner{};
 

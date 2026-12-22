@@ -2121,7 +2121,6 @@ TEST_CASE("Settings Listening to row reflects permission loss and fallback sourc
   // Android fallback from the microphone to Visualizer(0).
   UiState android_fallback{
       .screen = UiScreen::Settings,
-      .audio_source = core::AudioInput::Device,
       .audio_source_label = "AUDIO: VISUALIZER(0)",
       .audio_status_banner = "Visualizer API active",
   };
@@ -2133,7 +2132,6 @@ TEST_CASE("Settings Listening to row reflects permission loss and fallback sourc
   // Desktop fallback from live capture to synthetic demo beat.
   UiState desktop_fallback{
       .screen = UiScreen::Settings,
-      .audio_source = core::AudioInput::Device,
       .audio_source_label = "AUDIO: SYNTHETIC",
       .audio_status_banner = "NO LIVE AUDIO - PLAYING TEST SIGNAL",
   };

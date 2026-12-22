@@ -10,6 +10,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import java.util.Locale
@@ -19,8 +20,8 @@ import java.util.Locale
  *
  * - Default: `Visualizer(0)` waveform snapshots, needing only RECORD_AUDIO and
  *   MODIFY_AUDIO_SETTINGS and no per-session consent.
- * - Microphone: only when the user picks it. When it cannot start, capture falls back to
- *   `Visualizer(0)`.
+ * - Microphone: only when the user picks it. When it cannot start or stops working, capture falls
+ *   back to `Visualizer(0)`.
  *
  * Everything lands in one native `AndroidAudioSource` (the JNI bridge in
  * adapters/audio_android/src/android_audio_jni.cpp). The native ring is single-producer, so every
@@ -44,6 +45,7 @@ class AudioCapture(private val context: Context) {
     @Volatile private var generation = 0
     private val visualizerThread = HandlerThread("SpectraeVisualizer").apply { start() }
     private val visualizerHandler = Handler(visualizerThread.looper)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var visualizer: Visualizer? = null
     private var visualizerReason = DEFAULT_REASON
@@ -299,6 +301,14 @@ class AudioCapture(private val context: Context) {
                 }
             } catch (e: RuntimeException) {
                 Log.w(TAG, "AudioRecord failed: $e")
+            }
+            // Nobody stopped it: the microphone failed, so capture must not still report it.
+            if (running) {
+                mainHandler.post {
+                    if (token == generation) {
+                        useVisualizer("microphone capture failed")
+                    }
+                }
             }
         }
 
