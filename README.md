@@ -100,6 +100,7 @@ cd spectrae
 - [Design document](docs/design.md): architecture, platforms, verification, and milestones.
 - [UI specification](docs/ui/spec.md): screens and behavior.
 - [Releasing](docs/releasing.md): tagged releases and package contents.
+- [Privacy policy](https://bert0ns.github.io/spectrae/privacy/): what the app reads, stores, and sends.
 - [Architecture decision records](docs/adr/).
 - [Agent guidelines](AGENTS.md): AI coding agents write most of this repository, following these rules.
 

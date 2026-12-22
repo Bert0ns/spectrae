@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spectrae privacy policy</title>
+<meta name="description" content="What the Spectrae music visualizer reads, what it stores on your device, and what it sends.">
+<meta name="theme-color" content="#110F15">
+<link rel="canonical" href="https://bert0ns.github.io/spectrae/privacy/">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<main class="policy">
+
+  <p><a href="../">Spectrae</a></p>
+  <h1>Spectrae privacy policy</h1>
+  <p>Last updated: 22 December 2026</p>
+
+  <p>Spectrae is a music visualizer made by Davide Bertoni. This policy covers the Spectrae app on Android phones, Android TV and Fire TV, Windows, and Linux, and this website.</p>
+  <p><strong>In short: Spectrae reads sound to draw its visuals, and does that on your device. It does not record the sound or send it anywhere. It has no accounts, ads, or analytics, and it does not use the internet.</strong></p>
+
+  <section aria-labelledby="sound">
+    <h2 id="sound">The sound Spectrae reads</h2>
+
+    <h3>Android phones and TVs</h3>
+    <p>By default Spectrae reads the sound your device is playing, not the room. Android calls the permission for this “microphone”, or “record audio”. Spectrae asks for it when you choose to allow it, and needs a second permission, to change audio settings, for the same job. It asks Android for no other permissions.</p>
+    <p>On a phone you can also pick the <strong>real microphone</strong>, which hears whatever is around you, voices included. Spectrae does not switch to it by itself: you choose it with <strong>Microphone</strong> under <strong>Listening to</strong>, <strong>Use microphone</strong>, or the <strong>Microphone</strong> shortcut on the app icon. It does not offer the microphone on a TV.</p>
+    <p>Spectrae reads sound only while it is on screen. It stops when you leave it or turn the screen off.</p>
+    <p>If you do not allow it, the app still runs, and you can watch it with a built-in demo beat. You can take the permission back at any time in Android’s settings.</p>
+
+    <h3>Windows and Linux</h3>
+    <p>Spectrae reads the sound your computer is playing through its default output, for as long as the app is running. There is no permission prompt for this. It does not record from a microphone.</p>
+
+    <h3>What happens to the sound</h3>
+    <p>Spectrae measures it, for example how loud it is, where the beat is, and how much bass it has, and draws the visuals from that. This happens in memory on your device. The sound is not saved to a file and is not sent anywhere. Nobody receives it, the developer included.</p>
+  </section>
+
+  <section aria-labelledby="stored">
+    <h2 id="stored">What is stored on your device</h2>
+    <ul>
+      <li>Your settings, such as what plays next, how often visuals change, and which sound source you chose.</li>
+      <li>The visuals you like and the ones you hide.</li>
+      <li>Copies of the visuals and textures you add yourself.</li>
+      <li>On Android: a note that Spectrae has already asked for the microphone permission, and the bundled visuals, unpacked so the app can use them.</li>
+    </ul>
+    <p>Spectrae sends none of this anywhere. On Android it is kept in the app’s private storage, and the app turns Android’s app backup off; some phones may still copy it when you move to a new phone.</p>
+    <p>On Android, Spectrae also writes technical messages to the device’s system log, such as which visual is playing, how strong the sound signal is, and what went wrong. They hold no audio.</p>
+    <p><strong>Export liked</strong> saves a <code>.zip</code> file where you choose. If you choose a cloud folder, that service’s own privacy policy applies to the file.</p>
+
+    <h3>How long it is kept, and how to delete it</h3>
+    <p>It stays on your device until you delete it. The developer has no copy.</p>
+    <ul>
+      <li><strong>Android phones and TVs:</strong> uninstall Spectrae, or clear its storage in Android’s settings, under Apps.</li>
+      <li><strong>Windows and Linux:</strong> delete the folder you unzipped. To keep the app and delete only your data, delete <code>settings.json</code>, <code>preferences.json</code>, and the <code>imported</code> folder inside its <code>presets</code> folder.</li>
+      <li><strong>Built from source and started without a list of visuals:</strong> delete the <code>Spectrae</code> folder in your user’s application data.</li>
+    </ul>
+    <p>Exported <code>.zip</code> files are yours: delete them like any other file.</p>
+  </section>
+
+  <section aria-labelledby="others">
+    <h2 id="others">The internet and other apps</h2>
+    <p>The app has no code that connects to the internet, and the Android app does not have the permission to. It contains no advertising, analytics, or crash reporting tools.</p>
+    <ul>
+      <li><strong>Links.</strong> <strong>Source code</strong> and <strong>Privacy policy</strong> under <strong>About</strong> open your web browser. The browser and the website you visit then work under their own policies.</li>
+      <li><strong>Music buttons.</strong> On Android phones and Windows, previous, play or pause, and next send the same signal as the media keys on a keyboard, and the system passes it to your music player. On Android, Spectrae also asks the system whether something is playing, to show the right button. It does not learn the song or the player. On a TV, Spectrae passes the remote’s music keys on to the player.</li>
+      <li><strong>Files.</strong> When you add or export visuals, you pick the files in your system’s file window. Spectrae reads or writes what you picked.</li>
+    </ul>
+    <p>Where you get the app has its own rules. Downloads are hosted by GitHub. If you install Spectrae from an app store, the store and your device may collect information such as installs and crash reports under their settings and policies, and may show crash reports to the developer. Spectrae does not send them.</p>
+  </section>
+
+  <section aria-labelledby="older">
+    <h2 id="older">Versions 0.1.0 and 0.2.0 on Android</h2>
+    <p>These older versions have one more way to read sound, <strong>HQ capture</strong>, a shortcut on the app icon. It is off unless you start it, and Android then asks you to agree to screen capture. Spectrae takes only the sound other apps play, never the picture of your screen. Unlike the other sources, it goes on reading while you use other apps, until you end the capture or force-stop Spectrae. These versions also declare the permissions for that background service and its notification. The sound is handled as described above: it stays on your device and is not saved.</p>
+    <p>Version 0.1.0 also asks for the microphone permission as soon as it starts, without explaining it first.</p>
+    <p>These versions have no <strong>About</strong> screen and so no links to this page or the source code. Later versions removed HQ capture.</p>
+  </section>
+
+  <section aria-labelledby="website">
+    <h2 id="website">This website</h2>
+    <p>The website sets no cookies, has no analytics or forms, and loads nothing from other sites. It is hosted by GitHub Pages: GitHub logs and stores visitors’ IP addresses for security purposes, under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>.</p>
+  </section>
+
+  <section aria-labelledby="children">
+    <h2 id="children">Children</h2>
+    <p>The app sends the developer no information about anyone, children included.</p>
+  </section>
+
+  <section aria-labelledby="changes">
+    <h2 id="changes">Changes</h2>
+    <p>If Spectrae starts to handle data differently, this page changes and the date at the top with it. You can see <a href="https://github.com/Bert0ns/spectrae/commits/master/site/privacy/index.html">every earlier version of this page</a>.</p>
+  </section>
+
+  <section aria-labelledby="contact">
+    <h2 id="contact">Contact</h2>
+    <p>For questions or requests about privacy, <a href="https://github.com/Bert0ns/spectrae/issues">open an issue on GitHub</a>. Issues are public and need a GitHub account, so do not put personal information in them.</p>
+  </section>
+
+</main>
+
+<footer>
+  <p>Copyright © 2026 Davide Bertoni.</p>
+  <ul>
+    <li><a href="../">Spectrae home</a></li>
+    <li><a href="https://github.com/Bert0ns/spectrae">Source code</a></li>
+  </ul>
+</footer>
+
+</body>
+</html>

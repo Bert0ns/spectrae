@@ -384,8 +384,18 @@ std::vector<SceneSpec> default_scenes() {
       },
       SceneSpec{
           .id = "about",
-          .description = "About: version, source code, the flashing warning, and the licenses",
+          .description =
+              "About: version, source code, privacy policy, the flashing warning, and the licenses",
           .state = UiState{.screen = UiScreen::About, .app_info = app_info},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "about_privacy",
+          .description = "About with the privacy policy focused",
+          .state = UiState{.screen = UiScreen::About,
+                           .app_info = app_info,
+                           .focused_id = "about_privacy",
+                           .focus_visible = true},
           .dpad_sequence = {},
       },
       SceneSpec{

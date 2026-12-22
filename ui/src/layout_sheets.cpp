@@ -1483,6 +1483,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     push_divider();
     push_button_row("about_source", "Source code", std::string(kSourceUrl.substr(8)), "Open", false,
                     true);
+    push_divider();
+    push_button_row("about_privacy", "Privacy policy", std::string(kPrivacyPolicyUrl.substr(8)),
+                    "Open", false, true);
 
     push_section("about_section_flashing", "Flashing images");
     push_paragraph("about_warning", kFlashingWarning, warning_style);

@@ -223,6 +223,9 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "about_source") {
     return ui_action(UiAction::OpenSourceCode);
   }
+  if (id == "about_privacy") {
+    return ui_action(UiAction::OpenPrivacyPolicy);
+  }
   if (const std::optional<std::size_t> license = ui::license_row_index(id)) {
     return ui_action(UiAction::OpenScreen, {.screen = UiScreen::License, .license = *license});
   }
@@ -1440,6 +1443,9 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     break;
   case UiAction::OpenSourceCode:
     request = HostRequest::OpenSourceCode;
+    break;
+  case UiAction::OpenPrivacyPolicy:
+    request = HostRequest::OpenPrivacyPolicy;
     break;
   }
   auto_hide_.restart();

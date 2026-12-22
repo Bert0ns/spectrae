@@ -32,34 +32,56 @@ class _Page(HTMLParser):
                 self.loaded.append(values["href"])
 
 
+def _parse(path: Path) -> _Page:
+    page = _Page()
+    page.feed(path.read_text(encoding="utf-8"))
+    return page
+
+
 class SiteTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.page = _Page()
-        self.page.feed((SITE / "index.html").read_text(encoding="utf-8"))
-        css = (SITE / "style.css").read_text(encoding="utf-8")
-        self.loaded = self.page.loaded + re.findall(r'url\("?([^")]+)"?\)', css)
+        self.pages = {path: _parse(path) for path in SITE.rglob("*.html")}
 
-    def assert_local_file(self, url: str) -> None:
+    def assert_local_file(self, base: Path, url: str) -> None:
         # Relative, so it works from the /spectrae/ subpath and asks no other host.
         self.assertNotRegex(url, r"^([a-z]+:|/)", f"not a relative path: {url}")
-        self.assertTrue((SITE / url).is_file(), f"missing: site/{url}")
+        target = (base / url).resolve()
+        if url.endswith("/"):
+            target /= "index.html"
+        self.assertTrue(target.is_relative_to(SITE), f"outside site/: {url}")
+        self.assertTrue(target.is_file(), f"missing: {url} from {base}")
 
-    def test_everything_the_page_loads_is_a_local_file(self) -> None:
-        for url in self.loaded:
+    def test_everything_a_page_loads_is_a_local_file(self) -> None:
+        css = (SITE / "style.css").read_text(encoding="utf-8")
+        for url in re.findall(r'url\("?([^")]+)"?\)', css):
             with self.subTest(url=url):
-                self.assert_local_file(url)
+                self.assert_local_file(SITE, url)
+        for path, page in self.pages.items():
+            for url in page.loaded:
+                with self.subTest(page=path, url=url):
+                    self.assert_local_file(path.parent, url)
 
     def test_links_resolve(self) -> None:
-        for url in self.page.linked:
-            with self.subTest(url=url):
-                if url.startswith("#"):
-                    self.assertIn(url[1:], self.page.ids)
-                elif not url.startswith("https://"):
-                    self.assert_local_file(url)
+        for path, page in self.pages.items():
+            for url in page.linked:
+                with self.subTest(page=path, url=url):
+                    if url.startswith("#"):
+                        self.assertIn(url[1:], page.ids)
+                    elif not url.startswith("https://"):
+                        self.assert_local_file(path.parent, url)
 
     def test_downloads_name_no_version(self) -> None:
-        for url in self.page.linked:
-            self.assertNotRegex(url, r"/releases/(download|tag)/")
+        for page in self.pages.values():
+            for url in page.linked:
+                self.assertNotRegex(url, r"/releases/(download|tag)/")
+
+    def test_the_app_and_the_home_page_link_to_the_privacy_policy(self) -> None:
+        # Released apps and store listings keep this address, so the page may not move.
+        header = (SITE.parent / "ui/include/ui/ui_state.hpp").read_text(encoding="utf-8")
+        url = "https://bert0ns.github.io/spectrae/privacy/"
+        self.assertIn(f'kPrivacyPolicyUrl = "{url}";', header)
+        self.assertIn("privacy/", self.pages[SITE / "index.html"].linked)
+        self.assertIn(SITE / "privacy/index.html", self.pages)
 
     def test_script_fetches_nothing(self) -> None:
         for script in SITE.glob("*.js"):

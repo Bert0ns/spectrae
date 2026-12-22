@@ -70,6 +70,7 @@ enum class HostRequest : std::uint8_t {
   ImportVisuals,          // Settings Your visuals -> Add visuals.
   ExportLiked,            // Settings Your visuals -> Export liked.
   OpenSourceCode,         // About Source code: ui::kSourceUrl in the browser.
+  OpenPrivacyPolicy,      // About Privacy policy: ui::kPrivacyPolicyUrl in the browser.
 };
 
 // The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
