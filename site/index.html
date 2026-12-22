@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spectrae: a full-screen music visualizer</title>
+<meta name="description" content="A full-screen music visualizer that reacts to whatever your device is playing, on Android, Windows, and Linux.">
+<meta name="theme-color" content="#110F15">
+<link rel="canonical" href="https://bert0ns.github.io/spectrae/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Spectrae: a full-screen music visualizer">
+<meta property="og:description" content="Reacts to whatever your device is playing, on Android, Windows, and Linux.">
+<meta property="og:url" content="https://bert0ns.github.io/spectrae/">
+<meta property="og:image" content="https://bert0ns.github.io/spectrae/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Spectrae icon and name over one of its visuals: a teal and magenta tunnel">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/Archivo-WideBold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="motion.js" defer></script>
+</head>
+<body>
+
+<header class="hero">
+  <video class="hero-visual" muted loop playsinline preload="none" poster="media/poster.webp" aria-hidden="true" tabindex="-1">
+    <source src="media/loop.mp4" type="video/mp4">
+  </video>
+
+  <div class="panel">
+    <div class="panel-main">
+      <div>
+        <h1><img src="icon.svg" width="56" height="56" alt="">Spectrae</h1>
+        <p class="lede">A full-screen music visualizer that reacts to whatever your device is playing, on Android, Windows, and Linux.</p>
+      </div>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/Bert0ns/spectrae/releases/latest">Download the latest release</a>
+        <a class="button" href="#install">How to install</a>
+      </div>
+    </div>
+    <div class="panel-foot">
+      <p><a href="#flashing">Some visuals flash quickly. Read this first.</a></p>
+      <p class="credit">
+        <span>Behind: “Mashup (13)” by Royal, a bundled visual.</span>
+        <button type="button" class="button small" id="motion" hidden>Play motion</button>
+      </p>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <section aria-labelledby="see">
+    <h2 id="see">On a computer and on a phone</h2>
+    <p class="intro">The visual fills the screen. Tap or click for the controls; they hide again by themselves.</p>
+    <div class="shots">
+      <figure class="shot-wide">
+        <img src="images/desktop-controls.jpg" width="1280" height="720" loading="lazy" alt="Spectrae on a computer: a teal visual of spiralling lights, with the control bar along the bottom showing the visual’s name, like, library, previous, stay, next and more buttons">
+        <figcaption>Desktop</figcaption>
+      </figure>
+      <figure class="shot-tall">
+        <img src="images/phone-controls.jpg" width="720" height="1600" loading="lazy" alt="Spectrae on a phone: an orange and black visual of branching lines, with the control panel at the bottom">
+        <figcaption>Phone</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="does">
+    <h2 id="does">What it does</h2>
+    <ul class="features">
+      <li><strong>Changes visuals by itself,</strong> every 10 seconds to 5 minutes. They are MilkDrop (<code>.milk</code>) visuals, played through <a href="https://github.com/projectM-visualizer/projectm">projectM</a>.</li>
+      <li><strong>Remembers your taste.</strong> Like a visual so it comes up more often, stay on it, or never see it again.</li>
+      <li><strong>Calm, Flow, or Wild.</strong> Visuals are grouped by how much they move.</li>
+      <li><strong>A library of pictures.</strong> Pick by thumbnail, and import your own <code>.milk</code> files or <code>.zip</code> archives.</li>
+      <li><strong>Gentler if you want.</strong> Skip visuals measured as fast-flashing, and turn the bass reaction up or down.</li>
+      <li><strong>Touch, mouse, or keyboard.</strong> Touch on phones and foldables, mouse and keyboard on desktop.</li>
+    </ul>
+    <figure class="library">
+      <img src="images/desktop-library.jpg" width="1280" height="720" loading="lazy" alt="The library of visuals in a side panel: filters for all, liked, calm, flow and wild, above thumbnails with their names, over the playing visual">
+      <figcaption>The library</figcaption>
+    </figure>
+  </section>
+
+  <section class="warning" aria-labelledby="flashing">
+    <h2 id="flashing">Flashing images</h2>
+    <p>Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy. The skip option leaves out most fast, strobing ones. <strong>It does not make the app safe.</strong></p>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <p class="intro">The <a href="https://github.com/Bert0ns/spectrae/releases/latest">download page</a> is on GitHub, and you do not need an account. Under <strong>Assets</strong>, pick the file for your device. <code>&lt;version&gt;</code> stands for the release number, and <code>SHA256SUMS.txt</code> holds the checksums.</p>
+
+    <article class="platform" aria-labelledby="android">
+      <div>
+        <h3 id="android">Android</h3>
+        <p class="file"><code>spectrae-&lt;version&gt;-android-arm64-v8a.apk</code></p>
+        <p>Needs Android 9 or newer on a 64-bit ARM device.</p>
+      </div>
+      <div>
+        <ol>
+          <li>Open the APK on the phone. Android asks you to allow installs from the app you opened it with (your browser or file manager).</li>
+          <li>Play Protect may warn about an app it does not know, because Spectrae is not from an app store.</li>
+          <li>Start Spectrae and tap <strong>Allow and start</strong>, then allow microphone access.</li>
+        </ol>
+        <h4>How it hears the music</h4>
+        <p>Android calls the permission “microphone”, but by default Spectrae reads the sound your phone is playing, not the room. It has no internet permission. Under <strong>Listening to</strong> in the settings you can pick the real microphone or a demo beat.</p>
+        <p>Long-press the app icon for a higher-fidelity capture mode. It asks for screen-capture consent, and apps such as Spotify block it, in which case Spectrae switches back to the default.</p>
+        <p class="note"><strong>Fire TV is not verified.</strong> The APK has a TV layout but has not been tested on a Fire TV, and it does not install on 32-bit Fire OS.</p>
+      </div>
+    </article>
+
+    <article class="platform" aria-labelledby="windows">
+      <div>
+        <h3 id="windows">Windows</h3>
+        <p class="file"><code>spectrae-&lt;version&gt;-windows-x64.zip</code></p>
+        <p>Needs 64-bit Windows 10 or newer and an OpenGL 3.3 graphics driver.</p>
+      </div>
+      <div>
+        <ol>
+          <li>Unzip the whole folder.</li>
+          <li>Run <code>spectrae_desktop.exe</code>.</li>
+          <li>The program is not code-signed, so Windows SmartScreen may show “Windows protected your PC”. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+        </ol>
+        <h4>How it hears the music</h4>
+        <p>It records what goes to your default output (WASAPI loopback). No permission or setup is needed.</p>
+      </div>
+    </article>
+
+    <article class="platform" aria-labelledby="linux">
+      <div>
+        <h3 id="linux">Linux</h3>
+        <p class="file"><code>spectrae-&lt;version&gt;-linux-x86_64.tar.gz</code></p>
+        <p>Needs glibc 2.39 or newer (for example Ubuntu 24.04), OpenGL ES 3.0, and PulseAudio or PipeWire (<code>libpulse-simple</code>).</p>
+      </div>
+      <div>
+        <p>Unpack it and run it:</p>
+        <pre tabindex="0" aria-label="Terminal commands"><code>tar -xzf spectrae-&lt;version&gt;-linux-x86_64.tar.gz
+cd spectrae-&lt;version&gt;-linux-x86_64
+./spectrae_desktop</code></pre>
+        <h4>How it hears the music</h4>
+        <p>It records the monitor of your audio output through PulseAudio or PipeWire. No permission or setup is needed.</p>
+      </div>
+    </article>
+
+    <div class="keys">
+      <h3>Keys on Windows and Linux</h3>
+      <dl>
+        <div><dt><kbd>H</kbd></dt><dd>Controls</dd></div>
+        <div><dt><kbd>D</kbd></dt><dd>Library</dd></div>
+        <div><dt><kbd>S</kbd></dt><dd>Settings</dd></div>
+        <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Change visual</dd></div>
+        <div><dt><kbd>F</kbd></dt><dd>Full screen</dd></div>
+        <div><dt><kbd>Q</kbd></dt><dd>Quit</dd></div>
+      </dl>
+      <p>If audio capture fails, the visuals follow a built-in demo beat instead. There is no on-screen warning: <strong>Listening to</strong> in the settings reads <code>(using demo beat)</code>.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <p>Copyright © 2026 Davide Bertoni. Spectrae is licensed under the <a href="https://github.com/Bert0ns/spectrae/blob/master/LICENSE">GNU Affero General Public License v3.0 only</a>.</p>
+  <ul>
+    <li><a href="https://github.com/Bert0ns/spectrae">Source code</a></li>
+    <li><a href="https://github.com/Bert0ns/spectrae#build-from-source">Build from source</a></li>
+    <li><a href="https://github.com/Bert0ns/spectrae/blob/master/hosts/android/app/src/main/assets/licenses/NOTICE.txt">Third-party notices</a></li>
+    <li><a href="fonts/OFL.txt">Archivo font license</a></li>
+  </ul>
+</footer>
+
+</body>
+</html>

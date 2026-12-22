@@ -204,6 +204,8 @@ A command with a `surface` other than `kStill` fades in as that surface's entry 
 
 See [releasing.md](releasing.md). `.github/workflows/release.yml` runs on `v*` tags and by hand (dry run by default). It reruns the `ci.yml` gate on the released commit, builds the `linux-dist` and `windows-dist` presets and the release APK, and packages them with `./x release package`: each desktop archive is extracted again and must pass `--selftest` (in software on Windows, whose runners lack OpenGL 3.3), and the APK must pass the 16 KB checks and hold its libraries and license assets. Publishing needs a signed APK and writes `SHA256SUMS.txt`; the patched libprojectM source ships next to the binaries for LGPL-2.1.
 
+The presentation website is the static page in `site/` (plain HTML and CSS, one small script for the loop, no build step or third-party requests), deployed to <https://bert0ns.github.io/spectrae/> by `.github/workflows/pages.yml`. Its download links point at the latest release, so a release needs no change to it. `tests/tools/test_site.py` checks that its local files resolve and that it loads nothing from elsewhere.
+
 ## Audio capture and fallback policy
 
 See [ADR-0003](adr/0003-audio-capture-and-platform-fallbacks.md).

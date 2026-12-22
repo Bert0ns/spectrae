@@ -6,7 +6,7 @@
 
 <p align="center">A full-screen music visualizer that reacts to whatever your device is playing, on Android, Windows, and Linux.</p>
 
-<p align="center"><a href="https://github.com/Bert0ns/spectrae/releases/latest"><strong>Download the latest release</strong></a></p>
+<p align="center"><a href="https://github.com/Bert0ns/spectrae/releases/latest"><strong>Download the latest release</strong></a> or visit the <a href="https://bert0ns.github.io/spectrae/">website</a></p>
 
 <p align="center">
   <img src="docs/images/desktop-controls.jpg" width="76%" alt="Desktop: a teal visual with the control bar along the bottom">
