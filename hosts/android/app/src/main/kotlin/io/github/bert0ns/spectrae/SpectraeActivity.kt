@@ -10,7 +10,9 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.WindowManager
+import android.window.OnBackInvokedDispatcher
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import org.libsdl.app.SDLActivity
@@ -43,6 +45,7 @@ class SpectraeActivity : SDLActivity() {
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        handleBackGesture()
         mSurface?.let { surface ->
             screenReader = ScreenReaderBridge(surface).also { it.install() }
         }
@@ -58,6 +61,21 @@ class SpectraeActivity : SDLActivity() {
             applyPendingSource()
         } else if (SelftestIntent.arguments(intent, applicationInfo, filesDir).contains("--selftest")) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
+        }
+    }
+
+    /**
+     * From Android 13 on, Back arrives here and not as a key, and on Android 16 an app targeting
+     * API 36 gets neither KEYCODE_BACK nor onBackPressed. Send SDL the key it would have seen, so
+     * the native host still decides what Back does. Older releases deliver the key themselves.
+     */
+    private fun handleBackGesture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+        ) {
+            onNativeKeyDown(KeyEvent.KEYCODE_BACK)
+            onNativeKeyUp(KeyEvent.KEYCODE_BACK)
         }
     }
 
