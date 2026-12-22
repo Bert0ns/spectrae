@@ -139,6 +139,9 @@ enum class UiAction : std::uint8_t {
   AllowAudioAccess,
   UseMicrophone,
   DismissNoSound,
+  PreviousSong,
+  PlayPauseMusic,
+  NextSong,
 };
 
 struct UiActionArgs {
@@ -342,6 +345,10 @@ struct UiState {
   std::string output_device{};
   std::vector<AudioDeviceOption> audio_output_devices{};
   LibraryFilter library_filter = LibraryFilter::All;
+
+  // Set when the host can control the music of other apps; without it there are no music controls.
+  bool music_controls = false;
+  std::optional<bool> music_playing{}; // Empty if the host cannot tell.
 
   UiMessage message = UiMessage::None;
   std::string custom_message{}; // Shown for UiMessage::Custom, Hidden, and Restored.

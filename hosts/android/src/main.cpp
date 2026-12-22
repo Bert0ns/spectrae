@@ -9,6 +9,7 @@
 
 #include "adapters/audio_android/android_audio_source.hpp"
 #include "adapters/engine_native/native_shader_engine.hpp"
+#include "adapters/media_android/android_media_control.hpp"
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
@@ -382,6 +383,7 @@ struct App {
   SharedAudioSource audio;
   desktop::DemoAudioSource demo_audio{&audio};
   std::uint64_t seen_permission_seq = 0;
+  std::optional<spectrae::adapters::media_android::AndroidMediaControl> media;
   desktop::DesktopController controller{true};
   android::TouchTracker touch;
 
@@ -1359,6 +1361,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
     app->controller.set_microphone_supported(call_activity_bool("hasMicrophone"));
+    with_activity([&app](JNIEnv* env, jobject activity) {
+      app->controller.set_media_control(&app->media.emplace(env, activity));
+    });
     load_settings(*app);
     if (!app->selftest) {
       app->controller.set_no_sound_enabled(true);

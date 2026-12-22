@@ -26,6 +26,8 @@ constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
 constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
+// Also the time a player gets to follow a press before the button shows its new state.
+constexpr double kMusicPollSeconds = 0.5;
 // The faintest an open surface is drawn.
 constexpr double kRevealFloor = 0.05;
 
@@ -48,7 +50,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   if (a.screen == UiScreen::Controls) {
     return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
            a.liked == b.liked && a.locked == b.locked && a.pool == b.pool &&
-           a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen;
+           a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen &&
+           a.music_controls == b.music_controls && a.music_playing == b.music_playing;
   }
   switch (a.screen) {
   case UiScreen::None:
@@ -144,6 +147,15 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "more") {
     return open_action(UiScreen::Settings);
+  }
+  if (id == "music_prev") {
+    return ui_action(UiAction::PreviousSong);
+  }
+  if (id == "music_play_pause") {
+    return ui_action(UiAction::PlayPauseMusic);
+  }
+  if (id == "music_next") {
+    return ui_action(UiAction::NextSong);
   }
   if (id == "mood") {
     return open_action(UiScreen::Mood);
@@ -431,6 +443,34 @@ void DesktopController::set_microphone_supported(bool supported) {
     state_.microphone_supported = supported;
     ++revision_;
     sync();
+  }
+}
+
+void DesktopController::set_media_control(ports::IMediaControl* media) {
+  media_ = media;
+  state_.music_controls = media != nullptr;
+  state_.music_playing.reset();
+  music_poll_left_ = 0.0;
+  sync();
+}
+
+void DesktopController::control_music(ports::MediaCommand command) {
+  if (media_ != nullptr) {
+    media_->send(command);
+    music_poll_left_ = kMusicPollSeconds;
+  }
+}
+
+// Asks only while the controls can show the answer, and at once when they open.
+void DesktopController::poll_music(double dt_seconds) {
+  if (media_ == nullptr || viewport_.is_tv || state_.screen != UiScreen::Controls) {
+    music_poll_left_ = 0.0;
+    return;
+  }
+  music_poll_left_ -= dt_seconds;
+  if (music_poll_left_ <= 0.0) {
+    music_poll_left_ = kMusicPollSeconds;
+    state_.music_playing = media_->is_playing();
   }
 }
 
@@ -1335,6 +1375,15 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
       set_screen(UiScreen::None);
     }
     break;
+  case UiAction::PreviousSong:
+    control_music(ports::MediaCommand::Previous);
+    break;
+  case UiAction::PlayPauseMusic:
+    control_music(ports::MediaCommand::PlayPause);
+    break;
+  case UiAction::NextSong:
+    control_music(ports::MediaCommand::Next);
+    break;
   }
   auto_hide_.restart();
   sync();
@@ -1394,6 +1443,7 @@ void DesktopController::tick(double dt_seconds) {
     set_screen(UiScreen::None);
     sync(); // The bare visual may not show the message, which must not start to come in then.
   }
+  poll_music(dt);
   advance_motion(dt);
   if (state_.start_hint) {
     start_hint_left_ -= dt;

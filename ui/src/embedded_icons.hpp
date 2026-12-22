@@ -20,9 +20,14 @@ extern const std::span<const unsigned char> kIconImport;
 extern const std::span<const unsigned char> kIconMood;
 extern const std::span<const unsigned char> kIconMore;
 extern const std::span<const unsigned char> kIconMute;
+extern const std::span<const unsigned char> kIconPause;
 extern const std::span<const unsigned char> kIconPin;
 extern const std::span<const unsigned char> kIconPinFilled;
+extern const std::span<const unsigned char> kIconPlay;
+extern const std::span<const unsigned char> kIconPlayPause;
 extern const std::span<const unsigned char> kIconSettings;
+extern const std::span<const unsigned char> kIconSkipNext;
+extern const std::span<const unsigned char> kIconSkipPrevious;
 extern const std::span<const unsigned char> kIconLogo;
 
 } // namespace spectrae::ui::embedded

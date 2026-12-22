@@ -10,6 +10,7 @@
 #include "ui/layout_lint.hpp"
 #include "ui/software_raster.hpp"
 
+#include "contract/fake_media_control.hpp"
 #include "contract/null_visualizer_engine.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -3700,4 +3701,74 @@ TEST_CASE("after Restore all on a phone, Never show this again works with Settin
     CHECK(state.message == UiMessage::Hidden);
     CHECK(director.current_preset()->id != playing);
   }
+}
+
+TEST_CASE("the music controls send their command and keep the panel open", "[desktop][music]") {
+  using ports::MediaCommand;
+  contract::FakeMediaControl media;
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.set_media_control(&media);
+  controller.dispatch(UiAction::ShowOverlay);
+  const std::string visual = rig.current_id();
+
+  controller.tick(4.0);
+  CHECK(click(controller, "music_next") == HostRequest::None);
+  controller.tick(4.0); // Without the press the controls would hide after 5 seconds.
+  CHECK(controller.state().screen == UiScreen::Controls);
+  click(controller, "music_prev");
+  controller.press_widget("music_play_pause"); // TalkBack.
+  CHECK(media.sent ==
+        std::vector{MediaCommand::Next, MediaCommand::Previous, MediaCommand::PlayPause});
+  CHECK(rig.current_id() == visual);
+  CHECK_FALSE(controller.state().locked);
+  controller.tick(5.0);
+  CHECK(controller.state().screen == UiScreen::None);
+}
+
+TEST_CASE("the play button follows the player at a low rate", "[desktop][music]") {
+  contract::FakeMediaControl media;
+  DesktopController controller;
+  controller.set_media_control(&media);
+  controller.tick(1.0);
+  CHECK(media.reads == 0); // Nothing shows the answer.
+
+  media.playing = true;
+  controller.dispatch(UiAction::ShowOverlay);
+  controller.tick(0.01);
+  CHECK(controller.state().music_playing == true); // From the first frame.
+  const std::uint64_t revision = controller.revision();
+  for (int i = 0; i < 100; ++i) {
+    controller.tick(0.01);
+  }
+  CHECK(media.reads <= 4);
+
+  // The player needs a moment to stop: the next look waits for it.
+  const int reads = media.reads;
+  controller.press_widget("music_play_pause");
+  controller.tick(0.4);
+  CHECK(media.reads == reads);
+  media.playing = false;
+  controller.tick(0.2);
+  CHECK(controller.state().music_playing == false);
+  CHECK(controller.revision() > revision);
+
+  // With nothing to play, a press changes nothing.
+  controller.press_widget("music_play_pause");
+  controller.tick(0.6);
+  CHECK(controller.state().music_playing == false);
+  CHECK(controller.state().message == UiMessage::None);
+
+  open(controller, UiScreen::Settings);
+  const int before = media.reads;
+  controller.tick(2.0);
+  CHECK(media.reads == before);
+}
+
+TEST_CASE("without media control there are no music controls", "[desktop][music]") {
+  DesktopController controller;
+  controller.dispatch(UiAction::ShowOverlay);
+  controller.tick(0.1);
+  CHECK_FALSE(controller.state().music_controls);
+  CHECK(controller.dispatch(UiAction::NextSong) == HostRequest::None);
 }

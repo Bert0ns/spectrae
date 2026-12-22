@@ -325,7 +325,7 @@ TEST_CASE("Every icon draws something of its own inside its box", "[ui][raster][
     }
     seen.push_back(img);
   }
-  CHECK(seen.size() == 19U);
+  CHECK(seen.size() == 24U);
 }
 
 TEST_CASE("Icons take the tint and scale with their box", "[ui][raster][icon]") {

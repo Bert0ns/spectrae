@@ -30,6 +30,7 @@ Use these words in the UI. Do not use the internal names on screen.
 | Library | preset drawer | All visuals |
 | Mood: Calm, Flow, Wild | `Mood` | Group by measured motion |
 | What plays next | `PlaybackPool` | The pool automatic changes pick from |
+| Music, song | `IMediaControl` | What another app is playing, never a visual |
 
 ## Units
 
@@ -92,7 +93,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 ### Icons
 
-[`assets/icons/ui/`](../../assets/icons/ui/): 18 icons, 24x24 view box, 2 dp white stroke, round caps. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out, and the status bar icon has three thicker bars because five blur at 24 dp. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
+[`assets/icons/ui/`](../../assets/icons/ui/): 23 icons, 24x24 view box, 2 dp white stroke, round caps; the music icons are also filled, which sets them apart from the chevrons. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out, and the status bar icon has three thicker bars because five blur at 24 dp. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
 
 ## Form factors
 
@@ -105,7 +106,7 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 | Wide dock | Width >= 600 | Stacked panel, 452 wide, centered | Right panel | Right panel, bottom aligned |
 | Dock | Otherwise | Stacked panel, full width minus 16 each side | Full screen | Bottom sheet |
 
-- Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
+- Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, [music](#music), and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
 - Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings replaces its section headers with dividers.
 - A bottom sheet touches the bottom edge of the screen: only its top corners are round, and it fills the inset below its content.
@@ -124,6 +125,9 @@ Radius 30, `pane` fill, 20 from the bottom (28 in the wide dock), padding 18 top
 1. Name and author on the left, Like (52) on the right.
 2. Library (52), Previous (56), Stay (76), Next (56), More (52), spread evenly.
 3. A 48 high full-width button: mood in bold, a dot, then `13 s` (`Everything · 13 s`), then a chevron. It opens the mood sheet.
+4. A `line` divider and the 48 high [music](#music) row: `Music` on the left, its three buttons on the right.
+
+Below 480 high (half of a split screen) the music shares row 3 instead: the mood button stacks its two texts on the left, then a vertical divider and the three buttons, without the word.
 
 Below 380 wide the row above does not fit. There the panel sits 8 from the sides with 8 padding, and the buttons shrink to 48, 48, 64, 48, 48. That leaves gaps of 8 at 320 and 18 at 360.
 
@@ -131,9 +135,10 @@ Below 380 wide the row above does not fit. There the panel sits 8 from the sides
 
 ![Landscape](mockups/phone-landscape.jpg)
 
-Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like (48); Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
+Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like (48); Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, a vertical divider, `Music` with its three buttons, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
 
-- Below 1000 wide, the mood button stacks its two texts.
+- Below 1000 wide, or 1440 with the music beside it, the mood button stacks its two texts.
+- Below 1000 wide the music leaves out the word `Music`. Where it would leave the name less than 110 (about 830 wide), it moves to a second row, below the name, with the word.
 
 ### TV
 
@@ -177,6 +182,17 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` or `Space` presses. With nothing focused, `Space` only shows the controls, and on the first-run screen it does nothing while `Enter` presses `Start`. There is no text entry, so `Space` never types. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `F`/`F11` full screen, `Q` quits.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one. Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
+
+### Music
+
+Three buttons for the music another app plays (Spotify, for example): `Previous song`, `Play music` or `Pause music`, and `Next song`. They are in the controls, never a tap further away.
+
+- They must not be taken for Previous and Next visual: they have their own labelled group behind a divider, away from the center, with the usual media icons, filled, 22 dp, in `ink_secondary`. The touch targets stay 48.
+- A press keeps the controls open and restarts the time until they hide. It shows no message: the music itself answers. With nothing to play, nothing happens.
+- The middle button shows what a press does, from whether music is playing now. A host that cannot know (Windows) shows one icon for both, `Play or pause music`.
+- A host that cannot control other apps (Linux) has no music group at all. TV has none either: the remote has these keys.
+- No song title, cover, position, volume, or choice of player: on Android they need access to the user's notifications.
+- No keyboard shortcuts: the letters that fit are taken by the visuals, and keyboards have media keys.
 
 ### Changing by itself
 

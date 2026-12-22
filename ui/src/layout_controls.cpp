@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,9 @@ namespace {
 constexpr float kCompactDockWidthDp = 380.0F;
 constexpr float kWideDockWidthDp = 452.0F;
 constexpr float kStackedMoodWidthDp = 1000.0F;
+// Wide enough to keep Previous, Stay, and Next centered with music beside a one-line mood button.
+constexpr float kStackedMoodBesideMusicWidthDp = 1440.0F;
+constexpr float kMinNameBesideMusicDp = 110.0F;
 constexpr std::string_view kStaying = "Staying";
 // Reserves room, so the layout does not move as the seconds run.
 constexpr std::string_view kLongestCountdown = "88 min";
@@ -206,23 +210,95 @@ void mood_stacked(Frame& f, const MoodText& text, Rect rect) {
   const float mood_h = f.line(styles.mood);
   const float detail_h = text.detail.empty() ? 0.0F : f.line(styles.detail);
   const float top = rect.y + (rect.h - mood_h - detail_h) * 0.5F;
+  // Beside the music on a narrow screen the pool shrinks a little before it is cut.
+  const float density = fit_density(styles.mood, text.mood, w, f.text, f.dp * 0.85F);
   add_mood_part(
-      f, text_box("mood_name", text.mood, {x, top, w, mood_h}, f.theme.ink, styles.mood, f.text));
+      f, text_box("mood_name", text.mood, {x, top, w, mood_h}, f.theme.ink, styles.mood, density));
   if (!text.detail.empty()) {
     add_mood_part(f, text_box("mood_detail", text.detail, {x, top + mood_h, w, detail_h},
                               f.theme.ink_secondary, styles.detail, f.text));
   }
   // The chevron follows the longer text; the button itself keeps its width.
   const float text_w =
-      std::min(w, std::ceil(std::max(measure_text(styles.mood, text.mood, f.text),
+      std::min(w, std::ceil(std::max(measure_text(styles.mood, text.mood, density),
                                      measure_text(styles.detail, text.detail, f.text))));
   add_mood_part(f, icon_box("mood_chevron", IconId::ChevronUp,
                             {x + text_w + f.px(kMoodGapDp), rect.y, chevron, rect.h}, f.theme.ink,
                             chevron));
 }
 
+// The music controls: previous song, play or pause, next song. They act on another app, so they
+// stay apart from the controls of the visual: smaller filled icons in the quieter ink, behind a
+// divider.
+constexpr float kMusicButtonDp = 48.0F;
+constexpr float kMusicIconDp = 22.0F;
+constexpr float kMusicLabelGapDp = 8.0F;
+constexpr float kDividerGapDp = 8.0F; // On both sides of a vertical divider.
+constexpr std::string_view kMusicLabel = "Music";
+
+float divider_width(const Frame& f) {
+  return std::max(1.0F, f.px(1.0F));
+}
+
+void divider(Frame& f, Rect rect) {
+  WidgetBox line = fill_box("music_divider", rect, f.theme.line, 0.0F);
+  line.passive = true;
+  f.add(std::move(line));
+}
+
+float music_label_width(const Frame& f) {
+  return std::ceil(measure_text(TextStyle::Secondary, kMusicLabel, f.text));
+}
+
+void music_label(Frame& f, Rect rect) {
+  f.add(text_box("music_label", kMusicLabel, rect, f.theme.ink_secondary, TextStyle::Secondary,
+                 f.text));
+}
+
+// The three buttons, side by side from `x`.
+void music_buttons(Frame& f, float x, float mid_y, std::vector<std::string>& row) {
+  const std::optional<bool> playing = f.state.music_playing;
+  const float side = f.px(kMusicButtonDp);
+  const auto add = [&](std::string id, std::string label, IconId icon) {
+    row.push_back(id);
+    icon_button(f, std::move(id), std::move(label), icon, {x, mid_y - side * 0.5F, side, side},
+                f.theme.ink_secondary, kMusicIconDp);
+    x += side;
+  };
+  add("music_prev", "Previous song", IconId::SkipPrevious);
+  if (!playing) {
+    add("music_play_pause", "Play or pause music", IconId::PlayPause);
+  } else if (*playing) {
+    add("music_play_pause", "Pause music", IconId::Pause);
+  } else {
+    add("music_play_pause", "Play music", IconId::Play);
+  }
+  add("music_next", "Next song", IconId::SkipNext);
+}
+
+// What the group takes beside another one, its vertical divider included.
+float music_inline_width(const Frame& f, bool labelled) {
+  return divider_width(f) + f.px(2.0F * kDividerGapDp + 3.0F * kMusicButtonDp) +
+         (labelled ? music_label_width(f) + f.px(kMusicLabelGapDp) : 0.0F);
+}
+
+// The group beside another one, from its divider at `x`, centered in the row at `y`.
+void music_inline(Frame& f, float x, float y, float height, bool labelled,
+                  std::vector<std::string>& row) {
+  const float line_h = f.px(28.0F);
+  x += f.px(kDividerGapDp);
+  divider(f, {x, y + (height - line_h) * 0.5F, divider_width(f), line_h});
+  x += divider_width(f) + f.px(kDividerGapDp);
+  if (labelled) {
+    const float label_w = music_label_width(f);
+    music_label(f, {x, y, label_w, height});
+    x += label_w + f.px(kMusicLabelGapDp);
+  }
+  music_buttons(f, x, y + height * 0.5F, row);
+}
+
 // Every layout shows, focuses, and reads its buttons in one order: Like, Library, Previous, Stay,
-// Next, More, mood, and on desktop Full screen.
+// Next, More, mood, the music controls, and on desktop Full screen.
 
 // Name and Like, the row of buttons, and the mood button.
 float layout_dock(Frame& f, FocusRows& rows) {
@@ -239,7 +315,17 @@ float layout_dock(Frame& f, FocusRows& rows) {
   const float button_gap = f.px(12.0F);
   const float button_row = f.px(compact ? 64.0F : 76.0F);
   const float mood_h = std::max(f.px(48.0F), f.line(styles_for(f).mood));
-  const float height = pad_top + name_row + button_gap + button_row + mood_h + f.px(6.0F);
+  // Music has a row of its own at the bottom; on a short screen it shares the row of the mood.
+  const bool music = f.state.music_controls;
+  const bool music_beside = music && is_short(f);
+  const Styles styles = styles_for(f);
+  const float mood_row =
+      music_beside ? std::max(mood_h, f.line(styles.mood) + f.line(styles.detail)) : mood_h;
+  const float music_gap = f.px(4.0F); // Above and below the divider.
+  const float music_row =
+      music && !music_beside ? 2.0F * music_gap + divider_width(f) + f.px(kMusicButtonDp) : 0.0F;
+  const float height =
+      pad_top + name_row + button_gap + button_row + mood_row + music_row + f.px(6.0F);
   const float y = f.safe.y + f.safe.h - f.px(wide ? 28.0F : 20.0F) - height;
 
   f.add(
@@ -274,13 +360,28 @@ float layout_dock(Frame& f, FocusRows& rows) {
   next_button(f, slot(3));
   icon_button(f, "more", "More", IconId::More, slot(4), f.theme.ink, 26.0F);
 
-  mood_inline(f, mood_text(f), {x + pad_x, row_y + button_row, inner, mood_h});
-
   rows = {{"favorite"}, {"presets_drawer", "prev", "play_pause_lock", "next", "more"}, {"mood"}};
+  const float mood_y = row_y + button_row;
+  if (music_beside) {
+    const float music_w = music_inline_width(f, false);
+    mood_stacked(f, mood_text(f), {x + pad_x, mood_y, inner - music_w, mood_row});
+    music_inline(f, x + pad_x + inner - music_w, mood_y, mood_row, false, rows.back());
+    return y;
+  }
+  mood_inline(f, mood_text(f), {x + pad_x, mood_y, inner, mood_h});
+  if (music) {
+    const float side = f.px(kMusicButtonDp);
+    const float line_y = mood_y + mood_h + music_gap;
+    const float music_y = line_y + divider_width(f) + music_gap;
+    divider(f, {name_x, line_y, panel_w - 2.0F * (name_x - x), divider_width(f)});
+    music_label(f, {name_x, music_y, music_label_width(f), side});
+    rows.emplace_back();
+    music_buttons(f, x + pad_x + inner - 3.0F * side, music_y + side * 0.5F, rows.back());
+  }
   return y;
 }
 
-// One row: name and Like, the dock's row of five, then mood and on desktop Full screen.
+// One row: name and Like, the dock's row of five, then mood, music, and on desktop Full screen.
 float layout_bar(Frame& f, FocusRows& rows) {
   const float margin = f.px(f.pointer() ? 28.0F : 14.0F);
   const float x = f.safe.x + margin;
@@ -288,7 +389,9 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float pad_left = f.px(24.0F);
   const float pad_right = f.px(14.0F);
   const float pad_y = f.px(12.0F);
-  const bool stacked = f.width_dp < kStackedMoodWidthDp;
+  const bool music = f.state.music_controls;
+  const bool narrow = f.width_dp < kStackedMoodWidthDp;
+  const bool stacked = narrow || (music && f.width_dp < kStackedMoodBesideMusicWidthDp);
   const bool fullscreen_button = f.pointer();
 
   const Styles styles = styles_for(f);
@@ -297,12 +400,6 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float detail_line = f.line(styles.detail);
   const float row =
       std::max({f.px(68.0F), name_block_height(f), stacked ? mood_line + detail_line : mood_line});
-  const float height = 2.0F * pad_y + row;
-  const float y = f.safe.y + f.safe.h - margin - height;
-
-  f.add(
-      fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_bar)));
-
   // The mood button keeps its width while the countdown runs and when Stay changes its text.
   const float detail_w = std::max({measure_text(styles.detail, mood.detail, f.text),
                                    measure_text(styles.detail, kLongestCountdown, f.text),
@@ -317,9 +414,24 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float small = f.px(48.0F);
   const float skip = f.px(52.0F);
   const float stay = f.px(68.0F);
-  const float skip_gap = f.px(f.width_dp < kStackedMoodWidthDp ? 4.0F : 12.0F);
+  const float skip_gap = f.px(narrow ? 4.0F : 12.0F);
   const float transport_w = 2.0F * (small + skip) + stay + 4.0F * skip_gap;
-  const float right_w = mood_w + (fullscreen_button ? f.px(4.0F) + small : 0.0F);
+  const float mood_part = mood_w + (fullscreen_button ? f.px(4.0F) + small : 0.0F);
+  // Music goes beside the mood while that leaves the name some room, else below in its own row.
+  const float music_w =
+      music ? music_inline_width(f, !narrow) + (fullscreen_button ? f.px(kDividerGapDp) : 0.0F)
+            : 0.0F;
+  const float name_room =
+      panel_w - pad_left - pad_right - transport_w - small - f.px(32.0F) - mood_part - music_w;
+  const bool music_beside = music && name_room >= f.px(kMinNameBesideMusicDp);
+  const bool music_below = music && !music_beside;
+  const float right_w = mood_part + (music_beside ? music_w : 0.0F);
+
+  const float height = 2.0F * pad_y + row + (music_below ? small : 0.0F);
+  const float y = f.safe.y + f.safe.h - margin - height;
+  f.add(
+      fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_bar)));
+
   // Centered, unless the right group needs the room: then the name gets what is left.
   const float right_x = x + panel_w - pad_right - right_w;
   float bx = std::min(x + (panel_w - transport_w) * 0.5F, right_x - f.px(8.0F) - transport_w);
@@ -347,11 +459,24 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
   stacked ? mood_stacked(f, mood, mood_rect) : mood_inline(f, mood, mood_rect);
   rows = {{"favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"}};
+  bx = right_x + mood_w;
+  if (music_beside) {
+    music_inline(f, bx, row_y, row, !narrow, rows.front());
+    bx += music_w;
+  }
   if (fullscreen_button) {
-    bx = right_x + mood_w + f.px(4.0F);
+    bx += f.px(4.0F);
     icon_button(f, "fullscreen", f.state.fullscreen ? "Leave full screen" : "Full screen",
                 IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F);
     rows.front().push_back("fullscreen");
+  }
+  if (music_below) {
+    const float label_w = music_label_width(f);
+    const float music_y = row_y + row + f.px(4.0F);
+    music_label(f, {name_x, music_y, label_w, small});
+    rows.emplace_back();
+    music_buttons(f, name_x + label_w + f.px(kMusicLabelGapDp), music_y + small * 0.5F,
+                  rows.back());
   }
   return y;
 }

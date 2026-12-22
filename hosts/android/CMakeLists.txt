@@ -35,6 +35,7 @@ target_link_libraries(spectrae_android PRIVATE
   spectrae_adapter_render_gl
   spectrae_adapter_settings_json
   spectrae_audio_android
+  spectrae_media_android
   spectrae_warnings
   SDL3::SDL3-shared
   GLESv3
