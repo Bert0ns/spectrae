@@ -34,7 +34,7 @@ gh secret set ANDROID_KEY_PASSWORD
 
 ## Google Play bundle
 
-Google Play takes an Android App Bundle, not the APK. It is built on your machine; the release workflow neither builds nor publishes it.
+Google Play takes an Android App Bundle, not the APK. It is built on your machine; the release workflow neither builds nor publishes it. The store listing, the app content answers, and the tester guide are in [play/](play/README.md).
 
 ```sh
 ./x android --bundle --tag v0.3.0   # out/bundle/spectrae-0.3.0-android-arm64-v8a.aab

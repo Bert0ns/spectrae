@@ -1,0 +1,26 @@
+Spectrae fills your phone's screen with visuals that move with the music you are playing. Start your music, open Spectrae, and leave it running: the visuals change by themselves and the screen stays on.
+
+Flashing images: some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy. "Skip flashing visuals" leaves out most fast, strobing ones. It does not make the app safe.
+
+What it does
+• Plays 100 community-made MilkDrop (.milk) visuals and Spectrum bars.
+• Changes visual every 10 seconds to 5 minutes, or stays on one you choose.
+• Lets you like a visual so it comes up more often, or never see it again.
+• Groups visuals by how much they move: Calm, Flow, and Wild.
+• Shows the visuals as thumbnails in a library.
+• Adds your own .milk files or .zip archives, and exports the ones you like.
+• Sends previous, play or pause, and next to your music player.
+• Lets you turn the reaction to bass up or down.
+• Works with touch: swipe to change, double tap to like, tap for the controls.
+
+How it hears the music
+Android calls the permission Spectrae asks for "microphone" (or "record audio"). By default Spectrae reads the sound your phone is playing, not the room. You can switch to the real microphone, which hears what is around you, or to a built-in demo beat that needs no permission.
+
+Privacy
+The sound is processed on your phone. It is not recorded or sent anywhere. The app has no internet permission, no ads, no accounts, and no analytics.
+
+Requirements
+Android 9 or newer on a 64-bit ARM phone.
+
+Spectrae is open source (AGPL-3.0). Source code and bug reports:
+https://github.com/Bert0ns/spectrae
