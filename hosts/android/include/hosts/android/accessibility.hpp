@@ -67,8 +67,9 @@ struct AccessibilityNode {
 // - every visible widget a tap can trigger, labeled by its `accessible_label`, else its text;
 // - every visible line of text that is not part of such a widget and names no focus owner;
 // - the scrollable areas that can scroll;
-// - with nothing on screen, one node covering the visual that shows the controls.
-// Countdowns ("next in 12 s") are left out of every label, so they never change what is read.
+// - with no screen open, first, so below the others, one node over the visual that shows the
+// controls. Countdowns ("next in 12 s") are left out of every label, so they never change what is
+// read.
 [[nodiscard]] std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layout);
 
 // Applies a screen reader action to the node `widget_id` through the controller, the same UiAction

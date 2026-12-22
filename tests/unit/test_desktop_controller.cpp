@@ -1740,24 +1740,57 @@ TEST_CASE("messages fade in and out where they are", "[desktop][motion]") {
 TEST_CASE("a new window size or reduced motion ends every motion", "[desktop][motion]") {
   Rig rig;
   DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
   controller.handle_key(Key::H);
-  controller.tick(1.0);
   ui::Viewport viewport = controller.viewport();
+  UiScreen screen = UiScreen::Settings;
   SECTION("size") {
     viewport.width += 100;
   }
   SECTION("reduced motion") {
     viewport.reduced_motion = true;
   }
-  open(controller, UiScreen::Settings);
+  SECTION("size, on the first way in") {
+    viewport.width += 100;
+    screen = UiScreen::Controls;
+  }
+  SECTION("reduced motion, on the first way in") {
+    viewport.reduced_motion = true;
+    screen = UiScreen::Controls;
+  }
+  if (screen != UiScreen::Controls) {
+    controller.tick(1.0);
+    open(controller, screen);
+  }
   controller.tick(0.05);
-  REQUIRE(controller.state().has_leaving());
-  const std::uint64_t revision = controller.revision();
+  REQUIRE(state.reveals[ui::panel_surface(screen)] < 1.0F);
   controller.set_viewport(viewport);
-  CHECK_FALSE(controller.state().has_leaving());
-  CHECK(controller.revision() > revision);
-  controller.tick(0.01);
-  CHECK(controller.state().reveals[ui::panel_surface(UiScreen::Settings)] == 1.0F);
+  // At once: the desktop loop draws before the next tick.
+  CHECK_FALSE(state.has_leaving());
+  CHECK(state.reveals[ui::panel_surface(screen)] == 1.0F);
+  if (screen != UiScreen::Controls) {
+    CHECK(state.reveals[kControlsPanel] == 0.0F);
+  }
+}
+
+TEST_CASE("a message that the clean screen drops leaves nothing behind there",
+          "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_settings({.keep_screen_clean = true});
+  controller.handle_key(Key::H);
+  controller.tick(4.9);
+  controller.show_status_message("Added 2 visuals");
+  controller.tick(0.05);
+  REQUIRE(state.message == UiMessage::Custom);
+  REQUIRE(state.screen == UiScreen::Controls);
+  controller.tick(0.1); // The controls hide on their own.
+  REQUIRE(state.screen == UiScreen::None);
+  CHECK(state.message == UiMessage::None);
+  CHECK(state.leaving[ui::message_surface(UiScreen::Controls)] != nullptr);
+  CHECK(state.leaving[ui::message_surface(UiScreen::None)] == nullptr);
+  CHECK(state.reveals[ui::message_surface(UiScreen::None)] == 0.0F);
 }
 
 TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing it",

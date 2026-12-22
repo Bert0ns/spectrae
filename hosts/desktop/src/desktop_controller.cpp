@@ -1392,6 +1392,7 @@ void DesktopController::tick(double dt_seconds) {
       auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(message_) ||
                               screen_reader_active_)) {
     set_screen(UiScreen::None);
+    sync(); // The bare visual may not show the message, which must not start to come in then.
   }
   advance_motion(dt);
   if (state_.start_hint) {
@@ -1433,8 +1434,9 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
                        viewport.density_scale != viewport_.density_scale ||
                        viewport.text_scale != viewport_.text_scale ||
                        viewport.insets != viewport_.insets || viewport.is_tv != viewport_.is_tv;
+  const bool still = changed || viewport.reduced_motion != viewport_.reduced_motion;
   viewport_ = viewport;
-  if (changed || (viewport.reduced_motion && state_.has_leaving())) {
+  if (still) {
     drop_motion();
     ++revision_;
   }
@@ -1453,6 +1455,8 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
       reveal_settings_focus(current);
     }
     sync();
+  } else if (still) {
+    sync(); // Hosts may draw before the next tick.
   }
 }
 
