@@ -9,8 +9,8 @@
 <p align="center"><a href="https://github.com/Bert0ns/spectrae/releases/latest"><strong>Download the latest release</strong></a> or visit the <a href="https://bert0ns.github.io/spectrae/">website</a></p>
 
 <p align="center">
-  <img src="docs/images/desktop-controls.jpg" width="76%" alt="Desktop: a teal visual with the control bar along the bottom">
-  <img src="docs/images/phone-controls.jpg" width="19%" alt="Phone: an orange and black visual with the control panel at the bottom">
+  <img src="docs/images/desktop-controls.jpg" width="76%" alt="Windows: a pink and blue visual with the control bar along the bottom, music buttons included">
+  <img src="docs/images/phone-controls.jpg" width="19%" alt="Android phone: an orange and black visual with the control panel and its Music row at the bottom">
 </p>
 
 <p align="center">
@@ -21,6 +21,7 @@
 
 - Plays MilkDrop (`.milk`) visuals through [projectM](https://github.com/projectM-visualizer/projectm) and changes them by itself, every 10 seconds to 5 minutes.
 - Lets you like a visual so it comes up more often, stay on it, or never see it again.
+- Controls your music player too: previous song, play or pause, and next song, on Android phones and Windows (not Linux), in releases after 0.2.0.
 - Groups visuals by how much they move: Calm, Flow, and Wild.
 - Shows the visuals as thumbnails in a library, and imports your own `.milk` files or `.zip` archives.
 - Can skip visuals measured as fast-flashing, and lets you turn the bass reaction up or down.

@@ -27,7 +27,7 @@ import java.util.Locale
  *   MODIFY_AUDIO_SETTINGS and no per-session consent.
  * - Opt-in: `AudioPlaybackCapture` (MediaProjection) at 48 kHz stereo PCM16. Sustained silence
  *   while music is playing means the player opted out at runtime (Spotify does), so capture falls
- *   back to `Visualizer(0)` and the overlay shows a fallback banner.
+ *   back to `Visualizer(0)`, which the `Listening to` row in Settings then names.
  * - Microphone: only when the user picks it.
  *
  * Everything lands in one native `AndroidAudioSource` (the JNI bridge in
