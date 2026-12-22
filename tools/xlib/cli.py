@@ -93,10 +93,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--flashes", action="store_true", help="Also measure how often tv-safe presets flash (slow)"
     )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
-    p_android = sub.add_parser("android", help="Build the arm64-v8a APK (hosts/android)")
+    p_android = sub.add_parser("android", help="Build the arm64-v8a APK or AAB (hosts/android)")
     p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")
     p_android.add_argument("--release", action="store_true", help="Unsigned release APK")
-    p_android.add_argument("--tag", help="Release tag that sets the version (with --release)")
+    p_android.add_argument(
+        "--bundle", action="store_true", help="Release app bundle for Google Play"
+    )
+    p_android.add_argument("--tag", help="Release tag that sets the version (--release, --bundle)")
     p_release = sub.add_parser("release", help="Plan, package, and checksum a tagged release")
     actions = p_release.add_subparsers(dest="action", required=True)
     p_plan = actions.add_parser("plan", help="Validate the tag and decide whether to publish")

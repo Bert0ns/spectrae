@@ -6,6 +6,12 @@ vcpkg_installed/
 .cache/
 fixtures/audio/*.wav
 
+# Signing keys never belong in the repository
+*.keystore
+*.keystore.gpg
+*.jks
+upload_certificate.pem
+
 # Android / Gradle
 hosts/android/.gradle/
 hosts/android/build/

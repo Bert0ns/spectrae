@@ -229,12 +229,14 @@ def package_desktop(platform_name: str, version: release.Version) -> dict[str, A
     return {"artifacts": artifacts, "projectm": with_projectm, "selftest": selftest}
 
 
-def signing_config(env: dict[str, str], require: bool) -> bool:
+def signing_config(
+    env: dict[str, str], require: bool, names: tuple[str, ...] = SIGNING_VARS
+) -> bool:
     """True to sign. A partial set of secrets is an error, never a silent unsigned build."""
-    present = [name for name in SIGNING_VARS if env.get(name)]
-    if len(present) == len(SIGNING_VARS):
+    present = [name for name in names if env.get(name)]
+    if len(present) == len(names):
         return True
-    missing = ", ".join(name for name in SIGNING_VARS if name not in present)
+    missing = ", ".join(name for name in names if name not in present)
     if present or require:
         raise RuntimeError(f"missing signing secrets: {missing}")
     return False
