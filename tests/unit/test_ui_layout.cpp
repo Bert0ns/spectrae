@@ -2293,7 +2293,7 @@ TEST_CASE("Settings slider fill tracks bass reaction percentage", "[ui][layout][
   CHECK(widget(l_full, "settings_bass_fill")->rect.w == Catch::Approx(track_w));
 }
 
-// A library of 32 visuals as the starter pack has them: 9 calm, 16 flow, 7 wild, some liked.
+// A library of 32 visuals: 9 calm, 16 flow, 7 wild, some liked.
 std::vector<ui::VisualItem> pack_visuals() {
   std::vector<ui::VisualItem> visuals;
   for (std::size_t i = 0; i < 32; ++i) {

@@ -3023,9 +3023,9 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
 
 namespace {
 
-// 32 visuals as the starter pack has them, with thumbnails, moods, and a few likes.
+// About as many visuals as the starter pack has, with thumbnails, moods, and a few likes.
 std::vector<core::PresetMetadata> tv_pack() {
-  std::vector<core::PresetMetadata> presets = numbered_presets(32);
+  std::vector<core::PresetMetadata> presets = numbered_presets(100);
   for (std::size_t i = 0; i < presets.size(); ++i) {
     presets[i].avg_motion = i % 3U == 0U ? 0.01F : i % 3U == 1U ? 0.03F : 0.08F;
     presets[i].thumbnail = "thumb_" + std::to_string(i);
@@ -3243,12 +3243,12 @@ TEST_CASE("sheets on a TV: Back closes them, with More focused again after Setti
   CHECK(rig.controller.state().screen == UiScreen::None); // Back to the visual.
 }
 
-TEST_CASE("a library of 32 on a TV: every visual is reachable and OK plays it",
+TEST_CASE("a library of 100 on a TV: every visual is reachable and OK plays it",
           "[desktop][tv][library]") {
   TvRig rig;
   rig.press_key(Key::Down);
   REQUIRE(rig.controller.state().screen == UiScreen::Library);
-  REQUIRE(rig.controller.state().visuals.size() == 32U);
+  REQUIRE(rig.controller.state().visuals.size() == 100U);
   CHECK(rig.controller.state().library_cache != nullptr);
 
   const auto visual_of = [&rig](const std::string& card) -> std::string {
@@ -3285,8 +3285,8 @@ TEST_CASE("a library of 32 on a TV: every visual is reachable and OK plays it",
     }
     rig.press_key(Key::Down);
   }
-  CHECK(visuals.size() == 32U);
-  CHECK(cards.size() == 35U); // 32 and the 3 liked ones again.
+  CHECK(visuals.size() == 100U);
+  CHECK(cards.size() == 103U); // 100 and the 3 liked ones again.
 
   // Rows remember their column: three to the right in Calm, then Down, Right, and back Up.
   rig.press_key(Key::Up, 4);
@@ -3295,12 +3295,12 @@ TEST_CASE("a library of 32 on a TV: every visual is reachable and OK plays it",
   rig.press_key(Key::Right, 3);
   CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Calm, 3));
   rig.press_key(Key::Down); // Flow had the focus in its last card, and still remembers it.
-  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 10));
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 32));
   rig.press_key(Key::Left, 4);
   rig.press_key(Key::Up);
   CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Calm, 3));
   rig.press_key(Key::Down);
-  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 6));
+  CHECK(rig.focus() == ui::tv_card_id(ui::TvRow::Flow, 28));
   rig.check_lint();
 
   // The preview is the focused card's thumbnail, and nothing is loaded yet.
@@ -3324,7 +3324,7 @@ TEST_CASE("the TV library scrolls its rows and keeps the focus in view", "[deskt
   TvRig rig;
   rig.press_key(Key::Down);
   rig.press_key(Key::Up, 4);
-  rig.press_key(Key::Down, 2); // Flow, 11 cards.
+  rig.press_key(Key::Down, 2); // Flow, 33 cards.
   rig.press_key(Key::Left, 40);
   const ui::UiState& state = rig.controller.state();
   CHECK(state.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Flow)] == 0.0F);

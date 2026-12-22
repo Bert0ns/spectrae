@@ -393,19 +393,19 @@ TEST_CASE("PresetManifestRepository reads author, motion, and thumbnail when pre
   CHECK(presets[3].name == "dir/Some - id_only");
 }
 
-TEST_CASE("The bundled pack splits into 9 calm, 16 flow, and 7 wild presets",
+TEST_CASE("The bundled pack splits into 33 calm, 42 flow, and 25 wild presets",
           "[adapters][preset_manifest]") {
   PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
   const std::vector<core::PresetMetadata> presets = repo.list_presets();
-  REQUIRE(presets.size() == 32U);
+  REQUIRE(presets.size() == 100U);
   const auto count = [&presets](core::Mood mood) {
     return std::count_if(
         presets.begin(), presets.end(),
         [mood](const core::PresetMetadata& preset) { return core::mood_of(preset) == mood; });
   };
-  CHECK(count(core::Mood::Calm) == 9);
-  CHECK(count(core::Mood::Flow) == 16);
-  CHECK(count(core::Mood::Wild) == 7);
+  CHECK(count(core::Mood::Calm) == 33);
+  CHECK(count(core::Mood::Flow) == 42);
+  CHECK(count(core::Mood::Wild) == 25);
 }
 
 TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with some",
@@ -417,9 +417,9 @@ TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with 
       return p.flashes_per_second.has_value() && core::mood_of(p) == mood && !core::is_flashing(p);
     });
   };
-  CHECK(steady(core::Mood::Calm) == 9);
-  CHECK(steady(core::Mood::Flow) == 12);
-  CHECK(steady(core::Mood::Wild) == 2);
+  CHECK(steady(core::Mood::Calm) == 33);
+  CHECK(steady(core::Mood::Flow) == 38);
+  CHECK(steady(core::Mood::Wild) == 20);
 }
 
 TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest][app]") {

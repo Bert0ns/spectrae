@@ -120,7 +120,14 @@ class BuildPackTest(unittest.TestCase):
             }
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-            first = PACK.build_pack(manifest_path, presets_zip, textures_zip, out_dir, count=10)
+            listed = ["pack/cat/good_one.milk", "pack/cat/good_two.milk"]
+
+            def build_listed() -> dict:
+                return PACK.build_pack(
+                    manifest_path, presets_zip, textures_zip, out_dir, listed=listed
+                )
+
+            first = build_listed()
             self.assertEqual(first["preset_count"], 2)
             self.assertEqual(first["texture_count"], 1)
             self.assertTrue((out_dir / "textures" / "clouds.jpg").is_file())
@@ -148,7 +155,7 @@ class BuildPackTest(unittest.TestCase):
 
             # Re-running with a stale file removes it and yields the exact same version hash.
             (out_dir / "stale.txt").write_text("stale", encoding="utf-8")
-            second = PACK.build_pack(manifest_path, presets_zip, textures_zip, out_dir, count=10)
+            second = build_listed()
             self.assertEqual(first["version"], second["version"])
             self.assertFalse((out_dir / "stale.txt").exists())
 
@@ -169,11 +176,38 @@ class BuildPackTest(unittest.TestCase):
                 },
             )
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-            PACK.build_pack(manifest_path, presets_zip, textures_zip, out_dir, count=10)
+            listed.append("pack/cat/aaa_first.milk")
+            build_listed()
             updated_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
             ids_after = {p["name"]: p["id"] for p in updated_manifest["presets"]}
             for name, preset_id in ids_before.items():
                 self.assertEqual(ids_after[name], preset_id)
+
+    def test_a_listed_preset_must_be_in_the_archive_and_tv_safe(self) -> None:
+        entries = [
+            {"path": "a.milk", "tier": "tv-safe", "reason": ""},
+            {"path": "b.milk", "tier": "desktop-only", "reason": ""},
+        ]
+        manifest = {"version": 1, "presets": entries}
+        available = {"a.milk", "b.milk", "c.milk"}
+        self.assertEqual(
+            PACK.select_listed_presets(manifest, ["a.milk"], available), [entries[0]]
+        )
+        for listed, problem in (
+            (["b.milk"], "not tv-safe"),
+            (["c.milk"], "not triaged"),
+            (["d.milk"], "not in the archive"),
+            (["a.milk", "a.milk"], "listed twice"),
+            ([], "empty"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, problem):
+                PACK.select_listed_presets(manifest, listed, available)
+
+    def test_preset_list_skips_comments_and_blank_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "list.txt"
+            path.write_text("# pack\n\nx/# 1 - a.milk\n", encoding="utf-8")
+            self.assertEqual(PACK.read_preset_list(path), ["x/# 1 - a.milk"])
 
     def test_display_name_keeps_the_full_title(self) -> None:
         long_name = "AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti Warp me Oval Interpolation"
@@ -222,7 +256,12 @@ class PackThumbnailTest(unittest.TestCase):
         ]
         manifest_path.write_text(json.dumps({"version": 1, "presets": entries}), encoding="utf-8")
         return PACK.build_pack(
-            manifest_path, presets_zip, None, self.out_dir, render_thumbnails=render
+            manifest_path,
+            presets_zip,
+            None,
+            self.out_dir,
+            listed=[e["path"] for e in entries],
+            render_thumbnails=render,
         )
 
     @staticmethod
@@ -286,7 +325,7 @@ class CommittedPackTest(unittest.TestCase):
         pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
         presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
         listed = (pack / "pack_files.txt").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(len(presets), 32)
+        self.assertEqual(len(presets), len(PACK.read_preset_list(PACK.PRESET_LIST)))
         total = 0
         for p in presets:
             self.assertFalse(p["name"].endswith("..."), p["name"])

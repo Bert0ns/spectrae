@@ -400,7 +400,7 @@ Copyright JetBrains s.r.o. and Kotlin contributors. Full license text below.
 Bundled MilkDrop presets and textures
 -------------------------------------
 
-32 curated MilkDrop (.milk) presets and 3 texture files
+100 curated MilkDrop (.milk) presets and 3 texture files
 (PEcubesBW.jpg, cells.jpg, clouds.jpg) in assets/presets/, selected from the community
 MilkDrop / projectM preset collections. Original preset author attributions are
 preserved in each preset's display name and file name.
