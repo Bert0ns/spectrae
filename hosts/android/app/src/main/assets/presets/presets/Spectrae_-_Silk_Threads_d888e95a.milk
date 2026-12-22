@@ -1,0 +1,76 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fDecay=1.000000
+fGammaAdj=1.000000
+nWaveMode=0
+bAdditiveWaves=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+bTexWrap=0
+zoom=1.000000
+rot=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=0.000000
+wave_g=0.000000
+wave_b=0.000000
+ob_size=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_a=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+b1ed=0.000000
+per_frame_init_1=bs = 1; ms = 1; hs = 1; ph = 0;
+per_frame_1=k = 60 / max(fps, 10);
+per_frame_2=b = min(bass, 2.6); m = min(mid, 2.6); h = min(treb, 2.6);
+per_frame_3=bs = bs + (b - bs) * (1 - pow(if(above(b, bs), 0.72, 0.93), k));
+per_frame_4=ms = ms + (m - ms) * (1 - pow(if(above(m, ms), 0.80, 0.95), k));
+per_frame_5=hs = hs + (h - hs) * (1 - pow(if(above(h, hs), 0.60, 0.88), k));
+per_frame_6=ph = ph + k * (0.0040 + 0.0050 * max(bs - 0.5, 0));
+per_frame_7=q1 = bs; q2 = ms; q3 = hs; q4 = ph;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    // Twisting ribbons woven from fine threads, far to near.
+warp_4=`    float2 p = (uv_orig - 0.5) * aspect.xy * 2 / min(aspect.x, aspect.y);
+warp_5=`    float2 q = aspect.x < aspect.y ? float2(p.y * 0.94 + p.x * 0.34, p.x * 0.94 - p.y * 0.34) : float2(p.x * 0.97 + p.y * 0.26, p.y * 0.97 - p.x * 0.26);
+warp_6=`    float px = 3.0 * texsize.w * aspect.y / min(aspect.x, aspect.y);
+warp_7=`    float3 col = 0;
+warp_8=`    float v = q.y * 1.7 + 0.8 * sin(q.x * 1.1 + q4 * 0.3), vv = 0.5 + 0.5 * sin(v * 2.2 + 0.9 * sin(q.x * 1.7 - q4 * 0.4));
+warp_9=`    col = lerp(float3(0.012, 0.010, 0.09), float3(0.16, 0.008, 0.21), vv * vv) * 0.55;
+warp_10=`    col += float3(0.85, 0.12, 0.30) * exp(-dot(p, p) * 1.8) * (0.05 + 0.14 * q1);
+warp_11=`    for (int i = 0; i < 7; i++)
+warp_12=`    {
+warp_13=`        float z = i / 6.0, u = q.x * (1.6 - 0.75 * z) + i * 2.3, t = q4 * (0.5 + 0.5 * z) + i * 1.7;
+warp_14=`        float mid0 = 0.30 * sin(u * 1.1 + t) + 0.15 * sin(u * 2.3 - t * 1.3) * q1 + (0.5 - frac(i * 0.618 + 0.62)) * 1.5;
+warp_15=`        float tw = u * 1.5 + t * 0.8 + 0.8 * sin(u * 0.9 - t * 0.5);
+warp_16=`        float wide = (0.18 + 0.30 * z) * (0.8 + 0.25 * q2);
+warp_17=`        float c = cos(tw), hw = wide * sqrt(c * c + 0.003), s = (q.y - mid0) / hw;
+warp_18=`        float inside = smoothstep(1 + px / hw, 1, abs(s)), up = s * c / sqrt(c * c + 0.02), front = sin(tw);
+warp_19=`        float n = 24 + 14 * z, fw = n * px / hw * 1.2;
+warp_20=`        float ln = lerp(pow(0.5 + 0.5 * cos(s * n * 3.1415927), 3), 0.31, saturate(fw * 0.8));
+warp_21=`        float hue = 0.96 - 0.31 * z + 0.10 * up + 0.08 * sin(u * 0.6 + t * 0.3) + 0.05 * sin(q4 * 0.13);
+warp_22=`        float3 base = 0.5 + 0.5 * cos(6.2831853 * (hue - float3(0, 0.36, 0.69)));
+warp_23=`        float3 lite = lerp(base, float3(1.0, 0.86, 0.76), 0.55);
+warp_24=`        float fold = 0.5 + 0.5 * sin(tw + up * 1.35 + 0.6), sheen = pow(fold, 14);
+warp_25=`        float3 rib = base * base * (0.03 + 0.42 * fold * fold) * (0.35 + 1.3 * ln);
+warp_26=`        rib += lite * sheen * (0.12 + 1.35 * ln) * (0.25 + 0.65 * q3);
+warp_27=`        rib += lite * exp(-abs(1 - abs(s)) * hw * 170) * (0.12 + 0.95 * fold * fold) + base * 0.03 / (abs(c) + 0.05) * ln;
+warp_28=`        rib *= (0.30 + 0.90 * z) * (0.85 + 0.15 * front);
+warp_29=`        col = lerp(col, rib, inside * (0.50 + 0.30 * fold)) + rib * inside * 0.35;
+warp_30=`        col *= 1 - 0.45 * (1 - inside) * exp(-max(abs(s) - 1, 0) * hw * 16) * z;
+warp_31=`    }
+warp_32=`    ret = sqrt(saturate(col * 0.5));
+warp_33=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float3 c = tex2D(sampler_main, uv).xyz, g = GetBlur2(uv);
+comp_4=`    c = c * c * 1.7 + g * g * 1.3;
+comp_5=`    c = 1 - exp(-c * 1.8);
+comp_6=`    ret = pow(max(c, 0), 0.72) + (tex2D(sampler_noise_lq, uv * texsize.xy / 256).x - 0.5) / 160;
+comp_7=`}

@@ -335,13 +335,13 @@ TEST_CASE("No sound yet without the permission offers both buttons to the D-pad"
   check_walk(tv, {"allow_access", "got_it"});
 }
 
-TEST_CASE("the D-pad reaches all 101 visuals of the bundled library and OK plays one",
+TEST_CASE("the D-pad reaches all 105 visuals of the bundled library and OK plays one",
           "[android][tv][library]") {
   Tv tv;
   tv.press(kDown);
   REQUIRE(tv.screen() == UiScreen::Library);
   const std::vector<ui::VisualItem>& visuals = tv.controller.state().visuals;
-  REQUIRE(visuals.size() == 101U);
+  REQUIRE(visuals.size() == 105U);
 
   const Walk walk(tv.controller);
   const std::vector<ui::TvRowItems> rows = ui::tv_rows(visuals, ui::LibraryFilter::All);
@@ -353,7 +353,7 @@ TEST_CASE("the D-pad reaches all 101 visuals of the bundled library and OK plays
     REQUIRE(index.has_value());
     reached.insert(visuals[*index].id);
   }
-  CHECK(reached.size() == 101U);
+  CHECK(reached.size() == 105U);
 
   const std::string last = ui::tv_card_id(rows.back().row, rows.back().items.size() - 1U);
   choose(tv, last);

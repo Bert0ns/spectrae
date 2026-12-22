@@ -2,7 +2,7 @@
   "version": 1,
   "generated_by": "spectrae_pack",
   "counts": {
-    "tv_safe": 100,
+    "tv_safe": 104,
     "desktop_only": 0,
     "blocked": 0
   },
@@ -682,6 +682,62 @@
       "reason": "",
       "flashes_per_second": 0,
       "thumbnail": "thumbnails/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.jpg"
+    },
+    {
+      "id": "presets/Spectrae_-_Event_Horizon_88257564",
+      "name": "Spectrae - Event Horizon",
+      "author": "Spectrae",
+      "path": "presets/Spectrae_-_Event_Horizon_88257564.milk",
+      "tier": "tv-safe",
+      "complexity_score": 100,
+      "mean_luminance": 0.13688,
+      "avg_motion": 0.009265,
+      "reason": "",
+      "license": "AGPL-3.0-only",
+      "flashes_per_second": 0,
+      "thumbnail": "thumbnails/Spectrae_-_Event_Horizon_88257564.jpg"
+    },
+    {
+      "id": "presets/Spectrae_-_Lotus_3c22b1d4",
+      "name": "Spectrae - Lotus",
+      "author": "Spectrae",
+      "path": "presets/Spectrae_-_Lotus_3c22b1d4.milk",
+      "tier": "tv-safe",
+      "complexity_score": 89,
+      "mean_luminance": 0.180354,
+      "avg_motion": 0.008956,
+      "reason": "",
+      "license": "AGPL-3.0-only",
+      "flashes_per_second": 0,
+      "thumbnail": "thumbnails/Spectrae_-_Lotus_3c22b1d4.jpg"
+    },
+    {
+      "id": "presets/Spectrae_-_Northern_Lake_f009597f",
+      "name": "Spectrae - Northern Lake",
+      "author": "Spectrae",
+      "path": "presets/Spectrae_-_Northern_Lake_f009597f.milk",
+      "tier": "tv-safe",
+      "complexity_score": 97,
+      "mean_luminance": 0.248455,
+      "avg_motion": 0.010497,
+      "reason": "",
+      "license": "AGPL-3.0-only",
+      "flashes_per_second": 1,
+      "thumbnail": "thumbnails/Spectrae_-_Northern_Lake_f009597f.jpg"
+    },
+    {
+      "id": "presets/Spectrae_-_Silk_Threads_d888e95a",
+      "name": "Spectrae - Silk Threads",
+      "author": "Spectrae",
+      "path": "presets/Spectrae_-_Silk_Threads_d888e95a.milk",
+      "tier": "tv-safe",
+      "complexity_score": 100,
+      "mean_luminance": 0.215547,
+      "avg_motion": 0.009408,
+      "reason": "",
+      "license": "AGPL-3.0-only",
+      "flashes_per_second": 2,
+      "thumbnail": "thumbnails/Spectrae_-_Silk_Threads_d888e95a.jpg"
     },
     {
       "id": "presets/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab",

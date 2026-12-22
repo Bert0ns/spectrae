@@ -28,6 +28,10 @@ MINIZ_VERSION = "3.0.2"
 NANOSVG_COMMIT = "239e102"
 PLATFORMS = ("linux", "windows", "android")
 
+# The `license` that build_pack.py gives Spectrae's own presets in the pack manifest. A community
+# preset has no such field.
+OWNED_LICENSE = "AGPL-3.0-only"
+
 
 def _text(name: str) -> str:
     return (LICENSE_DIR / name).read_text(encoding="utf-8").rstrip("\n")
@@ -156,13 +160,22 @@ def _preset_credits(presets: list[dict]) -> list[str]:
     return [f"- {author}: {title}" for author, title in credits]
 
 
-def _preset_section(platform_name: str, pack_dir: Path) -> str:
-    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+def _own_preset_section(platform_name: str, presets: list[dict]) -> str:
+    root = "assets/presets/" if platform_name == "android" else "presets/"
+    return _section(
+        "Spectrae's own MilkDrop presets",
+        f"""{len(presets)} of the MilkDrop (.milk) presets in {root} were written for Spectrae. They are
+part of it and under the same license, AGPL-3.0-only:""",
+        "\n".join(_preset_credits(presets)),
+    )
+
+
+def _community_preset_section(platform_name: str, pack_dir: Path, presets: list[dict]) -> str:
     textures = sorted(p.name for p in (pack_dir / "textures").glob("*") if p.is_file())
     root = "assets/presets/" if platform_name == "android" else "presets/"
     return _section(
-        "Bundled MilkDrop presets and textures",
-        f"""{len(manifest['presets'])} MilkDrop (.milk) presets and {len(textures)} texture files
+        "Community MilkDrop presets and textures",
+        f"""{len(presets)} MilkDrop (.milk) presets and {len(textures)} texture files
 ({', '.join(textures)}) in {root}, made by the community and taken from the
 projectM collections presets-cream-of-the-crop and presets-milkdrop-texture-pack:
 https://github.com/projectM-visualizer""",
@@ -173,7 +186,7 @@ assumption that presets shared freely for two decades are in the public domain."
 https://github.com/Bert0ns/spectrae/issues""",
         """Preset credits, as author: title, taken from the preset names ("unknown" if the name
 credits nobody). The authors of the textures are unknown.""",
-        "\n".join(_preset_credits(manifest["presets"])),
+        "\n".join(_preset_credits(presets)),
     )
 
 
@@ -182,6 +195,9 @@ def build_notice(platform_name: str, *, with_projectm: bool = True, pack_dir: Pa
     if platform_name not in PLATFORMS:
         raise ValueError(f"unknown platform: {platform_name}")
     licenses = "assets/licenses" if platform_name == "android" else "licenses"
+    presets = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))["presets"]
+    owned = [preset for preset in presets if preset.get("license") == OWNED_LICENSE]
+    community = [preset for preset in presets if preset not in owned]
     sections = [
         f"""Spectrae
 ========
@@ -189,11 +205,14 @@ def build_notice(platform_name: str, *, with_projectm: bool = True, pack_dir: Pa
 Copyright (C) 2026 Davide Bertoni
 License: GNU Affero General Public License, Version 3 only (AGPL-3.0-only)
 Full license text: {licenses}/{'AGPL-3.0.txt' if platform_name == 'android' else 'LICENSE'}
-Source: https://github.com/Bert0ns/spectrae (release tags match release versions)
-
-Third-party software notices
-============================"""
+Source: https://github.com/Bert0ns/spectrae (release tags match release versions)"""
     ]
+    if owned:
+        sections.append(_own_preset_section(platform_name, owned))
+    sections.append(
+        """Third-party software notices
+============================"""
+    )
     if with_projectm:
         sections += _projectm_sections(platform_name)
     sections += _sdl_sections(platform_name)
@@ -220,7 +239,7 @@ Visual Studio license terms. They are system libraries, not part of Spectrae."""
                 "Copyright JetBrains s.r.o. and Kotlin contributors. Full license text below.",
             )
         )
-    sections.append(_preset_section(platform_name, pack_dir))
+    sections.append(_community_preset_section(platform_name, pack_dir, community))
     if with_projectm or platform_name == "android":
         sections.append(_section("Apache License, Version 2.0", _text("apache-2.0.txt")))
     return "\n\n\n".join(sections) + "\n"

@@ -8,5 +8,7 @@ tools/githooks/* text eol=lf
 *.ico binary
 # pack_version.txt is a hash of these bytes.
 hosts/android/app/src/main/assets/presets/** -text
+# Their sources: a preset's id is a hash of these bytes.
+assets/visuals/*.milk -text
 # git archive writes the version of the exported commit into it.
 cmake/archive_version.txt export-subst

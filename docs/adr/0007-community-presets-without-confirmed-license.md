@@ -5,9 +5,9 @@
 
 ## Context
 
-Spectrae's visuals come from community work:
+Most of Spectrae's visuals come from community work:
 
-- Every package ships the preset pack: 100 `.milk` presets and 3 textures. The releases v0.1.0 and v0.2.0 hold an earlier pack of 32 presets.
+- Every package ships the preset pack: 100 community `.milk` presets with 3 textures, and 4 presets written for Spectrae ([below](#spectraes-own-presets)). This ADR's risk is about the community files only. The releases v0.1.0 and v0.2.0 hold an earlier pack of 32 presets.
 - The repository carries the full collections: `assets/presets.zip` (9,795 presets from [presets-cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) at commit `0180df21f5e0bd39b9060cc5de420ed2f1f9e509`) and `assets/textures.zip` (66 textures from [presets-milkdrop-texture-pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack)).
 
 Neither has a confirmed license. Checked on 2026-12-22:
@@ -25,6 +25,10 @@ Neither has a confirmed license. Checked on 2026-12-22:
 2. **They are not under Spectrae's license.** `AGPL-3.0-only` ([ADR-0005](0005-agpl-3-only-license.md)) does not cover them. `NOTICE.txt`, in every package and under About in the app, says so, and [`assets/NOTICE.md`](../../assets/NOTICE.md) says it for the two archives.
 3. **Credit the authors.** `tools/pack/build_notice.py` lists every bundled preset with its author, read from the pack manifest, and a test fails while the committed `NOTICE.txt` is stale. The author is the part of the preset name before the first ` - `. A name without it gets an entry in `NAMED_AUTHORS` (`tools/pack/build_pack.py`) only if the name or the file says who made it, and is `unknown` otherwise. The textures name no author.
 4. **Removal requests come through [GitHub Issues](https://github.com/Bert0ns/spectrae/issues).** No email address is published.
+
+## Spectrae's own presets
+
+The presets in `assets/visuals/` (Event Horizon, Lotus, Northern Lake, and Silk Threads) were written from scratch for Spectrae, with no code from community presets or shader sites and no texture files. They are part of Spectrae and under `AGPL-3.0-only`, like the rest of the source. The pack manifest gives them `"license": "AGPL-3.0-only"`, a field that no community preset has, and `NOTICE.txt` lists them apart from the community presets, before the third-party notices. The project can also use pictures of them in a store listing, which it cannot do for community presets.
 
 ## Removal requests
 
@@ -59,4 +63,4 @@ A rights holder opens an issue that names the presets or textures. The request d
 - Credits come from preset names, so a remix can credit the wrong person or leave people out.
 - Removal covers the current tree and later releases. Published releases, git history, forks, and copies already downloaded keep the file.
 - A preset that upstream removes stays in the pinned archive until someone updates or edits it.
-- Spectrae cannot license these files to anyone, so a commercial license of Spectrae would not include them.
+- Spectrae cannot license these files to anyone, so a commercial license of Spectrae would not include them. Its own presets are not affected.

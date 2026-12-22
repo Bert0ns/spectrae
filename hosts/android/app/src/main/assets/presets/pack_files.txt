@@ -51,6 +51,10 @@ presets/Royal_-_Mashup_13_27b2cb71.milk
 presets/Royal_-_Mashup_41_d7cd636f.milk
 presets/Serge_martin_-_crystal_palace001_ffdc656a.milk
 presets/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.milk
+presets/Spectrae_-_Event_Horizon_88257564.milk
+presets/Spectrae_-_Lotus_3c22b1d4.milk
+presets/Spectrae_-_Northern_Lake_f009597f.milk
+presets/Spectrae_-_Silk_Threads_d888e95a.milk
 presets/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab.milk
 presets/Stahlregen_-_Dots_Pixels_-_more_blur_82a5f721.milk
 presets/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360.milk
@@ -154,6 +158,10 @@ thumbnails/Royal_-_Mashup_13_27b2cb71.jpg
 thumbnails/Royal_-_Mashup_41_d7cd636f.jpg
 thumbnails/Serge_martin_-_crystal_palace001_ffdc656a.jpg
 thumbnails/Shifter_EoS_Phat_-_Fractical_dancer_shattered_mind_c5d7647c.jpg
+thumbnails/Spectrae_-_Event_Horizon_88257564.jpg
+thumbnails/Spectrae_-_Lotus_3c22b1d4.jpg
+thumbnails/Spectrae_-_Northern_Lake_f009597f.jpg
+thumbnails/Spectrae_-_Silk_Threads_d888e95a.jpg
 thumbnails/Stahlregen_-_Do_the_Wave_V2_minimal_-_W_aa5d4aab.jpg
 thumbnails/Stahlregen_-_Dots_Pixels_-_more_blur_82a5f721.jpg
 thumbnails/Stahlregen_-_Spiral_Oh_god_my_eyes_it_burns_-_rainbow_e_86ad3360.jpg

@@ -287,6 +287,11 @@ def run_android(
             payload["error"] = str(exc)
     elif ok:
         apk_error = apk_check.check_apk(built_apk, apk_check.find_zipalign(sdk), payload)
+        if not apk_error:
+            try:
+                release_package.check_apk_contents(built_apk)
+            except RuntimeError as exc:
+                apk_error = str(exc)
         if apk_error:
             ok = False
             payload["error"] = apk_error

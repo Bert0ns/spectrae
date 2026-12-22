@@ -6,6 +6,19 @@ License: GNU Affero General Public License, Version 3 only (AGPL-3.0-only)
 Full license text: assets/licenses/AGPL-3.0.txt
 Source: https://github.com/Bert0ns/spectrae (release tags match release versions)
 
+
+Spectrae's own MilkDrop presets
+-------------------------------
+
+4 of the MilkDrop (.milk) presets in assets/presets/ were written for Spectrae. They are
+part of it and under the same license, AGPL-3.0-only:
+
+- Spectrae: Event Horizon
+- Spectrae: Lotus
+- Spectrae: Northern Lake
+- Spectrae: Silk Threads
+
+
 Third-party software notices
 ============================
 
@@ -397,8 +410,8 @@ Kotlin standard library (Apache-2.0)
 Copyright JetBrains s.r.o. and Kotlin contributors. Full license text below.
 
 
-Bundled MilkDrop presets and textures
--------------------------------------
+Community MilkDrop presets and textures
+---------------------------------------
 
 100 MilkDrop (.milk) presets and 3 texture files
 (PEcubesBW.jpg, cells.jpg, clouds.jpg) in assets/presets/, made by the community and taken from the

@@ -1,0 +1,93 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fDecay=1.000000
+fGammaAdj=1.000000
+nWaveMode=0
+bAdditiveWaves=0
+fWaveAlpha=0.000000
+fWaveScale=1.000000
+bTexWrap=0
+zoom=1.000000
+rot=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+wave_r=0.000000
+wave_g=0.000000
+wave_b=0.000000
+ob_size=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_a=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+b1ed=0.000000
+per_frame_init_1=bs = 1; ms = 1; hs = 1; ph = 0;
+per_frame_1=k = 60 / max(fps, 10);
+per_frame_2=b = min(bass, 2.6); m = min(mid, 2.6); h = min(treb, 2.6);
+per_frame_3=bs = bs + (b - bs) * (1 - pow(if(above(b, bs), 0.72, 0.93), k));
+per_frame_4=ms = ms + (m - ms) * (1 - pow(if(above(m, ms), 0.80, 0.95), k));
+per_frame_5=hs = hs + (h - hs) * (1 - pow(if(above(h, hs), 0.60, 0.88), k));
+per_frame_6=ph = ph + k * (0.0022 + 0.0028 * max(ms - 0.4, 0));
+per_frame_7=q1 = bs; q2 = ms; q3 = hs; q4 = ph;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    // Curtains of light over a mountain lake. The lake reuses the sky ray, mirrored.
+warp_4=`    float2 p = (uv_orig - 0.5) * aspect.xy * 2 / min(aspect.x, aspect.y);
+warp_5=`    float dither = frac(tex2D(sampler_noise_lq, uv_orig * texsize.xy / 256).x + frame * 0.618034);
+warp_6=`    float hz = 0.62, y = hz - p.y, lake = step(y, 0), ya = abs(y);
+warp_7=`    float ripple = tex2D(sampler_noise_hq, float2(p.x * 0.10 / (ya + 0.12), 0.35 / (ya + 0.06) + q4 * 1.5)).x - 0.5;
+warp_8=`    float2 sp = float2(p.x, ya) + lake * ripple * float2(0.05, 0.16) * (0.3 + 0.8 * q2) * smoothstep(0, 0.25, ya);
+warp_9=`    float3 dir = normalize(float3(sp.x, sp.y + 0.02, 1.25)), col = 0;
+warp_10=`    for (int i = 0; i < 18; i++)
+warp_11=`    {
+warp_12=`        float f = (i + dither) / 18.0, h = 0.75 + 1.1 * f;
+warp_13=`        float2 g = dir.xz * h / (dir.y + 0.22);
+warp_14=`        float2 w = g * float2(1.25, 0.9) + float2(q4 * 0.35, q4 * 0.2);
+warp_15=`        w += 0.50 * sin(w.yx * 1.4 + float2(q4 * 0.9, 1.0)) + 0.20 * sin(w.yx * 3.3 - q4 * 1.2);
+warp_16=`        float band = abs(sin(w.x * 1.9 + 0.5 * sin(w.y * 0.8 + q4 * 0.4) + 0.6));
+warp_17=`        float4 ray = tex2D(sampler_noise_hq, float2(w.y * 0.21 + w.x * 0.02, q4 * 0.03));
+warp_18=`        float ray2 = tex2D(sampler_noise_hq, float2(w.y * 0.95, q4 * 0.07)).y;
+warp_19=`        float str = ray.x * 0.55 + ray2 * 0.45;
+warp_20=`        float cur = exp(-band * 13) * (0.04 + 4.2 * str * str * str * (0.45 + 0.55 * q3)) + exp(-band * 2.6) * 0.035;
+warp_21=`        float fade = exp(-f * (5.0 - 1.6 * min(q1, 2.2))) * smoothstep(0, 0.07, f);
+warp_22=`        float3 tint = lerp(float3(0.08, 1.0, 0.45), float3(0.10, 0.45, 1.0), smoothstep(0.12, 0.55, f));
+warp_23=`        tint = lerp(tint, float3(0.85, 0.12, 0.85), smoothstep(0.30, 0.75, f + 0.15 * sin(w.y + q4)));
+warp_24=`        tint.xz *= 0.45 + 0.60 * q2;
+warp_25=`        col += tint * cur * fade * exp(-dot(g, g) * 0.03);
+warp_26=`    }
+warp_27=`    col *= 0.867 * (0.66 + 0.34 * min(q1, 2.2));
+warp_28=`    col *= 1.15 / (1 + 0.50 * max(col.x, max(col.y, col.z)));
+warp_29=`    float3 sky = lerp(float3(0.015, 0.09, 0.14), float3(0.008, 0.012, 0.06), saturate(ya * 0.8));
+warp_30=`    float2 gp = sp * 17, id = floor(gp);
+warp_31=`    float4 rnd = tex2D(sampler_pw_noise_lq, (id + 0.5) / 256);
+warp_32=`    float2 d = frac(gp) - 0.5 - (rnd.xy - 0.5) * 0.7;
+warp_33=`    col += sky + pow(rnd.z, 14) * (0.5 + 0.5 * q3 * (0.6 + 0.4 * sin(time * 3 * rnd.x + rnd.y * 40))) * 0.010 / (dot(d, d) * 2 + 0.002) * (1 - 0.8 * lake) * smoothstep(0.4, 0.1, length(d)) * smoothstep(0.1, 0.5, ya);
+warp_34=`    for (int j = 0; j < 3; j++)
+warp_35=`    {
+warp_36=`        float x = p.x * (0.035 + 0.018 * j) + 0.23 + j * 0.37;
+warp_37=`        float ridge = tex2D(sampler_noise_hq, float2(x, 0.3)).x * 0.42 + tex2D(sampler_noise_hq, float2(x * 3.7, 0.6)).y * 0.16 + tex2D(sampler_noise_hq, float2(x * 13, 0.8)).z * 0.05;
+warp_38=`        ridge = ridge * (1.0 - 0.27 * j) - 0.02;
+warp_39=`        float drop = ridge - ya;
+warp_40=`        float crag = tex2D(sampler_noise_hq, float2(x * 9 + drop * 0.25, ya * 0.6 + j * 0.3)).w * 0.55 + tex2D(sampler_noise_hq, float2(x * 31 - drop * 0.7, ya * 1.9)).x * 0.45;
+warp_41=`        float m = smoothstep(0, 0.006, drop);
+warp_42=`        float3 rock = lerp(float3(0.015, 0.05, 0.10), float3(0.002, 0.006, 0.014), j * 0.5) + float3(0.02, 0.13, 0.11) * exp(-ya * 11) * (0.5 + 0.4 * q1) * (1 - j * 0.4);
+warp_43=`        rock += float3(0.06, 0.20, 0.25) * smoothstep(0.30, 0.75, crag + 0.25 - drop * 1.6) * smoothstep(0.05, 0.30, ya) * (1.0 - 0.38 * j);
+warp_44=`        col = lerp(col, rock, m);
+warp_45=`    }
+warp_46=`    col *= 1 - lake * (0.30 + 0.25 * saturate(ya));
+warp_47=`    col += float3(0.05, 0.30, 0.30) * exp(-ya * 22) * (0.10 + 0.14 * exp(-p.x * p.x * 3));
+warp_48=`    float3 old = tex2D(sampler_main, uv_orig).xyz;
+warp_49=`    ret = lerp(old, sqrt(saturate(col * 0.5)), 0.22) + (dither - 0.5) / 255;
+warp_50=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float3 c = tex2D(sampler_main, uv).xyz, g = GetBlur1(uv);
+comp_4=`    c = c * c * 1.9 + g * g * 0.8;
+comp_5=`    c = 1 - exp(-c * 1.8);
+comp_6=`    ret = pow(max(c, 0), 0.75) + (tex2D(sampler_noise_lq, uv * texsize.xy / 256).x - 0.5) / 160;
+comp_7=`}

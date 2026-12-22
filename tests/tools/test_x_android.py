@@ -16,7 +16,7 @@ from unittest import mock
 
 import xlib_path  # noqa: F401 (puts tools/ on sys.path)
 
-from xlib import android, apk_check, common, lock
+from xlib import android, apk_check, common, lock, release_package
 
 
 def make_elf(load_aligns: list[int]) -> bytes:
@@ -144,6 +144,7 @@ class XAndroidTest(unittest.TestCase):
         zipalign_rc: int | None = None,
         permissions: tuple[str, ...] = (RECORD_AUDIO,),
         manifest_tree: str = "E: manifest (line=2)\n",
+        contents_error: str | None = None,
     ):
         """Runs ./x android with Gradle faked. `zipalign_rc` None means no zipalign in the SDK."""
         sdk = make_sdk(tmp)
@@ -186,6 +187,10 @@ class XAndroidTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(android, "ensure_sdl3_source"))
             stack.enter_context(mock.patch.object(lock, "acquire_build_lock", contextlib.nullcontext))
             stack.enter_context(mock.patch.object(subprocess, "run", side_effect=fake_run))
+            error = RuntimeError(contents_error) if contents_error else None
+            stack.enter_context(
+                mock.patch.object(release_package, "check_apk_contents", side_effect=error)
+            )
             rc, payload, lines = android.run_android(2)
         report = json.loads((out_dir / "android.json").read_text(encoding="utf-8"))
         return rc, payload, lines, report, calls
@@ -203,6 +208,15 @@ class XAndroidTest(unittest.TestCase):
         self.assertLessEqual(len(lines), 10)
         self.assertIn("--max-workers=2", calls[0])
         self.assertEqual(payload["cmake_version"], "3.28.3")
+
+    def test_run_android_fails_when_the_apk_lacks_a_visual(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            libs = {"lib/arm64-v8a/libspectrae.so": make_elf([16384, 16384])}
+            error = "the package is missing: assets/presets/presets/a.milk"
+            rc, _payload, lines, report, _calls = self._run(Path(tmp), 0, libs, contents_error=error)
+        self.assertEqual(rc, 1)
+        self.assertEqual((report["status"], report["error"]), ("fail", error))
+        self.assertIn(error, lines[0])
 
     def test_run_android_fails_on_gradle_error_within_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

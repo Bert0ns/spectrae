@@ -210,9 +210,9 @@ Three buttons for the music another app plays (Spotify, for example): `Previous 
 
 Five pools: Calm, Flow, Wild, Everything (default), Liked.
 
-| Mood | `avg_motion` from triage | In the current pack of 100, without Spectrum bars |
+| Mood | `avg_motion` from triage | In the current pack of 104, without Spectrum bars |
 |---|---|---|
-| Calm | < 0.020 | 33 |
+| Calm | < 0.020 | 37 |
 | Flow | 0.020 to < 0.045, or unknown | 42 |
 | Wild | >= 0.045 | 25 |
 
