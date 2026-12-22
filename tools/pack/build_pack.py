@@ -15,11 +15,16 @@ a self-contained pack directory:
     thumbnails/*.jpg   One 400x225 picture per preset, rendered by spectrae_thumbnails, plus
                      spectrum_bars.jpg for the visual that the app draws itself
 
-Rebuild the committed pack with:
+Rebuild the committed pack from scratch with:
 
   ./x build && python3 tools/pack/build_pack.py
 
-To drop or add a preset, edit preset_list.txt and run that again.
+To add a preset, add it to preset_list.txt and run that. To exclude one (ADR-0007), run:
+
+  python3 tools/pack/build_pack.py --exclude "<preset name>"
+
+That drops it from preset_list.txt and reuses the measurements and pictures of the committed pack,
+so it needs no build. Both commands also rewrite the APK's NOTICE.txt.
 """
 
 from __future__ import annotations
@@ -41,7 +46,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRESET_LIST = Path(__file__).resolve().parent / "preset_list.txt"
 sys.path.insert(0, str(REPO_ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import build_notice  # noqa: E402
 from xlib import build, procutil  # noqa: E402
 
 MAX_THUMBNAIL_BYTES = 40 * 1024
@@ -116,10 +123,21 @@ def clean_display_name(name: str) -> str:
     return re.sub(r" +", " ", "".join(kept)).strip() or "Untitled Preset"
 
 
+# Names without " - " that still name their author. Add one only if the name or the file says who.
+NAMED_AUTHORS = {
+    "Aderrasi-spirits": "Aderrasi",
+    "Idiot24-7-gohtsthirdeye": "Idiot24-7",
+    "Mig_Oscilloscope008": "Mig",
+    "Phat+fiShbRaiN_Mandala_Bare_No_Border_mix": "Phat+fiShbRaiN",
+}
+
+
 def preset_author(display_name: str) -> str:
-    """The part before the first " - ", or "" when the name does not credit anyone."""
+    """The part before the first " - ", else the one in NAMED_AUTHORS, else ""."""
     author, separator, _title = display_name.removeprefix("$$$ ").partition(" - ")
-    return author.replace("_", " ").strip() if separator else ""
+    if not separator:
+        return NAMED_AUTHORS.get(display_name, "")
+    return author.replace("_", " ").strip()
 
 
 def extract_sampler_references(milk_text: str) -> tuple[set[str], bool]:
@@ -141,6 +159,14 @@ def read_preset_list(path: Path) -> list[str]:
     return [line for line in lines if line.strip() and not line.startswith("#")]
 
 
+def remove_from_list(path: Path, kept: list[str]) -> None:
+    """Drops the presets that are not in `kept`, leaving comments and order alone."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    dropped = set(read_preset_list(path)) - set(kept)
+    text = "".join(f"{line}\n" for line in lines if line not in dropped)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def select_listed_presets(
     manifest: dict[str, Any], listed: list[str], available_milk_paths: set[str]
 ) -> list[dict[str, Any]]:
@@ -160,6 +186,46 @@ def select_listed_presets(
     if problems or not listed:
         raise RuntimeError("; ".join(problems) or "the preset list is empty")
     return [by_path[path] for path in sorted(listed)]
+
+
+def exclude_presets(listed: list[str], names: list[str]) -> list[str]:
+    """`listed` without the named presets. A name is an archive path, a file name without ".milk",
+    or the name the app shows."""
+    kept = listed
+    for name in names:
+        rest = [
+            path
+            for path in kept
+            if name not in (path, Path(path).stem, clean_display_name(Path(path).stem))
+        ]
+        if len(rest) == len(kept):
+            raise RuntimeError(f"not in the preset list: {name}")
+        kept = rest
+    return kept
+
+
+def committed_measurements(pack_dir: Path, listed: list[str], presets_zip: Path) -> dict[str, Any]:
+    """A triage manifest of `listed`, read back from the pack in `pack_dir`."""
+    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+    by_id = {entry["id"]: entry for entry in manifest["presets"]}
+    entries = []
+    with zipfile.ZipFile(presets_zip) as pz:
+        for path in listed:
+            name = Path(path).stem
+            entry = by_id.get(f"presets/{stable_preset_stem(name, pz.read(path))}")
+            if entry is None:
+                raise RuntimeError(f"not in the committed pack, rebuild without --exclude: {path}")
+            entries.append(entry | {"name": name, "path": path})
+    return {"version": 1, "presets": entries}
+
+
+def committed_thumbnails(pack_dir: Path) -> ThumbnailRenderer:
+    """The pictures of the pack in `pack_dir`, in place of rendering them again."""
+
+    def render(_selected: Path) -> dict[str, bytes]:
+        return {path.stem: path.read_bytes() for path in (pack_dir / "thumbnails").glob("*.jpg")}
+
+    return render
 
 
 def compute_pack_version(files: dict[str, bytes]) -> str:
@@ -425,23 +491,42 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="spectrae_thumbnails binary (default: the one `./x build` makes)",
     )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        metavar="NAME",
+        help="Drop a preset from the list and rebuild from the committed pack (repeatable)",
+    )
     args = parser.parse_args(argv)
 
-    build_dir, config = build.load_preset_info(build.default_preset())
-
     def find_tool(name: str, given: Path | None = None) -> Path:
+        build_dir, config = build.load_preset_info(build.default_preset())
         binary = given or build.find_tool_binary(build_dir, config, name)
         if binary is None or not binary.is_file():
             parser.error(f"{name} not found; run ./x build (Linux, with libprojectM)")
         return binary.resolve()
 
-    thumbnails_bin = find_tool("spectrae_thumbnails", args.thumbnails_bin)
+    if args.exclude and args.manifest:
+        parser.error("--exclude reads the committed pack, not --manifest")
     textures_zip = args.textures_zip if args.textures_zip.is_file() else None
     listed = read_preset_list(args.list)
 
+    if args.exclude:
+        try:
+            listed = exclude_presets(listed, args.exclude)
+        except RuntimeError as exc:
+            parser.error(str(exc))
+        render = committed_thumbnails(args.out_dir)
+    else:
+        render = thumbnail_renderer(find_tool("spectrae_thumbnails", args.thumbnails_bin))
+
     with tempfile.TemporaryDirectory() as tmp:
         manifest_path = args.manifest
-        if manifest_path is None:
+        if args.exclude:
+            manifest_path = Path(tmp) / "manifest.json"
+            committed = committed_measurements(args.out_dir, listed, args.presets_zip)
+            manifest_path.write_text(json.dumps(committed), encoding="utf-8")
+        elif manifest_path is None:
             manifest_path = Path(tmp) / "manifest.json"
             print(f"triaging {len(listed)} presets with flash measurement...", flush=True)
             triage_listed_presets(
@@ -453,8 +538,12 @@ def main(argv: list[str] | None = None) -> int:
             textures_zip,
             args.out_dir,
             listed=listed,
-            render_thumbnails=thumbnail_renderer(thumbnails_bin),
+            render_thumbnails=render,
         )
+    if args.exclude:
+        remove_from_list(args.list, listed)
+    if args.out_dir.resolve() == build_notice.PACK_DIR:
+        build_notice.main()
     if summary["unmeasured_flashes"]:
         print(
             f"warning: {summary['unmeasured_flashes']} presets have no flashes_per_second, so the "

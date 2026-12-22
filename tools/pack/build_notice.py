@@ -145,17 +145,36 @@ Upstream source: https://github.com/memononen/nanosvg (commit {NANOSVG_COMMIT})"
     ]
 
 
+def _preset_credits(presets: list[dict]) -> list[str]:
+    """One list item per preset, sorted by author, the uncredited ones last."""
+    credits = []
+    for preset in presets:
+        name = preset["name"].removeprefix("$$$ ")
+        _prefix, separator, rest = name.partition(" - ")
+        credits.append((preset["author"] or "unknown", rest if separator else name))
+    credits.sort(key=lambda c: (c[0] == "unknown", c[0].casefold(), c[1].casefold()))
+    return [f"- {author}: {title}" for author, title in credits]
+
+
 def _preset_section(platform_name: str, pack_dir: Path) -> str:
     manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
     textures = sorted(p.name for p in (pack_dir / "textures").glob("*") if p.is_file())
     root = "assets/presets/" if platform_name == "android" else "presets/"
-    lines = [
-        f"{len(manifest['presets'])} curated MilkDrop (.milk) presets and {len(textures)} texture files",
-        f"({', '.join(textures)}) in {root}, selected from the community",
-        "MilkDrop / projectM preset collections. Original preset author attributions are",
-        "preserved in each preset's display name and file name.",
-    ]
-    return _section("Bundled MilkDrop presets and textures", "\n".join(lines))
+    return _section(
+        "Bundled MilkDrop presets and textures",
+        f"""{len(manifest['presets'])} MilkDrop (.milk) presets and {len(textures)} texture files
+({', '.join(textures)}) in {root}, made by the community and taken from the
+projectM collections presets-cream-of-the-crop and presets-milkdrop-texture-pack:
+https://github.com/projectM-visualizer""",
+        """No license is confirmed for these presets and textures. Spectrae's AGPL-3.0-only license
+does not cover them, and their authors may hold the copyright. Spectrae includes them on the
+assumption that presets shared freely for two decades are in the public domain.""",
+        """If you made one of them and want it removed, open an issue that names it:
+https://github.com/Bert0ns/spectrae/issues""",
+        """Preset credits, as author: title, taken from the preset names ("unknown" if the name
+credits nobody). The authors of the textures are unknown.""",
+        "\n".join(_preset_credits(manifest["presets"])),
+    )
 
 
 def build_notice(platform_name: str, *, with_projectm: bool = True, pack_dir: Path = PACK_DIR) -> str:
