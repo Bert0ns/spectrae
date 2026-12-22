@@ -174,7 +174,8 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
       if (target != targets.rend()) {
         continue; // The target's own label already names what is drawn on it.
       }
-      node.label = without_countdown(widget.label);
+      node.label = without_countdown(widget.accessible_label.empty() ? widget.label
+                                                                     : widget.accessible_label);
       node.role = AccessibilityRole::Text;
     }
     if (node.label.empty()) {
@@ -289,7 +290,7 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
     controller.set_screen_reader_active(active);
     seen_revision_.reset();
     seen_message_ = controller.state().message;
-    seen_status_serial_ = controller.status_message_serial();
+    seen_message_serial_ = controller.message_serial();
     const std::lock_guard lock(mutex_);
     pending_.clear(); // Taps from before the switch.
     if (!active) {
@@ -302,11 +303,11 @@ AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& contr
   }
   Update result;
   const ui::UiMessage message = controller.state().message;
-  const std::uint64_t serial = controller.status_message_serial();
-  if (message != seen_message_ ||
-      (message == ui::UiMessage::Custom && serial != seen_status_serial_)) {
+  const std::uint64_t serial = controller.message_serial();
+  // The same kind of message can come with new words: another import result or hidden visual.
+  if (message != seen_message_ || serial != seen_message_serial_) {
     seen_message_ = message;
-    seen_status_serial_ = serial;
+    seen_message_serial_ = serial;
     result.announcement = ui::message_text(controller.state(), controller.input_mode());
   }
   if (seen_revision_ != controller.revision()) {

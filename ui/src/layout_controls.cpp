@@ -15,8 +15,9 @@ namespace {
 constexpr float kCompactDockWidthDp = 380.0F;
 constexpr float kWideDockWidthDp = 452.0F;
 constexpr float kStackedMoodWidthDp = 1000.0F;
-constexpr float kShortStayingWidthDp = 840.0F;
-constexpr std::string_view kStaying = "staying on this one";
+constexpr std::string_view kStaying = "Staying";
+// Reserves room, so the layout does not move as the seconds run.
+constexpr std::string_view kLongestCountdown = "88 min";
 
 struct Styles {
   TextStyle name = TextStyle::Name;
@@ -45,22 +46,33 @@ std::string_view pool_name(core::PlaybackPool pool) {
   return "Everything";
 }
 
-// What the mood button says: the pool, and when it moves on.
+// What the mood button says: the pool, and when it moves on. A screen reader hears `spoken`, which
+// says what the number is.
 struct MoodText {
   std::string mood;
   std::string detail;
+  std::string spoken;
 };
 
 MoodText mood_text(const Frame& f) {
   const UiState& state = f.state;
-  MoodText text{std::string(pool_name(state.pool)), ""};
+  MoodText text{std::string(pool_name(state.pool)), "", ""};
   if (state.locked) {
-    const bool brief = f.form == FormFactor::Bar && f.width_dp < kShortStayingWidthDp;
-    text.detail = brief ? "staying" : std::string(kStaying);
+    text.detail = kStaying;
+    text.spoken = "staying";
   } else if (state.seconds_left) {
-    text.detail = "next in " + countdown_text(*state.seconds_left);
+    text.detail = countdown_text(*state.seconds_left);
+    text.spoken = "next in " + text.detail;
   }
   return text;
+}
+
+std::string mood_accessible_label(const MoodText& text) {
+  std::string label = "What plays next: " + text.mood;
+  if (!text.spoken.empty()) {
+    label += ", " + text.spoken;
+  }
+  return label;
 }
 
 void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect rect, ColorRgba fg,
@@ -87,12 +99,12 @@ void next_button(Frame& f, Rect rect) {
   icon_button(f, "next", "Next visual", IconId::ChevronRight, rect, f.theme.ink, 32.0F);
 }
 
-// The ring fills with the time the visual has played. A held visual has a closed lock.
+// The ring fills with the time the visual has played. A held visual has a filled pin.
 void stay_button(Frame& f, Rect rect) {
   const bool held = f.state.locked;
   WidgetBox box = button_box("play_pause_lock", held ? "Stop staying" : "Stay on this visual", rect,
                              f.theme.ink, rect.w * 0.5F);
-  box.icon = held ? IconId::Lock : IconId::LockOpen;
+  box.icon = held ? IconId::PinFilled : IconId::Pin;
   box.icon_px = f.px(28.0F);
   box.bg_rgba = f.theme.raised;
   if (held) {
@@ -127,11 +139,7 @@ float name_block_height(const Frame& f) {
 }
 
 void mood_target(Frame& f, const MoodText& text, Rect rect) {
-  std::string label = "What plays next: " + text.mood;
-  if (!text.detail.empty()) {
-    label += ", " + text.detail;
-  }
-  f.add(button_box("mood", std::move(label), rect, f.theme.ink,
+  f.add(button_box("mood", mood_accessible_label(text), rect, f.theme.ink,
                    std::min(rect.h * 0.5F, f.px(24.0F))));
 }
 
@@ -142,14 +150,26 @@ void add_mood_part(Frame& f, WidgetBox part) {
 
 constexpr float kMoodGapDp = 8.0F;
 constexpr float kChevronDp = 20.0F;
+constexpr float kDotDp = 4.0F;
 
-// Pool, detail, and chevron in one line, centered in `rect`.
+// The middle dot between the pool and what happens next, where the two share a line. Drawn, not
+// typed, so a screen reader has nothing to read.
+WidgetBox separator_dot(const Frame& f, float x, float mid_y) {
+  const float side = f.px(kDotDp);
+  WidgetBox dot = fill_box("mood_separator", {x, mid_y - side * 0.5F, side, side},
+                           f.theme.ink_secondary, side * 0.5F);
+  dot.passive = true;
+  return dot;
+}
+
+// Pool, separator, detail, and chevron in one line, centered in `rect`.
 void mood_inline(Frame& f, const MoodText& text, Rect rect) {
   const Styles styles = styles_for(f);
   mood_target(f, text, rect);
   const float gap = f.px(kMoodGapDp);
   const float chevron = f.px(kChevronDp);
-  const float gaps = text.detail.empty() ? 0.0F : gap;
+  const bool has_detail = !text.detail.empty();
+  const float gaps = has_detail ? 2.0F * gap + f.px(kDotDp) : 0.0F;
   const float room = std::max(0.0F, rect.w - f.px(16.0F) - gaps - gap - chevron);
   const float wanted = measure_text(styles.mood, text.mood, f.text) +
                        measure_text(styles.detail, text.detail, f.text);
@@ -162,8 +182,12 @@ void mood_inline(Frame& f, const MoodText& text, Rect rect) {
   float x = rect.x + (rect.w - mood_w - gaps - detail_w - gap - chevron) * 0.5F;
   add_mood_part(f, text_box("mood_name", text.mood, {x, rect.y, mood_w, rect.h}, f.theme.ink,
                             styles.mood, density));
-  x += mood_w + gaps;
-  if (!text.detail.empty()) {
+  x += mood_w;
+  if (has_detail) {
+    WidgetBox dot = separator_dot(f, x + gap, rect.y + rect.h * 0.5F);
+    dot.focus_bg_rgba = f.theme.ink_on_light_secondary;
+    add_mood_part(f, std::move(dot));
+    x += gaps;
     add_mood_part(f, text_box("mood_detail", text.detail, {x, rect.y, detail_w, rect.h},
                               f.theme.ink_secondary, styles.detail, density));
   }
@@ -280,17 +304,15 @@ float layout_bar(Frame& f, FocusRows& rows) {
       fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_bar)));
 
   // The mood button keeps its width while the countdown runs and when Stay changes its text.
-  const float detail_w = std::max(
-      {measure_text(styles.detail, mood.detail, f.text),
-       measure_text(styles.detail, "next in 88 s", f.text),
-       measure_text(styles.detail,
-                    f.width_dp < kShortStayingWidthDp ? std::string_view("staying") : kStaying,
-                    f.text)});
+  const float detail_w = std::max({measure_text(styles.detail, mood.detail, f.text),
+                                   measure_text(styles.detail, kLongestCountdown, f.text),
+                                   measure_text(styles.detail, kStaying, f.text)});
   const float mood_w_text = measure_text(styles.mood, mood.mood, f.text);
   const float chevron = f.px(kMoodGapDp + kChevronDp);
-  const float mood_w = std::ceil(
-      (stacked ? std::max(mood_w_text, detail_w) : mood_w_text + f.px(kMoodGapDp) + detail_w) +
-      chevron + f.px(24.0F));
+  const float separator = f.px(2.0F * kMoodGapDp + kDotDp);
+  const float mood_w =
+      std::ceil((stacked ? std::max(mood_w_text, detail_w) : mood_w_text + separator + detail_w) +
+                chevron + f.px(24.0F));
 
   const float small = f.px(48.0F);
   const float skip = f.px(52.0F);
@@ -392,13 +414,19 @@ float layout_tv(Frame& f, FocusRows& rows) {
   const float ring = f.px(40.0F);
   const float detail_w =
       std::ceil(std::max({measure_text(TextStyle::TvAuthor, mood.detail, f.text),
-                          measure_text(TextStyle::TvAuthor, "next in 88 s", f.text),
+                          measure_text(TextStyle::TvAuthor, kLongestCountdown, f.text),
                           measure_text(TextStyle::TvAuthor, kStaying, f.text)}));
   const float mood_w = std::ceil(measure_text(TextStyle::TvButton, mood.mood, f.text));
   const float text_gap = f.px(10.0F);
   float right = inner_right - detail_w;
-  f.add(text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
-                 f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
+  WidgetBox detail = text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
+                              f.theme.ink_secondary, TextStyle::TvAuthor, f.text);
+  detail.accessible_label = mood.spoken; // A screen reader leaves the running countdown out.
+  f.add(std::move(detail));
+  if (!mood.detail.empty()) {
+    right -= text_gap + f.px(kDotDp);
+    f.add(separator_dot(f, right, mid_y));
+  }
   right -= text_gap + mood_w;
   f.add(text_box("mood_name", mood.mood, {right, head_y, mood_w, head_h}, f.theme.ink,
                  TextStyle::TvButton, f.text));
@@ -422,20 +450,16 @@ float layout_tv(Frame& f, FocusRows& rows) {
   }
 
   const bool held = f.state.locked;
-  std::string mood_label = "What plays next: " + mood.mood;
-  if (!mood.detail.empty()) {
-    mood_label += ", " + mood.detail;
-  }
   const std::vector<TvControl> buttons{
       {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
        f.state.liked ? IconId::HeartFilled : IconId::Heart, f.state.liked},
       {"presets_drawer", "Library", "Library", IconId::Grid},
       {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
       {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
-       held ? IconId::Lock : IconId::LockOpen, held},
+       held ? IconId::PinFilled : IconId::Pin, held},
       {"next", "Next", "Next visual", IconId::ChevronRight},
       {"more", "More", "More", IconId::More},
-      {"mood", "Mood", mood_label, IconId::Mood},
+      {"mood", "Mood", mood_accessible_label(mood), IconId::Mood},
   };
   // Spread over the width: the pad shrinks before the words would not fit.
   const float inner_w = inner_right - inner_left;

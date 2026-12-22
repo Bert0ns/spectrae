@@ -149,7 +149,7 @@ enum class UiMessage : std::uint8_t {
   None,
   Liked,
   Unliked,
-  Hidden,   // Comes with Undo.
+  Hidden,   // Comes with Undo. Uses UiState::custom_message, which names the visual.
   Restored, // Comes with Undo. Uses UiState::custom_message.
   LikedPoolEmpty,
   MoodPoolEmpty,
@@ -329,7 +329,7 @@ struct UiState {
   LibraryFilter library_filter = LibraryFilter::All;
 
   UiMessage message = UiMessage::None;
-  std::string custom_message{}; // Shown for UiMessage::Custom and Restored.
+  std::string custom_message{}; // Shown for UiMessage::Custom, Hidden, and Restored.
   bool heart = false;           // The large heart after a like.
 
   float fps = 60.0F;

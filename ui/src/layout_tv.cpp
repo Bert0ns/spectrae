@@ -138,9 +138,7 @@ Rect layout_tv_library(Frame& f) {
 
   std::vector<FocusLink>& links = f.result.focus_links;
   if (rows.empty()) {
-    const std::string_view message = state.library_filter == LibraryFilter::Liked
-                                         ? "Press Up while a visual plays and it shows up here."
-                                         : "No visuals available.";
+    constexpr std::string_view message = "No visuals available.";
     const float max_w = std::max(0.0F, f.safe.w - 2.0F * f.px(64.0F));
     const std::vector<std::string> lines = wrap_lines(TextStyle::TvButton, message, max_w, f.text);
     const float line_h = f.line(TextStyle::TvButton);
@@ -237,12 +235,6 @@ Rect layout_tv_library(Frame& f) {
       WidgetBox bg = fill_box(id + "_bg", thumb, f.theme.raised, radius);
       bg.passive = true;
       part(std::move(bg));
-      if (item.thumbnail.empty()) {
-        part(text_box(
-            id + "_name_on_picture", item.title,
-            {thumb.x + f.px(10.0F), thumb.y, std::max(0.0F, thumb.w - f.px(20.0F)), thumb.h},
-            f.theme.ink, TextStyle::TvCardName, f.text, true));
-      }
       if (!item.thumbnail.empty() || current) {
         WidgetBox picture = fill_box(id + "_picture", thumb, {0, 0, 0, 0}, radius);
         picture.image_key = item.thumbnail;

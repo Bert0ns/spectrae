@@ -123,7 +123,7 @@ private:
   bool was_active_ = false;
   std::optional<std::uint64_t> seen_revision_;
   ui::UiMessage seen_message_ = ui::UiMessage::None;
-  std::uint64_t seen_status_serial_ = 0;
+  std::uint64_t seen_message_serial_ = 0;
 };
 
 } // namespace spectrae::hosts::android

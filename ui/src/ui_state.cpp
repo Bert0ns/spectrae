@@ -56,14 +56,13 @@ std::string_view message_text(UiMessage message, InputMode mode) {
     return "Liked. It will come up more often";
   case UiMessage::Unliked:
     return "Removed from Liked";
-  case UiMessage::Hidden:
-    return "Hidden";
   case UiMessage::LikedPoolEmpty:
     return "Like a few visuals first";
   case UiMessage::MoodPoolEmpty:
     return "No visuals in this mood";
   case UiMessage::FirstRunHint:
     return mode == InputMode::Pointer ? "Click for controls" : "Tap for controls, swipe to change";
+  case UiMessage::Hidden:
   case UiMessage::Restored:
   case UiMessage::Custom:
     return {};
@@ -72,7 +71,7 @@ std::string_view message_text(UiMessage message, InputMode mode) {
 }
 
 std::string_view message_text(const UiState& state, InputMode mode) {
-  return state.message == UiMessage::Custom || state.message == UiMessage::Restored
+  return state.message == UiMessage::Custom || offers_undo(state.message)
              ? std::string_view(state.custom_message)
              : message_text(state.message, mode);
 }

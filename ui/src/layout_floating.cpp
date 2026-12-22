@@ -128,8 +128,10 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   // The focus outline around Undo, always shown on TV, stands clear of the words.
   const float undo_gap = undo && f.form == FormFactor::Tv ? f.px(12.0F) : 0.0F;
   const float text_room = std::max(0.0F, room - undo_w - undo_gap - (undo ? pad : 2.0F * pad));
-  // A long message shrinks before it is cut, on TV from its larger size.
-  const float smallest = std::min(f.dp, f.text) * (f.form == FormFactor::Tv ? 0.7F : 1.0F);
+  // A long message shrinks before it is cut, on TV from its larger size. A name, which can be any
+  // length, is cut there instead of getting hard to read.
+  const bool shrinks_on_tv = f.form == FormFactor::Tv && f.state.message != UiMessage::Hidden;
+  const float smallest = std::min(f.dp, f.text) * (shrinks_on_tv ? 0.7F : 1.0F);
   const float density = fit_density(style, text, text_room, f.text, smallest);
   const float text_w = std::min(text_room, std::ceil(measure_text(style, text, density)));
   const float width = text_w + (undo ? pad + undo_gap + undo_w : 2.0F * pad);

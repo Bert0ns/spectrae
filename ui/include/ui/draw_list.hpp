@@ -35,11 +35,11 @@ enum class IconId {
   HeartFilled,
   Hide,
   Import,
-  Lock,
-  LockOpen,
   Mood,
   More,
   Mute,
+  Pin,
+  PinFilled,
   Settings,
   Logo,
 };

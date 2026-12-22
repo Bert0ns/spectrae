@@ -96,7 +96,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 37);
+  REQUIRE(scenes.size() == 38);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -504,6 +504,21 @@ TEST_CASE("first-run and no-sound screens match platform controls and copy", "[u
     CHECK(widget_label(fr, "allow_and_start") == "Allow and start");
     CHECK(widget_label(fr, "demo_beat") == "Try it with a demo beat");
     CHECK(fr.initial_focus_id == "allow_and_start");
+    // A button too, but not the orange one.
+    const auto background = [&fr](std::string_view id) {
+      for (const WidgetBox& w : fr.widgets) {
+        if (w.id == id) {
+          return w.bg_rgba;
+        }
+      }
+      return ui::ColorRgba{};
+    };
+    const ui::UiTheme theme = ui::default_dark_theme();
+    CHECK(background("demo_beat").a == theme.raised.a);
+    CHECK(background("demo_beat").g == theme.raised.g);
+    if (!vp.is_tv) { // On TV the focused one is white.
+      CHECK(background("allow_and_start").g == theme.accent.g);
+    }
   }
 
   // No sound yet: Use microphone only with a microphone, replaced by Allow access when permission
@@ -550,6 +565,8 @@ TEST_CASE("every message fits on every screen, and Hidden and Restored offer Und
       UiState state{.message = message};
       if (message == UiMessage::Restored) {
         state.custom_message = "Restored 1234 visuals";
+      } else if (message == UiMessage::Hidden) {
+        state.custom_message = "Hidden: molten glass wrap";
       }
       const LayoutResult layout = ui::compute_layout(state, vp, mode);
       INFO("viewport=" << vp.name << " message=" << ui::message_text(state, mode));
@@ -886,8 +903,26 @@ TEST_CASE("Library empty Liked text matches the UI spec on mobile and TV",
   };
   CHECK(collect_empty_text(ui::compute_layout(state, ui::mobile_viewport(), InputMode::Touch)) ==
         "Nothing liked yet. Double-tap a visual while it plays and it shows up here.");
+  CHECK(collect_empty_text(ui::compute_layout(state, ui::desktop_viewport(), InputMode::Pointer)) ==
+        "Nothing liked yet. Click the heart while a visual plays and it shows up here.");
+  // A TV has no chip that leads here.
   CHECK(collect_empty_text(ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad)) ==
-        "Press Up while a visual plays and it shows up here.");
+        "No visuals available.");
+}
+
+TEST_CASE("a visual without a thumbnail leaves its picture plain: the name is below",
+          "[ui][layout][library]") {
+  std::vector<ui::VisualItem> items = numbered_visuals(4, "Preset ");
+  items[0].thumbnail.clear();
+  const UiState state = library_state(items);
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+    CHECK(std::count_if(layout.widgets.begin(), layout.widgets.end(), [&](const WidgetBox& w) {
+            // The TV names the focused visual once more, over the large preview.
+            return w.label == items[0].title && w.id != "tv_preview_name";
+          }) == 1);
+  }
 }
 
 TEST_CASE("Short viewport clips the library cleanly inside its panel", "[ui][layout]") {
@@ -1262,7 +1297,7 @@ TEST_CASE("the dock has the sizes of the spec on a phone, a narrow phone, and a 
       CHECK(widget(layout, row[i])->rect.x - left.x - left.w == Catch::Approx(c.gap));
     }
     CHECK(widget(layout, "mood")->rect.h == Catch::Approx(48.0F));
-    CHECK(widget(layout, "mood_detail")->label == "next in 13 s");
+    CHECK(widget(layout, "mood_detail")->label == "13 s");
     CHECK_FALSE(widget(layout, "fullscreen").has_value());
   }
 }
@@ -1296,7 +1331,7 @@ TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]"
   state.locked = true;
   const LayoutResult narrow = controls_on({"phone_w", 680, 360, 1.0F, false}, state);
   CHECK(widget(narrow, "preset_title")->label.ends_with("\xE2\x80\xA6"));
-  CHECK(widget(narrow, "mood_detail")->label == "staying");
+  CHECK(widget(narrow, "mood_detail")->label == "Staying");
   const ui::Rect mood = widget(narrow, "mood")->rect;
   CHECK(widget(narrow, "next")->rect.x + widget(narrow, "next")->rect.w < mood.x);
 }
@@ -1413,7 +1448,7 @@ TEST_CASE("Stay shows the elapsed time, or an outlined button while on", "[ui][l
   UiState state = ui::default_scenes().front().state;
   const Viewport phone = ui::mobile_viewport();
   const LayoutResult playing = controls_on(phone, state);
-  CHECK(widget(playing, "play_pause_lock")->icon == ui::IconId::LockOpen);
+  CHECK(widget(playing, "play_pause_lock")->icon == ui::IconId::Pin);
   CHECK(commands_of<ui::DrawArcCmd>(playing.draw_list).size() == 1U);
   CHECK(widget(playing, "mood_name")->label == "Everything");
 
@@ -1422,17 +1457,59 @@ TEST_CASE("Stay shows the elapsed time, or an outlined button while on", "[ui][l
   state.pool = core::PlaybackPool::Calm;
   const LayoutResult held = controls_on(phone, state);
   const WidgetBox stay = *widget(held, "play_pause_lock");
-  CHECK(stay.icon == ui::IconId::Lock);
+  CHECK(stay.icon == ui::IconId::PinFilled);
   CHECK(stay.border_rgba.g == ui::default_dark_theme().accent.g);
   CHECK(stay.border_width > 0.0F);
   CHECK(stay.bg_rgba.a == ui::default_dark_theme().raised.a);
   CHECK(commands_of<ui::DrawArcCmd>(held.draw_list).empty());
   CHECK(widget(held, "mood_name")->label == "Calm");
-  CHECK(widget(held, "mood_detail")->label == "staying on this one");
+  CHECK(widget(held, "mood_detail")->label == "Staying");
+  CHECK(widget(held, "mood")->accessible_label == "What plays next: Calm, staying");
 
   state.locked = false;
   state.seconds_left = ui::countdown_seconds(100.0);
-  CHECK(widget(controls_on(phone, state), "mood_detail")->label == "next in 2 min");
+  CHECK(widget(controls_on(phone, state), "mood_detail")->label == "2 min");
+}
+
+TEST_CASE("the mood button keeps its two parts apart", "[ui][layout][mood]") {
+  const UiState state = ui::default_scenes().front().state;
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    const ui::Rect mood = widget(layout, "mood_name")->rect;
+    const ui::Rect detail = widget(layout, "mood_detail")->rect;
+    // On one line a dot stands between them; stacked, they need none.
+    const bool one_line = mood.y == detail.y;
+    CHECK(widget(layout, "mood_separator").has_value() == one_line);
+    if (one_line) {
+      const ui::Rect dot = widget(layout, "mood_separator")->rect;
+      CHECK(mood.x + mood.w <= dot.x);
+      CHECK(dot.x + dot.w <= detail.x);
+      CHECK(widget(layout, "mood_separator")->label.empty());
+    }
+    CHECK(widget(layout, "mood")->accessible_label == "What plays next: Everything, next in 13 s");
+  }
+}
+
+TEST_CASE("a long hidden name is cut and never pushes Undo out", "[ui][layout][messages]") {
+  const std::string name = "Hidden: " + std::string(120, 'W');
+  for (const Viewport& vp : ui::default_viewports()) {
+    INFO("viewport=" << vp.name);
+    const LayoutResult layout =
+        ui::compute_layout(UiState{.message = ui::UiMessage::Hidden, .custom_message = name}, vp,
+                           ui::default_input_mode(vp));
+    CHECK(ui::lint_layout(layout).passed());
+    const WidgetBox message = *widget(layout, "message");
+    const WidgetBox text = *widget(layout, "message_text");
+    const WidgetBox undo = *widget(layout, "undo");
+    CHECK(text.label.starts_with("Hidden: W"));
+    CHECK(text.label.ends_with("\xE2\x80\xA6"));
+    CHECK(text.rect.x + text.rect.w <= undo.rect.x);
+    CHECK(undo.label == "Undo");
+    CHECK(undo.rect.x + undo.rect.w <= message.rect.x + message.rect.w + 0.5F);
+    CHECK(message.rect.x >= 0.0F);
+    CHECK(message.rect.x + message.rect.w <= static_cast<float>(vp.width));
+  }
 }
 
 TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]") {
@@ -1650,6 +1727,7 @@ TEST_CASE("every command of the panel slides and fades, and nothing else does", 
   UiState state;
   state.show_performance = true;
   state.message = ui::UiMessage::Hidden;
+  state.custom_message = "Hidden: molten glass wrap";
   state.heart = true;
   for (const ui::UiScreen screen : {ui::UiScreen::None, ui::UiScreen::Library}) {
     state.screen = screen;
@@ -1688,6 +1766,14 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
 
   CHECK(widget(phone, "sheet_header")->label == "What plays next");
   CHECK(widget(phone, "pace_label")->label == "Change visual every");
+  // A saved pace that no part offers is named in the label.
+  for (const auto& [seconds, label] :
+       {std::pair{45, "Change visual every: 45 s"}, std::pair{150, "Change visual every: 150 s"},
+        std::pair{600, "Change visual every: 10 min"}}) {
+    UiState custom = state;
+    custom.interval_seconds = seconds;
+    CHECK(widget(controls_on(ui::mobile_viewport(), custom), "pace_label")->label == label);
+  }
   const WidgetBox calm = *widget(phone, "mood_calm");
   const WidgetBox flow = *widget(phone, "mood_flow");
   const WidgetBox wild = *widget(phone, "mood_wild");
@@ -2022,7 +2108,8 @@ TEST_CASE("TV screens use only the TV type sizes, uncut and apart", "[ui][layout
       CHECK(w.text_style >= ui::TextStyle::TvTitle);
       const float line = ui::line_height(w.text_style, w.text_density);
       CHECK(line >= kSmallestLineDp * layout.viewport.density_scale);
-      const bool names_a_visual = scene.id == "long_names" || w.id.starts_with("tv_");
+      const bool names_a_visual =
+          scene.id == "long_names" || scene.id == "message_hidden_long" || w.id.starts_with("tv_");
       if (!names_a_visual) {
         CHECK_FALSE(w.label.ends_with("\xE2\x80\xA6"));
       }
@@ -2156,7 +2243,7 @@ TEST_CASE("the TV controls are one row of labeled buttons, first focus on Next",
   CHECK(text("preset_title") == "Mashup (13)");
   CHECK(text("preset_author") == "Royal");
   CHECK(text("mood_name") == "Calm");
-  CHECK(text("mood_detail") == "next in 14 s");
+  CHECK(text("mood_detail") == "14 s");
   CHECK(find_widget_ptr(layout, "stay_ring") != nullptr);
 
   // The panel has radius 36 dp.
@@ -2411,8 +2498,11 @@ TEST_CASE("the TV controls move the focus along the row and wrap", "[ui][tv][dpa
 TEST_CASE("Undo takes the TV focus and stays inside the safe area", "[ui][tv][layout]") {
   const Viewport vp = ui::tv_viewport();
   for (const UiScreen screen : {UiScreen::Controls, UiScreen::None}) {
-    UiState state{
-        .screen = screen, .title = "T", .message = ui::UiMessage::Hidden, .focused_id = "undo"};
+    UiState state{.screen = screen,
+                  .title = "T",
+                  .message = ui::UiMessage::Hidden,
+                  .custom_message = "Hidden: T",
+                  .focused_id = "undo"};
     const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
     INFO("screen=" << static_cast<int>(screen));
     CHECK(layout.focused_id == "undo");

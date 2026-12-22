@@ -917,7 +917,7 @@ void DesktopController::show_status_message(std::string text) {
 
 void DesktopController::set_status_message(std::string text) {
   custom_message_ = std::move(text);
-  ++status_message_serial_;
+  ++message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
 }
@@ -929,12 +929,15 @@ void DesktopController::hide_visual() {
     return; // Hidden already, it only plays because nothing else is left.
   }
   undo_id_ = current->id;
+  const std::string name = title_of(*current);
   director_->ban_current();
   if (ui::is_sheet(state_.screen)) {
     set_screen(UiScreen::Controls);
     restore_focus();
   }
   show_message(UiMessage::Hidden);
+  custom_message_ = "Hidden: " + name;
+  ++message_serial_; // Hiding the next visual is news although the message stays the same kind.
   focus_undo();
 }
 

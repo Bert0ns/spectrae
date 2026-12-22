@@ -53,9 +53,9 @@ NSVGimage* svg_for(IconId icon) {
       parse(embedded::kIconFullscreen),   parse(embedded::kIconGrid),
       parse(embedded::kIconHeart),        parse(embedded::kIconHeartFilled),
       parse(embedded::kIconHide),         parse(embedded::kIconImport),
-      parse(embedded::kIconLock),         parse(embedded::kIconLockOpen),
       parse(embedded::kIconMood),         parse(embedded::kIconMore),
-      parse(embedded::kIconMute),         parse(embedded::kIconSettings),
+      parse(embedded::kIconMute),         parse(embedded::kIconPin),
+      parse(embedded::kIconPinFilled),    parse(embedded::kIconSettings),
       parse(embedded::kIconLogo),
   };
   static_assert(icons.size() == static_cast<std::size_t>(IconId::Logo) + 1U);
