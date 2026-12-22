@@ -26,10 +26,11 @@ constexpr double kVersion = 1.0;
 
 // Stored names, in enum order.
 constexpr std::array<std::string_view, 5> kPoolNames{"everything", "liked", "calm", "flow", "wild"};
-constexpr std::array<std::string_view, 2> kAudioNames{"device", "microphone"};
 // Older versions stored a style, "milkdrop" or "spectrum". See UserSettings::open_on_spectrum_bars.
 constexpr std::string_view kOldStyleKey = "style";
 constexpr std::string_view kOldSpectrumStyle = "spectrum";
+// Older versions stored "device" or "microphone" here and never applied it (#181).
+constexpr std::string_view kOldAudioKey = "audio_source";
 
 // Each read leaves `out` alone when the field is missing or has the wrong type.
 void read(const JsonObject& root, std::string_view key, bool& out) {
@@ -175,7 +176,6 @@ core::UserSettings SettingsJsonStore::load() {
   std::string old_style;
   read(*root, kOldStyleKey, old_style);
   settings.open_on_spectrum_bars = old_style == kOldSpectrumStyle;
-  read(*root, "audio_source", settings.audio_source, kAudioNames);
   read(*root, "output_device", settings.output_device);
   read(*root, "show_performance", settings.show_performance);
   read(*root, "photosensitivity_accepted", settings.photosensitivity_accepted);
@@ -201,7 +201,7 @@ bool SettingsJsonStore::save(const core::UserSettings& settings) {
   } else {
     std::erase_if(*root, [](const auto& member) { return member.first == kOldStyleKey; });
   }
-  write(*root, "audio_source", name_of(valid.audio_source, kAudioNames));
+  std::erase_if(*root, [](const auto& member) { return member.first == kOldAudioKey; });
   write(*root, "output_device", JsonValue{valid.output_device});
   write(*root, "show_performance", JsonValue{valid.show_performance});
   write(*root, "photosensitivity_accepted", JsonValue{valid.photosensitivity_accepted});

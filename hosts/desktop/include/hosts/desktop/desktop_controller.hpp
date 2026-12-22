@@ -103,7 +103,7 @@ public:
   // selftests and headless tools.
   void set_no_sound_enabled(bool enabled);
   // Declares that the host can listen through a microphone, so the UI offers it. Off until a host
-  // says so; a stored microphone choice then shows and counts as the device's own audio.
+  // says so.
   void set_microphone_supported(bool supported);
   // Shows the music controls and sends them to `media`, which must outlive the controller. Null,
   // the default, for a host that cannot control other apps.

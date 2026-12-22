@@ -1214,49 +1214,38 @@ std::string_view pool_label(core::PlaybackPool pool) {
   return "Everything";
 }
 
+// Names the capture the host reports, not an earlier choice: a launcher shortcut or a failed
+// microphone changes the capture without one.
 std::string listening_to_subtitle(const UiState& state, bool pointer) {
   if (state.audio_permission_missing) {
     return "No microphone access";
   }
-  std::string chosen;
   if (state.demo_mode) {
-    chosen = "Demo beat";
-  } else if (state.audio_source == core::AudioInput::Microphone) {
-    chosen = "Microphone";
-  } else if (pointer) {
-    chosen = "System default";
+    return "Demo beat";
+  }
+  const std::string_view active = sound_source_name(state.audio_source_label);
+  if (active == "microphone") {
+    return "Microphone";
+  }
+  std::string device = "This device";
+  if (pointer) {
+    device = "System default";
     if (!state.output_device.empty()) {
       for (const AudioDeviceOption& opt : state.audio_output_devices) {
         if (opt.id == state.output_device) {
-          chosen = opt.label;
+          device = opt.label;
           break;
         }
       }
     }
-  } else {
-    chosen = "This device";
   }
-  const std::string_view active = sound_source_name(state.audio_source_label);
-  if (active == "no sound") {
-    return chosen;
+  if (active == "demo beat" || active == "audio file") {
+    return device + " (using " + std::string(active) + ")";
   }
-  if (state.demo_mode) {
-    if (active != "demo beat") {
-      return chosen + " (using " + std::string(active) + ")";
-    }
-  } else if (state.audio_source == core::AudioInput::Microphone) {
-    if (active != "microphone") {
-      return chosen + " (using " + std::string(active) + ")";
-    }
-  } else {
-    if (active == "microphone" || active == "demo beat" || active == "audio file") {
-      return chosen + " (using " + std::string(active) + ")";
-    }
-    if (!state.audio_status_banner.empty()) {
-      return chosen + " (" + state.audio_status_banner + ")";
-    }
+  if (active != "no sound" && !state.audio_status_banner.empty()) {
+    return device + " (" + state.audio_status_banner + ")";
   }
-  return chosen;
+  return device;
 }
 
 std::string hidden_visuals_subtitle(std::size_t count) {
@@ -1811,14 +1800,16 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     std::string subtitle;
     bool selected = false;
   };
+  const bool microphone =
+      !state.demo_mode && sound_source_name(state.audio_source_label) == "microphone";
+  const bool device = !state.demo_mode && !microphone;
   std::vector<Option> options;
   if (pointer) {
     options.push_back({
         .id = "sound_device_0",
         .title = "System default",
         .subtitle = "Current output device",
-        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device &&
-                    state.output_device.empty(),
+        .selected = device && state.output_device.empty(),
     });
     for (std::size_t i = 0; i < state.audio_output_devices.size(); ++i) {
       const AudioDeviceOption& dev = state.audio_output_devices[i];
@@ -1826,8 +1817,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
           .id = "sound_device_" + std::to_string(i + 1U),
           .title = dev.label,
           .subtitle = "Output device",
-          .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device &&
-                      state.output_device == dev.id,
+          .selected = device && state.output_device == dev.id,
       });
     }
   } else {
@@ -1835,7 +1825,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .id = "sound_device_0",
         .title = "This device",
         .subtitle = "Whatever is playing on this device",
-        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Device,
+        .selected = device,
     });
   }
   if (state.microphone_supported) {
@@ -1843,7 +1833,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .id = "sound_microphone",
         .title = "Microphone",
         .subtitle = "Listens through the mic",
-        .selected = !state.demo_mode && state.audio_source == core::AudioInput::Microphone,
+        .selected = microphone,
     });
   }
   options.push_back({

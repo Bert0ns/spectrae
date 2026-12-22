@@ -1046,9 +1046,7 @@ TEST_CASE("Listening to scrolls by wheel and keeps the focused row in view", "[d
   CHECK(controller.state().settings_scroll_offset == 40.0F);
 }
 
-TEST_CASE("only a host with a microphone offers it, whatever was stored", "[desktop][audio]") {
-  core::UserSettings stored;
-  stored.audio_source = core::AudioInput::Microphone;
+TEST_CASE("only a host with a microphone offers it", "[desktop][audio]") {
   const auto offers = [](const DesktopController& controller, std::string_view id) {
     const ui::LayoutResult layout = controller.layout();
     return std::any_of(layout.widgets.begin(), layout.widgets.end(),
@@ -1056,8 +1054,6 @@ TEST_CASE("only a host with a microphone offers it, whatever was stored", "[desk
   };
 
   DesktopController without;
-  without.set_settings(stored);
-  CHECK(without.state().audio_source == core::AudioInput::Device);
   open(without, UiScreen::NoSound);
   CHECK_FALSE(offers(without, "use_microphone"));
   CHECK(offers(without, "got_it"));
@@ -1065,18 +1061,73 @@ TEST_CASE("only a host with a microphone offers it, whatever was stored", "[desk
   CHECK_FALSE(offers(without, "sound_microphone"));
   CHECK(offers(without, "sound_device_0"));
   CHECK(offers(without, "sound_demo_beat"));
-  CHECK(without.settings().audio_source == core::AudioInput::Microphone); // Kept, not rewritten.
 
   DesktopController with;
-  with.set_settings(stored);
   const std::uint64_t before = with.revision();
   with.set_microphone_supported(true);
   CHECK(with.revision() > before);
-  CHECK(with.state().audio_source == core::AudioInput::Microphone);
   open(with, UiScreen::NoSound);
   CHECK(offers(with, "use_microphone"));
   open(with, UiScreen::SoundSource);
   CHECK(offers(with, "sound_microphone"));
+}
+
+TEST_CASE("Listening to marks and names the capture the host reports", "[desktop][audio]") {
+  DesktopController controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_microphone_supported(true);
+  // The marked rows of the open list, and the Settings row's words.
+  const auto marked = [&controller] {
+    std::string ids;
+    for (const ui::WidgetBox& widget : controller.layout().widgets) {
+      if (widget.active && widget.id.starts_with("sound_")) {
+        ids += widget.id;
+      }
+    }
+    return ids;
+  };
+  const auto named = [&controller] {
+    open(controller, UiScreen::Settings);
+    for (const ui::WidgetBox& widget : controller.layout().widgets) {
+      if (widget.id == "settings_listening_subtitle") {
+        return widget.label;
+      }
+    }
+    return std::string{};
+  };
+  const auto report = [&controller](const char* label, const char* banner = "") {
+    controller.set_audio_label(label);
+    controller.set_audio_banner(banner);
+  };
+
+  report("AUDIO: VISUALIZER(0)");
+  CHECK(named() == "This device");
+  open(controller, UiScreen::SoundSource);
+  CHECK(marked() == "sound_device_0");
+
+  // A choice is not marked until capture has switched.
+  CHECK(controller.dispatch(UiAction::UseMicrophone) == HostRequest::UseMicrophone);
+  CHECK(marked() == "sound_device_0");
+
+  // Capture can change without a choice in the app: the launcher shortcut. The open list redraws.
+  const std::uint64_t before = controller.revision();
+  report("AUDIO: MICROPHONE", "Microphone capture active");
+  CHECK(controller.revision() > before);
+  CHECK(marked() == "sound_microphone");
+  CHECK(named() == "Microphone");
+
+  // The microphone failed and capture fell back.
+  report("AUDIO: VISUALIZER(0)", "Visualizer API active");
+  CHECK(named() == "This device (Visualizer API active)");
+  open(controller, UiScreen::SoundSource);
+  CHECK(marked() == "sound_device_0");
+
+  // The demo beat is a choice of its own, whatever the capture behind it reports.
+  CHECK(controller.dispatch(UiAction::StartDemoBeat) == HostRequest::StartDemoBeat);
+  report("AUDIO: SYNTHETIC");
+  CHECK(marked() == "sound_demo_beat");
+  CHECK(named() == "Demo beat");
 }
 
 TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
@@ -2668,7 +2719,7 @@ TEST_CASE("demo beat starts without permission, is not stored, and can be exited
   CHECK(controller.dispatch(UiAction::StartDemoBeat) == HostRequest::StartDemoBeat);
   CHECK(controller.settings().photosensitivity_accepted);
   CHECK(controller.settings().first_run_done);
-  CHECK(controller.settings().audio_source == core::AudioInput::Device); // Demo is not stored.
+  CHECK(controller.settings().output_device.empty());
   CHECK(controller.demo_mode());
   CHECK(controller.state().screen == UiScreen::None);
   CHECK(controller.state().message == UiMessage::FirstRunHint);
@@ -2680,7 +2731,6 @@ TEST_CASE("demo beat starts without permission, is not stored, and can be exited
   // Leaving demo mode clears it without modifying stored settings.
   CHECK(controller.exit_demo_mode() == HostRequest::LeaveDemoBeat);
   CHECK_FALSE(controller.demo_mode());
-  CHECK(controller.settings().audio_source == core::AudioInput::Device);
 
   // DemoAudioSource switches cleanly between a silent source and the synthetic 120 BPM clip.
   core::WavData silent;
@@ -2983,8 +3033,9 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
     return controller.handle_pointer_click(it->rect.x + it->rect.w * 0.5F,
                                            it->rect.y + it->rect.h * 0.5F);
   };
+  const core::UserSettings before = controller.settings();
   CHECK(tap_id("sound_microphone") == hosts::desktop::HostRequest::UseMicrophone);
-  CHECK(controller.settings().audio_source == core::AudioInput::Microphone);
+  CHECK(controller.settings() == before); // The microphone lasts for this run only.
   CHECK_FALSE(controller.demo_mode());
 
   CHECK(tap_id("sound_demo_beat") == hosts::desktop::HostRequest::StartDemoBeat);
@@ -2992,7 +3043,6 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
   CHECK(controller.state().screen == UiScreen::SoundSource);
 
   CHECK(tap_id("sound_device_0") == hosts::desktop::HostRequest::UseDevice);
-  CHECK(controller.settings().audio_source == core::AudioInput::Device);
   CHECK_FALSE(controller.demo_mode());
 
   // Closing SoundSource returns to Settings.

@@ -438,7 +438,6 @@ std::vector<SceneSpec> default_scenes() {
           .state =
               UiState{
                   .screen = UiScreen::SoundSource,
-                  .audio_source = core::AudioInput::Device,
                   .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .focused_id = "sound_device_0",
               },
