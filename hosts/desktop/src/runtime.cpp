@@ -3,6 +3,7 @@
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
+#include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
@@ -25,7 +26,9 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -50,14 +53,17 @@ std::filesystem::path fixture_presets_dir() {
   return std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) / "fixtures" / "presets";
 }
 
+// Empty when unknown.
+std::filesystem::path executable_dir() {
+  const char* base = SDL_GetBasePath(); // UTF-8
+  return base == nullptr
+             ? std::filesystem::path{}
+             : std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(base)));
+}
+
 // The pack a release archive ships next to the executable.
 std::optional<std::filesystem::path> packaged_manifest() {
-  const char* base = SDL_GetBasePath(); // UTF-8
-  if (base == nullptr) {
-    return std::nullopt;
-  }
-  return bundled_manifest(
-      std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(base))));
+  return bundled_manifest(executable_dir());
 }
 
 std::filesystem::path manifest_dir_of(const std::filesystem::path& manifest) {
@@ -244,6 +250,22 @@ std::vector<std::filesystem::path> resolve_texture_dirs(const DesktopCliOptions&
     dirs.push_back(imported / "textures");
   }
   return dirs;
+}
+
+std::shared_ptr<const ui::AppInfo> make_app_info() {
+  const std::filesystem::path packaged = executable_dir() / "licenses";
+  // For a build from source: the desktop notice is generated only when the app is packaged.
+  const std::filesystem::path source = std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) /
+                                       "hosts" / "android" / "app" / "src" / "main" / "assets" /
+                                       "licenses";
+  return load_app_info([&](std::string_view name) -> std::optional<std::string> {
+    for (const std::filesystem::path& dir : {packaged, source}) {
+      if (std::ifstream file(dir / name, std::ios::binary); file) {
+        return std::string(std::istreambuf_iterator<char>(file), {});
+      }
+    }
+    return std::nullopt;
+  });
 }
 
 std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options) {

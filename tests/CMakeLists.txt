@@ -58,12 +58,16 @@ if(TARGET spectrae_desktop_lib)
 endif()
 if(TARGET spectrae_android_lib)
   target_sources(spectrae_unit_tests PRIVATE
+    unit/test_about.cpp
     unit/test_android_accessibility.cpp
     unit/test_android_pack_extractor.cpp
     unit/test_android_selftest.cpp
     unit/test_android_touch_input.cpp
   )
-  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_android_lib)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_android_lib spectrae_build_version)
+  target_compile_definitions(spectrae_unit_tests PRIVATE
+    SPECTRAE_LICENSE_DIR="${PROJECT_SOURCE_DIR}/hosts/android/app/src/main/assets/licenses"
+  )
 endif()
 
 add_executable(spectrae_contract_tests

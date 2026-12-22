@@ -3,6 +3,7 @@
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
 #include "ui/draw_list.hpp"
+#include "ui/long_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -75,8 +76,9 @@ enum class UiScreen : std::uint8_t {
   NoSound,
   SoundSource,
   About,
+  License, // One text listed in About, which it goes back to.
 };
-static_assert(static_cast<std::size_t>(UiScreen::About) + 1U == kUiScreenCount);
+static_assert(static_cast<std::size_t>(UiScreen::License) + 1U == kUiScreenCount);
 
 // A screen's panel, or kStill for the bare visual. Higher ones are drawn over lower ones while both
 // are on their way, so the controls stay below every sheet, and Listening to over Settings.
@@ -112,7 +114,7 @@ enum class UiAction : std::uint8_t {
   ToggleOverlay,
   HideOverlay,
   ShowOverlay,
-  OpenScreen, // UiActionArgs::screen
+  OpenScreen, // UiActionArgs::screen, and for UiScreen::License also license
   CloseScreen,
   ToggleFullscreen,
   NextPreset,
@@ -142,6 +144,7 @@ enum class UiAction : std::uint8_t {
   PreviousSong,
   PlayPauseMusic,
   NextSong,
+  OpenSourceCode, // In the browser.
 };
 
 struct UiActionArgs {
@@ -153,6 +156,7 @@ struct UiActionArgs {
   int percent = 100;
   core::AudioInput audio_source = core::AudioInput::Device;
   std::string output_device{};
+  std::size_t license = 0; // Index into AppInfo::licenses.
 };
 
 struct AudioDeviceOption {
@@ -304,6 +308,27 @@ struct TvRowItems {
 [[nodiscard]] std::optional<std::size_t> tv_card_visual(const std::vector<TvRowItems>& rows,
                                                         TvCardRef card) noexcept;
 
+inline constexpr std::string_view kSourceUrl = "https://github.com/Bert0ns/spectrae";
+
+// The warning of the first run, repeated in About.
+inline constexpr std::string_view kFlashingWarning =
+    "Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.";
+
+// What the build and its files say about the app. The host loads it once, at the start.
+struct AppInfo {
+  struct License {
+    std::string_view title; // A literal, for the row in About and the title of the text.
+    std::string_view about;
+    std::shared_ptr<const LongText> text{}; // Null when this copy of the app has no such file.
+  };
+  std::string version{}; // "0.2.0", or "0.2.0-dev (abc1234)" for a build between releases.
+  std::vector<License> licenses{};
+};
+
+// "about_license_<index>", the row of a license in About, and the index back from it.
+[[nodiscard]] std::string license_row_id(std::size_t index);
+[[nodiscard]] std::optional<std::size_t> license_row_index(std::string_view id) noexcept;
+
 // What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
 // full screen with nothing on top.
 struct UiState {
@@ -374,6 +399,10 @@ struct UiState {
   float settings_scroll_offset = 0.0F;
   // The same for the Listening to list, so that Settings keeps its own place meanwhile.
   float sound_source_scroll_offset = 0.0F;
+  float about_scroll_offset = 0.0F;
+  float license_scroll_offset = 0.0F;
+  std::shared_ptr<const AppInfo> app_info{};
+  std::size_t license = 0; // The one UiScreen::License shows.
   std::string focused_id{};
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;

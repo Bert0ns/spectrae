@@ -2,6 +2,7 @@
 # or GL, so its unit tests run anywhere, including Windows CI without a display. The Android host
 # reuses the controller and overlay layer in touch mode.
 add_library(spectrae_desktop_lib STATIC
+  src/app_info.cpp
   src/background_images.cpp
   src/desktop_cli.cpp
   src/desktop_controller.cpp
@@ -17,6 +18,23 @@ target_link_libraries(spectrae_desktop_lib
   PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui
   PRIVATE spectrae_warnings Threads::Threads
 )
+
+# The version About shows, from cmake/BuildVersion.cmake. The target runs on every build but writes
+# the file only when the version changed, so a new commit compiles one small file and links again.
+set(_version_source "${CMAKE_CURRENT_BINARY_DIR}/build_version.cpp")
+add_custom_target(spectrae_build_version_source
+  COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${_version_source}"
+          "-DRELEASE_VERSION=${SPECTRAE_RELEASE_VERSION}"
+          -P "${PROJECT_SOURCE_DIR}/cmake/BuildVersion.cmake"
+  BYPRODUCTS "${_version_source}"
+  COMMENT "Checking the version of the source"
+  VERBATIM
+)
+add_library(spectrae_build_version STATIC "${_version_source}")
+add_dependencies(spectrae_build_version spectrae_build_version_source)
+target_include_directories(spectrae_build_version PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(spectrae_build_version PRIVATE cxx_std_20)
+target_link_libraries(spectrae_desktop_lib PRIVATE spectrae_build_version)
 
 # GL presenter (upscale blit), overlay renderer, and PBO thumbnail capturer, shared with Android.
 if(SPECTRAE_HAS_GL)

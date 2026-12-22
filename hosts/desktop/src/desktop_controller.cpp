@@ -26,6 +26,8 @@ constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
 constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
+// How much of the visible text of a license an arrow key moves.
+constexpr float kLicenseKeyScroll = 0.5F;
 // Also the time a player gets to follow a press before the button shows its new state.
 constexpr double kMusicPollSeconds = 0.5;
 // The faintest an open surface is drawn.
@@ -71,10 +73,11 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
            a.mood_thumbnails == b.mood_thumbnails;
   case UiScreen::Settings:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
-           a.hidden_count == b.hidden_count && a.liked_count == b.liked_count &&
-           a.exportable_count == b.exportable_count && a.can_hide == b.can_hide &&
-           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
+    return a.app_info == b.app_info && a.pool == b.pool &&
+           a.interval_seconds == b.interval_seconds && a.hidden_count == b.hidden_count &&
+           a.liked_count == b.liked_count && a.exportable_count == b.exportable_count &&
+           a.can_hide == b.can_hide && a.skip_flashing == b.skip_flashing &&
+           a.keep_screen_clean == b.keep_screen_clean &&
            a.bass_reaction_percent == b.bass_reaction_percent && a.audio_source == b.audio_source &&
            a.demo_mode == b.demo_mode && a.output_device == b.output_device &&
            a.audio_output_devices == b.audio_output_devices &&
@@ -87,10 +90,13 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.sound_source_scroll_offset == b.sound_source_scroll_offset &&
            a.audio_source == b.audio_source && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
-  default:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
-           a.hidden_count == b.hidden_count;
+  case UiScreen::About:
+    return a.app_info == b.app_info && a.about_scroll_offset == b.about_scroll_offset;
+  case UiScreen::License:
+    return a.app_info == b.app_info && a.license == b.license &&
+           a.license_scroll_offset == b.license_scroll_offset;
   }
+  return true;
 }
 
 void copy_without_library_data(ui::UiState& dst, ui::UiState& src) {
@@ -210,6 +216,15 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "settings_performance") {
     return ui_action(UiAction::ToggleShowPerformance);
+  }
+  if (id == "settings_about") {
+    return open_action(UiScreen::About);
+  }
+  if (id == "about_source") {
+    return ui_action(UiAction::OpenSourceCode);
+  }
+  if (const std::optional<std::size_t> license = ui::license_row_index(id)) {
+    return ui_action(UiAction::OpenScreen, {.screen = UiScreen::License, .license = *license});
   }
   if (id == "sound_microphone") {
     return ui_action(UiAction::SelectAudioSource, {.audio_source = core::AudioInput::Microphone});
@@ -446,6 +461,11 @@ void DesktopController::set_microphone_supported(bool supported) {
   }
 }
 
+void DesktopController::set_app_info(std::shared_ptr<const ui::AppInfo> info) {
+  state_.app_info = std::move(info);
+  sync();
+}
+
 void DesktopController::set_media_control(ports::IMediaControl* media) {
   media_ = media;
   state_.music_controls = media != nullptr;
@@ -510,6 +530,13 @@ HostRequest DesktopController::handle_key(Key key) {
     const int delta = direction == ui::DPadKey::Right ? kBassReactionStep : -kBassReactionStep;
     return dispatch(UiAction::SetBassReaction,
                     {.percent = settings_.bass_reaction_percent + delta});
+  }
+  if (state_.screen == UiScreen::License &&
+      (direction == ui::DPadKey::Up || direction == ui::DPadKey::Down)) {
+    // Nothing in the text takes the focus: it stays on Close.
+    const float page = layout().settings_scroll.content_rect.h * kLicenseKeyScroll;
+    scroll_settings(direction == ui::DPadKey::Down ? page : -page);
+    return HostRequest::None;
   }
   if (direction && (ui::is_sheet(state_.screen) ||
                     (state_.screen == UiScreen::Controls && input_mode_ == ui::InputMode::DPad))) {
@@ -716,6 +743,10 @@ float* DesktopController::list_scroll_offset() {
     return &state_.settings_scroll_offset;
   case UiScreen::SoundSource:
     return &state_.sound_source_scroll_offset;
+  case UiScreen::About:
+    return &state_.about_scroll_offset;
+  case UiScreen::License:
+    return &state_.license_scroll_offset;
   default:
     return nullptr;
   }
@@ -735,10 +766,10 @@ bool DesktopController::scroll_settings(float delta_y) {
 }
 
 bool DesktopController::is_point_in_settings(float x, float y) const {
-  if (state_.screen != UiScreen::Settings && state_.screen != UiScreen::SoundSource) {
+  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+  if (!scroll.open) {
     return false;
   }
-  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
   // Rows that all fit are plain buttons: a tap that slips a little must not become a drag.
   return (state_.screen == UiScreen::Settings || scroll.max_scroll > 0.0F) &&
          contains(scroll.panel_rect, x, y);
@@ -794,6 +825,11 @@ void DesktopController::open_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
+  if (screen == UiScreen::License) { // Keeps `return_to_`, the way back from About.
+    remember_focus();
+    set_screen(screen);
+    return;
+  }
   const bool from_settings = state_.screen == UiScreen::Settings && returns_to_settings(screen);
   return_to_ = from_settings ? UiScreen::Settings : UiScreen::Controls;
   if (!ui::is_sheet(state_.screen) || state_.screen == UiScreen::Settings) {
@@ -826,7 +862,8 @@ void DesktopController::close_screen() {
     if (state_.screen == UiScreen::NoSound) {
       no_sound_shown_ = true;
     }
-    set_screen(std::exchange(return_to_, UiScreen::Controls));
+    set_screen(state_.screen == UiScreen::License ? UiScreen::About
+                                                  : std::exchange(return_to_, UiScreen::Controls));
     restore_focus();
   } else {
     set_screen(UiScreen::None);
@@ -873,6 +910,7 @@ void DesktopController::set_screen(UiScreen screen) {
   }
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
+  const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
   leave_behind(ui::panel_surface(state_.screen));
   leave_behind(ui::message_surface(state_.screen));
   state_.leaving[ui::panel_surface(screen)].reset();
@@ -885,6 +923,10 @@ void DesktopController::set_screen(UiScreen screen) {
   state_.library_scroll_offset = 0.0F;
   state_.library_chip_scroll_offset = 0.0F;
   state_.sound_source_scroll_offset = 0.0F;
+  state_.license_scroll_offset = 0.0F;
+  if (!returning_to_about && screen == UiScreen::About) {
+    state_.about_scroll_offset = 0.0F;
+  }
   if (!returning_to_settings && screen == UiScreen::Settings) {
     state_.settings_scroll_offset = 0.0F;
   }
@@ -1098,6 +1140,10 @@ void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
     *offset = 0.0F;
     return;
   }
+  if (state_.screen == UiScreen::About && state_.focused_id == "close") {
+    *offset = 0.0F; // The name and version above the first row, which no focus reaches.
+    return;
+  }
   for (const ui::WidgetBox& w : current.widgets) {
     if (w.id != state_.focused_id || !w.clip_rect.has_value()) {
       continue;
@@ -1210,6 +1256,14 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     }
     break;
   case UiAction::OpenScreen:
+    if (args.screen == UiScreen::License) {
+      if (state_.screen != UiScreen::About || state_.app_info == nullptr ||
+          args.license >= state_.app_info->licenses.size() ||
+          state_.app_info->licenses[args.license].text == nullptr) {
+        break;
+      }
+      state_.license = args.license;
+    }
     open_screen(args.screen);
     break;
   case UiAction::CloseScreen:
@@ -1384,6 +1438,9 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::NextSong:
     control_music(ports::MediaCommand::Next);
     break;
+  case UiAction::OpenSourceCode:
+    request = HostRequest::OpenSourceCode;
+    break;
   }
   auto_hide_.restart();
   sync();
@@ -1485,7 +1542,22 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
                        viewport.text_scale != viewport_.text_scale ||
                        viewport.insets != viewport_.insets || viewport.is_tv != viewport_.is_tv;
   const bool still = changed || viewport.reduced_motion != viewport_.reduced_motion;
+  // Lines break elsewhere in another width: a license stays at the same words.
+  const ui::LongText* const license =
+      changed && state_.screen == UiScreen::License && state_.app_info != nullptr
+          ? state_.app_info->licenses[state_.license].text.get()
+          : nullptr;
+  ui::LongText::Place place;
+  if (license != nullptr) {
+    const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+    place = license->place_of(
+        static_cast<std::size_t>(scroll.scroll_offset / std::max(scroll.line_height, 1.0F)));
+  }
   viewport_ = viewport;
+  if (license != nullptr) {
+    const float line = layout().settings_scroll.line_height;
+    state_.license_scroll_offset = static_cast<float>(license->line_at(place)) * line;
+  }
   if (still) {
     drop_motion();
     ++revision_;

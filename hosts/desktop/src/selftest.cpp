@@ -1,3 +1,4 @@
+#include "hosts/desktop/build_version.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "modes.hpp"
@@ -256,6 +257,7 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
 
 int run_selftest(const DesktopCliOptions& options) {
   SelftestReport report;
+  report.version = build_version();
   report.width = options.width;
   report.height = options.height;
   report.frames_requested = options.frames;

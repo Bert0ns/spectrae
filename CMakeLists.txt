@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(spectrae VERSION 0.1.0 LANGUAGES C CXX)
+# No version here: it comes from the git tag, see cmake/BuildVersion.cmake.
+project(spectrae LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +62,7 @@ include(FetchContent)
 # variable hides the cached one.
 set(BUILD_SHARED_LIBS OFF)
 
+set(SPECTRAE_RELEASE_VERSION "" CACHE STRING "Version of a tagged release build, such as 0.2.0")
 option(SPECTRAE_BUILD_TESTS "Build Spectrae unit and contract tests" ON)
 
 # Headless EGL + OpenGL ES 3.0 rendering (Mesa llvmpipe in CI). On by default when the EGL and

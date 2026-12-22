@@ -258,6 +258,7 @@ struct FramePercentiles {
 [[nodiscard]] FramePercentiles frame_percentiles(std::vector<double> frame_ms);
 
 struct SelftestReport {
+  std::string version;
   std::string engine;
   std::string audio_source;
   std::string renderer;

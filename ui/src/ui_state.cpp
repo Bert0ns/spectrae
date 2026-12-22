@@ -23,6 +23,24 @@ constexpr int kMaxCountdownSeconds = 90;
 
 } // namespace
 
+namespace {
+
+// The number that makes up the rest of `id` after `prefix`.
+std::optional<std::size_t> index_after(std::string_view id, std::string_view prefix) noexcept {
+  if (!id.starts_with(prefix) || id.size() == prefix.size()) {
+    return std::nullopt;
+  }
+  std::size_t index = 0;
+  const char* const end = id.data() + id.size();
+  const auto [ptr, ec] = std::from_chars(id.data() + prefix.size(), end, index);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return index;
+}
+
+} // namespace
+
 bool covers_visual(UiScreen screen, const Viewport& viewport) {
   if (screen == UiScreen::FirstRun) {
     return true;
@@ -33,8 +51,9 @@ bool covers_visual(UiScreen screen, const Viewport& viewport) {
   const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
   const float width =
       static_cast<float>(viewport.width) - viewport.insets.left - viewport.insets.right;
-  return (screen == UiScreen::Library || screen == UiScreen::Settings) &&
-         width / density < kWideDockMinWidthDp;
+  const bool tall = screen == UiScreen::Library || screen == UiScreen::Settings ||
+                    screen == UiScreen::About || screen == UiScreen::License;
+  return tall && width / density < kWideDockMinWidthDp;
 }
 
 Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,
@@ -313,21 +332,15 @@ std::string library_card_id(std::size_t filtered_index) {
 }
 
 std::optional<std::size_t> library_card_index(std::string_view id) noexcept {
-  constexpr std::string_view kPrefix = "library_card_";
-  if (!id.starts_with(kPrefix)) {
-    return std::nullopt;
-  }
-  const std::string_view suffix = id.substr(kPrefix.size());
-  if (suffix.empty()) {
-    return std::nullopt;
-  }
-  std::size_t index = 0;
-  const char* end = suffix.data() + suffix.size();
-  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return index;
+  return index_after(id, "library_card_");
+}
+
+std::string license_row_id(std::size_t index) {
+  return "about_license_" + std::to_string(index);
+}
+
+std::optional<std::size_t> license_row_index(std::string_view id) noexcept {
+  return index_after(id, "about_license_");
 }
 
 std::string_view tv_row_label(TvRow row) noexcept {

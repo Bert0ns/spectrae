@@ -45,7 +45,8 @@ struct WidgetBox {
   float text_density = 1.0F; // Pixels per dp of the label: text_density() or less.
   float corner_radius = 8.0F;
 
-  // What a button without its own text says, for tooltips' and screen readers' sake.
+  // What a button without its own text says, for tooltips' and screen readers' sake. On a passive
+  // box, the text its lines make up: they name it as `focus_owner` and are read as one piece.
   std::string accessible_label{};
   std::optional<IconId> icon{}; // Centered, in `fg_rgba`.
   float icon_px = 0.0F;
@@ -106,7 +107,7 @@ struct LibraryScrollInfo {
   std::array<bool, kTvRowCount> tv_row_present{};
 };
 
-// The open list of rows: Settings, or Listening to.
+// The open list of rows: Settings, Listening to, or About. Or the lines of a license.
 struct SettingsScrollInfo {
   bool open = false;
   std::string_view title{}; // The sheet's, a literal.
@@ -117,6 +118,7 @@ struct SettingsScrollInfo {
   float scroll_offset = 0.0F;
   float max_scroll = 0.0F;
   float item_stride = 0.0F;
+  float line_height = 0.0F; // Of a license, else 0.
 };
 
 struct LayoutResult {

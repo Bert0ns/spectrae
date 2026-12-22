@@ -255,20 +255,22 @@ class VerifyDesktopTest(unittest.TestCase):
             with mock.patch.object(common, "OUT_DIR", Path(tmp) / "out"), mock.patch.object(
                 subprocess, "run", side_effect=run
             ):
-                release_package.verify_desktop(archive, platform_name, True)
+                release_package.verify_desktop(archive, platform_name, True, "1.2.3")
 
     def test_projectm_must_play_the_bundled_pack(self) -> None:
-        playing = {"engine": "projectm", "renderer": "llvmpipe"}
+        playing = {"version": "1.2.3", "engine": "projectm", "renderer": "llvmpipe"}
         for platform_name in ("linux", "windows"):
             with self.subTest(platform=platform_name):
                 self.verify(platform_name, playing, release_package.BUNDLED_PACK_MESSAGE)
                 with self.assertRaisesRegex(RuntimeError, "bundled pack"):
                     self.verify(platform_name, playing)
                 with self.assertRaisesRegex(RuntimeError, "bundled pack"):
-                    self.verify(platform_name, {"engine": "native", "renderer": "llvmpipe"})
+                    self.verify(platform_name, playing | {"engine": "native"})
+                with self.assertRaisesRegex(RuntimeError, "says it is 1.2.4, not 1.2.3"):
+                    self.verify(platform_name, playing | {"version": "1.2.4"})
 
     def test_only_windows_may_fall_back_to_software(self) -> None:
-        software = {"engine": "none", "renderer": "software"}
+        software = {"version": "1.2.3", "engine": "none", "renderer": "software"}
         self.verify("windows", software)
         with self.assertRaisesRegex(RuntimeError, "bundled pack"):
             self.verify("linux", software)
@@ -330,7 +332,10 @@ class GradleTest(unittest.TestCase):
         self.assertIn("-Pspectrae.versionName=1.2.3", command)
         self.assertIn("-Pspectrae.versionCode=1020399", command)
         self.assertEqual(command[-1], "assembleRelease")
-        self.assertEqual(android.gradle_command(2, Path("/c"), "Linux")[-1], "assembleDebug")
+        debug = android.gradle_command(2, Path("/c"), "Linux", dev_version="1.2.3-dev (abc1234)")
+        self.assertEqual(debug[-1], "assembleDebug")
+        self.assertIn("-Pspectrae.versionName=1.2.3-dev (abc1234)", debug)
+        self.assertFalse(any("versionCode" in argument for argument in debug))
 
 
 class NoticeTest(unittest.TestCase):

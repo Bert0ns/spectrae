@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +69,7 @@ enum class HostRequest : std::uint8_t {
   LeaveDemoBeat,          // User switched away from the in-memory demo beat.
   ImportVisuals,          // Settings Your visuals -> Add visuals.
   ExportLiked,            // Settings Your visuals -> Export liked.
+  OpenSourceCode,         // About Source code: ui::kSourceUrl in the browser.
 };
 
 // The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
@@ -105,6 +107,8 @@ public:
   // Shows the music controls and sends them to `media`, which must outlive the controller. Null,
   // the default, for a host that cannot control other apps.
   void set_media_control(ports::IMediaControl* media);
+  // The version and license texts About shows.
+  void set_app_info(std::shared_ptr<const ui::AppInfo> info);
   // Reports whether Android microphone permission is granted. If denied right after the user
   // requested it, opens No sound yet with Allow access (unless suppressed).
   void set_audio_permission_granted(bool granted);
@@ -134,11 +138,11 @@ public:
   // (positive scrolls right to later chips), clamping to the valid range. Returns true if the
   // scroll offset actually changed.
   bool scroll_library_chips(float delta_x);
-  // Scrolls the open list of rows, Settings or Listening to, vertically by `delta_y` viewport
-  // pixels (positive scrolls down), clamping to the valid range and bumping `revision()` if the
-  // offset changes.
+  // Scrolls the open list of rows (Settings, Listening to, About) or license text vertically by
+  // `delta_y` viewport pixels (positive scrolls down), clamping to the valid range and bumping
+  // `revision()` if the offset changes.
   bool scroll_settings(float delta_y);
-  // True when `(x, y)` lies inside the open panel of Settings, or of Listening to while it scrolls.
+  // True when `(x, y)` lies inside the open panel of Settings, or of another list while it scrolls.
   [[nodiscard]] bool is_point_in_settings(float x, float y) const;
   // True when Settings is open and `(x, y)` lies inside the bass reaction slider hit area.
   [[nodiscard]] bool is_point_in_settings_slider(float x, float y) const;
@@ -237,7 +241,7 @@ private:
   void reveal_library_chip(ui::LibraryFilter filter);
   void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
   void reveal_settings_focus(const ui::LayoutResult& current);
-  // Where the open list of rows (Settings, Listening to) keeps its offset; null for other screens.
+  // Where the open list of rows or license text keeps its offset; null for other screens.
   [[nodiscard]] float* list_scroll_offset();
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);

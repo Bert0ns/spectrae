@@ -97,7 +97,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 42);
+  REQUIRE(scenes.size() == 47);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -426,7 +426,9 @@ TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
     INFO("viewport=" << vp.name);
     CHECK(covers_visual(UiScreen::FirstRun, vp));
     CHECK(covers_visual(UiScreen::Library, vp) == (vp.name == "mobile" || vp.is_tv));
-    CHECK(covers_visual(UiScreen::Settings, vp) == (vp.name == "mobile"));
+    for (const UiScreen screen : {UiScreen::Settings, UiScreen::About, UiScreen::License}) {
+      CHECK(covers_visual(screen, vp) == (vp.name == "mobile"));
+    }
     for (const UiScreen screen : {UiScreen::None, UiScreen::Controls, UiScreen::Mood,
                                   UiScreen::NoSound, UiScreen::SoundSource}) {
       CHECK_FALSE(covers_visual(screen, vp));
@@ -448,7 +450,7 @@ TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint
   using ui::UiScreen;
   for (const UiScreen screen :
        {UiScreen::Library, UiScreen::Mood, UiScreen::Settings, UiScreen::FirstRun,
-        UiScreen::NoSound, UiScreen::SoundSource, UiScreen::About}) {
+        UiScreen::NoSound, UiScreen::SoundSource, UiScreen::About, UiScreen::License}) {
     for (const Viewport& vp : ui::default_viewports()) {
       const LayoutResult layout =
           ui::compute_layout(UiState{.screen = screen}, vp, ui::default_input_mode(vp));
@@ -2040,8 +2042,7 @@ TEST_CASE("a message over Settings stays clear of its header and its close butto
   }
 }
 
-TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints across viewports",
-          "[ui][layout][settings]") {
+TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][layout][settings]") {
   const UiState base{
       .screen = UiScreen::Settings,
       .pool = core::PlaybackPool::Calm,
@@ -2074,8 +2075,7 @@ TEST_CASE("Settings screen shows shipped rows, omits unmerged rows, and lints ac
     CHECK(widget(top, "settings_performance_subtitle")->label ==
           "120 fps, scale 0.75, system sound");
 
-    // Unmerged rows must be omitted until their PRs land (#70).
-    CHECK(widget(top, "settings_about") == std::nullopt);
+    CHECK(widget(top, "settings_about_title")->label == "About");
 
     // Scrolled end also passes all lint rules.
     UiState scrolled_state = base;

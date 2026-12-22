@@ -72,6 +72,15 @@ add_library(spectrae_adapter_engine_projectm STATIC src/projectm_engine.cpp)
 if(NOT MSVC AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   add_compile_options("$<$<CONFIG:Debug>:-O2>")
 endif()
+# libprojectM takes its version from the top-level project, which here is Spectrae.
+file(READ "${_projectm_patched}/CMakeLists.txt" _projectm_cmake)
+if(NOT _projectm_cmake MATCHES "project\\(libprojectM[^)]*VERSION (([0-9]+)\\.([0-9]+)\\.([0-9]+))")
+  message(FATAL_ERROR "no version in libprojectM's CMakeLists.txt")
+endif()
+set(CMAKE_PROJECT_VERSION "${CMAKE_MATCH_1}")
+set(CMAKE_PROJECT_VERSION_MAJOR "${CMAKE_MATCH_2}")
+set(CMAKE_PROJECT_VERSION_MINOR "${CMAKE_MATCH_3}")
+set(CMAKE_PROJECT_VERSION_PATCH "${CMAKE_MATCH_4}")
 add_subdirectory("${_projectm_patched}" "${CMAKE_BINARY_DIR}/_deps/projectm-build" EXCLUDE_FROM_ALL)
 
 target_include_directories(spectrae_adapter_engine_projectm PUBLIC

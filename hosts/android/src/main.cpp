@@ -19,6 +19,7 @@
 #include "hosts/android/accessibility.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
+#include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/engine_switch.hpp"
@@ -827,6 +828,11 @@ void handle_host_request(App& app, desktop::HostRequest request) {
   case desktop::HostRequest::ExportLiked:
     call_activity_void("openExportPicker");
     break;
+  case desktop::HostRequest::OpenSourceCode:
+    if (!SDL_OpenURL(spectrae::ui::kSourceUrl.data())) {
+      app.controller.show_status_message(std::string(desktop::kNoBrowserMessage));
+    }
+    break;
   case desktop::HostRequest::None:
   case desktop::HostRequest::Quit:
   case desktop::HostRequest::ApplyFullscreen:
@@ -1365,6 +1371,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
       app->controller.set_media_control(&app->media.emplace(env, activity));
     });
     load_settings(*app);
+    app->controller.set_app_info(desktop::load_app_info(
+        [](std::string_view name) { return read_apk_asset("licenses/" + std::string(name)); }));
     if (!app->selftest) {
       app->controller.set_no_sound_enabled(true);
       app->controller.show_first_run_if_needed();

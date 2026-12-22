@@ -1,10 +1,44 @@
 #include "ui/scene_registry.hpp"
 
+#include <memory>
+#include <string>
 #include <utility>
 
 namespace spectrae::ui {
 
+namespace {
+
+// Stands in for the host's license files: ui/ reads none.
+std::shared_ptr<const AppInfo> sample_app_info(bool with_texts) {
+  std::string file =
+      "Spectrae\n========\n\n"
+      "Copyright (C) 2026 Davide Bertoni\n"
+      "License: GNU Affero General Public License, Version 3 only (AGPL-3.0-only)\n"
+      "Source: https://github.com/Bert0ns/spectrae/blob/master/hosts/android/app/src/"
+      "main/assets/licenses/NOTICE.txt\n";
+  for (int i = 1; i <= 40; ++i) {
+    file += "\nLibrary " + std::to_string(i) +
+            " (BSD-3-Clause)\n-------------------------\n\n"
+            "Redistribution and use in source and binary forms, with or without modification,\n"
+            "are permitted provided that the following conditions are met:\n\n"
+            "  * Redistributions of source code must retain the above copyright notice,\n"
+            "    this list of conditions and the following disclaimer.\n";
+  }
+  const auto text = with_texts ? std::make_shared<const LongText>(file) : nullptr;
+  return std::make_shared<const AppInfo>(AppInfo{
+      .version = with_texts ? "0.2.0" : "0.2.0-dev (abc1234, modified)",
+      .licenses = {{.title = "GNU AGPL 3.0", .about = "The license of Spectrae", .text = text},
+                   {.title = "GNU LGPL 2.1", .about = "The license of libprojectM", .text = text},
+                   {.title = "Notices",
+                    .about = "Libraries, fonts, and visuals by others",
+                    .text = text}},
+  });
+}
+
+} // namespace
+
 std::vector<SceneSpec> default_scenes() {
+  const std::shared_ptr<const AppInfo> app_info = sample_app_info(true);
   struct SampleMeta {
     const char* title;
     const char* author;
@@ -317,7 +351,8 @@ std::vector<SceneSpec> default_scenes() {
                   .internal_scale = 1.0F,
                   .show_performance = true,
                   .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
-                  .focused_id = "settings_performance",
+                  .app_info = app_info,
+                  .focused_id = "settings_about",
               },
           .dpad_sequence = {},
       },
@@ -345,6 +380,46 @@ std::vector<SceneSpec> default_scenes() {
                   .settings_scroll_offset = 100000.0F,
                   .focused_id = "settings_performance",
               },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "about",
+          .description = "About: version, source code, the flashing warning, and the licenses",
+          .state = UiState{.screen = UiScreen::About, .app_info = app_info},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "about_scrolled",
+          .description = "The end of About, the last license focused",
+          .state = UiState{.screen = UiScreen::About,
+                           .about_scroll_offset = 100000.0F,
+                           .app_info = app_info,
+                           .focused_id = license_row_id(2),
+                           .focus_visible = true},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "about_no_browser",
+          .description = "About in a source build without license files, after no browser opened",
+          .state = UiState{.screen = UiScreen::About,
+                           .message = UiMessage::Custom,
+                           .custom_message = "Could not open a browser",
+                           .app_info = sample_app_info(false)},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "license",
+          .description = "The start of a license text",
+          .state = UiState{.screen = UiScreen::License, .app_info = app_info, .license = 2},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "license_scrolled",
+          .description = "A license text scrolled to its middle, lines cut at both edges",
+          .state = UiState{.screen = UiScreen::License,
+                           .license_scroll_offset = 1010.0F,
+                           .app_info = app_info,
+                           .license = 2},
           .dpad_sequence = {},
       },
       SceneSpec{

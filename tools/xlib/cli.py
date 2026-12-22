@@ -64,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Force CMake configure (e.g. after env/toolchain changes)",
     )
+    p_build.add_argument("--tag", default="", help="Release tag that gives the version (vX.Y.Z)")
 
     p_test = sub.add_parser("test", help="Run C++ unit and contract tests via CTest")
     p_test.add_argument("--preset", help="CMake preset name")

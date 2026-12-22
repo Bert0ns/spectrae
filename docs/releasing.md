@@ -7,6 +7,8 @@
 1. Push a tag from `master`: `git tag v0.1.0 && git push origin v0.1.0`.
 2. A tag ending in `-alpha`, `-beta`, or `-rc` (optionally `.N`, such as `-rc.2`) becomes a pre-release. Minor and patch numbers go up to 99.
 
+The tag is the version: no file needs a bump. The packages show it in About, and packaging fails when a desktop build reports another one.
+
 To try the pipeline without publishing, run the workflow by hand with `dry_run` on (the default): `gh workflow run release.yml`. The packages are uploaded as workflow artifacts. With `dry_run` off and a `tag` input, it builds and publishes that existing tag. Pull requests that touch the release pipeline run it as a dry run too.
 
 ## Signing secrets

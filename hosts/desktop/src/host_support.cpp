@@ -331,6 +331,7 @@ std::string selftest_json(const SelftestReport& report) {
   std::ostringstream os;
   os << "{\n";
   os << "  \"status\": " << json_string(report.failures.empty() ? "pass" : "fail") << ",\n";
+  os << "  \"version\": " << json_string(report.version) << ",\n";
   os << "  \"engine\": " << json_string(report.engine) << ",\n";
   os << "  \"renderer\": " << json_string(report.renderer) << ",\n";
   os << "  \"gl\": " << (report.gl ? "true" : "false") << ",\n";

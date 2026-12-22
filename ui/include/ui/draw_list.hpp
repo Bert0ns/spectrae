@@ -62,7 +62,7 @@ enum class AnimationTag {
 // comes and goes on its own, so several can be on their way at once.
 using Surface = std::uint8_t;
 inline constexpr Surface kStill = 0;
-inline constexpr std::size_t kUiScreenCount = 9;
+inline constexpr std::size_t kUiScreenCount = 10;
 inline constexpr std::size_t kSurfaceCount = 2U * kUiScreenCount;
 
 // How far each surface has come in, from 0 (gone) to 1 (at rest). By Surface.
