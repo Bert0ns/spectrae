@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -227,7 +229,15 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(PACK.preset_author("suksma - Geiss - Cosmic Dust 2"), "suksma")
         self.assertEqual(PACK.preset_author("$$$ Royal - Mashup (13)"), "Royal")
         self.assertEqual(PACK.preset_author("amandio_c - secret garden"), "amandio c")
-        self.assertEqual(PACK.preset_author("Mig_Oscilloscope008"), "")
+        self.assertEqual(PACK.preset_author("Mig_Oscilloscope008"), "Mig")
+        self.assertEqual(PACK.preset_author("Northern Lights Bud"), "")
+
+    def test_exclude_takes_a_path_a_file_name_or_a_shown_name(self) -> None:
+        listed = ["x/a  b.milk", "x/c.milk", "y/d.milk"]
+        self.assertEqual(PACK.exclude_presets(listed, ["a b"]), listed[1:])
+        self.assertEqual(PACK.exclude_presets(listed, ["x/c.milk", "d"]), listed[:1])
+        with self.assertRaisesRegex(RuntimeError, "not in the preset list: e"):
+            PACK.exclude_presets(listed, ["e"])
 
 
 class PackThumbnailTest(unittest.TestCase):
@@ -286,6 +296,26 @@ class PackThumbnailTest(unittest.TestCase):
                 (self.out_dir / p["thumbnail"]).read_bytes(),
                 b"JPEG" + (self.out_dir / p["path"]).read_bytes(),
             )
+
+    def test_exclude_reuses_the_committed_pack(self) -> None:
+        self.build(self.fake_render)
+        kept = self.read_manifest()
+        kept = [p for p in kept if p["name"] == "Two"]
+        list_file = self.root / "list.txt"
+        list_file.write_text(
+            "# pack\npack/cat/Geiss - One.milk\npack/cat/Two.milk\n", encoding="utf-8"
+        )
+        argv = ["--presets-zip", str(self.root / "presets.zip")]
+        argv += ["--textures-zip", str(self.root / "none.zip")]
+        argv += ["--out-dir", str(self.out_dir), "--list", str(list_file)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(PACK.main([*argv, "--exclude", "Geiss - One"]), 0)
+        self.assertEqual(self.read_manifest(), kept)
+        self.assertEqual(list_file.read_text(encoding="utf-8"), "# pack\npack/cat/Two.milk\n")
+        self.assertEqual(
+            {p.stem for p in (self.out_dir / "thumbnails").iterdir()},
+            {Path(kept[0]["thumbnail"]).stem, "spectrum_bars"},
+        )
 
     def test_thumbnails_change_the_version_but_not_the_ids(self) -> None:
         first = self.build(self.fake_render)

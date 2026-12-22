@@ -21,7 +21,7 @@
 
 - Plays MilkDrop (`.milk`) visuals through [projectM](https://github.com/projectM-visualizer/projectm) and changes them by itself, every 10 seconds to 5 minutes.
 - Lets you like a visual so it comes up more often, stay on it, or never see it again.
-- Controls your music player too: previous song, play or pause, and next song, on Android phones and Windows (not Linux), in releases after 0.2.0.
+- Controls your music player too: previous song, play or pause, and next song, on Android phones and Windows (not Linux).
 - Groups visuals by how much they move: Calm, Flow, and Wild.
 - Shows the visuals as thumbnails in a library, and imports your own `.milk` files or `.zip` archives.
 - Can skip visuals measured as fast-flashing, and lets you turn the bass reaction up or down.

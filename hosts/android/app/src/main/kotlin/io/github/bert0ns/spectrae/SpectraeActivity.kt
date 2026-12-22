@@ -1,11 +1,10 @@
 package io.github.bert0ns.spectrae
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -21,7 +20,7 @@ import org.libsdl.app.SDLActivity
  * ([ScreenReaderBridge]); everything else is C++.
  *
  * The capture source comes from the "audio" extra (the launcher shortcuts set it):
- * "visualizer" (default), "playback" (MediaProjection consent), or "mic".
+ * "visualizer" (default) or "mic". Any other value means the default.
  */
 class SpectraeActivity : SDLActivity() {
 
@@ -48,7 +47,6 @@ class SpectraeActivity : SDLActivity() {
         }
         val audio = AudioCapture(this)
         capture = audio
-        AudioCapture.active = audio
         nativeSetAudioHandle(audio.handle)
 
         pendingSource = intent?.getStringExtra(EXTRA_AUDIO)
@@ -91,11 +89,7 @@ class SpectraeActivity : SDLActivity() {
         screenReader = null
         val audio = capture
         capture = null
-        if (AudioCapture.active === audio) {
-            AudioCapture.active = null
-        }
         val workersStopped = audio?.shutdown() ?: true
-        CaptureForegroundService.stop(this)
         // SDLActivity.onDestroy asks the native thread to quit and waits for it (up to 1 s).
         super.onDestroy()
         if (audio != null) {
@@ -236,8 +230,7 @@ class SpectraeActivity : SDLActivity() {
                 type = "*/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            @Suppress("DEPRECATION")
-            startActivityForResult(pickIntent, REQUEST_IMPORT_VISUALS)
+            startPicker(pickIntent, REQUEST_IMPORT_VISUALS)
         }
     }
 
@@ -250,8 +243,19 @@ class SpectraeActivity : SDLActivity() {
                 type = "application/zip"
                 putExtra(Intent.EXTRA_TITLE, "spectrae-liked.zip")
             }
+            startPicker(saveIntent, REQUEST_EXPORT_LIKED)
+        }
+    }
+
+    /** Some televisions ship without the system file picker. */
+    private fun startPicker(intent: Intent, requestCode: Int) {
+        try {
             @Suppress("DEPRECATION")
-            startActivityForResult(saveIntent, REQUEST_EXPORT_LIKED)
+            startActivityForResult(intent, requestCode)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "no file picker: ${e.message}")
+            val text = "This device has no file picker"
+            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -272,13 +276,6 @@ class SpectraeActivity : SDLActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQUEST_MEDIA_PROJECTION -> {
-                if (resultCode == RESULT_OK && data != null) {
-                    CaptureForegroundService.start(this, resultCode, data)
-                } else {
-                    Log.i(TAG, "playback capture declined; staying on Visualizer(0)")
-                }
-            }
             REQUEST_IMPORT_VISUALS -> {
                 if (resultCode != RESULT_OK || data == null) return
                 val uris = mutableListOf<Uri>()
@@ -325,17 +322,6 @@ class SpectraeActivity : SDLActivity() {
         pendingSource = null
         Log.i(TAG, "audio source: $source")
         when (source) {
-            SOURCE_PLAYBACK -> {
-                // Visualizer(0) keeps the visuals alive until the user answers the consent dialog.
-                audio.useVisualizer()
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    Log.w(TAG, "playback capture needs Android 10; staying on Visualizer(0)")
-                    return
-                }
-                val manager = getSystemService(MediaProjectionManager::class.java)
-                @Suppress("DEPRECATION")
-                startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION)
-            }
             SOURCE_MIC -> audio.useMicrophone()
             else -> audio.useVisualizer()
         }
@@ -345,10 +331,8 @@ class SpectraeActivity : SDLActivity() {
         private const val TAG = "SpectraeActivity"
         const val EXTRA_AUDIO = "audio"
         const val SOURCE_VISUALIZER = "visualizer"
-        const val SOURCE_PLAYBACK = "playback"
         const val SOURCE_MIC = "mic"
         private const val REQUEST_RECORD_AUDIO = 0x5350
-        private const val REQUEST_MEDIA_PROJECTION = 0x5351
         private const val REQUEST_IMPORT_VISUALS = 0x5352
         private const val REQUEST_EXPORT_LIKED = 0x5353
         private const val PREFS_NAME = "spectrae_permissions"

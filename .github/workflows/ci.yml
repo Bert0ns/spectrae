@@ -111,3 +111,37 @@ jobs:
           name: out-windows
           path: out/
           if-no-files-found: ignore
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the pinned Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Cache Gradle and FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spectrae-deps
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ${{ runner.os }}-android-${{ hashFiles('CMakeLists.txt', 'hosts/android/**/*.gradle.kts', 'hosts/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-android-
+      # Google's Maven repository sometimes does not answer, so try a second time.
+      - name: Build and check the debug APK
+        run: ./x android || { sleep 30; ./x android; }
+      - name: Print failure logs
+        if: failure()
+        run: tail -n 200 out/android.log || true

@@ -3,19 +3,6 @@
      with the "audio" extra that AudioCapture.kt reads. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:shortcutId="playback"
-        android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_playback_short"
-        android:shortcutLongLabel="@string/shortcut_playback_long">
-        <intent
-            android:action="android.intent.action.VIEW"
-            android:targetClass="io.github.bert0ns.spectrae.SpectraeActivity"
-            android:targetPackage="io.github.bert0ns.spectrae">
-            <extra android:name="audio" android:value="playback" />
-        </intent>
-    </shortcut>
-    <shortcut
         android:shortcutId="visualizer"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"

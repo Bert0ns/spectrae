@@ -13,7 +13,7 @@ bool threw(JNIEnv* env) {
 }
 
 // android.view.KeyEvent.KEYCODE_MEDIA_*.
-jint key_code(ports::MediaCommand command) {
+jint media_key_code(ports::MediaCommand command) {
   switch (command) {
   case ports::MediaCommand::Previous:
     return 88;
@@ -99,12 +99,16 @@ JNIEnv* AndroidMediaControl::env() const {
 }
 
 void AndroidMediaControl::send(ports::MediaCommand command) {
+  send_key(media_key_code(command));
+}
+
+void AndroidMediaControl::send_key(jint key_code) {
   JNIEnv* const jni = env();
   if (jni == nullptr || audio_manager_ == nullptr) {
     return;
   }
   for (const jint action : {0, 1}) { // KeyEvent.ACTION_DOWN, then ACTION_UP.
-    jobject event = jni->NewObject(key_event_, new_key_event_, action, key_code(command));
+    jobject event = jni->NewObject(key_event_, new_key_event_, action, key_code);
     if (threw(jni)) {
       return;
     }

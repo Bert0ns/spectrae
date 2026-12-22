@@ -12,7 +12,7 @@ The repository is public but had no license, so others had no defined right to u
 1. **Spectrae's own code is licensed under `AGPL-3.0-only`.** Anyone who distributes a modified version, or lets users interact with one over a network, must offer its source under the same license. It is the strongest widely used copyleft license approved by the OSI.
 2. **`only`, not `or-later`.** Moving to a future AGPL version stays the author's choice.
 3. **One root [`LICENSE`](../../LICENSE) file covers all first-party code.** It holds the verbatim license text. Source files carry no per-file license headers, which are optional and would add noise to every file.
-4. **Third-party material keeps its own terms.** This covers `third_party/` (`libprojectM` is LGPL-2.1, and so is our patch to it), the Gradle wrapper (Apache-2.0), and the community MilkDrop presets and textures.
+4. **Third-party material keeps its own terms.** This covers `third_party/` (`libprojectM` is LGPL-2.1, and so is our patch to it), the Gradle wrapper (Apache-2.0), and the community MilkDrop presets and textures ([ADR-0007](0007-community-presets-without-confirmed-license.md)).
 
 Rejected: MIT and Apache-2.0 allow closed-source forks, GPL-3.0 does not cover network-hosted versions, and source-available licenses such as PolyForm Noncommercial are not open source.
 

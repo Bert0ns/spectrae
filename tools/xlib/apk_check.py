@@ -1,8 +1,9 @@
-"""Checks on a built APK: native libraries and 16 KB page alignment."""
+"""Checks on a built APK: native libraries, 16 KB page alignment, and the merged manifest."""
 
 from __future__ import annotations
 
 import platform
+import re
 import struct
 import subprocess
 import zipfile
@@ -10,6 +11,12 @@ from pathlib import Path
 from typing import Any
 
 ANDROID_PAGE_ALIGN = 16384
+# The app has no foreground service and posts no notification (ADR-0003): Google Play asks for a
+# declaration and a demo video for one. The first prefix also covers FOREGROUND_SERVICE_<TYPE>.
+FORBIDDEN_PERMISSIONS = (
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.POST_NOTIFICATIONS",
+)
 
 
 def elf_min_load_align(data: bytes) -> int | None:
@@ -85,6 +92,39 @@ def find_zipalign(sdk: Path | None) -> Path | None:
     return None
 
 
+def check_manifest(apk: Path, aapt2: Path, payload: dict[str, Any]) -> str | None:
+    """Reads the merged manifest out of the APK: records its permissions and returns why it
+    declares a foreground service or a forbidden permission, or None."""
+    dumps = []
+    for args in (["permissions"], ["xmltree", "--file", "AndroidManifest.xml"]):
+        try:
+            proc = subprocess.run(
+                [str(aapt2), "dump", *args, str(apk)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"aapt2 failed to run: {exc}"
+        if proc.returncode != 0:
+            return f"aapt2 dump {args[0]} could not read the manifest"
+        dumps.append(proc.stdout)
+    listing, tree = dumps
+    permissions = re.findall(r"^uses-permission[\w-]*: name='([^']+)'", listing, re.MULTILINE)
+    payload["permissions"] = permissions
+    # The app always asks to record audio, so none at all means the output was not understood.
+    if not permissions:
+        return "aapt2 listed no permissions"
+    forbidden = [name for name in permissions if name.startswith(FORBIDDEN_PERMISSIONS)]
+    if forbidden:
+        return "forbidden permissions in the manifest: " + ", ".join(forbidden)
+    if ":foregroundServiceType(" in tree:
+        return "the manifest declares a foreground service"
+    return None
+
+
 def check_apk(apk: Path, zipalign: Path | None, payload: dict[str, Any]) -> str | None:
     """Fills the APK checks into the payload and returns the first failure, or None."""
     try:
@@ -115,4 +155,5 @@ def check_apk(apk: Path, zipalign: Path | None, payload: dict[str, Any]) -> str 
     payload["zipalign_rc"] = proc.returncode
     if proc.returncode != 0:
         return "zipalign -c -P 16 rejected the APK"
-    return None
+    # aapt2 ships in the same build-tools directory.
+    return check_manifest(apk, zipalign.with_name(zipalign.name.replace("zipalign", "aapt2")), payload)

@@ -93,7 +93,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 ### Icons
 
-[`assets/icons/ui/`](../../assets/icons/ui/): 23 icons, 24x24 view box, 2 dp white stroke, round caps; the music icons are also filled, which sets them apart from the chevrons. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out, and the status bar icon has three thicker bars because five blur at 24 dp. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
+[`assets/icons/ui/`](../../assets/icons/ui/): 23 icons, 24x24 view box, 2 dp white stroke, round caps; the music icons are also filled, which sets them apart from the chevrons. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
 
 ## Form factors
 
@@ -178,8 +178,11 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 | Show controls | Tap | `Space`/`Tab`/`H` | OK |
 | Stay | none | `L` | none |
 | Leave | Back | `Esc` | Back |
+| Settings | none | `S` | Menu |
 
 With the controls shown, arrows on a remote move the focus instead. On a keyboard, arrows keep their meaning while only the controls are shown; `Tab` moves the focus and `Enter` or `Space` presses. With nothing focused, `Space` only shows the controls, and on the first-run screen it does nothing while `Enter` presses `Start`. There is no text entry, so `Space` never types. In an open sheet, arrows move the focus and scroll. Other keys: `Z` is Undo while it is offered, `B` hides the visual, `M` opens the mood sheet, `S` opens Settings, `F`/`F11` full screen, `Q` quits.
+
+On a remote, a held key repeats only where the arrows move the focus or scroll: it never runs through visuals, and OK and Back act once. Menu opens Settings from the visual or the controls and closes it again; over another sheet it does nothing. The remote's music keys (play, pause, previous, next, rewind, fast forward) have no action in Spectrae and go on to the app that plays.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one. Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
 
@@ -190,7 +193,7 @@ Three buttons for the music another app plays (Spotify, for example): `Previous 
 - They must not be taken for Previous and Next visual: they have their own labelled group behind a divider, away from the center, with the usual media icons, filled, 22 dp, in `ink_secondary`. The touch targets stay 48.
 - A press keeps the controls open and restarts the time until they hide. It shows no message: the music itself answers. With nothing to play, nothing happens.
 - The middle button shows what a press does, from whether music is playing now. A host that cannot know (Windows) shows one icon for both, `Play or pause music`.
-- A host that cannot control other apps (Linux) has no music group at all. TV has none either: the remote has these keys.
+- A host that cannot control other apps (Linux) has no music group at all. TV has none either: the remote has these keys, and Spectrae passes them on to the player.
 - No song title, cover, position, volume, or choice of player: on Android they need access to the user's notifications.
 - No keyboard shortcuts: the letters that fit are taken by the visuals, and keyboards have media keys.
 
