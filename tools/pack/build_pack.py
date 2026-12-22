@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Builds a reproducible curated MilkDrop preset pack from a triage manifest.
 
-Reads a schema-v1 manifest produced by `./x triage`, selects verified `tv-safe`
-presets from `assets/presets.zip`, bundles any textures they sample from
-`assets/textures.zip`, and emits a self-contained pack directory:
+Takes the presets named in tools/pack/preset_list.txt from `assets/presets.zip`, triages them
+with `spectrae_triage --flashes` (or reads a `./x triage` manifest given by --manifest), requires
+each one to be `tv-safe`, bundles any textures they sample from `assets/textures.zip`, and emits
+a self-contained pack directory:
 
   <out>/
     manifest.json      PresetManifestRepository v1 manifest (tv-safe only)
@@ -16,7 +17,9 @@ presets from `assets/presets.zip`, bundles any textures they sample from
 
 Rebuild the committed pack with:
 
-  ./x build && ./x triage --limit 300 --seed 38 --flashes && python3 tools/pack/build_pack.py
+  ./x build && python3 tools/pack/build_pack.py
+
+To drop or add a preset, edit preset_list.txt and run that again.
 """
 
 from __future__ import annotations
@@ -36,12 +39,13 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+PRESET_LIST = Path(__file__).resolve().parent / "preset_list.txt"
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 from xlib import build, procutil  # noqa: E402
 
 MAX_THUMBNAIL_BYTES = 40 * 1024
-MAX_THUMBNAILS_TOTAL_BYTES = 1536 * 1024
+MAX_THUMBNAILS_TOTAL_BYTES = 4 * 1024 * 1024
 
 # Visuals the app draws itself. They have no preset file, but their picture ships with the pack.
 BUILT_IN_THUMBNAILS = ("spectrum_bars",)
@@ -131,81 +135,31 @@ def extract_sampler_references(milk_text: str) -> tuple[set[str], bool]:
     return custom, uses_rand
 
 
-def is_transition_preset(rel_path: str) -> bool:
-    parts = [p.strip().lower() for p in rel_path.replace("\\", "/").split("/")]
-    return any(p.startswith("!") or "transition" in p for p in parts[:-1])
+def read_preset_list(path: Path) -> list[str]:
+    """Archive paths, one per line; blank lines and lines starting with # are skipped."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line.strip() and not line.startswith("#")]
 
 
-def preset_bucket(rel_path: str) -> str:
-    """Coarse category/author bucket to keep the starter pack visually diverse."""
-    parts = rel_path.replace("\\", "/").split("/")
-    if len(parts) >= 3:
-        return f"{parts[1]}/{parts[2]}".lower()
-    if len(parts) == 2:
-        return parts[0].lower()
-    stem = Path(rel_path).stem
-    return stem.split("-", 1)[0].strip().lower()
-
-
-def select_curated_presets(
-    manifest: dict[str, Any],
-    available_milk_paths: set[str],
-    *,
-    count: int = 32,
-    min_luminance: float = 0.05,
-    max_luminance: float = 0.85,
-    min_motion: float = 0.005,
-    max_per_bucket: int = 3,
+def select_listed_presets(
+    manifest: dict[str, Any], listed: list[str], available_milk_paths: set[str]
 ) -> list[dict[str, Any]]:
-    """Deterministically picks up to `count` verified tv-safe presets."""
-    candidates: list[dict[str, Any]] = []
-    for entry in manifest.get("presets", []):
-        if entry.get("tier") != "tv-safe":
-            continue
-        if entry.get("reason"):
-            continue
-        rel_path = str(entry.get("path", "")).replace("\\", "/")
-        if not rel_path or rel_path not in available_milk_paths:
-            continue
-        if is_transition_preset(rel_path):
-            continue
-        lum = float(entry.get("mean_luminance", 0.0))
-        motion = float(entry.get("avg_motion", 0.0))
-        if not (min_luminance <= lum <= max_luminance) or motion < min_motion:
-            continue
-        candidates.append(entry)
-
-    # Prefer responsive motion with well-balanced brightness and low-to-moderate complexity.
-    def rank_key(entry: dict[str, Any]) -> tuple[float, int, str]:
-        motion = float(entry.get("avg_motion", 0.0))
-        lum = float(entry.get("mean_luminance", 0.0))
-        complexity = int(entry.get("complexity_score", 0))
-        lum_penalty = abs(lum - 0.28)
-        score = motion * 4.0 - lum_penalty * 0.15 - complexity * 0.0005
-        return (-score, complexity, str(entry.get("path", "")))
-
-    candidates.sort(key=rank_key)
-
-    selected: list[dict[str, Any]] = []
-    bucket_counts: dict[str, int] = {}
-    overflow: list[dict[str, Any]] = []
-    for entry in candidates:
-        if len(selected) >= count:
-            break
-        bucket = preset_bucket(str(entry["path"]))
-        if bucket_counts.get(bucket, 0) < max_per_bucket:
-            bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
-            selected.append(entry)
-        else:
-            overflow.append(entry)
-
-    for entry in overflow:
-        if len(selected) >= count:
-            break
-        selected.append(entry)
-
-    selected.sort(key=lambda e: str(e.get("path", "")))
-    return selected
+    """The triage entries of the listed presets. Every one must exist and be tv-safe."""
+    by_path = {str(e.get("path", "")): e for e in manifest.get("presets", [])}
+    problems = []
+    for path in listed:
+        entry = by_path.get(path)
+        if path not in available_milk_paths:
+            problems.append(f"not in the archive: {path}")
+        elif entry is None:
+            problems.append(f"not triaged: {path}")
+        elif entry.get("tier") != "tv-safe" or entry.get("reason"):
+            problems.append(f"not tv-safe ({entry.get('tier')} {entry.get('reason')}): {path}")
+    if len(set(listed)) != len(listed):
+        problems.append("a preset is listed twice")
+    if problems or not listed:
+        raise RuntimeError("; ".join(problems) or "the preset list is empty")
+    return [by_path[path] for path in sorted(listed)]
 
 
 def compute_pack_version(files: dict[str, bytes]) -> str:
@@ -217,6 +171,34 @@ def compute_pack_version(files: dict[str, bytes]) -> str:
         hasher.update(files[rel_path])
         hasher.update(b"\0")
     return f"v1-{hasher.hexdigest()[:16]}"
+
+
+def triage_listed_presets(
+    binary: Path, listed: list[str], presets_zip: Path, textures_zip: Path | None, out: Path
+) -> None:
+    """Writes the triage manifest of the listed presets alone, with flash measurement, to `out`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with zipfile.ZipFile(presets_zip) as pz:
+            for path in listed:
+                pz.extract(path, root / "presets")
+        command = [*procutil.throttle_prefix(), str(binary), "--flashes", "--out", str(out)]
+        command += ["--presets-dir", str(root / "presets")]
+        if textures_zip is not None:
+            with zipfile.ZipFile(textures_zip) as tz:
+                tz.extractall(root / "textures")
+            command += ["--textures-dir", str(root / "textures")]
+        proc = subprocess.run(
+            command,
+            env=procutil.headless_gl_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    if proc.returncode != 0:
+        raise RuntimeError(f"{binary.name} failed (rc={proc.returncode}):\n{proc.stdout}")
 
 
 def thumbnail_renderer(binary: Path) -> ThumbnailRenderer:
@@ -278,10 +260,7 @@ def build_pack(
     textures_zip: Path | None,
     out_dir: Path,
     *,
-    count: int = 32,
-    min_luminance: float = 0.05,
-    max_luminance: float = 0.85,
-    min_motion: float = 0.005,
+    listed: list[str],
     render_thumbnails: ThumbnailRenderer | None = None,
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -294,16 +273,7 @@ def build_pack(
             for info in pz.infolist()
             if not info.is_dir() and info.filename.lower().endswith(".milk")
         }
-        selected = select_curated_presets(
-            manifest,
-            available_milk,
-            count=count,
-            min_luminance=min_luminance,
-            max_luminance=max_luminance,
-            min_motion=min_motion,
-        )
-        if not selected:
-            raise RuntimeError("no eligible tv-safe presets found in triage manifest")
+        selected = select_listed_presets(manifest, listed, available_milk)
 
         pack_files: dict[str, bytes] = {}
         manifest_presets: list[dict[str, Any]] = []
@@ -424,8 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=REPO_ROOT / "out" / "triage" / "manifest.json",
-        help="Input triage manifest.json (default: out/triage/manifest.json)",
+        help="Triage manifest.json that covers the list (default: triage the listed presets now)",
     )
     parser.add_argument(
         "--presets-zip",
@@ -445,7 +414,12 @@ def main(argv: list[str] | None = None) -> int:
         default=REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets",
         help="Destination pack directory",
     )
-    parser.add_argument("--count", type=int, default=32, help="Number of tv-safe presets to bundle")
+    parser.add_argument(
+        "--list",
+        type=Path,
+        default=PRESET_LIST,
+        help="Preset paths in the archive to bundle (default: tools/pack/preset_list.txt)",
+    )
     parser.add_argument(
         "--thumbnails-bin",
         type=Path,
@@ -453,21 +427,34 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    thumbnails_bin = args.thumbnails_bin
-    if thumbnails_bin is None:
-        build_dir, config = build.load_preset_info(build.default_preset())
-        thumbnails_bin = build.find_tool_binary(build_dir, config, "spectrae_thumbnails")
-    if thumbnails_bin is None or not thumbnails_bin.is_file():
-        parser.error("spectrae_thumbnails not found; run ./x build (Linux, with libprojectM)")
+    build_dir, config = build.load_preset_info(build.default_preset())
 
-    summary = build_pack(
-        args.manifest,
-        args.presets_zip,
-        args.textures_zip if args.textures_zip.is_file() else None,
-        args.out_dir,
-        count=args.count,
-        render_thumbnails=thumbnail_renderer(thumbnails_bin.resolve()),
-    )
+    def find_tool(name: str, given: Path | None = None) -> Path:
+        binary = given or build.find_tool_binary(build_dir, config, name)
+        if binary is None or not binary.is_file():
+            parser.error(f"{name} not found; run ./x build (Linux, with libprojectM)")
+        return binary.resolve()
+
+    thumbnails_bin = find_tool("spectrae_thumbnails", args.thumbnails_bin)
+    textures_zip = args.textures_zip if args.textures_zip.is_file() else None
+    listed = read_preset_list(args.list)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest_path = args.manifest
+        if manifest_path is None:
+            manifest_path = Path(tmp) / "manifest.json"
+            print(f"triaging {len(listed)} presets with flash measurement...", flush=True)
+            triage_listed_presets(
+                find_tool("spectrae_triage"), listed, args.presets_zip, textures_zip, manifest_path
+            )
+        summary = build_pack(
+            manifest_path,
+            args.presets_zip,
+            textures_zip,
+            args.out_dir,
+            listed=listed,
+            render_thumbnails=thumbnail_renderer(thumbnails_bin),
+        )
     if summary["unmeasured_flashes"]:
         print(
             f"warning: {summary['unmeasured_flashes']} presets have no flashes_per_second, so the "
