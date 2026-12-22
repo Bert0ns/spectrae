@@ -129,10 +129,11 @@ public:
   // (positive scrolls right to later chips), clamping to the valid range. Returns true if the
   // scroll offset actually changed.
   bool scroll_library_chips(float delta_x);
-  // Scrolls the open settings panel vertically by `delta_y` viewport pixels (positive scrolls
-  // down), clamping to the valid range and bumping `revision()` if the offset changes.
+  // Scrolls the open list of rows, Settings or Listening to, vertically by `delta_y` viewport
+  // pixels (positive scrolls down), clamping to the valid range and bumping `revision()` if the
+  // offset changes.
   bool scroll_settings(float delta_y);
-  // True when Settings is open and `(x, y)` lies inside its panel.
+  // True when `(x, y)` lies inside the open panel of Settings, or of Listening to while it scrolls.
   [[nodiscard]] bool is_point_in_settings(float x, float y) const;
   // True when Settings is open and `(x, y)` lies inside the bass reaction slider hit area.
   [[nodiscard]] bool is_point_in_settings_slider(float x, float y) const;
@@ -229,6 +230,8 @@ private:
   void reveal_library_chip(ui::LibraryFilter filter);
   void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
   void reveal_settings_focus(const ui::LayoutResult& current);
+  // Where the open list of rows (Settings, Listening to) keeps its offset; null for other screens.
+  [[nodiscard]] float* list_scroll_offset();
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
   void advance_panel(double dt_seconds);

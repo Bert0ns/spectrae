@@ -314,6 +314,30 @@ TEST_CASE("scroll actions scroll the library and settings and step the slider", 
   CHECK(rig.controller.settings().bass_reaction_percent == before);
 }
 
+TEST_CASE("Listening to is a list that scrolls while its rows do not fit", "[android][a11y]") {
+  Rig rig;
+  ui::Viewport viewport = ui::landscape_phone_viewport();
+  viewport.height = 600;
+  rig.controller.set_viewport(viewport);
+  rig.controller.set_input_mode(ui::InputMode::Touch);
+  rig.controller.set_microphone_supported(true);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::SoundSource});
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+  const AccessibilityNode* list = find(nodes, "a11y_settings");
+  REQUIRE(list != nullptr);
+  CHECK(list->label == "Listening to");
+  CHECK(list->actions == kAccessibilityScrollForward);
+  while (rig.controller.state().sound_source_scroll_offset <
+         rig.controller.layout().settings_scroll.max_scroll) {
+    const float before = rig.controller.state().sound_source_scroll_offset;
+    perform_accessibility_action(rig.controller, "a11y_settings",
+                                 AccessibilityAction::ScrollForward);
+    REQUIRE(rig.controller.state().sound_source_scroll_offset > before);
+  }
+  CHECK(find(rig.nodes(), "sound_demo_beat") != nullptr);
+  CHECK(find(rig.nodes(), "a11y_settings")->actions == kAccessibilityScrollBackward);
+}
+
 TEST_CASE("an inactive bridge costs nothing and changes nothing", "[android][a11y]") {
   Rig rig;
   AccessibilityBridge bridge;

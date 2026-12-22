@@ -263,7 +263,7 @@ public:
                                    : fallback_step;
             controller_.scroll_library(-event.wheel.y * step);
           }
-        } else if (controller_.state().screen == ui::UiScreen::Settings && event.wheel.y != 0.0F) {
+        } else if (event.wheel.y != 0.0F) { // Settings and Listening to; ignored elsewhere.
           const ui::LayoutResult layout = ui::compute_layout(
               controller_.state(), controller_.viewport(), controller_.input_mode());
           const float density = window_size(window_).density;

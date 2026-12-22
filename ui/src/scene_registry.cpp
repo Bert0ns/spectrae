@@ -51,6 +51,12 @@ std::vector<SceneSpec> default_scenes() {
     missing_thumb_visuals[i].thumbnail = (i % 2U == 0U) ? "" : "missing_thumb_" + std::to_string(i);
   }
 
+  std::vector<AudioDeviceOption> many_devices;
+  for (int i = 1; i <= 12; ++i) {
+    many_devices.push_back(
+        {.id = std::to_string(i), .label = "Output device " + std::to_string(i)});
+  }
+
   // The controls with a visual playing; each scene changes what it shows.
   const UiState playing{
       .screen = UiScreen::Controls,
@@ -328,6 +334,20 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "sound_source_many",
+          .description = "Listening to with more output devices than fit (desktop), scrolled",
+          .state =
+              UiState{
+                  .screen = UiScreen::SoundSource,
+                  .output_device = "8",
+                  .audio_output_devices = many_devices,
+                  .sound_source_scroll_offset = 300.0F,
+                  .focused_id = "sound_device_7",
+                  .focus_visible = true,
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "first_run",
           .description = "First-run warning, flashing switch off, and start actions",
           .state = UiState{.screen = UiScreen::FirstRun},
@@ -443,6 +463,19 @@ SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport)
   } else if (scene.id == "settings_scrolled" && layout.settings_scroll.max_scroll > 0.0F) {
     effective_state.settings_scroll_offset = layout.settings_scroll.max_scroll;
     layout = compute_layout(effective_state, viewport, mode);
+  }
+
+  if (scene.id == "focus_switch_off") {
+    // Brings the row into view, as the host does.
+    const Rect view = layout.settings_scroll.content_rect;
+    for (const WidgetBox& w : layout.widgets) {
+      const float below = w.rect.y + w.rect.h + layout.focus_outset_px - (view.y + view.h);
+      if (w.id == layout.focused_id && below > 0.0F) {
+        effective_state.settings_scroll_offset += below;
+        layout = compute_layout(effective_state, viewport, mode);
+        break;
+      }
+    }
   }
 
   std::vector<std::string> focus_chain;

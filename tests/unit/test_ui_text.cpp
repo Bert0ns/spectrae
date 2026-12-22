@@ -24,7 +24,7 @@ constexpr TextStyle kAllStyles[] = {
     TextStyle::Title,     TextStyle::SheetTitle, TextStyle::Prompt,     TextStyle::Section,
     TextStyle::Name,      TextStyle::Body,       TextStyle::Paragraph,  TextStyle::Label,
     TextStyle::Secondary, TextStyle::Caption,    TextStyle::TvName,     TextStyle::TvAuthor,
-    TextStyle::TvButton,  TextStyle::TvRowTitle, TextStyle::TvCardName,
+    TextStyle::TvButton,  TextStyle::TvRowTitle, TextStyle::TvCardName, TextStyle::TvTitle,
 };
 
 ui::RgbaImage draw(std::string_view text, TextStyle style = TextStyle::Label, float scale = 1.0F) {

@@ -70,20 +70,25 @@ void layout_performance(Frame& f) {
   }
   const std::string text = format_performance_line(state);
   const float margin = f.form == FormFactor::Tv ? 0.0F : f.px(12.0F);
+  const TextStyle style = f.form == FormFactor::Tv ? TextStyle::TvCardName : TextStyle::Secondary;
   const float pad = f.px(12.0F);
   const float room = std::max(0.0F, f.safe.w - 2.0F * margin - 2.0F * pad);
-  const float width = std::min(room, std::ceil(measure_text(TextStyle::Secondary, text, f.text)));
-  const float height = f.line(TextStyle::Secondary) + f.px(12.0F);
+  const float width = std::min(room, std::ceil(measure_text(style, text, f.text)));
+  const float height = f.line(style) + f.px(12.0F);
   const Rect pane{f.safe.x + margin, f.safe.y + margin, width + 2.0F * pad, height};
   f.add(fill_box("perf_pill", pane, f.theme.pane, height * 0.5F));
   f.add(text_box("perf_text", text, {pane.x + pad, pane.y, width, pane.h}, f.theme.ink_secondary,
-                 TextStyle::Secondary, f.text));
+                 style, f.text));
 }
 
 namespace {
 
+TextStyle message_style(const Frame& f) {
+  return f.form == FormFactor::Tv ? TextStyle::TvButton : TextStyle::Label;
+}
+
 float message_height(const Frame& f) {
-  return std::max(f.px(52.0F), f.line(TextStyle::Label));
+  return std::max(f.px(f.form == FormFactor::Tv ? 64.0F : 52.0F), f.line(message_style(f)));
 }
 
 } // namespace
@@ -113,21 +118,20 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   if (text.empty()) {
     return;
   }
+  const TextStyle style = message_style(f);
   const float pad = f.px(20.0F);
   const float height = message_height(f);
   const float room = std::max(0.0F, area.w - f.px(16.0F));
   const float undo_w =
-      undo ? std::max(f.px(64.0F),
-                      std::ceil(measure_text(TextStyle::Label, "Undo", f.text)) + 2.0F * pad)
+      undo ? std::max(f.px(64.0F), std::ceil(measure_text(style, "Undo", f.text)) + 2.0F * pad)
            : 0.0F;
   // The focus outline around Undo, always shown on TV, stands clear of the words.
   const float undo_gap = undo && f.form == FormFactor::Tv ? f.px(12.0F) : 0.0F;
   const float text_room = std::max(0.0F, room - undo_w - undo_gap - (undo ? pad : 2.0F * pad));
-  // A long message shrinks before it is cut.
-  const float density =
-      fit_density(TextStyle::Label, text, text_room, f.text, std::min(f.dp, f.text));
-  const float text_w =
-      std::min(text_room, std::ceil(measure_text(TextStyle::Label, text, density)));
+  // A long message shrinks before it is cut, on TV from its larger size.
+  const float smallest = std::min(f.dp, f.text) * (f.form == FormFactor::Tv ? 0.7F : 1.0F);
+  const float density = fit_density(style, text, text_room, f.text, smallest);
+  const float text_w = std::min(text_room, std::ceil(measure_text(style, text, density)));
   const float width = text_w + (undo ? pad + undo_gap + undo_w : 2.0F * pad);
   const float clamped_bottom = std::max(area.y + height, bottom);
   const Rect pane{area.x + (area.w - width) * 0.5F, clamped_bottom - height, width, height};
@@ -139,11 +143,11 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     panel.passive = false;
   }
   f.add(std::move(panel));
-  f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink,
-                 TextStyle::Label, density));
+  f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink, style,
+                 density));
   if (undo) {
     WidgetBox button = text_box("undo", "Undo", {pane.x + pane.w - undo_w, pane.y, undo_w, height},
-                                f.theme.accent_text, TextStyle::Label, f.text, true);
+                                f.theme.accent_text, style, f.text, true);
     button.passive = false;
     button.focusable = true;
     button.touch_target = true;

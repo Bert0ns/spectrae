@@ -348,6 +348,8 @@ struct UiState {
   float library_chip_scroll_offset = 0.0F;
   // Scroll offset of the settings panel (vertical) in viewport pixels, clamped to [0, max].
   float settings_scroll_offset = 0.0F;
+  // The same for the Listening to list, so that Settings keeps its own place meanwhile.
+  float sound_source_scroll_offset = 0.0F;
   std::string focused_id{};
   // Draws the focus outside InputMode::DPad too, once a keyboard moves it.
   bool focus_visible = false;

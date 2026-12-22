@@ -1417,10 +1417,10 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
       app.controller.scroll_library_chips(delta.dx);
     }
     if (delta.dy != 0.0F) {
-      if (app.controller.state().screen == spectrae::ui::UiScreen::Settings) {
-        app.controller.scroll_settings(delta.dy);
-      } else {
+      if (app.controller.state().screen == spectrae::ui::UiScreen::Library) {
         app.controller.scroll_library(delta.dy);
+      } else {
+        app.controller.scroll_settings(delta.dy);
       }
     }
     break;

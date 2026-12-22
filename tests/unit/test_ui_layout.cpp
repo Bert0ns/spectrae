@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -95,7 +96,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 36);
+  REQUIRE(scenes.size() == 37);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1463,9 +1464,13 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
                                  ? std::min(w.rect.y + w.rect.h, w.clip_rect->y + w.clip_rect->h)
                                  : w.rect.y + w.rect.h;
         if (right > left && bottom > top) {
+          CHECK(top >= vp.insets.top - 0.1F);
+          if (w.id == "sheet_panel" && eval.layout.input_mode == InputMode::Touch &&
+              right - left == static_cast<float>(vp.width)) {
+            continue; // The background of a bottom sheet fills the insets below its content.
+          }
           CHECK(left >= vp.insets.left - 0.1F);
           CHECK(right <= static_cast<float>(vp.width) - vp.insets.right + 0.1F);
-          CHECK(top >= vp.insets.top - 0.1F);
           CHECK(bottom <= static_cast<float>(vp.height) - vp.insets.bottom + 0.1F);
         }
       }
@@ -1668,7 +1673,7 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
   CHECK(phone_panel.x == Catch::Approx(0.0F));
   CHECK(phone_panel.w == Catch::Approx(static_cast<float>(ui::mobile_viewport().width)));
   CHECK(phone_panel.y > 0.0F);
-  CHECK(phone_panel.y + phone_panel.h ==
+  CHECK(phone_panel.y + phone_panel.h - widget(phone, "sheet_panel")->corner_radius ==
         Catch::Approx(static_cast<float>(ui::mobile_viewport().height)));
 
   for (const Viewport& vp :
@@ -1942,6 +1947,110 @@ TEST_CASE("SoundSource sheet lists Android or desktop options and passes lint",
   CHECK(widget(desktop_layout, "sound_microphone") == std::nullopt);
   CHECK(widget(desktop_layout, "sound_microphone_title") == std::nullopt);
   CHECK(widget(desktop_layout, "sound_demo_beat_title")->label == "Demo beat");
+}
+
+TEST_CASE("Listening to scrolls when its rows do not fit", "[ui][layout][settings]") {
+  UiState state{.screen = UiScreen::SoundSource};
+  for (int i = 1; i <= 12; ++i) {
+    state.audio_output_devices.push_back(
+        {.id = std::to_string(i), .label = "Output " + std::to_string(i)});
+  }
+  const auto at = [&](float offset) {
+    state.sound_source_scroll_offset = offset;
+    return ui::compute_layout(state, ui::desktop_viewport(), InputMode::Pointer);
+  };
+  const LayoutResult top = at(0.0F);
+  const ui::SettingsScrollInfo& info = top.settings_scroll;
+  REQUIRE(info.open);
+  REQUIRE(info.max_scroll > 0.0F);
+  CHECK(info.title == "Listening to");
+  CHECK(info.item_stride > 0.0F);
+  const float view_bottom = info.content_rect.y + info.content_rect.h;
+  CHECK(widget(top, "sound_demo_beat")->rect.y > view_bottom);
+
+  const LayoutResult bottom = at(1e6F);
+  CHECK(ui::lint_layout(bottom).passed());
+  CHECK(bottom.settings_scroll.scroll_offset == info.max_scroll);
+  const ui::Rect last = widget(bottom, "sound_demo_beat")->rect;
+  CHECK(last.y + last.h < view_bottom);
+  CHECK(last.y + last.h == Catch::Approx(view_bottom - 16.0F));
+  CHECK(at(std::numeric_limits<float>::quiet_NaN()).settings_scroll.scroll_offset == 0.0F);
+
+  // A list that fits has nothing to scroll.
+  state.audio_output_devices.clear();
+  CHECK(at(50.0F).settings_scroll.max_scroll == 0.0F);
+  for (const ui::Viewport& vp :
+       {ui::mobile_viewport(), ui::foldable_viewport(), ui::tv_viewport()}) {
+    CHECK(controls_on(vp, state).settings_scroll.max_scroll == 0.0F);
+  }
+}
+
+TEST_CASE("bottom sheets run into the screen edge without rounded lower corners", "[ui][layout]") {
+  ui::Viewport phone = ui::mobile_viewport();
+  phone.insets.bottom = 72.0F;
+  const float width = static_cast<float>(phone.width);
+  const float height = static_cast<float>(phone.height);
+  for (const UiScreen screen : {UiScreen::Mood, UiScreen::SoundSource}) {
+    const LayoutResult layout = controls_on(phone, {.screen = screen});
+    const WidgetBox panel = *widget(layout, "sheet_panel");
+    CHECK(panel.rect.x == 0.0F);
+    CHECK(panel.rect.w == width);
+    CHECK(panel.corner_radius > 0.0F);
+    // The curve of the lower corners starts at the edge of the screen, and is cut off there.
+    CHECK(panel.rect.y + panel.rect.h - panel.corner_radius == Catch::Approx(height));
+    CHECK(panel.clip_rect->h == height);
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.focusable) {
+        CHECK(w.rect.y + w.rect.h <= height - phone.insets.bottom);
+      }
+    }
+  }
+}
+
+TEST_CASE("TV screens use only the TV type sizes, uncut and apart", "[ui][layout][tv]") {
+  // 22 dp, the smallest TV style. What must fit a fixed space may shrink, but not to phone sizes.
+  constexpr float kSmallestLineDp = 24.0F;
+  for (const ui::SceneSpec& scene : ui::default_scenes()) {
+    CAPTURE(scene.id);
+    const LayoutResult layout = ui::evaluate_scene(scene, ui::tv_viewport()).layout;
+    std::vector<std::pair<std::string, ui::Rect>> texts;
+    for (const WidgetBox& w : layout.widgets) {
+      if (!w.visible || w.label.empty()) {
+        continue;
+      }
+      CAPTURE(w.id, w.label);
+      CHECK(w.text_style >= ui::TextStyle::TvTitle);
+      const float line = ui::line_height(w.text_style, w.text_density);
+      CHECK(line >= kSmallestLineDp * layout.viewport.density_scale);
+      const bool names_a_visual = scene.id == "long_names" || w.id.starts_with("tv_");
+      if (!names_a_visual) {
+        CHECK_FALSE(w.label.ends_with("\xE2\x80\xA6"));
+      }
+      // Where the words are drawn, cut to what shows.
+      const float x = w.center_text ? w.rect.x + (w.rect.w - w.text_width_px) * 0.5F : w.rect.x;
+      ui::Rect ink{x, w.rect.y + (w.rect.h - line) * 0.5F, w.text_width_px, line};
+      if (w.clip_rect.has_value()) {
+        const float right = std::min(ink.x + ink.w, w.clip_rect->x + w.clip_rect->w);
+        const float bottom = std::min(ink.y + ink.h, w.clip_rect->y + w.clip_rect->h);
+        ink.x = std::max(ink.x, w.clip_rect->x);
+        ink.y = std::max(ink.y, w.clip_rect->y);
+        ink.w = right - ink.x;
+        ink.h = bottom - ink.y;
+      }
+      if (ink.w > 0.0F && ink.h > 0.0F) {
+        texts.emplace_back(w.id, ink);
+      }
+    }
+    for (std::size_t a = 0; a < texts.size(); ++a) {
+      for (std::size_t b = a + 1U; b < texts.size(); ++b) {
+        const ui::Rect& p = texts[a].second;
+        const ui::Rect& q = texts[b].second;
+        CAPTURE(texts[a].first, texts[b].first);
+        CHECK_FALSE((p.x + 0.5F < q.x + q.w && q.x + 0.5F < p.x + p.w && p.y + 0.5F < q.y + q.h &&
+                     q.y + 0.5F < p.y + p.h));
+      }
+    }
+  }
 }
 
 TEST_CASE("Settings slider fill tracks bass reaction percentage", "[ui][layout][settings]") {

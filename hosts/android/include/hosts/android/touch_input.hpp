@@ -27,7 +27,7 @@ enum class TouchTarget : std::uint8_t {
   Library,        // The open library grid: vertical drags scroll it, no swipes.
   LibraryChips,   // The library filter chip strip: horizontal drags scroll chips, vertical scroll
                   // grid.
-  Settings,       // The open settings panel: vertical drags scroll it, no swipes.
+  Settings,       // Settings or Listening to: vertical drags scroll the rows, no swipes.
   SettingsSlider, // The bass reaction slider in Settings: drags adjust it live.
 };
 

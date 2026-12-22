@@ -701,6 +701,41 @@ TEST_CASE("vertical drag scrolls Settings and horizontal drag adjusts bass slide
   CHECK(f.rig.current_id() == first);
 }
 
+TEST_CASE("a drag scrolls Listening to and its momentum goes on", "[android]") {
+  Fingers f;
+  // While all rows fit, they are plain buttons: a tap that slips a little still counts.
+  f.rig.controller.set_viewport(ui::mobile_viewport());
+  f.rig.controller.set_input_mode(ui::InputMode::Touch);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::SoundSource});
+  const ui::Rect fits = f.rig.controller.layout().settings_scroll.content_rect;
+  CHECK(touch_target(f.rig.controller, {fits.x + fits.w * 0.5F, fits.y + fits.h * 0.5F}) ==
+        TouchTarget::Panel);
+  f.rig.controller.dispatch(ui::UiAction::CloseScreen);
+
+  // Short enough that the three rows do not fit.
+  ui::Viewport viewport = ui::landscape_phone_viewport();
+  viewport.height = 600;
+  f.rig.controller.set_viewport(viewport);
+  f.rig.controller.set_input_mode(ui::InputMode::Touch);
+  f.rig.controller.set_microphone_supported(true);
+  f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::SoundSource});
+  const ui::SettingsScrollInfo list = f.rig.controller.layout().settings_scroll;
+  REQUIRE(list.max_scroll > 60.0F);
+
+  const TouchPoint start{list.content_rect.x + list.content_rect.w * 0.5F,
+                         list.content_rect.y + list.content_rect.h * 0.8F};
+  REQUIRE(touch_target(f.rig.controller, start) == TouchTarget::Settings);
+  touch_down(f.rig.controller, f.tracker, 1, start, f.now_ms * kMs, kDensity, false);
+  const TouchPoint end{start.x, start.y - 40.0F};
+  const ScrollDelta delta = f.tracker.motion(1, end, (f.now_ms + 20) * kMs, kDensity);
+  CHECK(delta.dy == 40.0F);
+  CHECK(f.rig.controller.scroll_settings(delta.dy));
+  touch_up(f.rig.controller, f.tracker, 1, end, (f.now_ms + 21) * kMs, kDensity);
+  CHECK(f.rig.controller.state().audio_source == core::AudioInput::Device); // No row was pressed.
+  touch_tick(f.rig.controller, f.tracker, (f.now_ms + 60) * kMs, kDensity);
+  CHECK(f.rig.controller.state().sound_source_scroll_offset > 40.0F);
+}
+
 TEST_CASE("slanted drag on bass slider switches to scrolling Settings", "[android]") {
   Fingers f;
   f.rig.controller.set_viewport(ui::landscape_phone_viewport());

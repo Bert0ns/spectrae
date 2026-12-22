@@ -426,9 +426,9 @@ void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, s
     tracker.stop_momentum_x();
   }
   if (momentum.dy != 0.0F) {
-    const bool moved = controller.state().screen == ui::UiScreen::Settings
-                           ? controller.scroll_settings(momentum.dy)
-                           : controller.scroll_library(momentum.dy);
+    const bool moved = controller.state().screen == ui::UiScreen::Library
+                           ? controller.scroll_library(momentum.dy)
+                           : controller.scroll_settings(momentum.dy);
     if (!moved) {
       tracker.stop_momentum_y();
     }

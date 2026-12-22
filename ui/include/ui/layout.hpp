@@ -106,8 +106,10 @@ struct LibraryScrollInfo {
   std::array<bool, kTvRowCount> tv_row_present{};
 };
 
+// The open list of rows: Settings, or Listening to.
 struct SettingsScrollInfo {
   bool open = false;
+  std::string_view title{}; // The sheet's, a literal.
   Rect panel_rect{};
   Rect content_rect{};
   Rect bass_slider_rect{};
