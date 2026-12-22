@@ -2,9 +2,9 @@
 """Builds a reproducible curated MilkDrop preset pack from a triage manifest.
 
 Takes the community presets named in tools/pack/preset_list.txt from `assets/presets.zip` and every
-one of Spectrae's own in `assets/visuals/`, triages them with `spectrae_triage --flashes` (or reads a `./x triage` manifest given by --manifest), requires
-each one to be `tv-safe`, bundles any textures they sample from `assets/textures.zip`, and emits
-a self-contained pack directory:
+one of Spectrae's own in `assets/visuals/`, triages them with `spectrae_triage --flashes` (or reads a
+`./x triage` manifest given by --manifest), requires each one to be `tv-safe`, bundles any textures
+they sample from `assets/textures.zip`, and emits a self-contained pack directory:
 
   <out>/
     manifest.json      PresetManifestRepository v1 manifest (tv-safe only)

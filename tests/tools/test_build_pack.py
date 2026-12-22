@@ -405,7 +405,6 @@ class CommittedPackTest(unittest.TestCase):
         files = {rel: (pack / rel).read_bytes() for rel in listed}
         self.assertEqual(version, PACK.compute_pack_version(files))
 
-
     def test_every_own_preset_ships(self) -> None:
         pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
         presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
