@@ -45,8 +45,6 @@ Needs Android 9 or newer on a 64-bit ARM device.
 
 **How it hears the music:** Android calls the permission "microphone", but by default Spectrae reads the sound your phone is playing, not the room. It has no internet permission. Under **Listening to** in the settings you can pick the real microphone or a demo beat.
 
-Long-press the app icon for a higher-fidelity capture mode. It asks for screen-capture consent, and apps such as Spotify block it, in which case Spectrae switches back to the default.
-
 **Fire TV is not verified.** The APK has a TV layout but has not been tested on a Fire TV, and it does not install on 32-bit Fire OS.
 
 ### Windows

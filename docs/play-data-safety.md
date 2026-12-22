@@ -33,4 +33,4 @@ Check the form again before a release that adds the `INTERNET` permission, any S
 
 ## Release to publish
 
-Upload a version built without playback capture, newer than 0.2.0. Versions 0.1.0 and 0.2.0 declare `FOREGROUND_SERVICE_MEDIA_PROJECTION` and `POST_NOTIFICATIONS`, and have no link to the policy.
+Upload a version newer than 0.3.0, which has no link to the policy in the app. Versions 0.1.0 and 0.2.0 also declare `FOREGROUND_SERVICE_MEDIA_PROJECTION` and `POST_NOTIFICATIONS`.
