@@ -27,7 +27,7 @@
 
     <h3>Android phones and TVs</h3>
     <p>By default Spectrae reads the sound your device is playing, not the room. Android calls the permission for this “microphone”, or “record audio”. Spectrae asks for it when you choose to allow it, and needs a second permission, to change audio settings, for the same job. It asks Android for no other permissions.</p>
-    <p>On a phone you can also pick the <strong>real microphone</strong>, which hears whatever is around you, voices included. Spectrae does not switch to it by itself: you choose it with <strong>Microphone</strong> under <strong>Listening to</strong>, <strong>Use microphone</strong>, or the <strong>Microphone</strong> shortcut on the app icon. It does not offer the microphone on a TV.</p>
+    <p>On a phone you can also pick the <strong>real microphone</strong>, which hears whatever is around you, voices included. Spectrae does not switch to it by itself, and other apps cannot switch it over: you choose it with <strong>Microphone</strong> under <strong>Listening to</strong>, <strong>Use microphone</strong>, or the <strong>Microphone</strong> shortcut on the app icon. It does not offer the microphone on a TV.</p>
     <p>Spectrae reads sound only while it is on screen. It stops when you leave it or turn the screen off.</p>
     <p>If you do not allow it, the app still runs, and you can watch it with a built-in demo beat. You can take the permission back at any time in Android’s settings.</p>
 
@@ -72,10 +72,11 @@
   </section>
 
   <section aria-labelledby="older">
-    <h2 id="older">Versions 0.1.0 and 0.2.0 on Android</h2>
-    <p>These older versions have one more way to read sound, <strong>HQ capture</strong>, a shortcut on the app icon. It is off unless you start it, and Android then asks you to agree to screen capture. Spectrae takes only the sound other apps play, never the picture of your screen. Unlike the other sources, it goes on reading while you use other apps, until you end the capture or force-stop Spectrae. These versions also declare the permissions for that background service and its notification. The sound is handled as described above: it stays on your device and is not saved.</p>
+    <h2 id="older">Older versions on Android</h2>
+    <p>Versions 0.1.0 and 0.2.0 have one more way to read sound, <strong>HQ capture</strong>, a shortcut on the app icon. It is off unless you start it, and Android then asks you to agree to screen capture. Spectrae takes only the sound other apps play, never the picture of your screen. Unlike the other sources, it goes on reading while you use other apps, until you end the capture or force-stop Spectrae. These versions also declare the permissions for that background service and its notification. The sound is handled as described above: it stays on your device and is not saved.</p>
     <p>Version 0.1.0 also asks for the microphone permission as soon as it starts, without explaining it first.</p>
-    <p>These versions have no <strong>About</strong> screen and so no links to this page or the source code. Later versions removed HQ capture. Version 0.3.0 has <strong>About</strong>, but not yet the link to this page.</p>
+    <p>Versions 0.1.0 and 0.2.0 have no <strong>About</strong> screen and so no links to this page or the source code. Later versions removed HQ capture. Version 0.3.0 has <strong>About</strong>, but not yet the link to this page.</p>
+    <p>In version 0.3.0 and earlier, another app on your device could also start Spectrae on the real microphone, if you had already allowed the permission.</p>
   </section>
 
   <section aria-labelledby="website">

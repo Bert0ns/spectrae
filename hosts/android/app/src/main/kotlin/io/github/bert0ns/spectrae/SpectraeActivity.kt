@@ -22,8 +22,8 @@ import org.libsdl.app.SDLActivity
  * capture, hands the native audio source to the host, and relays the overlay to screen readers
  * ([ScreenReaderBridge]); everything else is C++.
  *
- * The capture source comes from the "audio" extra (the launcher shortcuts set it):
- * "visualizer" (default) or "mic". Any other value means the default.
+ * The capture source is "visualizer" (default) or "mic", see [requestedSource]. Besides it, only
+ * the user's choice in the app selects the microphone.
  */
 class SpectraeActivity : SDLActivity() {
 
@@ -53,7 +53,11 @@ class SpectraeActivity : SDLActivity() {
         capture = audio
         nativeSetAudioHandle(audio.handle)
 
-        pendingSource = intent?.getStringExtra(EXTRA_AUDIO)
+        // A recreated activity, or one reopened from Recents, gets its old launch intent again:
+        // that is not a new choice of source.
+        val replayed = savedInstanceState != null ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        pendingSource = if (replayed) null else requestedSource(intent)
         val granted = audio.hasRecordPermission()
         nativeSetAudioPermission(granted)
         if (granted) {
@@ -81,10 +85,28 @@ class SpectraeActivity : SDLActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingSource = intent.getStringExtra(EXTRA_AUDIO) ?: return
+        pendingSource = requestedSource(intent) ?: return
         if (capture?.hasRecordPermission() == true) {
             applyPendingSource()
         }
+    }
+
+    /**
+     * The source an intent asks for, null for none. Any app can start this exported activity with
+     * any extra, so an extra selects the microphone only in a debuggable selftest (`./x hw phone`).
+     * The Microphone shortcut is told apart by its component, a non-exported alias: Android writes
+     * the component it resolved and permission-checked into the intent.
+     */
+    private fun requestedSource(intent: Intent): String? {
+        if (intent.component?.className == MICROPHONE_ALIAS) return SOURCE_MIC
+        val source = intent.getStringExtra(EXTRA_AUDIO)
+        if (source == SOURCE_MIC &&
+            SelftestIntent.arguments(intent, applicationInfo, filesDir).isEmpty()
+        ) {
+            Log.w(TAG, "audio=mic ignored: an intent extra cannot select the microphone")
+            return null
+        }
+        return source
     }
 
     override fun onResume() {
@@ -351,6 +373,7 @@ class SpectraeActivity : SDLActivity() {
         const val EXTRA_AUDIO = "audio"
         const val SOURCE_VISUALIZER = "visualizer"
         const val SOURCE_MIC = "mic"
+        private const val MICROPHONE_ALIAS = "io.github.bert0ns.spectrae.MicrophoneShortcut"
         private const val REQUEST_RECORD_AUDIO = 0x5350
         private const val REQUEST_IMPORT_VISUALS = 0x5352
         private const val REQUEST_EXPORT_LIKED = 0x5353

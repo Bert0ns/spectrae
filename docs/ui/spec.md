@@ -319,6 +319,8 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 
 Changes apply at once and survive a restart.
 
+On an Android phone, long-pressing the app icon offers two shortcuts, `Default capture` and `Microphone`. `Microphone` starts Spectrae on the microphone. That shortcut and the choices in the app are the only ways to the microphone: another app cannot select it.
+
 No control looks disabled. One that can do nothing now is not there, and its row says why.
 
 ### About

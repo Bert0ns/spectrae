@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press the launcher icon to pick a capture source. Each one relaunches SpectraeActivity
-     with the "audio" extra that AudioCapture.kt reads. -->
+<!-- Long-press the launcher icon to pick a capture source. Each one relaunches SpectraeActivity.
+     Microphone goes through the non-exported MicrophoneShortcut alias, which is what selects the
+     microphone: any app can send an extra to the exported activity, so no extra does (#178). -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="visualizer"
@@ -23,9 +24,7 @@
         android:shortcutLongLabel="@string/shortcut_microphone_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetClass="io.github.bert0ns.spectrae.SpectraeActivity"
-            android:targetPackage="io.github.bert0ns.spectrae">
-            <extra android:name="audio" android:value="mic" />
-        </intent>
+            android:targetClass="io.github.bert0ns.spectrae.MicrophoneShortcut"
+            android:targetPackage="io.github.bert0ns.spectrae" />
     </shortcut>
 </shortcuts>
