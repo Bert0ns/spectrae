@@ -1477,7 +1477,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     items.push_back(std::move(app));
     push_paragraph(
         "about_copyright",
-        "Copyright \u00A9 2026 Davide Bertoni. Free software under the GNU Affero General "
+        "Copyright \xC2\xA9 2026 Davide Bertoni. Free software under the GNU Affero General "
         "Public License, version 3 only (AGPL-3.0-only). It comes with no warranty.",
         paragraph_style);
     push_divider();

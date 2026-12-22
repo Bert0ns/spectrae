@@ -254,7 +254,7 @@ std::vector<std::filesystem::path> resolve_texture_dirs(const DesktopCliOptions&
 
 std::shared_ptr<const ui::AppInfo> make_app_info() {
   const std::filesystem::path packaged = executable_dir() / "licenses";
-  // Only the Android copy of NOTICE.txt is in the source tree; it names the same components.
+  // For a build from source: the desktop notice is generated only when the app is packaged.
   const std::filesystem::path source = std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) /
                                        "hosts" / "android" / "app" / "src" / "main" / "assets" /
                                        "licenses";

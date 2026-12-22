@@ -274,6 +274,9 @@ TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[androi
   };
   const std::vector<std::string> texts = labels(AccessibilityRole::Text);
   CHECK(std::count(texts.begin(), texts.end(), ui::kFlashingWarning) == 1);
+  CHECK(std::any_of(texts.begin(), texts.end(), [](const std::string& text) {
+    return text.starts_with("Copyright \xC2\xA9 2026 "); // UTF-8 with every compiler.
+  }));
   CHECK(std::count(texts.begin(), texts.end(),
                    "Version " + std::string(hosts::desktop::build_version())) == 1);
   const std::vector<std::string> buttons = labels(AccessibilityRole::Button);
