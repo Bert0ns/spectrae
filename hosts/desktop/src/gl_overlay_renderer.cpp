@@ -1,5 +1,6 @@
 #include "hosts/desktop/gl_overlay_renderer.hpp"
 
+#include "hosts/desktop/host_support.hpp"
 #include "spectrae_gl/gl.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/icons.hpp"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -435,6 +437,7 @@ struct GlOverlayRenderer::Impl {
     if (!make_room(bytes)) {
       return nullptr;
     }
+    const auto start = std::chrono::steady_clock::now();
     std::vector<std::uint8_t> premultiplied(image.rgba);
     for (std::size_t i = 0; i < premultiplied.size(); i += 4U) {
       const std::uint32_t alpha = premultiplied[i + 3U];
@@ -453,6 +456,8 @@ struct GlOverlayRenderer::Impl {
                  premultiplied.data());
     glGenerateMipmap(GL_TEXTURE_2D);
     ++stats.texture_uploads;
+    ++stats.image_uploads;
+    stats.image_upload_ms += elapsed_ms(start);
     texture_bytes += bytes;
     return &textures.emplace(key, texture).first->second;
   }

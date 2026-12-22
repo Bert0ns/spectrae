@@ -38,6 +38,8 @@ public:
     std::uint64_t layouts = 0; // Draw lists turned into geometry.
     std::uint64_t draw_calls = 0;
     std::uint64_t texture_uploads = 0;
+    std::uint64_t image_uploads = 0;   // The part of them that is thumbnails and the logo.
+    double image_upload_ms = 0.0;      // CPU time of those.
     std::uint64_t atlas_overflows = 0; // Rebuilds where glyphs or icons still did not fit.
   };
 

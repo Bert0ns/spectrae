@@ -15,6 +15,11 @@ namespace {
 // Small enough that reading it back costs next to nothing.
 constexpr std::uint32_t kProbeWidth = 64;
 constexpr std::uint32_t kProbeHeight = 36;
+constexpr GLsizeiptr kProbeBytes = GLsizeiptr{kProbeWidth} * kProbeHeight * 4;
+// glReadPixels to memory waits for all queued GPU work, about 10 ms on the reference phone, so the
+// probe goes through a pixel buffer that is mapped this many frames later.
+constexpr std::uint64_t kProbeReadDelay = 4;
+static_assert(kProbeReadDelay < Selftest::kSampleEvery);
 
 using adapters::audio_android::AndroidCaptureMode;
 
@@ -53,21 +58,43 @@ SelftestDriver::SelftestDriver(SelftestArgs args)
   SDL_Log("spectrae-selftest: start run_id=%s", test_.options().run_id.c_str());
 }
 
-void SelftestDriver::sample(std::uint32_t width, std::uint32_t height) {
-  if (!test_.wants_pixel_sample() || written_) {
-    return;
+bool SelftestDriver::sample(std::uint32_t width, std::uint32_t height) {
+  if (written_) {
+    return false;
+  }
+  if (probe_frame_ && test_.frames() >= *probe_frame_ + kProbeReadDelay) {
+    probe_frame_.reset();
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, probe_pixels_);
+    if (const void* pixels =
+            glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, kProbeBytes, GL_MAP_READ_BIT)) {
+      test_.add_pixel_sample({static_cast<const std::uint8_t*>(pixels), std::size_t{kProbeBytes}});
+      glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    return true;
+  }
+  if (!test_.wants_pixel_sample()) {
+    return false;
   }
   if (!probe_) {
     probe_ = std::make_unique<adapters::render_gl::OffscreenFramebuffer>(kProbeWidth, kProbeHeight);
+    glGenBuffers(1, &probe_pixels_);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, probe_pixels_);
+    glBufferData(GL_PIXEL_PACK_BUFFER, kProbeBytes, nullptr, GL_STREAM_READ);
   }
   glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, probe_->target().framebuffer);
   glDisable(GL_SCISSOR_TEST);
   glBlitFramebuffer(0, 0, static_cast<GLint>(width), static_cast<GLint>(height), 0, 0, kProbeWidth,
                     kProbeHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-  const adapters::render_gl::ImageBuffer pixels = probe_->read_pixels();
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, probe_->target().framebuffer);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, probe_pixels_);
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  glReadPixels(0, 0, kProbeWidth, kProbeHeight, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  test_.add_pixel_sample(pixels.rgba);
+  probe_frame_ = test_.frames();
+  return true;
 }
 
 bool SelftestDriver::end_frame(const FrameInfo& info) {
@@ -86,7 +113,7 @@ bool SelftestDriver::end_frame(const FrameInfo& info) {
   }
   const core::SpectrumSnapshot& spectrum = info.director.latest_spectrum();
   test_.add_spectrum(spectrum.rms, spectrum.beat_detected);
-  test_.add_frame(info.interval_seconds, info.render_ms, info.overlay_visible);
+  test_.add_frame(info.interval_seconds, info.render_ms, info.overlay_visible, info.work);
   if (!test_.finished()) {
     return false;
   }
@@ -120,6 +147,9 @@ void SelftestDriver::fail(std::string_view error) {
 
 void SelftestDriver::release_gl() {
   probe_.reset();
+  glDeleteBuffers(1, &probe_pixels_);
+  probe_pixels_ = 0;
+  probe_frame_.reset();
 }
 
 void SelftestDriver::write_report() {

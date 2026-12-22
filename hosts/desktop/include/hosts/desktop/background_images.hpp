@@ -50,6 +50,10 @@ public:
   // Clears a cached or previously-failed key so the next find_image() reloads it from disk
   // (e.g. after a first-play thumbnail is captured for an imported preset).
   void invalidate(std::string_view key);
+  // Images find_image() has taken over from the decoder thread so far.
+  [[nodiscard]] std::uint64_t decoded() const {
+    return decoded_;
+  }
 
 private:
   using Loaded = std::pair<std::string, std::optional<ui::RgbaImage>>;
@@ -65,6 +69,7 @@ private:
   std::map<std::string, decltype(images_)::iterator, std::less<>> index_;
   std::set<std::string, std::less<>> broken_;
   std::size_t bytes_ = 0;
+  std::uint64_t decoded_ = 0;
 
   std::mutex mutex_;
   std::condition_variable wake_;

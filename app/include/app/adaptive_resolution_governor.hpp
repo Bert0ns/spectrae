@@ -46,7 +46,8 @@ inline constexpr std::uint64_t kInitialScalePixelBudget = 1280ULL * 720ULL;
 [[nodiscard]] float initial_scale_for_output(std::uint32_t width, std::uint32_t height);
 
 // Adjusts internal FBO render scale and mesh tier from a rolling p95 frame time window.
-// Uses asymmetric hold windows and a post-change cooldown to prevent oscillation.
+// Uses asymmetric hold windows and a post-change cooldown to prevent oscillation. Steps down one
+// step at a time, and up straight to the highest step the measured load leaves room for.
 class AdaptiveResolutionGovernor {
 public:
   static constexpr std::size_t kWindowSize = 60;

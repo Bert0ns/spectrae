@@ -12,7 +12,7 @@ from typing import Any
 from xlib import adbutil, android, common
 
 HW_ACTIVITY = f"{adbutil.PACKAGE}/.SpectraeActivity"
-HW_SCHEMA = 1  # kSelftestSchema in hosts/android/include/hosts/android/selftest.hpp.
+HW_SCHEMA = 2  # kSelftestSchema in hosts/android/include/hosts/android/selftest.hpp.
 RECORD_AUDIO = "android.permission.RECORD_AUDIO"
 # Below these, the "live" capture is not hearing any music.
 HW_MIN_PEAK = 0.02
@@ -104,6 +104,26 @@ def save_screenshot(adb: adbutil.Adb, payload: dict[str, Any]) -> None:
         payload["screenshot"] = common.rel_path(path)
 
 
+def thermal_status(adb: adbutil.Adb) -> int | None:
+    """PowerManager THERMAL_STATUS_*: 0 is none."""
+    match = re.search(r"Thermal Status: (\d+)", adb.text("shell", "dumpsys", "thermalservice", check=False))
+    return int(match.group(1)) if match else None
+
+
+def slow_frames_line(slow: dict[str, Any], thermal: tuple[int | None, int | None]) -> str:
+    """Dropped frames by cause, and the slowest frames with the longest work measured in each."""
+    dropped = [f"{cause} {count}" for cause, count in (slow.get("dropped_by_cause") or {}).items() if count]
+    worst = []
+    for frame in (slow.get("slowest") or [])[:3]:
+        parts = {name: ms for name, ms in frame["ms"].items() if name != "cpu"}  # The sum of the others.
+        longest = max(parts, key=parts.__getitem__)
+        worst.append(f"{frame['frame_ms']} ms {frame['cause']} ({longest} {parts[longest]})")
+    return (
+        f"dropped by cause: {', '.join(dropped) or 'none dropped'}; slowest: {', '.join(worst) or '-'}; "
+        f"thermal {thermal[0]} -> {thermal[1]}"
+    )
+
+
 def run_selftest_on_device(adb: adbutil.Adb, args: argparse.Namespace, payload: dict[str, Any]) -> None:
     """Installs the APK, runs one selftest, and fills `payload`. Raises HwError."""
     payload["device"] = adbutil.device_info(adb)
@@ -139,6 +159,7 @@ def run_selftest_on_device(adb: adbutil.Adb, args: argparse.Namespace, payload: 
         ("engine", args.engine),
     ):
         extras += ["--es", f"spectrae.selftest.{name}", str(value)]
+    payload["thermal_status_start"] = thermal_status(adb)
     started = adb.text("shell", "am", "start", "-W", "-n", HW_ACTIVITY, *extras, timeout=60)
     if re.search(r"^Error", started, re.MULTILINE):
         raise adbutil.HwError(f"am start failed: {common.tail_lines(started, limit=1)[0]}")
@@ -177,9 +198,7 @@ def run_selftest_on_device(adb: adbutil.Adb, args: argparse.Namespace, payload: 
             payload["selftest"] = outcome[1]
             if payload["screenshot"] is None:  # The report beat the mid-run capture.
                 save_screenshot(adb, payload)  # First: the app only holds its last frames briefly.
-            thermal = adb.text("shell", "dumpsys", "thermalservice", check=False)
-            status = re.search(r"Thermal Status: (\d+)", thermal)
-            payload["thermal_status"] = int(status.group(1)) if status else None
+            payload["thermal_status"] = thermal_status(adb)
 
             def poll_exit() -> str | None:
                 log = adb.text("logcat", "-d", "-v", "threadtime", check=False)
@@ -213,7 +232,8 @@ def run_hw_phone(args: argparse.Namespace) -> tuple[int, dict[str, Any], list[st
         "device": None,
         "screenshot": None,
         "clean_exit": False,
-        "thermal_status": None,  # PowerManager THERMAL_STATUS_*: 0 is none.
+        "thermal_status_start": None,
+        "thermal_status": None,  # When the report arrived.
         "fatal_errors": [],
         "log": None,
         "selftest": None,
@@ -286,6 +306,9 @@ def run_hw_phone(args: argparse.Namespace) -> tuple[int, dict[str, Any], list[st
                 )
             )
         lines += [
+            slow_frames_line(
+                report.get("slow_frames") or {}, (payload["thermal_status_start"], payload["thermal_status"])
+            ),
             f"audio: {audio.get('mode')}, {audio.get('callbacks_per_second')} callbacks/s, "
             f"nonzero {audio.get('nonzero_frame_ratio')}, peak {audio.get('peak')}, "
             f"rms {audio.get('rms')}, underruns {audio.get('underruns')}",

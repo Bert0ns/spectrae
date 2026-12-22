@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -394,6 +395,9 @@ struct App {
   std::uint64_t prior_engine_switches = 0; // Of the stacks freed so far, like the next one.
   std::uint64_t prior_presets_loaded = 0;
 
+  desktop::EngineWork engine_work; // Of every engine stack, for the selftest.
+  android::FrameWork frame_work;   // Of the frame being rendered, for the selftest.
+
   // GL objects: built and destroyed with the context current. Only one engine stack exists at a
   // time, except while a failed projectM one is replaced.
   std::unique_ptr<desktop::GlOverlayRenderer> overlay;
@@ -414,6 +418,7 @@ struct App {
   desktop::FrameCostTracker frame_cost;
   double frame_cost_ms = 0.0;
   std::uint64_t last_frame_ns = 0;
+  std::uint64_t last_present_ns = 0; // When the last swap returned.
   double smoothed_fps = 60.0;
   double overlay_stats_age = kOverlayStatsSeconds;
   double log_age = 0.0;
@@ -579,7 +584,8 @@ bool start_native_pipeline(App& app) {
             nullptr, std::filesystem::path{},
             app.selftest ? std::filesystem::path{} : app.preferences_path,
             desktop::native_builtin_presets());
-    pipeline->engine = std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>();
+    pipeline->engine = std::make_unique<desktop::MeteredEngine>(
+        std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>(), app.engine_work);
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
         nullptr, nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
@@ -644,7 +650,7 @@ bool build_projectm_pipeline(App& app) {
         std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>(pm_config),
         std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>());
     pipeline->engine_switch = engine.get();
-    pipeline->engine = std::move(engine);
+    pipeline->engine = std::make_unique<desktop::MeteredEngine>(std::move(engine), app.engine_work);
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
         nullptr, nullptr, director_config(app, seed));
@@ -894,11 +900,19 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
 }
 
 void draw_overlay(App& app) {
-  const std::uint64_t overflows_before = app.overlay->stats().atlas_overflows;
+  const auto start = std::chrono::steady_clock::now();
+  const desktop::GlOverlayRenderer::Stats before = app.overlay->stats();
+  const std::uint64_t decoded_before = app.thumbnails ? app.thumbnails->decoded() : 0U;
   app.overlay->set_frame({0, app.width, app.height}, app.controller.revision());
   app.overlay->render_overlay(app.controller.state(), app.controller.viewport(),
                               app.controller.input_mode());
-  if (app.overlay->stats().atlas_overflows > overflows_before) {
+  const desktop::GlOverlayRenderer::Stats& after = app.overlay->stats();
+  android::FrameWork& work = app.frame_work;
+  work.upload_ms = after.image_upload_ms - before.image_upload_ms;
+  work.overlay_ms = desktop::elapsed_ms(start) - work.upload_ms;
+  work.image_uploads = after.image_uploads - before.image_uploads;
+  work.images_decoded = app.thumbnails ? app.thumbnails->decoded() - decoded_before : 0U;
+  if (after.atlas_overflows > before.atlas_overflows) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                 "spectrae: overlay glyph atlas full; some glyphs or icons were dropped");
   }
@@ -971,7 +985,10 @@ void render_visual(App& app, double dt) {
   desktop::GlCompositor::blit(target.framebuffer, dims.width, dims.height, 0, app.width,
                               app.height);
   if (app.selftest) {
-    app.selftest->sample(app.width, app.height);
+    const auto start = std::chrono::steady_clock::now();
+    if (app.selftest->sample(app.width, app.height)) {
+      app.frame_work.probe_ms = desktop::elapsed_ms(start);
+    }
   }
   if (app.controller.state().has_content()) {
     draw_overlay(app);
@@ -987,17 +1004,23 @@ void render_visual(App& app, double dt) {
 }
 
 SDL_AppResult render_frame(App& app) {
+  const auto frame_start = std::chrono::steady_clock::now();
+  const desktop::EngineWork engine_before = app.engine_work;
+  app.frame_work = {};
   if (app.context_lost) {
     app.context_lost = false;
     rebuild_after_lost_context(app);
   }
   if (app.selftest) {
+    const auto input_start = std::chrono::steady_clock::now();
+    const double load_ms_before = app.engine_work.load_ms;
     app.selftest->test().before_frame(app.controller);
+    app.frame_work.input_ms =
+        desktop::elapsed_ms(input_start) - (app.engine_work.load_ms - load_ms_before);
   }
 
   const std::uint64_t now = SDL_GetTicksNS();
   double dt = static_cast<double>(now - app.last_frame_ns) * 1e-9;
-  const double interval = dt; // Unclamped: a stall is what the selftest has to see.
   app.last_frame_ns = now;
   if (dt > kMaxFrameSeconds) {
     dt = 0.0;
@@ -1097,9 +1120,17 @@ SDL_AppResult render_frame(App& app) {
   } else {
     render_visual(app, dt);
   }
+  app.frame_work.cpu_ms = desktop::elapsed_ms(frame_start);
+  const auto swap_start = std::chrono::steady_clock::now();
   if (!SDL_GL_SwapWindow(app.window)) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: SDL_GL_SwapWindow: %s", SDL_GetError());
   }
+  app.frame_work.swap_ms = desktop::elapsed_ms(swap_start);
+  // Swap to swap, so that the work of this frame is inside its own interval, and unclamped: a stall
+  // is what the selftest has to see.
+  const std::uint64_t presented = SDL_GetTicksNS();
+  const double interval = static_cast<double>(presented - app.last_present_ns) * 1e-9;
+  app.last_present_ns = presented;
   ++app.frames;
 
   app.log_age += dt;
@@ -1108,6 +1139,13 @@ SDL_AppResult render_frame(App& app) {
     log_stats(app);
   }
   if (app.selftest) {
+    android::FrameWork& work = app.frame_work;
+    work.preset_loads = app.engine_work.preset_loads - engine_before.preset_loads;
+    work.load_ms = app.engine_work.load_ms - engine_before.load_ms;
+    work.engine_ms = app.engine_work.render_ms - engine_before.render_ms;
+    work.screen = app.controller.state().screen;
+    work.engine_switches = app.engine_switches();
+    work.scale = static_cast<double>(app.session().director().latest_resolution().scale);
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(app.window));
     const bool quit = app.selftest->end_frame(
         {.director = app.session().director(),
@@ -1120,7 +1158,8 @@ SDL_AppResult render_frame(App& app) {
          .width = app.width,
          .height = app.height,
          .display_hz = mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0,
-         .overlay_visible = app.controller.state().overlay_visible()});
+         .overlay_visible = app.controller.state().overlay_visible(),
+         .work = work});
     return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
   }
   return SDL_APP_CONTINUE;
@@ -1356,6 +1395,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     return SDL_APP_FAILURE;
   }
   app->last_frame_ns = SDL_GetTicksNS();
+  app->last_present_ns = app->last_frame_ns;
   *appstate = app.release();
   return SDL_APP_CONTINUE;
 }
@@ -1383,6 +1423,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.display = read_display_settings();
     app.insets_stale = true;
     app.last_frame_ns = SDL_GetTicksNS();
+    app.last_present_ns = app.last_frame_ns;
     app.discard_frame_cost();
     break;
   case SDL_EVENT_WINDOW_FOCUS_GAINED:

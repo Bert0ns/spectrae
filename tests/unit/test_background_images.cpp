@@ -208,6 +208,7 @@ TEST_CASE("Decoded images stay within their limit", "[images]") {
   REQUIRE(wait_for(images, "c") != nullptr);
   REQUIRE(images.find_image("a") != nullptr);
   CHECK(images.find_image("a")->rgba[0] == 'a');
+  CHECK(images.decoded() == 3U);
   CHECK(images.find_image("b") == nullptr);
   REQUIRE(wait_for(images, "b") != nullptr);
   const std::lock_guard lock(mutex);

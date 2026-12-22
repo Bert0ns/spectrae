@@ -165,6 +165,85 @@ TEST_CASE("slow frames count the refreshes they missed", "[android][selftest]") 
                                   "\"frame_ms\": {\"p50\": 66.667"));
 }
 
+TEST_CASE("a slow frame is blamed on the event whose measured work filled it",
+          "[android][selftest]") {
+  using hosts::android::attribute_frame;
+  using hosts::android::FrameEvent;
+  using hosts::android::FrameWork;
+  const auto bit = [](FrameEvent event) { return 1U << static_cast<unsigned>(event); };
+  const FrameWork idle;
+
+  CHECK(attribute_frame(idle, idle, 35.0).events == 0U);
+  CHECK_FALSE(attribute_frame(idle, idle, 35.0).cause.has_value());
+
+  FrameWork load{.input_ms = 0.5, .load_ms = 25.0, .overlay_ms = 1.0, .preset_loads = 1};
+  load.screen = ui::UiScreen::Controls;
+  auto found = attribute_frame(load, idle, 35.0);
+  CHECK(found.events == (bit(FrameEvent::PresetLoad) | bit(FrameEvent::ScreenChange)));
+  CHECK(found.cause == FrameEvent::PresetLoad);
+
+  // The same load is an engine switch when it changed the engine, and only then.
+  load.engine_switches = 1;
+  found = attribute_frame(load, idle, 35.0);
+  CHECK(found.events == (bit(FrameEvent::EngineSwitch) | bit(FrameEvent::ScreenChange)));
+  CHECK(found.cause == FrameEvent::EngineSwitch);
+  CHECK(attribute_frame(load, load, 35.0).cause == FrameEvent::PresetLoad);
+
+  // Events that took 2 ms do not explain a 35 ms frame.
+  load.load_ms = 2.0;
+  found = attribute_frame(load, idle, 35.0);
+  CHECK(found.events != 0U);
+  CHECK_FALSE(found.cause.has_value());
+
+  CHECK(attribute_frame({.input_ms = 8.0, .overlay_ms = 12.0, .screen = ui::UiScreen::Mood}, idle,
+                        35.0)
+            .cause == FrameEvent::ScreenChange);
+  CHECK(attribute_frame({.upload_ms = 20.0, .image_uploads = 1}, idle, 35.0).cause ==
+        FrameEvent::Thumbnail);
+  CHECK(attribute_frame({.images_decoded = 1}, idle, 35.0).events == bit(FrameEvent::Thumbnail));
+  CHECK(attribute_frame({.engine_ms = 20.0, .scale = 0.75}, idle, 35.0).cause ==
+        FrameEvent::ScaleChange);
+  CHECK(attribute_frame({.probe_ms = 20.0}, idle, 35.0).cause == FrameEvent::PixelProbe);
+  // A slow engine frame or swap without an event has no cause; the report shows its times.
+  CHECK(attribute_frame({.swap_ms = 30.0, .engine_ms = 20.0}, idle, 35.0).events == 0U);
+}
+
+TEST_CASE("the report details the slowest frames and splits the dropped ones by cause",
+          "[android][selftest]") {
+  using hosts::android::FrameWork;
+  Selftest test(short_run());
+  const FrameWork load{.cpu_ms = 45.0, .load_ms = 40.0, .preset_loads = 1};
+  for (std::uint32_t i = 0; i < Selftest::kWarmupFrames; ++i) {
+    test.add_frame(1.0, 1.0, false, load); // Warmup stalls are not measured.
+  }
+  REQUIRE(contains(test.json({}), "\"slowest\": []"));
+  for (std::size_t i = 0; i < 2 * Selftest::kSlowFrames; ++i) {
+    test.add_frame(kFrame, 1.0, false);
+  }
+  test.add_frame(3.0 * kFrame, 1.0, false, load);
+  test.add_frame(2.0 * kFrame, 1.0, false, {.swap_ms = 30.0});
+
+  const std::string json = test.json({});
+  CHECK(contains(json, "\"dropped_frames\": 3"));
+  CHECK(contains(json, "{\"engine_switch\": 0, \"preset_load\": 2, \"screen_change\": 0, "
+                       "\"thumbnail\": 0, \"scale_change\": 0, \"pixel_probe\": 0, \"none\": 1}"));
+  // Slowest first, and the frame after the load names it although it did nothing itself.
+  const auto first = json.find("\"frame_ms\": 50.000, \"render_ms\": 1.000, \"cause\": "
+                               "\"preset_load\", \"events\": [\"preset_load\"], "
+                               "\"previous_events\": []");
+  const auto second = json.find("\"frame_ms\": 33.333, \"render_ms\": 1.000, \"cause\": \"none\", "
+                                "\"events\": [], \"previous_events\": [\"preset_load\"]");
+  REQUIRE(first != std::string::npos);
+  REQUIRE(second != std::string::npos);
+  CHECK(first < second);
+  std::size_t listed = 0;
+  for (auto at = json.find("{\"frame\": "); at != std::string::npos;
+       at = json.find("{\"frame\": ", at + 1)) {
+    ++listed;
+  }
+  CHECK(listed == Selftest::kSlowFrames);
+}
+
 TEST_CASE("the script picks Spectrum bars and leaves it, and the engine switches are reported",
           "[android][selftest]") {
   std::vector<core::PresetMetadata> presets{

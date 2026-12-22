@@ -6,6 +6,7 @@
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
+#include "ports/i_visualizer_engine.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -117,6 +118,40 @@ private:
   float peak_ = 0.0F;
 };
 
+// Time spent inside an engine, summed over every MeteredEngine that shares it.
+struct EngineWork {
+  std::uint64_t preset_loads = 0; // Failed ones included.
+  double load_ms = 0.0;
+  double render_ms = 0.0; // CPU time only.
+};
+
+// Passes every call through and times the preset loads and frames, so the phone selftest can tell
+// which slow frames they caused. `work` must outlive the engine.
+class MeteredEngine final : public ports::IVisualizerEngine {
+public:
+  MeteredEngine(std::unique_ptr<ports::IVisualizerEngine> inner, EngineWork& work)
+      : inner_(std::move(inner)), work_(work) {}
+
+  [[nodiscard]] ports::EngineCapabilities capabilities() const override {
+    return inner_->capabilities();
+  }
+  void submit_audio(const core::AudioFrame& frame) override {
+    inner_->submit_audio(frame);
+  }
+  bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
+  void set_mesh_size(std::uint32_t width, std::uint32_t height) override {
+    inner_->set_mesh_size(width, height);
+  }
+  void set_bass_reaction_percent(int percent) override {
+    inner_->set_bass_reaction_percent(percent);
+  }
+
+private:
+  std::unique_ptr<ports::IVisualizerEngine> inner_;
+  EngineWork& work_;
+};
+
 // A deterministic 120 BPM click track over a 55 Hz bass line, so beats and low bands both move.
 [[nodiscard]] core::WavData make_synthetic_audio(double duration_seconds);
 
@@ -140,6 +175,9 @@ private:
   bool demo_ = false;
   LoopingAudioSource clip_;
 };
+
+// Wall milliseconds since `start`.
+[[nodiscard]] double elapsed_ms(std::chrono::steady_clock::time_point start);
 
 // Real frame time for the interactive window. Deltas are clamped to [0, 0.25] s so a stalled
 // frame (window drag, breakpoint) produces a single clamped step instead of a catch-up burst.

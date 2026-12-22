@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace spectrae {
 namespace {
@@ -188,6 +189,29 @@ TEST_CASE("AdaptiveResolutionGovernor prevents oscillation under quadratic pixel
   REQUIRE(governor.current().scale == Catch::Approx(1.00F));
 }
 
+TEST_CASE("AdaptiveResolutionGovernor climbs to the highest scale with headroom in one change",
+          "[app][governor]") {
+  app::GovernorConfig cfg;
+  cfg.initial_scale = 0.50F;
+  // The scales seen while the load, `base_ms` at full scale, follows the pixel count.
+  const auto climb = [&](float base_ms) {
+    app::AdaptiveResolutionGovernor governor(cfg);
+    std::vector<float> scales{governor.current().scale};
+    for (int i = 0; i < 1000; ++i) {
+      const float scale = scales.back();
+      const float next = governor.observe(base_ms * scale * scale).scale;
+      if (next != scale) {
+        scales.push_back(next);
+      }
+    }
+    return scales;
+  };
+  CHECK(climb(8.0F) == std::vector<float>{0.50F, 1.00F});
+  // 1.0 would take 18 ms, over the 15 ms watermark; 0.875 takes 13.8 ms.
+  CHECK(climb(18.0F) == std::vector<float>{0.50F, 0.875F});
+  CHECK(climb(40.0F) == std::vector<float>{0.50F}); // 0.625 would take 15.6 ms.
+}
+
 TEST_CASE("AdaptiveResolutionGovernor starts and resets at the configured initial scale",
           "[app][governor]") {
   app::GovernorConfig cfg;
@@ -202,7 +226,7 @@ TEST_CASE("AdaptiveResolutionGovernor starts and resets at the configured initia
   for (int i = 0; i < 5; ++i) {
     governor.observe(2.0F);
   }
-  REQUIRE(governor.current().scale == Catch::Approx(0.75F));
+  REQUIRE(governor.current().scale == Catch::Approx(1.00F));
   governor.reset();
   REQUIRE(governor.current().scale == Catch::Approx(0.625F));
 
