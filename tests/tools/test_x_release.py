@@ -346,6 +346,17 @@ class NoticeTest(unittest.TestCase):
             "run python3 tools/pack/build_notice.py",
         )
 
+    def test_every_bundled_preset_is_credited(self) -> None:
+        manifest = build_notice.PACK_DIR / "manifest.json"
+        presets = json.loads(manifest.read_text(encoding="utf-8"))["presets"]
+        for platform_name in build_notice.PLATFORMS:
+            notice = build_notice.build_notice(platform_name)
+            credits = [line for line in notice.splitlines() if line.startswith("- ")]
+            for preset in presets:
+                title = preset["name"].split(" - ", 1)[-1]
+                self.assertIn(f"- {preset['author'] or 'unknown'}: {title}", credits)
+            self.assertIn("https://github.com/Bert0ns/spectrae/issues", notice)
+
     def test_full_license_texts_are_included(self) -> None:
         mit_end = "THE SOFTWARE IS PROVIDED \"AS IS\""
         for platform_name in ("linux", "android"):

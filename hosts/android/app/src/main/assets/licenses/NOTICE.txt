@@ -400,10 +400,121 @@ Copyright JetBrains s.r.o. and Kotlin contributors. Full license text below.
 Bundled MilkDrop presets and textures
 -------------------------------------
 
-100 curated MilkDrop (.milk) presets and 3 texture files
-(PEcubesBW.jpg, cells.jpg, clouds.jpg) in assets/presets/, selected from the community
-MilkDrop / projectM preset collections. Original preset author attributions are
-preserved in each preset's display name and file name.
+100 MilkDrop (.milk) presets and 3 texture files
+(PEcubesBW.jpg, cells.jpg, clouds.jpg) in assets/presets/, made by the community and taken from the
+projectM collections presets-cream-of-the-crop and presets-milkdrop-texture-pack:
+https://github.com/projectM-visualizer
+
+No license is confirmed for these presets and textures. Spectrae's AGPL-3.0-only license
+does not cover them, and their authors may hold the copyright. Spectrae includes them on the
+assumption that presets shared freely for two decades are in the public domain.
+
+If you made one of them and want it removed, open an issue that names it:
+https://github.com/Bert0ns/spectrae/issues
+
+Preset credits, as author: title, taken from the preset names ("unknown" if the name
+credits nobody). The authors of the textures are unknown.
+
+- AdamFX 2 Geiss: Crystal Run 2
+- AdamFX 2 Geiss: Mash-Up Sphere Xibit Graffiti Warp me Oval Interprise
+- Aderrasi: Aderrasi-spirits
+- amandio c: fume
+- amandio c: future engines
+- amandio c: secret garden 7
+- amandio c: Sierpinsky's triangle
+- amandio c, flexi, martin: Planet escher - cubesBWa
+- An AdamFX n Martin Infusion 2 flexi: Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Ins2
+- bdrv + al EoS: more waveforms 5 mx
+- Bdrv EoS: blueberry jam
+- beta106i: Potion of Ink
+- beta106i: Songflower (Ice Flower)
+- beta106S: Phat - randombox - mantra 4
+- bmelgren: Liqurido
+- By Adam FX EoS + Zylot: skylight (Stained Glass Majesty mix)Insideout2
+- Chemlock: Metal Mud
+- cope: specimen 184
+- Dbleja: Hovering Over Mars
+- Dbleja: Inside The Tree (White Mix)
+- EoS: ddg_phat_mix
+- EoS: multisphere 01 B_Phat_Ra_mix (geiss flicker fix)
+- EoS: skylight a4 [budding flower]
+- EoS: starburst 05 phasing
+- EoS: subtraction fade
+- EoS + Phat: chasers 14 sentinel 617_beta5_v2_Flowering --- Isosceles edit
+- EoS+Phat Warping vidio echo: Bitcore Tweak
+- Esotic & Rozzer: Pixie Party Light (With Liquid Refreshment) (Bonus Round Mix)
+- Esotic vs Rozzor: Pixie Party Light (No Wave Invasion) Mandala
+- EVET: Swirlie 4
+- EVET: The Id Machine 2
+- fiShbRaiN: gandalf does it best (pipeweed remix v2)_phat_rose_mix
+- fiShbRaiN: plasma temptation
+- fiShbRaiN: submarine
+- fiShbRaiN: toffee cream and icing sugar
+- Flexi: color drops [julia layer]
+- Flexi: space voyage [organic aftermath 1]
+- Geiss: Cosmic Dust 2 - Laplacian Mix maalol mix
+- Geiss: Reaction Diffusion 2
+- HDFX New Creation Sensation: AdamFx,Flexi,AmandioC Martin - Hexocollie Shadow Harlequin - Ft Rozzor n Exotic FX by AdamFX
+- hexcollie: Blooming Squid
+- Hexcollie: Curly Que
+- Hexcollie, Krash, Inventive software n Pithlit: That is pretty intense
+- Idiot24-7: Idiot24-7-gohtsthirdeye
+- Krash & Rovastar: Cerebral Demons - Phat + EoS Killer Death Bunny Remix
+- LuxXx: Freak i
+- MackTuesday: Tokamak Derivative 1 nz2
+- martin: pendulum in brass ps3
+- Martin: QBikal - Surface Turbulence IIe3 (by hakanh mash-up)
+- Mig: Mig_Oscilloscope008
+- Milk King to the ExtreemFX flexi: divine struggle - Ft AdamFX n Martin - Picasso in Milk Molten Meltdown I
+- ORB: Dark Omen
+- ORB: Going nowhere
+- ORB: Gravity Well
+- phat + EoS: Bass_responce_Red_Movements_Disorienting nebula3_fire_works_uninverted seizure85b
+- Phat Aderrasi: Chromatic Abyss (the other side)_PhatColours6
+- Phat+fiShbRaiN: Phat+fiShbRaiN_Mandala_Bare_No_Border_mix
+- Phmall: Mayan Sunrize (y)
+- Pithlit: Whirlpool --- Isosceles edit
+- Roosta: Bursting Flood meds ye olde rotgasm nz
+- Roosta: Shine, Spiral, Shine! - High Gamma
+- Rovastar: Halcyon Dreams 3 (Jelly)
+- Rovastar: Parallel Universe
+- Rovastar: Touchdown on Mars (FU reflecto)
+- Rovastar & Rocke: Sugar Spun Sister
+- Royal: Mashup (13)
+- Royal: Mashup (41)
+- Serge + martin: crystal palace001
+- shifter: comets
+- shifter: lattice (eclipse)
+- shifter: pinwheel
+- Shifter & EoS+Phat: Fractical dancer (shattered mind)
+- shifter + Geiss: molten glass wrap
+- Stahlregen: Do the Wave (V2 minimal - W)
+- Stahlregen: Dots (Pixels - more blur)
+- Stahlregen: Spiral (Oh god my eyes, it burns! - rainbow edition)
+- Stahlregen & Aderrasi + EoS + Geiss + Rovastar + Unchained + Zylot: Slowflowers (MashUp 8 - Oozing Resistance RMX)
+- Stahlregen & Aderrasi + Geiss + Loadus + Rovastar: Tripmaker Dahlia (MashUp 31 RMX) --- Isosceles edit
+- Stahlregen & baked + Geiss + Tschoey + Rovastar: Dual Helix (Plasma RMX)
+- stahlregen & fishbrain + flexi + geiss + shifter: starcraft (mashup 19 remix)
+- Stahlregen & Geiss + Idiot24-7 + Illusion + Zylot: Twist (Hue Shaded Mirror)_2
+- stahlregen + geiss + martin: the origin of galaxies
+- suksma: Chemlock - Spot (Zylot & Aderrasi equations) martin stahlregen - croxley basket
+- suksma: Fvese - MV Fun 3 - completely juiced by presses - life is the epitomy of a dysfunctional multiversal culmination
+- suksma: Geiss - Cosmic Dust 2 - cloud journey - mash0000 - monochrome-addict millipede visions
+- suksma: last thing i remember was reading tombstones
+- suksma: movement within the trout - i love you, i thank you, it meant everything, don't forget
+- suksma: this pain was saved for you - maggot filigree --- Isosceles edit
+- suksma: willing you sick of every shader
+- TonyMilkdrop: Tricolors [Flexi - feedback accomplishment + techstyle] --- Isosceles edit
+- va ultramix: 244 --- Isosceles edit
+- Vovan: Bass With Flover remix a
+- Waltra: Time Travel
+- yin: 190 - Temporal fluctuations
+- yin: 352 - Chromatron (warped)
+- Zylot: Hollow Shell
+- Zylot: Spiral (Hypnotic Crisis)
+- Zylot & Shifter: Tartan (Silent Heaven Mix)
+- unknown: Northern Lights Bud
+- unknown: shut down all survival paradigms
 
 
 Apache License, Version 2.0
