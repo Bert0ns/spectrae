@@ -3,7 +3,7 @@ Spectrae fills your phone's screen with visuals that move with the music you are
 Flashing images: some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy. "Skip flashing visuals" leaves out most fast, strobing ones. It does not make the app safe.
 
 What it does
-• Plays 100 community-made MilkDrop (.milk) visuals and Spectrum bars.
+• Plays 104 MilkDrop (.milk) visuals, 100 made by the community and 4 by Spectrae, and Spectrum bars.
 • Changes visual every 10 seconds to 5 minutes, or stays on one you choose.
 • Lets you like a visual so it comes up more often, or never see it again.
 • Groups visuals by how much they move: Calm, Flow, and Wild.

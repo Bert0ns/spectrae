@@ -393,8 +393,7 @@ TEST_CASE("PresetManifestRepository reads author, motion, and thumbnail when pre
   CHECK(presets[3].name == "dir/Some - id_only");
 }
 
-TEST_CASE("The bundled pack splits into 33 calm, 42 flow, and 25 wild presets",
-          "[adapters][preset_manifest]") {
+TEST_CASE("The bundled pack fills every mood", "[adapters][preset_manifest]") {
   PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
   const std::vector<core::PresetMetadata> presets = repo.list_presets();
   // Floors, not exact counts, so that excluding a preset (ADR-0007) needs no edit here.
@@ -407,6 +406,19 @@ TEST_CASE("The bundled pack splits into 33 calm, 42 flow, and 25 wild presets",
   CHECK(count(core::Mood::Calm) >= 25);
   CHECK(count(core::Mood::Flow) >= 25);
   CHECK(count(core::Mood::Wild) >= 20);
+}
+
+TEST_CASE("The bundled pack has Spectrae's own visuals", "[adapters][preset_manifest]") {
+  PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
+  std::vector<std::string> own;
+  for (const core::PresetMetadata& preset : repo.list_presets()) {
+    if (preset.author == "Spectrae") {
+      own.push_back(preset.name);
+      CHECK_FALSE(core::is_flashing(preset));
+      CHECK_FALSE(preset.thumbnail.empty());
+    }
+  }
+  CHECK(own == std::vector<std::string>{"Event Horizon", "Lotus", "Northern Lake", "Silk Threads"});
 }
 
 TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with some",

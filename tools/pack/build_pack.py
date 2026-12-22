@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds a reproducible curated MilkDrop preset pack from a triage manifest.
 
-Takes the presets named in tools/pack/preset_list.txt from `assets/presets.zip`, triages them
-with `spectrae_triage --flashes` (or reads a `./x triage` manifest given by --manifest), requires
+Takes the community presets named in tools/pack/preset_list.txt from `assets/presets.zip` and every
+one of Spectrae's own in `assets/visuals/`, triages them with `spectrae_triage --flashes` (or reads a `./x triage` manifest given by --manifest), requires
 each one to be `tv-safe`, bundles any textures they sample from `assets/textures.zip`, and emits
 a self-contained pack directory:
 
@@ -19,7 +19,8 @@ Rebuild the committed pack from scratch with:
 
   ./x build && python3 tools/pack/build_pack.py
 
-To add a preset, add it to preset_list.txt and run that. To exclude one (ADR-0007), run:
+To add a community preset, add it to preset_list.txt and run that; to add one of our own, put it in
+assets/visuals/. To exclude a community preset (ADR-0007), run:
 
   python3 tools/pack/build_pack.py --exclude "<preset name>"
 
@@ -45,10 +46,13 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRESET_LIST = Path(__file__).resolve().parent / "preset_list.txt"
+# Presets written for Spectrae, all bundled. The pack manifest marks them with OWNED_LICENSE.
+OWNED_DIR = REPO_ROOT / "assets" / "visuals"
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_notice  # noqa: E402
+from build_notice import OWNED_LICENSE  # noqa: E402
 from xlib import build, procutil  # noqa: E402
 
 MAX_THUMBNAIL_BYTES = 40 * 1024
@@ -159,6 +163,18 @@ def read_preset_list(path: Path) -> list[str]:
     return [line for line in lines if line.strip() and not line.startswith("#")]
 
 
+def read_archive(presets_zip: Path, listed: list[str]) -> dict[str, bytes]:
+    """The listed presets by archive path, without those that the archive lacks."""
+    with zipfile.ZipFile(presets_zip) as pz:
+        names = set(pz.namelist())
+        return {path: pz.read(path) for path in listed if path in names}
+
+
+def read_owned(owned_dir: Path) -> dict[str, bytes]:
+    """Spectrae's own presets by file name, which is also their path in the triage manifest."""
+    return {path.name: path.read_bytes() for path in sorted(owned_dir.glob("*.milk"))}
+
+
 def remove_from_list(path: Path, kept: list[str]) -> None:
     """Drops the presets that are not in `kept`, leaving comments and order alone."""
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -204,18 +220,17 @@ def exclude_presets(listed: list[str], names: list[str]) -> list[str]:
     return kept
 
 
-def committed_measurements(pack_dir: Path, listed: list[str], presets_zip: Path) -> dict[str, Any]:
-    """A triage manifest of `listed`, read back from the pack in `pack_dir`."""
+def committed_measurements(pack_dir: Path, sources: dict[str, bytes]) -> dict[str, Any]:
+    """A triage manifest of `sources`, read back from the pack in `pack_dir`."""
     manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
     by_id = {entry["id"]: entry for entry in manifest["presets"]}
     entries = []
-    with zipfile.ZipFile(presets_zip) as pz:
-        for path in listed:
-            name = Path(path).stem
-            entry = by_id.get(f"presets/{stable_preset_stem(name, pz.read(path))}")
-            if entry is None:
-                raise RuntimeError(f"not in the committed pack, rebuild without --exclude: {path}")
-            entries.append(entry | {"name": name, "path": path})
+    for path, content in sources.items():
+        name = Path(path).stem
+        entry = by_id.get(f"presets/{stable_preset_stem(name, content)}")
+        if entry is None:
+            raise RuntimeError(f"not in the committed pack, rebuild without --exclude: {path}")
+        entries.append(entry | {"name": name, "path": path})
     return {"version": 1, "presets": entries}
 
 
@@ -239,15 +254,13 @@ def compute_pack_version(files: dict[str, bytes]) -> str:
     return f"v1-{hasher.hexdigest()[:16]}"
 
 
-def triage_listed_presets(
-    binary: Path, listed: list[str], presets_zip: Path, textures_zip: Path | None, out: Path
+def triage_presets(
+    binary: Path, sources: dict[str, bytes], textures_zip: Path | None, out: Path
 ) -> None:
-    """Writes the triage manifest of the listed presets alone, with flash measurement, to `out`."""
+    """Writes the triage manifest of `sources` alone, with flash measurement, to `out`."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        with zipfile.ZipFile(presets_zip) as pz:
-            for path in listed:
-                pz.extract(path, root / "presets")
+        write_files(root / "presets", sources)
         command = [*procutil.throttle_prefix(), str(binary), "--flashes", "--out", str(out)]
         command += ["--presets-dir", str(root / "presets")]
         if textures_zip is not None:
@@ -327,58 +340,57 @@ def build_pack(
     out_dir: Path,
     *,
     listed: list[str],
+    owned_dir: Path | None = None,
     render_thumbnails: ThumbnailRenderer | None = None,
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("version") != 1:
         raise ValueError(f"unsupported manifest version: {manifest.get('version')!r}")
 
-    with zipfile.ZipFile(presets_zip) as pz:
-        available_milk = {
-            info.filename.replace("\\", "/")
-            for info in pz.infolist()
-            if not info.is_dir() and info.filename.lower().endswith(".milk")
-        }
-        selected = select_listed_presets(manifest, listed, available_milk)
+    owned = read_owned(owned_dir) if owned_dir else {}
+    sources = read_archive(presets_zip, listed) | owned
+    selected = select_listed_presets(manifest, [*listed, *owned], set(sources))
 
-        pack_files: dict[str, bytes] = {}
-        manifest_presets: list[dict[str, Any]] = []
-        referenced_textures: set[str] = set()
-        uses_rand_texture = False
+    pack_files: dict[str, bytes] = {}
+    manifest_presets: list[dict[str, Any]] = []
+    referenced_textures: set[str] = set()
+    uses_rand_texture = False
 
-        for entry in selected:
-            src_path = str(entry["path"]).replace("\\", "/")
-            raw_bytes = pz.read(src_path)
-            text = raw_bytes.decode("latin-1", errors="replace")
-            custom_tex, uses_rand = extract_sampler_references(text)
-            referenced_textures.update(custom_tex)
-            uses_rand_texture = uses_rand_texture or uses_rand
+    for entry in selected:
+        src_path = str(entry["path"]).replace("\\", "/")
+        raw_bytes = sources[src_path]
+        text = raw_bytes.decode("latin-1", errors="replace")
+        custom_tex, uses_rand = extract_sampler_references(text)
+        referenced_textures.update(custom_tex)
+        uses_rand_texture = uses_rand_texture or uses_rand
 
-            orig_name = str(entry.get("name") or Path(src_path).stem)
-            file_stem = stable_preset_stem(orig_name, raw_bytes)
+        orig_name = str(entry.get("name") or Path(src_path).stem)
+        file_stem = stable_preset_stem(orig_name, raw_bytes)
+        rel_preset_path = f"presets/{file_stem}.milk"
+        if rel_preset_path in pack_files:
+            file_stem = stable_preset_stem(
+                orig_name, src_path.encode("utf-8") + b"\0" + raw_bytes
+            )
             rel_preset_path = f"presets/{file_stem}.milk"
-            if rel_preset_path in pack_files:
-                file_stem = stable_preset_stem(
-                    orig_name, src_path.encode("utf-8") + b"\0" + raw_bytes
-                )
-                rel_preset_path = f"presets/{file_stem}.milk"
-            pack_files[rel_preset_path] = raw_bytes
-            display_name = clean_display_name(orig_name)
-            item = {
-                "id": f"presets/{file_stem}",
-                "name": display_name,
-                "author": preset_author(display_name),
-                "path": rel_preset_path,
-                "tier": "tv-safe",
-                "complexity_score": int(entry.get("complexity_score", 0)),
-                "mean_luminance": round(float(entry.get("mean_luminance", 0.0)), 6),
-                "avg_motion": round(float(entry.get("avg_motion", 0.0)), 6),
-                "reason": "",
-            }
-            if entry.get("flashes_per_second") is not None:
-                item["flashes_per_second"] = int(entry["flashes_per_second"])
-            manifest_presets.append(item)
-        manifest_presets.sort(key=lambda item: item["id"])
+        pack_files[rel_preset_path] = raw_bytes
+        display_name = clean_display_name(orig_name)
+        item = {
+            "id": f"presets/{file_stem}",
+            "name": display_name,
+            "author": preset_author(display_name),
+            "path": rel_preset_path,
+            "tier": "tv-safe",
+            "complexity_score": int(entry.get("complexity_score", 0)),
+            "mean_luminance": round(float(entry.get("mean_luminance", 0.0)), 6),
+            "avg_motion": round(float(entry.get("avg_motion", 0.0)), 6),
+            "reason": "",
+        }
+        if src_path in owned:
+            item["license"] = OWNED_LICENSE
+        if entry.get("flashes_per_second") is not None:
+            item["flashes_per_second"] = int(entry["flashes_per_second"])
+        manifest_presets.append(item)
+    manifest_presets.sort(key=lambda item: item["id"])
 
     bundled_textures: list[str] = []
     if textures_zip is not None and textures_zip.is_file() and (
@@ -469,6 +481,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Source presets archive (default: assets/presets.zip)",
     )
     parser.add_argument(
+        "--owned-dir",
+        type=Path,
+        default=OWNED_DIR,
+        help="Spectrae's own presets, all bundled (default: assets/visuals)",
+    )
+    parser.add_argument(
         "--textures-zip",
         type=Path,
         default=REPO_ROOT / "assets" / "textures.zip",
@@ -524,20 +542,21 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path = args.manifest
         if args.exclude:
             manifest_path = Path(tmp) / "manifest.json"
-            committed = committed_measurements(args.out_dir, listed, args.presets_zip)
+            sources = read_archive(args.presets_zip, listed) | read_owned(args.owned_dir)
+            committed = committed_measurements(args.out_dir, sources)
             manifest_path.write_text(json.dumps(committed), encoding="utf-8")
         elif manifest_path is None:
             manifest_path = Path(tmp) / "manifest.json"
-            print(f"triaging {len(listed)} presets with flash measurement...", flush=True)
-            triage_listed_presets(
-                find_tool("spectrae_triage"), listed, args.presets_zip, textures_zip, manifest_path
-            )
+            sources = read_archive(args.presets_zip, listed) | read_owned(args.owned_dir)
+            print(f"triaging {len(sources)} presets with flash measurement...", flush=True)
+            triage_presets(find_tool("spectrae_triage"), sources, textures_zip, manifest_path)
         summary = build_pack(
             manifest_path,
             args.presets_zip,
             textures_zip,
             args.out_dir,
             listed=listed,
+            owned_dir=args.owned_dir,
             render_thumbnails=render,
         )
     if args.exclude:

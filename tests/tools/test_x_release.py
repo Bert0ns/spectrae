@@ -30,6 +30,7 @@ except ImportError:  # Not stdlib; the workflow checks are skipped without it.
     yaml = None
 
 WORKFLOW = xlib_path.REPO_ROOT / ".github" / "workflows" / "release.yml"
+PACK_FILES = (build_notice.PACK_DIR / "pack_files.txt").read_text(encoding="utf-8").splitlines()
 SECRETS = {name: "value" for name in release_package.SIGNING_VARS}
 
 
@@ -186,6 +187,7 @@ class PackageTest(unittest.TestCase):
                          "licenses/LGPL-2.1.txt", "licenses/NOTICE.txt", "licenses/LICENSE",
                          "LICENSE", "README.txt"):  # fmt: skip
                 self.assertIn(name, names)
+            release_package.check_pack(names, "presets/")
 
     @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
     def test_linux_refuses_a_build_without_projectm(self) -> None:
@@ -207,6 +209,7 @@ class PackageTest(unittest.TestCase):
                     {"spectrae_desktop.exe", "msvcp140.dll", "vcruntime140_1.dll"}, names
                 )
                 self.assertIn("licenses/NOTICE.txt", names)
+                release_package.check_pack(names, "presets/")
                 notice = (stage / "licenses" / "NOTICE.txt").read_text(encoding="utf-8")
                 self.assertEqual("libprojectM v" in notice, projectm)
                 self.assertEqual("Milan Ikits" in notice, projectm)
@@ -239,7 +242,14 @@ class PackageTest(unittest.TestCase):
 
 
 class VerifyDesktopTest(unittest.TestCase):
-    def verify(self, platform_name: str, report: dict[str, object], stderr: str = "", rc: int = 0) -> None:
+    def verify(
+        self,
+        platform_name: str,
+        report: dict[str, object],
+        stderr: str = "",
+        rc: int = 0,
+        pack: list[str] = PACK_FILES,
+    ) -> None:
         def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
             exe = Path(command[-1] if command[0] == "ldd" else command[0])
             if command[0] == "ldd":
@@ -251,7 +261,8 @@ class VerifyDesktopTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "package.zip"
             with zipfile.ZipFile(archive, "w") as zipped:
-                zipped.writestr("spectrae-1.0.0/README.txt", "")
+                for name in pack:
+                    zipped.writestr(f"spectrae-1.0.0/presets/{name}", "")
             with mock.patch.object(common, "OUT_DIR", Path(tmp) / "out"), mock.patch.object(
                 subprocess, "run", side_effect=run
             ):
@@ -268,6 +279,20 @@ class VerifyDesktopTest(unittest.TestCase):
                     self.verify(platform_name, playing | {"engine": "native"})
                 with self.assertRaisesRegex(RuntimeError, "says it is 1.2.4, not 1.2.3"):
                     self.verify(platform_name, playing | {"version": "1.2.4"})
+
+    def test_every_visual_must_be_in_the_archive(self) -> None:
+        playing = {"version": "1.2.3", "engine": "projectm", "renderer": "llvmpipe"}
+        lotus = next(name for name in PACK_FILES if "Lotus" in name)
+        for platform_name in ("linux", "windows"):
+            with self.subTest(platform=platform_name), self.assertRaisesRegex(
+                RuntimeError, f"missing: presets/{lotus}"
+            ):
+                self.verify(
+                    platform_name,
+                    playing,
+                    release_package.BUNDLED_PACK_MESSAGE,
+                    pack=[name for name in PACK_FILES if name != lotus],
+                )
 
     def test_only_windows_may_fall_back_to_software(self) -> None:
         software = {"version": "1.2.3", "engine": "none", "renderer": "software"}
@@ -289,12 +314,15 @@ class ApkContentsTest(unittest.TestCase):
 
     def test_needs_every_library_and_a_current_notice(self) -> None:
         notice = build_notice.build_notice("android")
-        self.check(release_package.APK_REQUIRED, notice)
-        for name in release_package.APK_REQUIRED:
+        pack = [f"assets/presets/{name}" for name in PACK_FILES]
+        names = tuple(dict.fromkeys([*release_package.APK_REQUIRED, *pack]))
+        self.check(names, notice)
+        visual = next(name for name in pack if "Event_Horizon" in name)
+        for name in (*release_package.APK_REQUIRED, visual):
             with self.subTest(missing=name), self.assertRaisesRegex(RuntimeError, name):
-                self.check(tuple(n for n in release_package.APK_REQUIRED if n != name), notice)
+                self.check(tuple(n for n in names if n != name), notice)
         with self.assertRaisesRegex(RuntimeError, "stale"):
-            self.check(release_package.APK_REQUIRED, "old")
+            self.check(names, "old")
 
 
 class SigningTest(unittest.TestCase):
@@ -356,6 +384,19 @@ class NoticeTest(unittest.TestCase):
                 title = preset["name"].split(" - ", 1)[-1]
                 self.assertIn(f"- {preset['author'] or 'unknown'}: {title}", credits)
             self.assertIn("https://github.com/Bert0ns/spectrae/issues", notice)
+
+    def test_own_presets_are_apart_from_the_community_ones(self) -> None:
+        for platform_name in build_notice.PLATFORMS:
+            notice = build_notice.build_notice(platform_name)
+            own, rest = notice.split("\nThird-party software notices\n")
+            own_credits = [line for line in own.splitlines() if line.startswith("- ")]
+            self.assertEqual(
+                own_credits,
+                [f"- Spectrae: {title}"
+                 for title in ("Event Horizon", "Lotus", "Northern Lake", "Silk Threads")],
+            )  # fmt: skip
+            self.assertIn("under the same license, AGPL-3.0-only", own)
+            self.assertNotIn("- Spectrae: ", rest)
 
     def test_full_license_texts_are_included(self) -> None:
         mit_end = "THE SOFTWARE IS PROVIDED \"AS IS\""

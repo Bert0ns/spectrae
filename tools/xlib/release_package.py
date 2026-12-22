@@ -13,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,15 @@ PLATFORM_NOTES = {
     "PipeWire (libpulse-simple).\n",
     "windows": "Needs 64-bit Windows 10 or newer and an OpenGL 3.3 driver.\n",
 }
+
+
+def check_pack(names: Iterable[str], root: str) -> None:
+    """Fails unless a package that holds `names` has every file of the committed preset pack."""
+    listed = (build_notice.PACK_DIR / "pack_files.txt").read_text(encoding="utf-8").splitlines()
+    missing = sorted({f"{root}{name}" for name in listed} - set(names))
+    if missing:
+        more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
+        raise RuntimeError(f"the package is missing: {', '.join(missing[:3])}{more}")
 
 
 def cmake_cache_on(build_dir: Path, name: str) -> bool:
@@ -152,6 +161,7 @@ def verify_desktop(
             with tarfile.open(archive) as tar:
                 tar.extractall(root, filter="data")
         (package_dir,) = [p for p in root.iterdir() if p.is_dir()]
+        check_pack((p.relative_to(package_dir).as_posix() for p in package_dir.rglob("*")), "presets/")
         exe = package_dir / ("spectrae_desktop.exe" if platform_name == "windows" else "spectrae_desktop")
         env = procutil.headless_gl_env()
         if platform_name == "linux":
@@ -248,6 +258,7 @@ def check_apk_contents(apk: Path) -> None:
         missing = [name for name in APK_REQUIRED if name not in names]
         if missing:
             raise RuntimeError(f"APK is missing: {', '.join(missing)}")
+        check_pack(names, "assets/presets/")
         notice = archive.read("assets/licenses/NOTICE.txt").decode("utf-8")
     if notice != build_notice.build_notice("android"):
         raise RuntimeError("APK NOTICE.txt is stale; run python3 tools/pack/build_notice.py")

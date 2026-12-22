@@ -48,7 +48,12 @@ class PlayListingTest(unittest.TestCase):
     def test_description_counts_the_bundled_presets(self) -> None:
         manifest = ROOT / "hosts/android/app/src/main/assets/presets/manifest.json"
         presets = json.loads(manifest.read_text(encoding="utf-8"))["presets"]
-        self.assertIn(f" {len(presets)} community-made", listing("full-description"))
+        own = sum("license" in preset for preset in presets)
+        self.assertIn(
+            f" {len(presets)} MilkDrop (.milk) visuals, {len(presets) - own} made by the community "
+            f"and {own} by Spectrae",
+            listing("full-description"),
+        )
 
     def test_icon(self) -> None:
         icon = GRAPHICS / "icon.png"

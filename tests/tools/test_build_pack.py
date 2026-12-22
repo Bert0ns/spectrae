@@ -247,6 +247,9 @@ class PackThumbnailTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.out_dir = self.root / "pack"
         self.names = ["Geiss - One", "Two"]
+        self.owned_dir = self.root / "visuals"
+        self.owned_dir.mkdir()
+        self.owned: list[str] = []
 
     def build(self, render) -> dict:
         presets_zip = self.root / "presets.zip"
@@ -264,13 +267,18 @@ class PackThumbnailTest(unittest.TestCase):
             }
             for name in self.names
         ]
+        for name in self.owned:
+            path = self.owned_dir / f"{name}.milk"
+            path.write_text(f"[preset00]\n// {name}\n", encoding="utf-8")
+            entries.append(entries[0] | {"name": name, "path": path.name, "flashes_per_second": 2})
         manifest_path.write_text(json.dumps({"version": 1, "presets": entries}), encoding="utf-8")
         return PACK.build_pack(
             manifest_path,
             presets_zip,
             None,
             self.out_dir,
-            listed=[e["path"] for e in entries],
+            listed=[e["path"] for e in entries if "/" in e["path"]],
+            owned_dir=self.owned_dir,
             render_thumbnails=render,
         )
 
@@ -297,10 +305,29 @@ class PackThumbnailTest(unittest.TestCase):
                 b"JPEG" + (self.out_dir / p["path"]).read_bytes(),
             )
 
+    def test_own_presets_join_the_listed_ones(self) -> None:
+        self.build(self.fake_render)
+        before = {p["id"]: p for p in self.read_manifest()}
+        self.owned = ["Spectrae - Mine"]
+        first = self.build(self.fake_render)
+        self.assertEqual(self.build(self.fake_render), first)
+        presets = {p["id"]: p for p in self.read_manifest()}
+        (own_id,) = presets.keys() - before.keys()
+        # The community entries, ids included, stay as they were.
+        self.assertEqual({k: v for k, v in presets.items() if k != own_id}, before)
+        self.assertTrue(all("license" not in p for p in before.values()))
+        own = presets[own_id]
+        self.assertEqual(
+            (own["name"], own["author"], own["license"], own["flashes_per_second"]),
+            ("Spectrae - Mine", "Spectrae", "AGPL-3.0-only", 2),
+        )
+        self.assertTrue((self.out_dir / own["thumbnail"]).is_file())
+
     def test_exclude_reuses_the_committed_pack(self) -> None:
+        self.owned = ["Spectrae - Mine"]
         self.build(self.fake_render)
         kept = self.read_manifest()
-        kept = [p for p in kept if p["name"] == "Two"]
+        kept = [p for p in kept if p["name"] != "Geiss - One"]
         list_file = self.root / "list.txt"
         list_file.write_text(
             "# pack\npack/cat/Geiss - One.milk\npack/cat/Two.milk\n", encoding="utf-8"
@@ -308,13 +335,14 @@ class PackThumbnailTest(unittest.TestCase):
         argv = ["--presets-zip", str(self.root / "presets.zip")]
         argv += ["--textures-zip", str(self.root / "none.zip")]
         argv += ["--out-dir", str(self.out_dir), "--list", str(list_file)]
+        argv += ["--owned-dir", str(self.owned_dir)]
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(PACK.main([*argv, "--exclude", "Geiss - One"]), 0)
         self.assertEqual(self.read_manifest(), kept)
         self.assertEqual(list_file.read_text(encoding="utf-8"), "# pack\npack/cat/Two.milk\n")
         self.assertEqual(
             {p.stem for p in (self.out_dir / "thumbnails").iterdir()},
-            {Path(kept[0]["thumbnail"]).stem, "spectrum_bars"},
+            {*(Path(p["thumbnail"]).stem for p in kept), "spectrum_bars"},
         )
 
     def test_thumbnails_change_the_version_but_not_the_ids(self) -> None:
@@ -355,7 +383,8 @@ class CommittedPackTest(unittest.TestCase):
         pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
         presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
         listed = (pack / "pack_files.txt").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(len(presets), len(PACK.read_preset_list(PACK.PRESET_LIST)))
+        community = [p for p in presets if "license" not in p]
+        self.assertEqual(len(community), len(PACK.read_preset_list(PACK.PRESET_LIST)))
         total = 0
         for p in presets:
             self.assertFalse(p["name"].endswith("..."), p["name"])
@@ -375,6 +404,19 @@ class CommittedPackTest(unittest.TestCase):
         version = (pack / "pack_version.txt").read_text(encoding="utf-8").strip()
         files = {rel: (pack / rel).read_bytes() for rel in listed}
         self.assertEqual(version, PACK.compute_pack_version(files))
+
+
+    def test_every_own_preset_ships(self) -> None:
+        pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
+        presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
+        own = {p["name"]: p for p in presets if p.get("license") == PACK.OWNED_LICENSE}
+        titles = ("Event Horizon", "Lotus", "Northern Lake", "Silk Threads")
+        self.assertEqual(set(own), {f"Spectrae - {title}" for title in titles})
+        sources = PACK.read_owned(PACK.OWNED_DIR)
+        self.assertEqual(set(sources), {f"{name}.milk" for name in own})
+        for name, preset in own.items():
+            self.assertEqual(preset["author"], "Spectrae")
+            self.assertEqual((pack / preset["path"]).read_bytes(), sources[f"{name}.milk"], name)
 
 
 def jpeg_size(data: bytes) -> tuple[int, int]:
