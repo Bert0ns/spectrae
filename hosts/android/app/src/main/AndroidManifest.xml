@@ -41,5 +41,13 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- The target of the Microphone launcher shortcut, and the only way an intent selects the
+             microphone. It stays non-exported: Android starts a manifest shortcut as this app, and
+             no other app can start it (#178). It inherits the activity's launch mode. -->
+        <activity-alias
+            android:name=".MicrophoneShortcut"
+            android:targetActivity=".SpectraeActivity"
+            android:exported="false" />
     </application>
 </manifest>
