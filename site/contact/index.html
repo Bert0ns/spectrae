@@ -10,7 +10,6 @@
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <link rel="stylesheet" href="../style.css">
-<script src="../contact.js" defer></script>
 </head>
 <body>
 
@@ -19,15 +18,19 @@
   <p><a href="../">Spectrae</a></p>
   <h1>Contact</h1>
 
-  <!-- Hidden until contact.js finds the address of the backend in data-endpoint. -->
-  <section id="write" aria-labelledby="write-title" hidden>
-    <h2 id="write-title">Write to the maintainer</h2>
-    <p>This is private: your message goes to the maintainer by email, and the answer comes to the address you give. <a href="../privacy/#contact">What happens to what you send</a>.</p>
+  <!-- The backend sends the browser back to #sent, so the page needs no script to say so. -->
+  <p id="sent" class="sent" tabindex="-1"><strong>Message sent.</strong> Thanks for writing. An answer will come to the email address you gave.</p>
 
-    <form id="contact-form" class="contact-form" data-endpoint="">
+  <section aria-labelledby="write">
+    <h2 id="write">Write to the maintainer</h2>
+    <p>This is private: your message goes to the maintainer by email, through the maintainer’s own site, bertons.me. <a href="../privacy/#contact-form">What happens to what you send</a>.</p>
+
+    <!-- The backend is api/contact.ts of bertons.me; the field names and limits are its own (docs/adr/0008). -->
+    <form class="contact-form" action="https://www.bertons.me/api/contact/" method="post">
+      <input type="hidden" name="lang" value="en">
       <div>
-        <label for="name">Name (optional)</label>
-        <input id="name" name="name" type="text" autocomplete="name" maxlength="80">
+        <label for="name">Name</label>
+        <input id="name" name="name" type="text" autocomplete="name" required maxlength="100">
       </div>
       <div>
         <label for="email">Email address</label>
@@ -35,16 +38,15 @@
       </div>
       <div>
         <label for="message">Message</label>
-        <textarea id="message" name="message" rows="8" required minlength="10" maxlength="5000" aria-describedby="message-hint"></textarea>
-        <span id="message-hint" class="hint">10 to 5,000 characters, plain text.</span>
+        <textarea id="message" name="message" rows="8" required maxlength="2000" aria-describedby="message-hint"></textarea>
+        <span id="message-hint" class="hint">Up to 2,000 characters, plain text.</span>
       </div>
       <!-- A trap for programs that fill in every field. -->
       <div class="trap" aria-hidden="true">
-        <label for="website">Leave this empty</label>
-        <input id="website" name="website" type="text" autocomplete="off" tabindex="-1">
+        <label for="company">Leave this empty</label>
+        <input id="company" name="company" type="text" autocomplete="off" tabindex="-1">
       </div>
       <button type="submit" class="button primary">Send message</button>
-      <p id="contact-status" class="status" role="status"></p>
     </form>
   </section>
 

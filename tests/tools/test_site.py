@@ -19,9 +19,18 @@ class _Page(HTMLParser):
         self.ids: set[str] = set()
         self.loaded: list[str] = []
         self.linked: list[str] = []
+        self.scripts = 0
+        self.forms: list[dict[str, str]] = []
+        self.fields: dict[str, dict[str, str]] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {name: value or "" for name, value in attrs}
+        if tag == "script":
+            self.scripts += 1
+        elif tag == "form":
+            self.forms.append(values)
+        elif tag in ("input", "textarea", "select"):
+            self.fields[values["name"]] = values
         if "id" in values:
             self.ids.add(values["id"])
         self.loaded += [values[name] for name in LOADING_ATTRIBUTES if name in values]
@@ -90,20 +99,38 @@ class SiteTest(unittest.TestCase):
     def test_scripts_name_no_other_site(self) -> None:
         for script in SITE.glob("*.js"):
             source = script.read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"https?:|XMLHttpRequest|\bimport\b")
-            # Only the contact form sends anything, and only to the address its page gives.
-            fetches = ["fetch(endpoint, {"] if script.name == "contact.js" else []
-            self.assertEqual(re.findall(r"\bfetch\(.{0,11}", source), fetches, script.name)
+            self.assertNotRegex(source, r"https?:|XMLHttpRequest|\bimport\b|\bfetch\b")
 
-    def test_the_privacy_policy_has_the_contact_form_exactly_when_it_is_on(self) -> None:
-        contact = (SITE / "contact/index.html").read_text(encoding="utf-8")
-        endpoint = re.search(r'data-endpoint="([^"]*)"', contact)[1]
+    def test_the_contact_form_matches_its_backend(self) -> None:
+        # The contract of api/contact.ts in the maintainer's bertons.me repository (ADR-0008).
+        page = self.pages[SITE / "contact/index.html"]
+        self.assertEqual(page.scripts, 0)
+        self.assertEqual(
+            [(form["action"], form["method"]) for form in page.forms],
+            [("https://www.bertons.me/api/contact/", "post")],
+        )
+        self.assertEqual(set(page.fields), {"lang", "company", "name", "email", "message"})
+        self.assertEqual((page.fields["lang"]["type"], page.fields["lang"]["value"]), ("hidden", "en"))
+        for name, limit in {"name": "100", "email": "254", "message": "2000"}.items():
+            self.assertIn("required", page.fields[name])
+            self.assertEqual(page.fields[name]["maxlength"], limit)
+        # The honeypot: a person must be able to send the form without filling it in.
+        self.assertNotIn("required", page.fields["company"])
+        self.assertEqual(page.fields["company"]["tabindex"], "-1")
+        self.assertIn("sent", page.ids)  # Where the backend sends the browser afterwards.
+        self.assertEqual(sum(len(other.forms) for other in self.pages.values()), 1)
+
+    def test_no_email_address_is_published(self) -> None:
+        for path in SITE.rglob("*"):
+            if path.suffix in (".html", ".css", ".js", ".svg"):
+                source = path.read_text(encoding="utf-8")
+                self.assertNotRegex(source, r"mailto:|[\w.+-]+@[\w-]+\.[\w.-]+", str(path))
+
+    def test_the_privacy_policy_names_who_handles_the_contact_form(self) -> None:
         policy = (SITE / "privacy/index.html").read_text(encoding="utf-8")
-        self.assertIn('<section id="write" aria-labelledby="write-title" hidden>', contact)
-        if endpoint:
-            self.assertTrue(endpoint.startswith("https://"), endpoint)
-        for processor in ("Cloudflare", "Resend"):
-            self.assertEqual(processor in policy, bool(endpoint), processor)
+        for processor in ("bertons.me", "Vercel", "Resend", "Google"):
+            self.assertIn(processor, policy)
+        self.assertNotIn("Cloudflare", policy)
 
 
 if __name__ == "__main__":
