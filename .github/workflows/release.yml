@@ -35,6 +35,7 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
@@ -62,6 +63,7 @@ jobs:
   linux:
     needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -98,6 +100,7 @@ jobs:
   windows:
     needs: plan
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -148,6 +151,7 @@ jobs:
   android:
     needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -199,6 +203,7 @@ jobs:
     # `verify` is skipped on pull requests, which would otherwise skip this job too.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -228,6 +233,7 @@ jobs:
     needs: [plan, bundle]
     if: ${{ !cancelled() && !failure() && github.event_name != 'pull_request' && needs.bundle.result == 'success' && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
