@@ -5,8 +5,8 @@ Uses the exact drawing from assets/icons/spectrae_foreground.svg over the Androi
 background color from hosts/android/app/src/main/res/values/colors.xml, scaled to fill the same
 proportion of the tile as the Android adaptive icon fills its 66 dp safe zone.
 
-Rasterizes with the pinned nanosvg and stb_image_write headers already cached in
-SPECTRAE_DEPS_CACHE (zero extra dependencies, zero network access after a build/configure):
+Rasterizes every size as a PNG frame (supported since Windows Vista and accepted by rc.exe) using
+the pinned nanosvg and stb_image_write headers already cached in SPECTRAE_DEPS_CACHE:
 
     python3 tools/icons/build_windows_icon.py
 """
@@ -19,7 +19,6 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -32,14 +31,12 @@ LAUNCHER_FG_XML = (
 )
 DEFAULT_OUT = REPO_ROOT / "hosts" / "desktop" / "resources" / "spectrae.ico"
 SIZES = (16, 24, 32, 48, 64, 128, 256)
-PNG_MIN_SIZE = 256
 # 108/66 * 0.7585 matches the Android adaptive icon's scale inside its 66 dp visible safe zone.
 ADAPTIVE_VIEWPORT_DP = 108.0
 ADAPTIVE_SAFE_DP = 66.0
 TILE_CORNER_RADIUS = 96  # Out of 512 (~18.75%), standard rounded-square desktop icon silhouette.
 
 RASTERIZER_C = r"""
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,8 +49,8 @@ RASTERIZER_C = r"""
 #include <stb_image_write.h>
 
 int main(int argc, char** argv) {
-  if (argc != 5) {
-    fprintf(stderr, "usage: rasterize <in.svg> <size> <out.rgba> <out.png>\n");
+  if (argc != 4) {
+    fprintf(stderr, "usage: rasterize <in.svg> <size> <out.png>\n");
     return 2;
   }
   const int size = atoi(argv[2]);
@@ -81,28 +78,14 @@ int main(int argc, char** argv) {
   const float scale = (float)size / (svg->width > svg->height ? svg->width : svg->height);
   nsvgRasterize(rast, svg, 0.0f, 0.0f, scale, rgba, size, size, (int)stride);
 
-  FILE* raw = fopen(argv[3], "wb");
-  if (!raw || fwrite(rgba, 1, (size_t)size * stride, raw) != (size_t)size * stride) {
-    fprintf(stderr, "failed to write RGBA: %s\n", argv[3]);
-    if (raw) fclose(raw);
-    free(rgba);
-    nsvgDeleteRasterizer(rast);
-    nsvgDelete(svg);
-    return 1;
-  }
-  fclose(raw);
-
-  if (!stbi_write_png(argv[4], size, size, 4, rgba, (int)stride)) {
-    fprintf(stderr, "failed to write PNG: %s\n", argv[4]);
-    free(rgba);
-    nsvgDeleteRasterizer(rast);
-    nsvgDelete(svg);
-    return 1;
+  const int ok = stbi_write_png(argv[3], size, size, 4, rgba, (int)stride);
+  if (!ok) {
+    fprintf(stderr, "failed to write PNG: %s\n", argv[3]);
   }
   free(rgba);
   nsvgDeleteRasterizer(rast);
   nsvgDelete(svg);
-  return 0;
+  return ok ? 0 : 1;
 }
 """
 
@@ -169,49 +152,8 @@ def build_composite_svg(foreground_svg: Path, bg_color: str, scale: float) -> st
     )
 
 
-def rgba_to_ico_dib(rgba: bytes, size: int) -> bytes:
-    """Encodes straight-alpha RGBA pixels as a 32-bit BGRA ICO DIB with 1-bpp AND mask."""
-    expected = size * size * 4
-    if len(rgba) != expected:
-        raise ValueError(f"expected {expected} RGBA bytes for {size}x{size}, got {len(rgba)}")
-
-    xor_rows = bytearray(expected)
-    mask_stride = ((size + 31) // 32) * 4
-    and_mask = bytearray(mask_stride * size)
-
-    for y in range(size):
-        src_y = size - 1 - y  # DIB rows are bottom-up.
-        src_row = src_y * size * 4
-        dst_row = y * size * 4
-        mask_row = y * mask_stride
-        for x in range(size):
-            si = src_row + x * 4
-            di = dst_row + x * 4
-            r, g, b, a = rgba[si : si + 4]
-            xor_rows[di : di + 4] = bytes((b, g, r, a))
-            if a == 0:
-                and_mask[mask_row + (x >> 3)] |= 0x80 >> (x & 7)
-
-    # BITMAPINFOHEADER (40 bytes): biHeight is doubled to include the AND mask.
-    header = struct.pack(
-        "<IIIHHIIIIII",
-        40,
-        size,
-        size * 2,
-        1,
-        32,
-        0,
-        len(xor_rows),
-        0,
-        0,
-        0,
-        0,
-    )
-    return header + bytes(xor_rows) + bytes(and_mask)
-
-
 def pack_ico(entries: list[tuple[int, bytes]]) -> bytes:
-    """Packs (size, payload) frames into a Windows .ico container."""
+    """Packs (size, png_bytes) frames into a Windows .ico container."""
     header = struct.pack("<HHH", 0, 1, len(entries))
     offset = 6 + 16 * len(entries)
     directory = bytearray()
@@ -246,7 +188,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--deps-cache", type=Path, default=default_deps_cache())
-    parser.add_argument("--preview-dir", type=Path, default=None, help="Optional directory for per-size PNGs")
     args = parser.parse_args()
 
     bg_color = read_background_color(COLORS_XML)
@@ -261,23 +202,15 @@ def main() -> int:
         compile_rasterizer(args.deps_cache, rast_exe)
 
         entries: list[tuple[int, bytes]] = []
-        if args.preview_dir is not None:
-            args.preview_dir.mkdir(parents=True, exist_ok=True)
         for size in SIZES:
-            rgba_path = tmp_dir / f"icon_{size}.rgba"
             png_path = tmp_dir / f"icon_{size}.png"
-            subprocess.run([str(rast_exe), str(svg_path), str(size), str(rgba_path), str(png_path)], check=True)
-            if args.preview_dir is not None:
-                shutil.copy2(png_path, args.preview_dir / f"icon_{size}.png")
-            if size >= PNG_MIN_SIZE:
-                entries.append((size, png_path.read_bytes()))
-            else:
-                entries.append((size, rgba_to_ico_dib(rgba_path.read_bytes(), size)))
+            subprocess.run([str(rast_exe), str(svg_path), str(size), str(png_path)], check=True)
+            entries.append((size, png_path.read_bytes()))
 
     ico_bytes = pack_ico(entries)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(ico_bytes)
-    print(f"icon: ok ({len(SIZES)} sizes, {len(ico_bytes)} bytes, bg={bg_color}, scale={scale:.4f}) -> {args.out}")
+    print(f"icon: ok ({len(SIZES)} PNG frames, {len(ico_bytes)} bytes, bg={bg_color}, scale={scale:.4f}) -> {args.out}")
     return 0
 
 
