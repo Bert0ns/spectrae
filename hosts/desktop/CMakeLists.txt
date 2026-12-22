@@ -57,6 +57,8 @@ if(TARGET spectrae_audio_pulse)
   target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_pulse)
 endif()
 if(WIN32)
+  enable_language(RC)
+  target_sources(spectrae_desktop PRIVATE resources/spectrae.rc)
   target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi)
 endif()
 target_compile_definitions(spectrae_desktop PRIVATE

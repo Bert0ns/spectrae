@@ -91,6 +91,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Without the submodule CMake would quietly build without libprojectM.
           if (-not (Test-Path build/windows-msvc/hosts/desktop/projectM-4.dll)) { throw "projectM-4.dll was not built" }
+          python tools/icons/check_pe_icon.py build/windows-msvc/hosts/desktop/spectrae_desktop.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Print failure logs
         if: failure()
         shell: pwsh
