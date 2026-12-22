@@ -11,6 +11,7 @@
 #include "ports/i_settings_store.hpp"
 #include "ports/i_visualizer_engine.hpp"
 #include "ui/i_image_provider.hpp"
+#include "ui/ui_state.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -55,6 +56,10 @@ struct Pipeline {
 // fixtures of a source build), where likes are not stored either.
 [[nodiscard]] std::unique_ptr<ports::ISettingsStore>
 make_settings_store(const DesktopCliOptions& options);
+
+// The version and license texts for About: from licenses/ next to the executable (releases, and the
+// Windows build), else from the source tree.
+[[nodiscard]] std::shared_ptr<const ui::AppInfo> make_app_info();
 
 // The thumbnails of the preset pack and imported visuals, or null without either.
 [[nodiscard]] std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options);

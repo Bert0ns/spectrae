@@ -166,6 +166,7 @@ class XAndroidTest(unittest.TestCase):
                 mock.patch.object(android, "find_cmake_dir", return_value=(Path("/usr"), "3.28.3"))
             )
             stack.enter_context(mock.patch.object(android, "deps_cache_dir", return_value=tmp / "cache"))
+            stack.enter_context(mock.patch.object(android, "source_version", return_value="1.0.0"))
             stack.enter_context(mock.patch.object(android, "ensure_sdl3_source"))
             stack.enter_context(mock.patch.object(lock, "acquire_build_lock", contextlib.nullcontext))
             stack.enter_context(mock.patch.object(subprocess, "run", side_effect=fake_run))

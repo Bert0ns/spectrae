@@ -34,7 +34,7 @@ Run checks through `./x` (at most 10 summary lines; full logs and JSON in `out/`
 - `./x doctor`: verify toolchains and print fix commands.
 - `./x setup`: install the git hook that lets new worktrees reuse the main checkout's submodules (once per clone).
 - `./x lint-deps`: verify module include and CMake link boundaries.
-- `./x build [--preset <name>]`: build C++ targets with `CMakePresets.json` and local caches.
+- `./x build [--preset <name>] [--tag T]`: build C++ targets with `CMakePresets.json` and local caches (`--tag` only for releases).
 - `./x test [--filter <pattern>]`: run deterministic unit and contract tests.
 - `./x gallery`: render headless UI gallery (desktop, mobile, TV) and run layout lints.
 - `./x react`: verify headless audio reactivity and frame sanity against fixtures.

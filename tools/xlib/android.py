@@ -123,11 +123,22 @@ def ensure_sdl3_source(cache: Path) -> Path:
     return target
 
 
+def source_version(cmake_dir: Path) -> str:
+    """The version of a source build, from the script that also compiles it into the app."""
+    exe = "cmake.exe" if platform.system() == "Windows" else "cmake"
+    script = common.REPO_ROOT / "cmake" / "BuildVersion.cmake"
+    proc = subprocess.run(
+        [str(cmake_dir / "bin" / exe), "-P", str(script)], capture_output=True, text=True, check=False
+    )
+    return proc.stdout.strip() or "unknown"
+
+
 def gradle_command(
     jobs: int,
     cache: Path,
     system_name: str | None = None,
     release_version: release.Version | None = None,
+    dev_version: str = "unknown",
 ) -> list[str]:
     sys_name = system_name if system_name is not None else platform.system()
     wrapper = ANDROID_DIR / ("gradlew.bat" if sys_name == "Windows" else "gradlew")
@@ -145,7 +156,7 @@ def gradle_command(
                 "assembleRelease",
             ]
             if release_version
-            else ["assembleDebug"]
+            else [f"-Pspectrae.versionName={dev_version}", "assembleDebug"]
         ),
     ]
 
@@ -204,7 +215,9 @@ def run_android(
     env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
     cmd = [
         *procutil.throttle_prefix(include_ionice=True),
-        *gradle_command(jobs, cache, release_version=release_version),
+        *gradle_command(
+            jobs, cache, release_version=release_version, dev_version=source_version(cmake_dir)
+        ),
     ]
     start = time.monotonic()
     log = ""

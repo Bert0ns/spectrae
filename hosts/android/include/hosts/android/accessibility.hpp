@@ -65,7 +65,8 @@ struct AccessibilityNode {
 
 // The nodes of a layout, in drawing order:
 // - every visible widget a tap can trigger, labeled by its `accessible_label`, else its text;
-// - every visible line of text that is not part of such a widget and names no focus owner;
+// - every visible line of text that is not part of such a widget and names no focus owner, or the
+//   box it names, which holds the whole paragraph;
 // - the scrollable areas that can scroll;
 // - with no screen open, first, so below the others, one node over the visual that shows the
 // controls. Countdowns ("next in 12 s") are left out of every label, so they never change what is

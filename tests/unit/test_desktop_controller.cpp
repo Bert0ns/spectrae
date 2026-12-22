@@ -201,7 +201,7 @@ TEST_CASE("Back closes the sheet, then the controls, then the app", "[desktop][s
   CHECK(controller.handle_key(Key::Q) == HostRequest::Quit);
 }
 
-TEST_CASE("sheets opened from Settings return there, and nothing nests deeper",
+TEST_CASE("sheets opened from Settings return there, and other sheets do not",
           "[desktop][screens]") {
   for (const UiScreen sheet : kSheets) {
     if (sheet == UiScreen::Settings) {

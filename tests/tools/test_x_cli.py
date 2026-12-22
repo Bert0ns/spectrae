@@ -135,6 +135,19 @@ class XCliTest(unittest.TestCase):
                 self.assertEqual(calls[0][0][:2], ["cmake", "--preset"])
                 self.assertEqual(calls[1][0][:2], ["cmake", "--build"])
 
+                # A release tag configures, and so does the next build without one.
+                calls.clear()
+                cache = build_dir / "CMakeCache.txt"
+                build.run_build("linux-debug", 6, release_version="1.2.3")
+                self.assertIn("-DSPECTRAE_RELEASE_VERSION=1.2.3", calls[0][0])
+                cache.write_text("SPECTRAE_RELEASE_VERSION:STRING=1.2.3\n", encoding="utf-8")
+                calls.clear()
+                build.run_build("linux-debug", 6, release_version="1.2.3")
+                self.assertEqual(len(calls), 1)
+                calls.clear()
+                build.run_build("linux-debug", 6)
+                self.assertIn("-DSPECTRAE_RELEASE_VERSION=", calls[0][0])
+
     def test_throttle_prefix_non_linux_is_empty(self) -> None:
         self.assertEqual(procutil.throttle_prefix(include_ionice=True, system_name="Windows"), [])
         self.assertEqual(procutil.throttle_prefix(include_ionice=False, system_name="Windows"), [])

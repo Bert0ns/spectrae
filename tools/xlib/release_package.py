@@ -139,7 +139,9 @@ def archive_tree(stage: Path, archive: Path) -> None:
             out.add(stage, arcname=stage.name)
 
 
-def verify_desktop(archive: Path, platform_name: str, with_projectm: bool) -> dict[str, Any]:
+def verify_desktop(
+    archive: Path, platform_name: str, with_projectm: bool, version: str
+) -> dict[str, Any]:
     """Runs the headless selftest from a fresh extraction of the archive."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -173,6 +175,11 @@ def verify_desktop(archive: Path, platform_name: str, with_projectm: bool) -> di
         if proc.returncode != 0 or not report_path.is_file():
             raise RuntimeError(f"packaged selftest failed (rc={proc.returncode}), see out/release-selftest.log")
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if report.get("version") != version:
+            raise RuntimeError(
+                f"the program says it is {report.get('version')}, not {version}; "
+                "run ./x build with --tag first"
+            )
         engine = report.get("engine")
         # GitHub's Windows runners have no OpenGL 3.3 driver, so the selftest draws in software there.
         # Starting at all still proves that the package's projectM-4.dll loads.
@@ -213,7 +220,7 @@ def package_desktop(platform_name: str, version: release.Version) -> dict[str, A
         stage = Path(tmp) / name.removesuffix(".tar.gz").removesuffix(".zip")
         with_projectm = stage_desktop(platform_name, version, build_dir, stage)
         archive_tree(stage, archive)
-    selftest = verify_desktop(archive, platform_name, with_projectm)
+    selftest = verify_desktop(archive, platform_name, with_projectm, version.name)
     artifacts = [name]
     if platform_name == "linux":
         source = release.source_archive_name(version.name)

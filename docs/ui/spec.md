@@ -1,6 +1,6 @@
 # Spectrae UI specification
 
-Approved on 2026-12-16 and revised the same day after an independent review. The redesign it describes ([#64](https://github.com/Bert0ns/spectrae/issues/64)) shipped in December 2026, apart from the About screen (#70). [`docs/design.md`](../design.md) describes what the code does; a change to the UI updates both.
+Approved on 2026-12-16 and revised the same day after an independent review. The redesign it describes ([#64](https://github.com/Bert0ns/spectrae/issues/64)) shipped in December 2026. [`docs/design.md`](../design.md) describes what the code does; a change to the UI updates both.
 
 The mockups in [`mockups/`](mockups/) show the intended look. Where a mockup and this text disagree, this text wins. The visuals in them are real frames of the bundled presets.
 
@@ -99,7 +99,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 Pick the first rule that matches. Sizes are in dp after removing display cutouts and system insets.
 
-| Layout | When | Controls | Library, Settings | Mood |
+| Layout | When | Controls | Library, Settings, About | Mood |
 |---|---|---|---|---|
 | TV | `Viewport::is_tv` | TV panel | Full screen | Panel replaces the controls |
 | Bar | Landscape, height < 600, and width >= 680; or pointer input and width >= 840 | One row along the bottom | Right panel | Right panel, bottom aligned |
@@ -108,13 +108,13 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 
 - Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, [music](#music), and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
-- Below 480 high (not on TV), Library and Settings give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings replaces its section headers with dividers.
+- Below 480 high (not on TV), Library, Settings, and About give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings and About replace their section headers with dividers.
 - A bottom sheet touches the bottom edge of the screen: only its top corners are round, and it fills the inset below its content.
-- `Listening to` and Settings scroll when their rows do not fit, by wheel, drag, arrows, remote, and TalkBack. The focused row stays in view.
+- `Listening to`, Settings, About, and the license texts scroll when their rows do not fit, by wheel, drag, arrows, remote, and TalkBack. The focused row stays in view.
 - The controls are hidden while any sheet is open, in every layout. A tap on the visual beside a panel closes it, like Back.
 - The reference foldable is about 750x832 dp when open.
 - Below 320 wide (narrow split screen), lay out at 320 and scale the result down. This size only has to stay usable, and the gallery does not cover it.
-- Fold, unfold, rotation, and split screen switch layout live and keep the open sheet and its scroll position.
+- Fold, unfold, rotation, and split screen switch layout live and keep the open sheet and its scroll position. A license text stays at the same words, although its lines break elsewhere.
 
 ### Dock
 
@@ -162,8 +162,8 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - A tap on the visual hides the overlay.
 - Changing the visual by swipe, arrow, or by itself never shows a hidden overlay.
 - Back order: sheet, then controls, then leave the app. Closing a sheet shows the controls.
-- A sheet opened from Settings (mood, sound source, About) returns to Settings when it closes. Nothing nests deeper than that.
-- While a full-screen `solid` screen covers the visual (Library and Settings on phones, Library on TV, first run), the engine does not render. Sound analysis goes on.
+- A sheet opened from Settings (mood, sound source, About) returns to Settings when it closes. A license text opened from About returns to About. Nothing nests deeper than that.
+- While a full-screen `solid` screen covers the visual (Library, Settings, About, and license texts on phones, Library on TV, first run), the engine does not render. Sound analysis goes on.
 - Motion: 220 ms ease-out, 18 dp upward slide with a fade, for the controls, sheets, side panels, and full-screen views; they leave the same way. From one to another both move at once, so the screen is never empty. Messages fade without sliding. Everything reacts from the first frame, and what is leaving reacts to nothing. The first-run warning appears at once. None of it moves when the system asks for reduced motion.
 
 ![Full screen](mockups/phone-fullscreen.jpg)
@@ -263,6 +263,7 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 | `Restored 12 visuals` + `Undo` | After Restore all in Settings | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
+| `Could not open a browser` | `Source code` in About found no browser, as on many TVs. The row shows the address | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
 Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and Left and Right move between it and the list. When it goes while Settings is open, the focus returns to the `Hidden visuals` row, or to `Performance readout` while nothing is hidden. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
@@ -311,11 +312,25 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | | Export liked | One `.zip`. No button while there is nothing to export: `Nothing liked yet`, or `Built-in visuals have no file` | |
 | | Hidden visuals | Restore all, with a count; offers Undo. No button at `None hidden` | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
-| | About | Opens About (#70) | |
+| | About | Open: shows [About](#about). The row reads `Version 0.2.0` | |
 
 Changes apply at once and survive a restart.
 
 No control looks disabled. One that can do nothing now is not there, and its row says why.
+
+### About
+
+A list like Settings, with the same panel, rows, and scrolling. From top to bottom:
+
+- The logo, `Spectrae`, and the exact version: `Version 0.2.0` in a release, `Version 0.2.0-dev (abc1234)` in a build from source, where the commit is the one it was built from and `modified` follows it when files had changed.
+- The copyright, the license (`AGPL-3.0-only`), and that there is no warranty.
+- `Source code`, with the address as text for devices without a browser. `Open` shows it in the browser.
+- `Flashing images`: the warning of the first-run screen, in the same words.
+- `Licenses`: `GNU AGPL 3.0`, `GNU LGPL 2.1`, and `Notices`, each with `Read`. A copy of the app without the files has no button there, and the row says `Not in this copy of the app, see the source code`.
+
+`Read` opens the whole text offline in the same panel, with the name of the license as the title. It is one more level because the texts are tens of screens long: inside About they would bury every row below them. Up and Down scroll it by half a screen while the focus stays on Close, and closing it returns to the same row of About.
+
+There is no privacy policy to link to yet (#69).
 
 ## Desktop
 

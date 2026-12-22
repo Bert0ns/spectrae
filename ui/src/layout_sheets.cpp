@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,8 +47,19 @@ std::string_view sheet_title(UiScreen screen) {
     return "Listening to";
   case UiScreen::About:
     return "About";
+  case UiScreen::License:
+    break; // sheet_title(state)
   }
   return "";
+}
+
+std::string_view sheet_title(const UiState& state) {
+  if (state.screen != UiScreen::License) {
+    return sheet_title(state.screen);
+  }
+  return state.app_info != nullptr && state.license < state.app_info->licenses.size()
+             ? state.app_info->licenses[state.license].title
+             : "License";
 }
 
 // Where a sheet may go: all of it for the tall ones, its bottom for the short ones.
@@ -81,7 +93,8 @@ TextStyle header_style(const Frame& f) {
     return TextStyle::TvRowTitle;
   }
   const UiScreen screen = f.state.screen;
-  const bool tall = screen == UiScreen::Library || screen == UiScreen::Settings;
+  const bool tall =
+      screen == UiScreen::Library || screen == UiScreen::Settings || screen == UiScreen::About;
   return tall && !is_short(f) ? TextStyle::Title : TextStyle::SheetTitle;
 }
 
@@ -140,6 +153,29 @@ void add_subtitle_lines(Frame& f, std::string_view id, const std::vector<std::st
     sub.clip_rect = clip;
     sub.focus_owner = std::string(id);
     f.add(std::move(sub));
+  }
+}
+
+// The visible `lines` of `text`, which screen readers get in one piece: a box `id` that holds the
+// text, and lines `<id>_<n>` that belong to it.
+void add_text_lines(Frame& f, std::string_view id, std::string_view text,
+                    const std::vector<std::string>& lines, float x, float y, float width,
+                    ColorRgba color, TextStyle style, const Rect& clip) {
+  const float line_h = f.line(style);
+  WidgetBox whole =
+      fill_box(std::string(id), {x, y, width, static_cast<float>(lines.size()) * line_h},
+               {0, 0, 0, 0}, 0.0F);
+  whole.accessible_label = std::string(text);
+  whole.passive = true;
+  whole.clip_rect = clip;
+  f.add(std::move(whole));
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    WidgetBox line =
+        text_box(std::string(id) + "_" + std::to_string(i), lines[i],
+                 {x, y + static_cast<float>(i) * line_h, width, line_h}, color, style, f.text);
+    line.clip_rect = clip;
+    line.focus_owner = std::string(id);
+    f.add(std::move(line));
   }
 }
 
@@ -231,8 +267,6 @@ Rect layout_first_run(Frame& f) {
   const std::string_view body_text =
       "Your device will ask for microphone access. Spectrae needs it to follow what's playing. "
       "Sound stays on this device.";
-  const std::string_view warning_text =
-      "Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.";
   const std::string_view primary_text = desktop ? "Start" : "Allow and start";
   const std::string_view secondary_text = "Try it with a demo beat";
 
@@ -282,7 +316,7 @@ Rect layout_first_run(Frame& f) {
         desktop ? std::vector<std::string>{} : wrap_lines(title_style, title_text, left_w, text_d);
     body_lines =
         desktop ? std::vector<std::string>{} : wrap_lines(body_style, body_text, left_w, text_d);
-    warn_lines = wrap_lines(warn_style, warning_text, left_w, text_d);
+    warn_lines = wrap_lines(warn_style, kFlashingWarning, left_w, text_d);
     const float title_h = static_cast<float>(title_lines.size()) * title_lh;
     const float body_h = static_cast<float>(body_lines.size()) * body_lh;
     const float warn_h = static_cast<float>(warn_lines.size()) * warn_lh;
@@ -530,10 +564,10 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
   const Rect title_rect{sheet.x + pad, sheet.y + pad_y,
                         std::max(0.0F, close_x - gap - sheet.x - pad), row_h};
   // A fixed title is never cut: larger text grows it only as far as it fits.
-  WidgetBox title = text_box(std::string(header_id), sheet_title(f.state.screen), title_rect,
-                             f.theme.ink, title_style,
-                             fit_density(title_style, sheet_title(f.state.screen), title_rect.w,
-                                         f.text, std::min(f.dp, f.text)));
+  const std::string_view words = sheet_title(f.state);
+  WidgetBox title =
+      text_box(std::string(header_id), words, title_rect, f.theme.ink, title_style,
+               fit_density(title_style, words, title_rect.w, f.text, std::min(f.dp, f.text)));
   title.passive = false; // Cards scrolled under it must not take its click.
   WidgetBox button = button_box("close", "Close", {close_x, sheet.y + pad_y, close, row_h},
                                 f.theme.ink, close * 0.5F);
@@ -1232,6 +1266,7 @@ std::string hidden_visuals_subtitle(std::size_t count) {
   return std::to_string(count) + " hidden";
 }
 
+// Settings, and About, which has the same kind of rows.
 Rect layout_settings(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
@@ -1288,6 +1323,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     SwitchRow,
     BassSlider,
     Divider,
+    AppName,   // The logo, the name, and the version.
+    Paragraph, // `sub_lines`
   };
   struct Item {
     ItemKind kind = ItemKind::Divider;
@@ -1323,7 +1360,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   };
 
   std::vector<Item> items;
-  items.reserve(16);
+  items.reserve(24);
+  std::deque<std::string> license_ids; // Item::id points into it.
   const auto push_divider = [&]() {
     items.push_back(Item{.kind = ItemKind::Divider, .height = divider_h});
   };
@@ -1344,7 +1382,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   // Without a `btn` the row only tells: an action that has nothing to act on has no button, and
   // the subtitle says why.
   const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
-                                   std::string_view btn, bool accent = false) {
+                                   std::string_view btn, bool accent = false,
+                                   bool whole_subtitle = false) {
     Item item{.kind = ItemKind::ButtonRow,
               .id = id,
               .title = title,
@@ -1362,7 +1401,12 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     const float text_w = button_row_text_w(item.button_w);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
     item.sub_density = f.text;
-    item.sub_lines = wrap_subtitle(item.subtitle, text_w);
+    if (whole_subtitle) { // One line, shrunk rather than cut.
+      item.sub_density = fit_density(row_sub_style, item.subtitle, text_w, f.text, min_d);
+      item.sub_lines = {item.subtitle};
+    } else {
+      item.sub_lines = wrap_subtitle(item.subtitle, text_w);
+    }
     const float text_h = line_height(row_title_style, item.label_density) +
                          static_cast<float>(item.sub_lines.size()) * row_sub_lh;
     item.height = std::max({f.px(56.0F), btn_h + 2.0F * row_pad_y, text_h + 2.0F * row_pad_y});
@@ -1407,51 +1451,106 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     items.push_back(std::move(item));
   };
 
-  // What More is opened for most, so it comes first.
-  if (state.can_hide) {
-    push_button_row("settings_hide", "Never show this again", "You can bring it back below",
-                    "Hide");
+  const std::string version = state.app_info != nullptr && !state.app_info->version.empty()
+                                  ? state.app_info->version
+                                  : "unknown";
+  const float logo_size = f.px(56.0F);
+  const TextStyle app_name_style = tv ? TextStyle::TvRowTitle : TextStyle::Name;
+  const float logo_inset = logo_size * 0.22F; // The logo has a clear margin around it.
+  const float app_text_x = logo_size - 2.0F * logo_inset + control_gap;
+  const TextStyle paragraph_style = tv ? TextStyle::TvAuthor : TextStyle::Paragraph;
+  const TextStyle warning_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  // `title` holds the whole text for screen readers.
+  const auto push_paragraph = [&](std::string_view id, std::string_view text, TextStyle style) {
+    Item item{.kind = ItemKind::Paragraph, .id = id, .title = text};
+    item.sub_lines = wrap_lines(style, text, inner_w, f.text);
+    item.height = static_cast<float>(item.sub_lines.size()) * f.line(style) + 2.0F * row_pad_y;
+    items.push_back(std::move(item));
+  };
+
+  if (state.screen == UiScreen::About) {
+    Item app{.kind = ItemKind::AppName, .subtitle = "Version " + version};
+    app.sub_lines = wrap_lines(row_sub_style, app.subtitle, inner_w - app_text_x, f.text);
+    app.height = std::max(logo_size, f.line(app_name_style) +
+                                         static_cast<float>(app.sub_lines.size()) * row_sub_lh) +
+                 2.0F * row_pad_y;
+    items.push_back(std::move(app));
+    push_paragraph(
+        "about_copyright",
+        "Copyright \u00A9 2026 Davide Bertoni. Free software under the GNU Affero General "
+        "Public License, version 3 only (AGPL-3.0-only). It comes with no warranty.",
+        paragraph_style);
+    push_divider();
+    push_button_row("about_source", "Source code", std::string(kSourceUrl.substr(8)), "Open", false,
+                    true);
+
+    push_section("about_section_flashing", "Flashing images");
+    push_paragraph("about_warning", kFlashingWarning, warning_style);
+
+    if (state.app_info != nullptr && !state.app_info->licenses.empty()) {
+      push_section("about_section_licenses", "Licenses");
+      for (std::size_t i = 0; i < state.app_info->licenses.size(); ++i) {
+        const AppInfo::License& license = state.app_info->licenses[i];
+        if (i > 0U) {
+          push_divider();
+        }
+        const bool found = license.text != nullptr;
+        push_button_row(license_ids.emplace_back(license_row_id(i)), license.title,
+                        found ? std::string(license.about)
+                              : "Not in this copy of the app, see the source code",
+                        found ? "Read" : "");
+      }
+    }
+  } else {
+    // What More is opened for most, so it comes first.
+    if (state.can_hide) {
+      push_button_row("settings_hide", "Never show this again", "You can bring it back below",
+                      "Hide");
+    }
+
+    push_section("settings_section_sound", "Sound");
+    push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
+                    state.audio_permission_missing);
+    push_divider();
+    push_bass_slider();
+
+    push_section("settings_section_playback", "Playback");
+    push_button_row("settings_mood", "What plays next", mood_sub, "Change");
+    push_divider();
+    push_switch_row("settings_skip_flashing", "Skip flashing visuals",
+                    "Leaves out most fast, strobing ones", state.skip_flashing);
+    push_divider();
+    push_switch_row("settings_keep_clean", "Keep the screen clean",
+                    "No messages while controls are hidden", state.keep_screen_clean);
+
+    push_section("settings_section_visuals", "Your visuals");
+    push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add");
+    push_divider();
+    const bool can_export = state.exportable_count > 0U;
+    push_button_row("settings_export_liked", "Export liked",
+                    can_export                ? "One .zip"
+                    : state.liked_count == 0U ? "Nothing liked yet"
+                                              : "Built-in visuals have no file",
+                    can_export ? "Export" : "");
+    push_divider();
+    push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
+                    state.hidden_count > 0U ? "Restore all" : "");
+
+    push_section("settings_section_advanced", "Advanced");
+    push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
+                    true);
+    push_divider();
+    push_button_row("settings_about", "About", "Version " + version, "Open");
   }
-
-  push_section("settings_section_sound", "Sound");
-  push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
-                  state.audio_permission_missing);
-  push_divider();
-  push_bass_slider();
-
-  push_section("settings_section_playback", "Playback");
-  push_button_row("settings_mood", "What plays next", mood_sub, "Change");
-  push_divider();
-  push_switch_row("settings_skip_flashing", "Skip flashing visuals",
-                  "Leaves out most fast, strobing ones", state.skip_flashing);
-  push_divider();
-  push_switch_row("settings_keep_clean", "Keep the screen clean",
-                  "No messages while controls are hidden", state.keep_screen_clean);
-
-  push_section("settings_section_visuals", "Your visuals");
-  push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add");
-  push_divider();
-  const bool can_export = state.exportable_count > 0U;
-  push_button_row("settings_export_liked", "Export liked",
-                  can_export                ? "One .zip"
-                  : state.liked_count == 0U ? "Nothing liked yet"
-                                            : "Built-in visuals have no file",
-                  can_export ? "Export" : "");
-  push_divider();
-  push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
-                  state.hidden_count > 0U ? "Restore all" : "");
-
-  push_section("settings_section_advanced", "Advanced");
-  push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
-                  true);
 
   float total_h = pad;
   for (const Item& item : items) {
     total_h += item.height;
   }
   const float max_scroll = std::max(0.0F, total_h - content_h);
-  const float raw_scroll =
-      std::isfinite(state.settings_scroll_offset) ? state.settings_scroll_offset : 0.0F;
+  const float wanted =
+      state.screen == UiScreen::About ? state.about_scroll_offset : state.settings_scroll_offset;
+  const float raw_scroll = std::isfinite(wanted) ? wanted : 0.0F;
   const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
 
   if (sheet.h > 0.0F) {
@@ -1481,6 +1580,36 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                                section_style, item.label_density);
       hdr.clip_rect = content_rect;
       f.add(std::move(hdr));
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::AppName) {
+      const float name_h = f.line(app_name_style);
+      const float text_h = name_h + static_cast<float>(item.sub_lines.size()) * row_sub_lh;
+      const float text_x = content_x + app_text_x;
+      const float text_w = std::max(0.0F, inner_w - app_text_x);
+      float text_y = y + (item.height - text_h) * 0.5F;
+      WidgetBox logo = icon_box(
+          "about_logo", IconId::Logo,
+          {content_x - logo_inset, y + (item.height - logo_size) * 0.5F, logo_size, logo_size},
+          f.theme.ink, logo_size);
+      logo.clip_rect = content_rect;
+      f.add(std::move(logo));
+      WidgetBox name = text_box("about_name", "Spectrae", {text_x, text_y, text_w, name_h},
+                                f.theme.ink, app_name_style, f.text);
+      name.clip_rect = content_rect;
+      f.add(std::move(name));
+      text_y += name_h;
+      add_text_lines(f, "about_version", item.subtitle, item.sub_lines, text_x, text_y, text_w,
+                     f.theme.ink_secondary, row_sub_style, content_rect);
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::Paragraph) {
+      const bool warning = item.id == "about_warning";
+      add_text_lines(f, item.id, item.title, item.sub_lines, content_x, y + row_pad_y, inner_w,
+                     warning ? f.theme.ink : f.theme.ink_secondary,
+                     warning ? warning_style : paragraph_style, content_rect);
       y += item.height;
       continue;
     }
@@ -1640,7 +1769,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
 
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
-      .title = sheet_title(state.screen),
+      .title = sheet_title(state),
       .panel_rect = sheet,
       .content_rect = content_rect,
       .bass_slider_rect = bass_slider_rect,
@@ -1649,7 +1778,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       .max_scroll = max_scroll,
       .item_stride = row_title_lh + row_sub_lh + 2.0F * row_pad_y,
   };
-  f.result.initial_focus_id = state.can_hide ? "settings_hide" : "settings_listening";
+  f.result.initial_focus_id = state.screen == UiScreen::About ? "about_source"
+                              : state.can_hide                ? "settings_hide"
+                                                              : "settings_listening";
   (void)section_lh;
   return sheet;
 }
@@ -1786,7 +1917,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
 
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
-      .title = sheet_title(state.screen),
+      .title = sheet_title(state),
       .panel_rect = sheet,
       .content_rect = list_clip,
       .content_height = content_h,
@@ -1798,10 +1929,94 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   return sheet;
 }
 
+// One of the texts listed in About. Only the lines in view are laid out, however long it is.
+Rect layout_license(Frame& f, FocusRows& rows) {
+  const UiState& state = f.state;
+  const Rect sheet = sheet_area(f);
+  const bool compact = is_short(f);
+  const float pad = f.px(16.0F);
+  const float pad_top = compact ? f.px(8.0F) : pad;
+  const TextStyle title_style = header_style(f);
+  const TextStyle style = f.form == FormFactor::Tv ? TextStyle::TvCardName : TextStyle::Secondary;
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const float text_y = sheet.y + pad_top + header_h + f.px(compact ? 4.0F : 8.0F);
+  const Rect content{sheet.x, text_y, sheet.w, std::max(0.0F, sheet.y + sheet.h - text_y)};
+  const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
+  const float line_h = f.line(style);
+
+  if (sheet.h > 0.0F) {
+    const bool full_screen = covers_visual(state.screen, f.result.viewport);
+    f.add(fill_box("license_panel", sheet, f.theme.solid,
+                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    add_sheet_header(f, sheet, pad, pad_top, header_h, f.px(10.0F), title_style, "sheet_header");
+  }
+  rows.push_back({"close"});
+  f.result.initial_focus_id = "close";
+
+  const LongText* const text =
+      state.app_info != nullptr && state.license < state.app_info->licenses.size()
+          ? state.app_info->licenses[state.license].text.get()
+          : nullptr;
+  if (text == nullptr) {
+    return sheet;
+  }
+  const std::vector<LongText::Line>& lines = text->wrap(style, inner_w, f.text);
+  const float content_h = static_cast<float>(lines.size()) * line_h + pad;
+  const float max_scroll = std::max(0.0F, content_h - content.h);
+  const float wanted = state.license_scroll_offset;
+  const float scroll = std::clamp(std::isfinite(wanted) ? wanted : 0.0F, 0.0F, max_scroll);
+
+  const auto first = static_cast<std::size_t>(scroll / line_h);
+  const std::size_t end =
+      std::min(lines.size(), static_cast<std::size_t>(std::ceil((scroll + content.h) / line_h)));
+  const auto top_of = [&](std::size_t line) {
+    return text_y - scroll + static_cast<float>(line) * line_h;
+  };
+  for (std::size_t i = first; i < end;) {
+    const std::size_t paragraph = lines[i].paragraph;
+    std::size_t last = i;
+    while (last < end && lines[last].paragraph == paragraph) {
+      ++last;
+    }
+    if (!lines[i].text.empty()) {
+      // A screen reader gets the whole paragraph, also when it is partly out of view.
+      const std::string id = "license_paragraph_" + std::to_string(paragraph);
+      WidgetBox whole =
+          fill_box(id, {sheet.x + pad, top_of(i), inner_w, static_cast<float>(last - i) * line_h},
+                   {0, 0, 0, 0}, 0.0F);
+      whole.accessible_label = text->paragraphs()[paragraph];
+      whole.passive = true;
+      whole.clip_rect = content;
+      f.add(std::move(whole));
+      for (std::size_t n = i; n < last; ++n) {
+        WidgetBox line =
+            text_box("license_line_" + std::to_string(n), lines[n].text,
+                     {sheet.x + pad, top_of(n), inner_w, line_h}, f.theme.ink, style, f.text);
+        line.clip_rect = content;
+        line.focus_owner = id;
+        f.add(std::move(line));
+      }
+    }
+    i = last;
+  }
+
+  f.result.settings_scroll = SettingsScrollInfo{
+      .open = true,
+      .title = sheet_title(state),
+      .panel_rect = sheet,
+      .content_rect = content,
+      .content_height = content_h,
+      .scroll_offset = scroll,
+      .max_scroll = max_scroll,
+      .item_stride = 3.0F * line_h,
+      .line_height = line_h,
+  };
+  return sheet;
+}
+
 } // namespace
 
-// The library, mood, settings, sound-source, first-run, and no-sound sheets; About has no
-// content yet.
+// Every sheet. The TV library is layout_tv_library().
 Rect layout_sheet(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   if (state.screen == UiScreen::Library) {
@@ -1810,8 +2025,8 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
   if (state.screen == UiScreen::Mood) {
     return layout_mood_sheet(f, rows);
   }
-  if (state.screen == UiScreen::Settings) {
-    return layout_settings(f, rows);
+  if (state.screen == UiScreen::License) {
+    return layout_license(f, rows);
   }
   if (state.screen == UiScreen::SoundSource) {
     return layout_sound_source(f, rows);
@@ -1822,20 +2037,7 @@ Rect layout_sheet(Frame& f, FocusRows& rows) {
   if (state.screen == UiScreen::NoSound) {
     return layout_no_sound(f);
   }
-  const Rect area = sheet_area(f);
-  const TextStyle title_style = header_style(f);
-  const float pad = f.px(16.0F);
-  const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const float fitted = 2.0F * pad + header_h;
-  const float height = std::min(area.h, fitted);
-  const Rect sheet{area.x, area.y + area.h - height, area.w, height};
-
-  if (height > 0.0F) {
-    add_sheet_chrome(f, sheet, pad, header_h, f.px(10.0F), title_style);
-  }
-  f.result.focus_links.push_back(FocusLink{.from = "close"});
-  f.result.initial_focus_id = "close";
-  return sheet;
+  return layout_settings(f, rows); // Settings and About.
 }
 
 } // namespace spectrae::ui::detail

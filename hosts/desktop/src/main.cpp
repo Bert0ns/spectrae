@@ -2,6 +2,7 @@
 // audio capture, and the overlay UI. Pure control logic lives in spectrae_desktop_lib.
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
+#include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
@@ -267,7 +268,7 @@ public:
                                    : fallback_step;
             controller_.scroll_library(-event.wheel.y * step);
           }
-        } else if (event.wheel.y != 0.0F) { // Settings and Listening to; ignored elsewhere.
+        } else if (event.wheel.y != 0.0F) { // Lists of rows and licenses; ignored elsewhere.
           const ui::LayoutResult layout = ui::compute_layout(
               controller_.state(), controller_.viewport(), controller_.input_mode());
           const float density = window_size(window_).density;
@@ -325,6 +326,11 @@ public:
                                kExportFilters, 1, "spectrae-liked.zip");
         break;
       }
+      case HostRequest::OpenSourceCode:
+        if (!SDL_OpenURL(ui::kSourceUrl.data())) {
+          controller_.show_status_message(std::string(kNoBrowserMessage));
+        }
+        break;
       case HostRequest::RequestAudioPermission:
       case HostRequest::AllowAudioAccess:
       case HostRequest::None:
@@ -528,6 +534,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 #endif
     DesktopController controller(options.fullscreen);
     controller.set_settings(keeper.settings());
+    controller.set_app_info(make_app_info());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
 #ifdef _WIN32
@@ -710,6 +717,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
 #endif
     DesktopController controller(options.fullscreen);
     controller.set_settings(keeper.settings());
+    controller.set_app_info(make_app_info());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
 #ifdef _WIN32

@@ -79,7 +79,9 @@ jobs:
           path: ~/.cache/spectrae-deps
           key: ${{ runner.os }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
       - name: Build
-        run: ./x build --preset linux-dist
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: ./x build --preset linux-dist --tag "$TAG"
       - name: Package and run the packaged selftest
         env:
           TAG: ${{ needs.plan.outputs.tag }}
@@ -119,7 +121,9 @@ jobs:
           key: ${{ runner.os }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
       - name: Build
         shell: pwsh
-        run: python x build --preset windows-dist
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: python x build --preset windows-dist --tag "$env:TAG"
       - name: Package and run the packaged selftest
         shell: pwsh
         env:

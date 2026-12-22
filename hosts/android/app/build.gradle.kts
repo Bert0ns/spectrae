@@ -27,9 +27,11 @@ android {
         applicationId = "io.github.bert0ns.spectrae"
         minSdk = 28
         targetSdk = 35
-        // ./x android --release --tag passes both from the release tag.
-        versionCode = providers.gradleProperty("spectrae.versionCode").orElse("1").get().toInt()
-        versionName = providers.gradleProperty("spectrae.versionName").orElse("0.1.0").get()
+        // ./x android --release --tag passes both from the release tag. A debug build gets only the
+        // name, from cmake/BuildVersion.cmake.
+        val releaseCode = providers.gradleProperty("spectrae.versionCode").orNull
+        versionCode = releaseCode?.toInt() ?: 1
+        versionName = providers.gradleProperty("spectrae.versionName").orElse("unknown").get()
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -47,6 +49,11 @@ android {
                     "-DCMAKE_JOB_POOL_COMPILE=spectrae",
                     "-DCMAKE_JOB_POOL_LINK=spectrae",
                 )
+                if (releaseCode != null) {
+                    // Not for a debug build, whose name changes with every commit: a new argument
+                    // configures CMake again, and the native build finds the same name itself.
+                    arguments += "-DSPECTRAE_RELEASE_VERSION=$versionName"
+                }
                 targets += listOf("spectrae_android", "SDL3-shared", "projectM")
             }
         }

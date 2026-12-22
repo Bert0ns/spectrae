@@ -163,7 +163,8 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
         node.actions |= kAccessibilityFocus;
       }
     } else {
-      if (widget.label.empty() || !widget.focus_owner.empty()) {
+      if ((widget.label.empty() && widget.accessible_label.empty()) ||
+          !widget.focus_owner.empty()) {
         continue;
       }
       const float cx = widget.rect.x + widget.rect.w * 0.5F;
