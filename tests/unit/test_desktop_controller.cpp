@@ -3249,3 +3249,222 @@ TEST_CASE("on a TV the focus moves to Undo when it appears and OK presses it",
   CHECK(rig.current_id() == playing);
   CHECK(rig.controller.state().message == UiMessage::None);
 }
+
+namespace {
+
+// Presets 0, 3, 6, ... are Calm, 1, 4, 7, ... Flow, and 2, 5, 8, ... Wild.
+std::vector<core::PresetMetadata> mooded_presets(int count) {
+  std::vector<core::PresetMetadata> presets = numbered_presets(count);
+  for (int i = 0; i < count; ++i) {
+    presets[static_cast<std::size_t>(i)].avg_motion = (i % 3 == 0)   ? 0.001F
+                                                      : (i % 3 == 1) ? 0.03F
+                                                                     : 0.5F;
+  }
+  return presets;
+}
+
+bool chip_selected(const DesktopController& controller, ui::LibraryFilter filter) {
+  const std::string id = ui::library_chip_id(filter);
+  for (const ui::WidgetBox& w : controller.layout().widgets) {
+    if (w.id == id) {
+      return w.active;
+    }
+  }
+  FAIL("chip not found: " << id);
+  return false;
+}
+
+// The only chip that is selected, or the test fails.
+void check_only_selected(const DesktopController& controller, ui::LibraryFilter filter) {
+  for (const ui::LibraryFilter other :
+       {ui::LibraryFilter::All, ui::LibraryFilter::Liked, ui::LibraryFilter::Calm,
+        ui::LibraryFilter::Flow, ui::LibraryFilter::Wild}) {
+    INFO(ui::library_filter_label(other));
+    CHECK(chip_selected(controller, other) == (other == filter));
+  }
+}
+
+} // namespace
+
+TEST_CASE("the library maps every pool to its chip", "[desktop][library]") {
+  CHECK(ui::library_filter_for_pool(core::PlaybackPool::Everything) == ui::LibraryFilter::All);
+  CHECK(ui::library_filter_for_pool(core::PlaybackPool::Liked) == ui::LibraryFilter::Liked);
+  CHECK(ui::library_filter_for_pool(core::PlaybackPool::Calm) == ui::LibraryFilter::Calm);
+  CHECK(ui::library_filter_for_pool(core::PlaybackPool::Flow) == ui::LibraryFilter::Flow);
+  CHECK(ui::library_filter_for_pool(core::PlaybackPool::Wild) == ui::LibraryFilter::Wild);
+}
+
+TEST_CASE("opening the library selects the chip of the pool that plays", "[desktop][library]") {
+  struct Case {
+    core::PlaybackPool pool;
+    ui::LibraryFilter filter;
+  };
+  const Case cases[] = {
+      {core::PlaybackPool::Everything, ui::LibraryFilter::All},
+      {core::PlaybackPool::Liked, ui::LibraryFilter::Liked},
+      {core::PlaybackPool::Calm, ui::LibraryFilter::Calm},
+      {core::PlaybackPool::Flow, ui::LibraryFilter::Flow},
+      {core::PlaybackPool::Wild, ui::LibraryFilter::Wild},
+  };
+  for (const ui::Viewport& viewport :
+       {ui::desktop_viewport(), ui::narrow_phone_viewport(), ui::mobile_viewport()}) {
+    for (const Case& c : cases) {
+      INFO(viewport.name << " " << ui::library_filter_label(c.filter));
+      Rig rig(mooded_presets(36));
+      DesktopController& controller = rig.controller;
+      const ui::UiState& state = controller.state();
+      controller.set_viewport(viewport);
+      rig.director().set_favorite("p4", true);
+      REQUIRE(rig.director().set_pool(c.pool));
+      controller.tick(0.0);
+
+      controller.handle_key(Key::D);
+      REQUIRE(state.screen == UiScreen::Library);
+      CHECK(state.library_filter == c.filter);
+      REQUIRE(state.library_cache != nullptr);
+      CHECK(state.library_cache->filter == c.filter);
+      check_only_selected(controller, c.filter);
+      CHECK(state.pool == c.pool);
+    }
+  }
+}
+
+TEST_CASE("the library opens on the chip scrolled into view and the playing visual in the list",
+          "[desktop][library]") {
+  Rig rig(mooded_presets(60));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_viewport(ui::narrow_phone_viewport());
+  REQUIRE(rig.director().set_pool(core::PlaybackPool::Wild));
+  REQUIRE(rig.director().select_preset("p56")); // The last Wild visual.
+  controller.tick(0.0);
+
+  controller.handle_key(Key::D);
+  REQUIRE(state.library_filter == ui::LibraryFilter::Wild);
+  const ui::LayoutResult layout = controller.layout();
+  REQUIRE(layout.library_scroll.chips_max_scroll > 0.0F);
+  CHECK(state.library_chip_scroll_offset > 0.0F);
+  const ui::Rect chip = widget_rect(controller, "library_chip_wild");
+  const ui::Rect& strip = layout.library_scroll.chips_rect;
+  CHECK(chip.x >= strip.x - 0.5F);
+  CHECK(chip.x + chip.w <= strip.x + strip.w + 0.5F);
+
+  // The list starts where the playing visual is, among the Wild ones only.
+  REQUIRE(layout.library_scroll.filtered_count == 20U);
+  REQUIRE(layout.library_scroll.max_scroll > 0.0F);
+  CHECK(state.library_scroll_offset > 0.0F);
+  const std::optional<std::size_t> position =
+      ui::find_filtered_position(state.visuals, ui::LibraryFilter::Wild, "p56");
+  REQUIRE(position.has_value());
+  const std::string card = ui::library_card_id(*position);
+  const ui::Rect card_rect = widget_rect(controller, card);
+  CHECK(card_rect.y + card_rect.h > layout.library_scroll.grid_rect.y);
+  CHECK(card_rect.y < layout.library_scroll.grid_rect.y + layout.library_scroll.grid_rect.h);
+}
+
+TEST_CASE("reopening the library follows the pool as it changed", "[desktop][library]") {
+  Rig rig(mooded_presets(12));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::All);
+  controller.handle_key(Key::Escape);
+
+  // A chip chosen last time is not remembered: the pool decides.
+  controller.handle_key(Key::D);
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Calm});
+  controller.handle_key(Key::Escape);
+  REQUIRE(rig.director().set_pool(core::PlaybackPool::Wild));
+  controller.tick(0.0);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::Wild);
+  check_only_selected(controller, ui::LibraryFilter::Wild);
+  controller.handle_key(Key::Escape);
+
+  REQUIRE(rig.director().set_pool(core::PlaybackPool::Everything));
+  controller.tick(0.0);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::All);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->filter == ui::LibraryFilter::All);
+  check_only_selected(controller, ui::LibraryFilter::All);
+}
+
+TEST_CASE("a pool without visuals opens the library on All", "[desktop][library]") {
+  // Only Calm visuals: a Wild pool cannot be set, and a Liked pool needs a liked visual.
+  std::vector<core::PresetMetadata> presets = numbered_presets(4);
+  for (core::PresetMetadata& preset : presets) {
+    preset.avg_motion = 0.001F;
+  }
+  Rig rig(presets);
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  REQUIRE(rig.director().set_pool(core::PlaybackPool::Calm));
+  rig.director().set_favorite("p1", true);
+  REQUIRE(rig.director().set_pool(core::PlaybackPool::Liked));
+  controller.tick(0.0);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::Liked);
+  controller.handle_key(Key::Escape);
+
+  // The liked visual is unliked while the pool is still Liked: no list left to show.
+  rig.director().set_favorite("p1", false);
+  REQUIRE(rig.director().pool() == core::PlaybackPool::Liked);
+  controller.tick(0.0);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::All);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->filter == ui::LibraryFilter::All);
+  check_only_selected(controller, ui::LibraryFilter::All);
+  CHECK(state.library_scroll_offset == 0.0F);
+}
+
+TEST_CASE("the TV library keeps its rows whatever the pool", "[desktop][library]") {
+  Rig rig(mooded_presets(12));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_viewport(ui::tv_viewport());
+  controller.set_input_mode(ui::InputMode::DPad);
+  rig.director().set_favorite("p4", true);
+  for (const core::PlaybackPool pool :
+       {core::PlaybackPool::Liked, core::PlaybackPool::Calm, core::PlaybackPool::Wild}) {
+    REQUIRE(rig.director().set_pool(pool));
+    controller.tick(0.0);
+    controller.handle_key(Key::D);
+    REQUIRE(state.screen == UiScreen::Library);
+    // No chips on TV, and a filter would hide the rows the remote cannot bring back.
+    CHECK(state.library_filter == ui::LibraryFilter::All);
+    CHECK(ui::tv_rows(state.visuals, state.library_filter).size() > 1U);
+    controller.handle_key(Key::Escape);
+  }
+}
+
+TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]") {
+  Rig rig(mooded_presets(12));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  rig.director().set_favorite("p4", true);
+  controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
+  controller.handle_key(Key::D);
+  REQUIRE(state.library_filter == ui::LibraryFilter::Calm);
+  const std::string playing = rig.current_id();
+
+  for (const ui::LibraryFilter filter :
+       {ui::LibraryFilter::Wild, ui::LibraryFilter::Liked, ui::LibraryFilter::All,
+        ui::LibraryFilter::Flow, ui::LibraryFilter::Calm}) {
+    INFO(ui::library_filter_label(filter));
+    click(controller, ui::library_chip_id(filter));
+    CHECK(state.library_filter == filter);
+    check_only_selected(controller, filter);
+    CHECK(rig.director().pool() == core::PlaybackPool::Calm);
+    CHECK(state.pool == core::PlaybackPool::Calm);
+    CHECK(controller.settings().pool == core::PlaybackPool::Calm);
+    CHECK(rig.current_id() == playing);
+  }
+
+  // Closing and reopening still follows the pool, not the last chip.
+  controller.handle_key(Key::Escape);
+  controller.handle_key(Key::D);
+  CHECK(state.library_filter == ui::LibraryFilter::Calm);
+}

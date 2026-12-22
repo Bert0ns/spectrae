@@ -540,3 +540,23 @@ TEST_CASE("wrapped, scrolled and cut text never leaks into another label", "[and
   }
   CHECK(seen);
 }
+
+TEST_CASE("the library opens with the screen reader's selected chip on the pool's",
+          "[android][a11y]") {
+  Rig rig(12);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  {
+    const std::vector<AccessibilityNode> nodes = rig.nodes();
+    REQUIRE(find(nodes, "library_chip_all") != nullptr);
+    CHECK(find(nodes, "library_chip_all")->selected);
+    CHECK_FALSE(find(nodes, "library_chip_flow")->selected);
+  }
+  rig.controller.dispatch(ui::UiAction::CloseScreen);
+  REQUIRE(rig.session.director().set_pool(core::PlaybackPool::Flow));
+  rig.controller.tick(0.0);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+  REQUIRE(find(nodes, "library_chip_flow") != nullptr);
+  CHECK(find(nodes, "library_chip_flow")->selected);
+  CHECK_FALSE(find(nodes, "library_chip_all")->selected);
+}
