@@ -199,3 +199,27 @@ footer a { display: inline-block; padding: 0.25rem 0; }
 .policy h2 { font-size: 1.5rem; }
 .policy h3 { margin-top: 1.5rem; font-size: 1.1875rem; }
 .policy li { margin-bottom: 0.5rem; }
+
+/* The contact form. */
+[hidden] { display: none; }
+.contact-form { display: grid; gap: 1.25rem; margin-top: 1.5rem; }
+.contact-form label { display: block; margin-bottom: 0.35rem; color: var(--ink); font-weight: 600; }
+.contact-form input, .contact-form textarea {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: inherit;
+}
+.contact-form input { min-height: 48px; }
+.contact-form textarea { display: block; resize: vertical; }
+.contact-form [aria-invalid="true"] { border: 2px solid var(--accent); }
+.contact-form .button { justify-self: start; }
+.contact-form .button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.hint { font-size: 0.9375rem; }
+.status { margin: 0; color: var(--ink); }
+.status:not(:empty) { padding: 0.75rem 1rem; border-left: 4px solid var(--ink); background: var(--raised); }
+.status[data-state="error"] { border-color: var(--accent); }
+.trap { position: absolute; left: -10000px; }

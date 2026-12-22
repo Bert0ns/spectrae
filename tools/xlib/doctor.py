@@ -46,6 +46,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         ("clang-tidy", ["clang-tidy", "--version"], False, "sudo apt install -y clang-tidy"),
         ("ccache", ["ccache", "--version"], False, "sudo apt install -y ccache"),
         ("ffmpeg", ["ffmpeg", "-version"], False, "sudo apt install -y ffmpeg"),
+        ("node", ["node", "--version"], False, "sudo apt install -y nodejs  (contact form tests)"),
     ]:
         ok, detail = procutil.probe_cmd(cmd)
         add_check(name, required, ok, detail, fix)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact Spectrae</title>
+<meta name="description" content="How to reach the maintainer of the Spectrae music visualizer.">
+<meta name="theme-color" content="#110F15">
+<link rel="canonical" href="https://bert0ns.github.io/spectrae/contact/">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="stylesheet" href="../style.css">
+<script src="../contact.js" defer></script>
+</head>
+<body>
+
+<main class="policy">
+
+  <p><a href="../">Spectrae</a></p>
+  <h1>Contact</h1>
+
+  <!-- Hidden until contact.js finds the address of the backend in data-endpoint. -->
+  <section id="write" aria-labelledby="write-title" hidden>
+    <h2 id="write-title">Write to the maintainer</h2>
+    <p>This is private: your message goes to the maintainer by email, and the answer comes to the address you give. <a href="../privacy/#contact">What happens to what you send</a>.</p>
+
+    <form id="contact-form" class="contact-form" data-endpoint="">
+      <div>
+        <label for="name">Name (optional)</label>
+        <input id="name" name="name" type="text" autocomplete="name" maxlength="80">
+      </div>
+      <div>
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
+      </div>
+      <div>
+        <label for="message">Message</label>
+        <textarea id="message" name="message" rows="8" required minlength="10" maxlength="5000" aria-describedby="message-hint"></textarea>
+        <span id="message-hint" class="hint">10 to 5,000 characters, plain text.</span>
+      </div>
+      <!-- A trap for programs that fill in every field. -->
+      <div class="trap" aria-hidden="true">
+        <label for="website">Leave this empty</label>
+        <input id="website" name="website" type="text" autocomplete="off" tabindex="-1">
+      </div>
+      <button type="submit" class="button primary">Send message</button>
+      <p id="contact-status" class="status" role="status"></p>
+    </form>
+  </section>
+
+  <section aria-labelledby="issues">
+    <h2 id="issues">GitHub Issues</h2>
+    <p>Report a problem, suggest something, or ask for a visual to be removed: <a href="https://github.com/Bert0ns/spectrae/issues">open an issue on GitHub</a>. Issues are public and need a GitHub account, so do not put personal information in them.</p>
+  </section>
+
+</main>
+
+<footer>
+  <p>Copyright © 2026 Davide Bertoni.</p>
+  <ul>
+    <li><a href="../">Spectrae home</a></li>
+    <li><a href="../privacy/">Privacy policy</a></li>
+    <li><a href="https://github.com/Bert0ns/spectrae">Source code</a></li>
+  </ul>
+</footer>
+
+</body>
+</html>

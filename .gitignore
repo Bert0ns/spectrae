@@ -32,3 +32,8 @@ __pycache__/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Contact form Worker (contact/): local secrets and Wrangler state
+.dev.vars*
+.wrangler/
+node_modules/
