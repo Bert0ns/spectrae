@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -1584,20 +1585,41 @@ TEST_CASE("phones with gesture navigation keep full-size controls", "[ui][layout
   }
 }
 
-TEST_CASE("a message stays above the panel while the controls leave", "[ui][layout]") {
-  UiState state = ui::default_scenes().front().state;
-  state.heart = true;
+TEST_CASE("what is leaving is drawn in order, below what floats over it, and has no widgets",
+          "[ui][layout]") {
+  const auto picture = [](ui::Surface surface) {
+    return std::make_shared<const std::vector<ui::DrawCmd>>(
+        1U, ui::DrawRectCmd{
+                .clip_rect = std::nullopt, .fill_rgba = {1, 2, 3, 255}, .surface = surface});
+  };
+  UiState state;
+  state.screen = UiScreen::Mood;
   state.message = ui::UiMessage::Liked;
-  for (const Viewport& vp : ui::default_viewports()) {
-    INFO("viewport=" << vp.name);
-    const LayoutResult shown = controls_on(vp, state);
-    UiState leaving = state;
-    leaving.screen = UiScreen::None;
-    leaving.panel_leaving = true;
-    const LayoutResult going = ui::compute_layout(leaving, vp, ui::default_input_mode(vp));
-    CHECK(widget(going, "message")->rect.y == widget(shown, "message")->rect.y);
-    CHECK(widget(going, "heart")->rect.y == widget(shown, "heart")->rect.y);
+  const LayoutResult rest = controls_on(ui::mobile_viewport(), state);
+  for (const ui::Surface surface :
+       {ui::panel_surface(UiScreen::Controls), ui::panel_surface(UiScreen::Settings),
+        ui::message_surface(UiScreen::Controls)}) {
+    state.leaving[surface] = picture(surface);
   }
+  const LayoutResult moving = controls_on(ui::mobile_viewport(), state);
+  CHECK(moving.widgets.size() == rest.widgets.size());
+  CHECK(moving.focused_id == rest.focused_id);
+  std::vector<ui::Surface> order;
+  for (const ui::DrawCmd& command : moving.draw_list.commands) {
+    if (order.empty() || order.back() != ui::surface_of(command)) {
+      order.push_back(ui::surface_of(command));
+    }
+  }
+  CHECK(order == std::vector<ui::Surface>{
+                     ui::panel_surface(UiScreen::Controls), ui::panel_surface(UiScreen::Mood),
+                     ui::panel_surface(UiScreen::Settings), ui::message_surface(UiScreen::Controls),
+                     ui::message_surface(UiScreen::Mood)});
+
+  UiState bare;
+  bare.leaving[ui::panel_surface(UiScreen::Controls)] =
+      picture(ui::panel_surface(UiScreen::Controls));
+  CHECK(bare.has_content());
+  CHECK(controls_on(ui::mobile_viewport(), bare).draw_list.commands.size() == 1U);
 }
 
 TEST_CASE("below 320 dp the panel is laid out at 320 and scaled down", "[ui][layout]") {
@@ -1696,17 +1718,26 @@ TEST_CASE("the performance readout names the sound source in words", "[ui][layou
   CHECK(controls_on(ui::desktop_viewport(), state).widgets.empty());
 }
 
-TEST_CASE("every command of the panel slides and fades, and nothing else does", "[ui][raster]") {
+TEST_CASE("panels slide and fade, messages fade, and nothing else moves", "[ui][raster]") {
   const Viewport phone = ui::mobile_viewport();
   const LayoutResult layout = controls_on(phone);
   const ui::DrawList& list = layout.draw_list;
   REQUIRE_FALSE(list.commands.empty());
-  CHECK(std::all_of(list.commands.begin(), list.commands.end(), ui::has_reveal));
+  const auto surfaces = [](const ui::DrawList& drawn) {
+    std::set<ui::Surface> found;
+    for (const ui::DrawCmd& command : drawn.commands) {
+      found.insert(ui::surface_of(command));
+    }
+    return found;
+  };
+  using Surfaces = std::set<ui::Surface>;
+  CHECK(surfaces(list) == Surfaces{ui::panel_surface(UiScreen::Controls)});
   CHECK(list.slide_distance == 18.0F * 3.0F);
 
   const auto render = [&list](float shown) {
     ui::RgbaImage image = ui::make_solid_image(list.width, list.height, {0, 0, 0, 0});
-    ui::rasterize_draw_list(image, list, 1.0F, 1.0F, {.animation = {.reveal = shown}});
+    ui::rasterize_draw_list(image, list, 1.0F, 1.0F,
+                            {.animation = {.reveals = ui::all_revealed(shown)}});
     return image;
   };
   const auto first_row = [](const ui::RgbaImage& image) {
@@ -1723,17 +1754,16 @@ TEST_CASE("every command of the panel slides and fades, and nothing else does", 
   CHECK(half_alpha < full_alpha);
   CHECK(first_row(render(0.0F)).second == 0U);
 
-  // What floats over the panel stays where it is, and so do sheets.
+  // The performance readout and the heart stay where they are.
   UiState state;
   state.show_performance = true;
   state.message = ui::UiMessage::Hidden;
   state.custom_message = "Hidden: molten glass wrap";
   state.heart = true;
-  for (const ui::UiScreen screen : {ui::UiScreen::None, ui::UiScreen::Library}) {
+  for (const UiScreen screen : {UiScreen::None, UiScreen::Library}) {
     state.screen = screen;
-    const ui::DrawList still = ui::compute_layout(state, phone, ui::InputMode::Touch).draw_list;
-    REQUIRE_FALSE(still.commands.empty());
-    CHECK(std::none_of(still.commands.begin(), still.commands.end(), ui::has_reveal));
+    CHECK(surfaces(ui::compute_layout(state, phone, ui::InputMode::Touch).draw_list) ==
+          Surfaces{ui::kStill, ui::panel_surface(screen), ui::message_surface(screen)});
   }
 }
 

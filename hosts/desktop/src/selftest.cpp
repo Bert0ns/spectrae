@@ -104,7 +104,8 @@ private:
 };
 
 bool is_screenshot_frame(const DesktopCliOptions& options, std::uint32_t index) {
-  return options.screenshot && index == options.frames / 2;
+  // The library opens halfway through and closes at 2/3: by then it is in place.
+  return options.screenshot && index == options.frames * 5U / 8U;
 }
 
 void save_screenshot(const std::filesystem::path& path, adapters::render_gl::ImageBuffer image) {
@@ -137,7 +138,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
 
   const ui::RgbaImage base = ui::make_test_pattern(options.width, options.height);
   ui::RgbaImage frame = base;
-  std::optional<std::uint64_t> composed_revision;
+  std::optional<std::pair<std::uint64_t, ui::Reveals>> composed;
   bool composed_has_overlay = false;
   for (std::uint32_t i = 0; i < options.frames; ++i) {
     script.before_frame(i);
@@ -148,14 +149,15 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestR
       pipeline->session->tick({0, options.width, options.height});
     }
     const ui::UiState& state = controller.state();
-    if (composed_revision != controller.revision()) {
+    const std::pair look{controller.revision(), state.reveals};
+    if (composed != look) {
       frame = base;
       if (state.has_content()) {
         ui::SoftwareOverlayRenderer renderer(frame);
         renderer.render_overlay(state, controller.viewport(), ui::InputMode::Pointer);
       }
       composed_has_overlay = state.has_content() && frame.rgba != base.rgba;
-      composed_revision = controller.revision();
+      composed = look;
     }
     const double ms = Ms(std::chrono::steady_clock::now() - start).count();
     bool non_black = false;

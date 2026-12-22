@@ -28,8 +28,8 @@ namespace {
 
 // Every shape is one instance of a four-vertex strip, in pixels of the draw list from the top left.
 // The quad is already cut to the clip rectangle, so clipping never splits a batch.
-// a_params.x is the Kind below and a_params.w is 1 for commands with `reveal`; the others depend on
-// the kind, as noted at the functions that add them.
+// a_params.x is the Kind below and a_params.w is the command's Surface; the others depend on the
+// kind, as noted at the functions that add them.
 constexpr const char* kVertexShader = R"(
 layout(location = 0) in vec4 a_bounds;
 layout(location = 1) in vec4 a_shape;
@@ -38,8 +38,8 @@ layout(location = 3) in vec4 a_uv;
 layout(location = 4) in vec4 a_fill;
 layout(location = 5) in vec4 a_border;
 uniform vec2 u_size;
-uniform float u_animation[2]; // By AnimationTag.
-uniform float u_reveal_offset;
+uniform float u_animation[1]; // By AnimationTag.
+uniform vec2 u_reveals[SURFACE_COUNT]; // Opacity and offset, by Surface.
 out vec2 v_pos;
 flat out vec4 v_shape;
 flat out vec4 v_params;
@@ -53,12 +53,11 @@ void main() {
   v_uv = a_uv;
   v_fill = vec4(a_fill.rgb * a_fill.a, a_fill.a);
   v_border = vec4(a_border.rgb * a_border.a, a_border.a);
-  vec2 pos = v_pos;
-  if (a_params.w > 0.0) { // Only the quad moves: the fragment shader works in the list's place.
-    pos.y += u_reveal_offset;
-    v_fill *= u_animation[1];
-    v_border *= u_animation[1];
-  }
+  vec2 reveal = u_reveals[int(a_params.w)];
+  v_fill *= reveal.x;
+  v_border *= reveal.x;
+  // Only the quad moves: the fragment shader works in the list's place.
+  vec2 pos = v_pos + vec2(0.0, reveal.y);
   vec2 ndc = pos / u_size * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
   if (int(a_params.x) == 3) {
@@ -357,7 +356,7 @@ struct GlOverlayRenderer::Impl {
   GLuint program = 0;
   GLint size_location = -1;
   GLint animation_location = -1;
-  GLint reveal_offset_location = -1;
+  GLint reveals_location = -1;
   GLuint vertex_array = 0;
   GLuint buffer = 0;
   GLuint atlas_texture = 0;
@@ -375,8 +374,8 @@ struct GlOverlayRenderer::Impl {
   std::vector<ImageUse> uses; // In list order.
   std::uint64_t frame = 0;
 
-  bool stale = true;      // The geometry no longer matches the list.
-  bool revealing = false; // The command being built has `reveal`.
+  bool stale = true;                // The geometry no longer matches the list.
+  ui::Surface surface = ui::kStill; // Of the command being built.
   std::vector<Instance> instances;
   std::vector<Batch> batches;
   bool atlas_full = false;
@@ -495,7 +494,7 @@ struct GlOverlayRenderer::Impl {
 
   // The upper edge of what can be seen. Commands that slide down start higher.
   [[nodiscard]] float top() const {
-    return revealing ? -std::ceil(std::max(list.slide_distance, 0.0F)) : 0.0F;
+    return surface != ui::kStill ? -std::ceil(std::max(list.slide_distance, 0.0F)) : 0.0F;
   }
 
   void add(const Instance& instance, GLuint texture = 0) {
@@ -506,7 +505,7 @@ struct GlOverlayRenderer::Impl {
       batches.back().texture = texture;
     }
     instances.push_back(instance);
-    instances.back().params[3] = revealing ? 1.0F : 0.0F;
+    instances.back().params[3] = static_cast<float>(surface);
     ++batches.back().count;
   }
 
@@ -693,7 +692,7 @@ struct GlOverlayRenderer::Impl {
     std::size_t next_use = 0;
     for (const ui::DrawCmd& command : list.commands) {
       ImageUse* use = texture_key(command).has_value() ? &uses[next_use++] : nullptr;
-      revealing = ui::has_reveal(command);
+      surface = ui::surface_of(command);
       std::visit([&](const auto& cmd) { build(cmd, use); }, command);
     }
   }
@@ -756,7 +755,9 @@ GlOverlayRenderer::GlOverlayRenderer(ui::IImageProvider* images, const ui::UiThe
   r.images = images;
   r.theme = theme;
   {
-    const ScopedShader vs(compile(GL_VERTEX_SHADER, kVertexShader));
+    const std::string vertex_shader =
+        std::format("#define SURFACE_COUNT {}\n", ui::kSurfaceCount) + kVertexShader;
+    const ScopedShader vs(compile(GL_VERTEX_SHADER, vertex_shader.c_str()));
     const ScopedShader fs(compile(GL_FRAGMENT_SHADER, kFragmentShader));
     r.program = glCreateProgram();
     glAttachShader(r.program, vs.id);
@@ -770,7 +771,7 @@ GlOverlayRenderer::GlOverlayRenderer(ui::IImageProvider* images, const ui::UiThe
   }
   r.size_location = glGetUniformLocation(r.program, "u_size");
   r.animation_location = glGetUniformLocation(r.program, "u_animation");
-  r.reveal_offset_location = glGetUniformLocation(r.program, "u_reveal_offset");
+  r.reveals_location = glGetUniformLocation(r.program, "u_reveals");
   glUseProgram(r.program);
   glUniform1i(glGetUniformLocation(r.program, "u_atlas"), 0);
   glUniform1i(glGetUniformLocation(r.program, "u_image"), 1);
@@ -860,11 +861,16 @@ void GlOverlayRenderer::draw(const ui::AnimationValues& animation) {
     glUseProgram(r.program);
     glUniform2f(r.size_location, static_cast<float>(r.list.width),
                 static_cast<float>(r.list.height));
-    const float reveal = ui::animation_value(ui::AnimationTag::Reveal, animation);
-    glUniform1f(r.reveal_offset_location, ui::reveal_offset(reveal, r.list.slide_distance));
-    const std::array<GLfloat, 2> values{
-        ui::animation_value(ui::AnimationTag::ChangeProgress, animation), reveal};
-    glUniform1fv(r.animation_location, static_cast<GLsizei>(values.size()), values.data());
+    glUniform1f(r.animation_location,
+                ui::animation_value(ui::AnimationTag::ChangeProgress, animation));
+    std::array<GLfloat, 2U * ui::kSurfaceCount> reveals{};
+    for (std::size_t i = 0; i < ui::kSurfaceCount; ++i) {
+      const ui::Reveal reveal =
+          ui::reveal_of(static_cast<ui::Surface>(i), animation.reveals, r.list.slide_distance);
+      reveals[2U * i] = reveal.opacity;
+      reveals[2U * i + 1U] = reveal.offset;
+    }
+    glUniform2fv(r.reveals_location, static_cast<GLsizei>(ui::kSurfaceCount), reveals.data());
     // projectM leaves sampler objects bound, and they would override the filters.
     glBindSampler(0, 0);
     glBindSampler(1, 0);

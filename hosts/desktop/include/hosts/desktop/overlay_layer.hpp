@@ -34,9 +34,9 @@ inline constexpr int kOverlayRingStepsPerSecond = 4;
 // The overlay as a transparent RGBA image (premultiplied alpha), for hosts without a GL context;
 // the others use GlOverlayRenderer. The layout is always computed for the full viewport, so hit
 // tests keep matching it; only the raster may be smaller (see overlay_raster_size). It is drawn
-// again only when the controller revision, the viewport, or the input mode changes, while a panel
-// slides, and once per overlay_ring_step() while a ring is shown. The host skips it entirely while
-// the overlay is hidden.
+// again only when the controller revision, the viewport, or the input mode changes, while something
+// comes or goes, and once per overlay_ring_step() while a ring is shown. The host skips it entirely
+// while the overlay is hidden.
 class OverlayLayer {
 public:
   // Returns true when the pixels changed and must be re-uploaded.
@@ -52,8 +52,7 @@ private:
   std::optional<std::tuple<std::uint64_t, ui::Viewport, ui::InputMode>> layout_key_;
   ui::DrawList draw_list_;
   bool has_ring_ = false;
-  bool has_reveal_ = false;
-  std::pair<int, float> drawn_; // Ring step and reveal.
+  std::pair<int, ui::Reveals> drawn_; // The ring step first.
 };
 
 } // namespace spectrae::hosts::desktop

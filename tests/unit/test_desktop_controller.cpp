@@ -14,6 +14,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -876,6 +877,7 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Library);
+  controller.tick(0.3);
   CHECK(controller.visual_covered());
   controller.handle_pointer_click(2.0F, 2.0F);
   CHECK(state.screen == UiScreen::Library);
@@ -1539,77 +1541,223 @@ TEST_CASE("frame stats only bump the revision when the printed readout changes",
   CHECK(controller.state().fps == 58.0F);
 }
 
-TEST_CASE("the controls slide in and out over 220 ms, at once with reduced motion",
+constexpr ui::Surface kControlsPanel = ui::panel_surface(UiScreen::Controls);
+
+TEST_CASE("every screen slides in and out over 220 ms, at once with reduced motion",
           "[desktop][motion]") {
-  for (const bool reduced : {false, true}) {
-    INFO("reduced=" << reduced);
-    Rig rig;
-    DesktopController& controller = rig.controller;
-    const ui::UiState& state = controller.state();
-    ui::Viewport viewport = ui::desktop_viewport();
-    viewport.reduced_motion = reduced;
-    controller.set_viewport(viewport);
-
+  const bool reduced = GENERATE(false, true);
+  const UiScreen screen = GENERATE(UiScreen::Controls, UiScreen::Library, UiScreen::Mood,
+                                   UiScreen::Settings, UiScreen::SoundSource);
+  INFO("reduced=" << reduced << " screen=" << static_cast<int>(screen));
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const float& reveal = state.reveals[ui::panel_surface(screen)];
+  ui::Viewport viewport = ui::mobile_viewport();
+  viewport.reduced_motion = reduced;
+  controller.set_viewport(viewport);
+  if (screen != UiScreen::Controls) {
     controller.handle_key(Key::H);
-    controller.tick(0.05);
-    CHECK((state.panel_reveal < 1.0F) == !reduced);
-    CHECK(state.panel_reveal > 0.0F);
-    const std::uint64_t revision = controller.revision();
-    const float early = state.panel_reveal;
-    controller.tick(0.05);
-    CHECK((state.panel_reveal > early) == !reduced);
-    CHECK(controller.revision() == revision); // Renderers move the panel without a new layout.
-    controller.tick(0.2);
-    CHECK(state.panel_reveal == 1.0F);
-
-    controller.handle_key(Key::Escape);
-    CHECK(state.screen == UiScreen::None);
-    CHECK(state.panel_leaving == !reduced);
-    CHECK(state.has_content() == !reduced);
-    if (reduced) {
-      continue;
-    }
-    // The leaving panel is still drawn, but nothing on it reacts.
-    controller.tick(0.1);
-    const ui::LayoutResult leaving =
-        ui::compute_layout(state, controller.viewport(), controller.input_mode());
-    CHECK_FALSE(leaving.draw_list.commands.empty());
-    CHECK(std::all_of(leaving.widgets.begin(), leaving.widgets.end(),
-                      [](const ui::WidgetBox& w) { return w.passive && !w.focusable; }));
-    CHECK(leaving.focus_links.empty());
-    controller.tick(0.2);
-    CHECK_FALSE(state.panel_leaving);
-    CHECK_FALSE(state.has_content());
-    CHECK(controller.revision() > revision);
+    controller.tick(1.0);
   }
+
+  open(controller, screen);
+  CHECK((reveal == 1.0F) == reduced);
+  CHECK(reveal > 0.0F); // The first frame already draws something.
+  CHECK(state.has_leaving() == (!reduced && screen != UiScreen::Controls));
+  controller.tick(0.05);
+  CHECK((reveal < 1.0F) == !reduced);
+  const std::uint64_t revision = controller.revision();
+  const float early = reveal;
+  controller.tick(0.05);
+  CHECK((reveal > early) == !reduced);
+  CHECK(controller.revision() == revision); // Renderers move it without a new layout.
+  controller.tick(0.12);
+  CHECK(reveal == 1.0F);
+  CHECK_FALSE(state.has_leaving());
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.screen != screen);
+  CHECK((state.leaving[ui::panel_surface(screen)] != nullptr) == !reduced);
+  CHECK(state.has_content() == (!reduced || screen != UiScreen::Controls));
+  controller.tick(0.05);
+  CHECK((reveal > 0.0F) == !reduced);
+  // Only the destination has widgets.
+  ui::UiState rest = state;
+  rest.leaving = {};
+  CHECK(controller.layout().widgets.size() ==
+        ui::compute_layout(rest, viewport, controller.input_mode()).widgets.size());
+  controller.tick(0.17);
+  CHECK(reveal == 0.0F);
+  CHECK_FALSE(state.has_leaving());
+  CHECK(state.has_content() == (screen != UiScreen::Controls));
 }
 
-TEST_CASE("the controls ease out on the way out too, and turning back never jumps",
+TEST_CASE("surfaces ease out on the way out too, and turning back never jumps",
           "[desktop][motion]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
+  const float& controls = state.reveals[kControlsPanel];
+  const float& library = state.reveals[ui::panel_surface(UiScreen::Library)];
   controller.handle_key(Key::H);
   controller.tick(1.0);
 
   controller.handle_key(Key::Escape);
-  CHECK(state.panel_reveal == 1.0F);
+  CHECK(controls == 1.0F);
   controller.tick(0.055);
-  const float first = state.panel_reveal;
+  const float first = controls;
   controller.tick(0.055);
-  const float second = state.panel_reveal;
+  const float second = controls;
   CHECK(1.0F - first > first - second); // Fast at first, then slower.
 
   controller.handle_key(Key::H);
-  CHECK(state.panel_reveal == second);
+  CHECK(controls == second);
+  CHECK_FALSE(state.has_leaving());
   controller.tick(0.055);
-  const float back = state.panel_reveal;
-  CHECK(back > second);
+  CHECK(controls > second);
 
+  // The library turns back too, and the controls with it.
+  controller.tick(1.0);
+  controller.handle_key(Key::D);
+  controller.tick(0.055);
+  const float in = library;
+  const float out = controls;
+  CHECK(in > 0.0F);
+  CHECK(in + out == Catch::Approx(1.0F)); // No moment without either.
   controller.handle_key(Key::Escape);
-  CHECK(state.panel_reveal == back);
+  CHECK(library == in);
+  CHECK(controls == out);
+  CHECK(state.leaving[ui::panel_surface(UiScreen::Library)] != nullptr);
+  CHECK(state.leaving[kControlsPanel] == nullptr);
+  controller.tick(0.02);
+  CHECK(library < in);
+  CHECK(controls > out);
+
+  // Hiding everything meanwhile lets both go on from where they are.
+  const float library_now = library;
+  const float controls_now = controls;
+  controller.handle_key(Key::Escape);
+  CHECK(library == library_now);
+  CHECK(controls == controls_now);
+  CHECK(state.has_leaving());
   controller.tick(0.3);
-  CHECK_FALSE(state.panel_leaving);
+  CHECK_FALSE(state.has_content());
+}
+
+TEST_CASE("a new screen takes input, focus and the visual's cover from its first frame",
+          "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+  const ui::Rect next = widget_rect(controller, "next");
+  const std::string playing = rig.current_id();
+
+  click(controller, "presets_drawer");
+  REQUIRE(state.screen == UiScreen::Library);
+  controller.tick(0.01);
+  CHECK_FALSE(controller.visual_covered()); // Still seen through the library.
+  CHECK_FALSE(controller.is_point_on_visual(next.x + 1.0F, next.y + 1.0F));
+  CHECK(controller.layout().focused_id != "next");
+  controller.handle_pointer_click(next.x + next.w / 2.0F, next.y + next.h / 2.0F);
+  CHECK(rig.current_id() == playing); // Nothing on the leaving controls reacts.
+  REQUIRE(state.screen == UiScreen::Library);
+  click(controller, "close");
+  CHECK(state.screen == UiScreen::Controls);
+  controller.tick(0.01);
+  click(controller, "next");
+  CHECK(rig.current_id() != playing);
+
+  open(controller, UiScreen::Library);
+  controller.tick(0.3);
+  CHECK(controller.visual_covered());
+  controller.handle_key(Key::Escape);
+  CHECK_FALSE(controller.visual_covered()); // Drawn again from the first frame of the way out.
+}
+
+TEST_CASE("the first-run warning covers the visual at once", "[desktop][motion]") {
+  DesktopController controller;
+  controller.show_first_run_if_needed();
+  REQUIRE(controller.state().screen == UiScreen::FirstRun);
+  CHECK(controller.state().reveals[ui::panel_surface(UiScreen::FirstRun)] == 1.0F);
+  CHECK(controller.visual_covered());
+  controller.dispatch(UiAction::AcceptFirstRun);
+  CHECK(controller.state().has_leaving());
+}
+
+TEST_CASE("messages fade in and out where they are", "[desktop][motion]") {
+  const bool reduced = GENERATE(false, true);
+  INFO("reduced=" << reduced);
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  ui::Viewport viewport = ui::desktop_viewport();
+  viewport.reduced_motion = reduced;
+  controller.set_viewport(viewport);
+  const ui::Surface surface = ui::message_surface(UiScreen::None);
+  const float& reveal = state.reveals[surface];
+
+  controller.handle_key(Key::B);
+  REQUIRE(state.message == UiMessage::Hidden);
+  controller.tick(0.05);
+  CHECK((reveal < 1.0F) == !reduced);
+  controller.tick(0.2);
+  CHECK(reveal == 1.0F);
+
+  // Undo works at once and only then fades, without its button.
+  const ui::Rect undo = widget_rect(controller, "undo");
+  click(controller, "undo");
+  CHECK(state.message == UiMessage::None);
+  CHECK(state.has_content() == !reduced);
+  CHECK(controller.layout().widgets.empty());
+  CHECK((state.leaving[surface] != nullptr) == !reduced);
+  controller.tick(0.05);
+  const float faded = reveal;
+  CHECK((faded > 0.0F) == !reduced);
+  CHECK(faded < 1.0F);
+
+  // The next one goes on from there, with its own words.
+  controller.handle_key(Key::B);
+  CHECK(reveal >= faded);
+  CHECK(state.leaving[surface] == nullptr);
+  CHECK(widget_rect(controller, "undo").y == undo.y);
+
+  // The controls bring it along: it fades here and comes in above them.
+  controller.tick(0.3);
+  controller.handle_key(Key::H);
+  controller.tick(0.05);
+  CHECK((state.leaving[surface] != nullptr) == !reduced);
+  CHECK((state.reveals[ui::message_surface(UiScreen::Controls)] < 1.0F) == !reduced);
+  CHECK(widget_rect(controller, "undo").y < undo.y);
+  controller.tick(0.3);
+  CHECK_FALSE(state.has_leaving());
+}
+
+TEST_CASE("a new window size or reduced motion ends every motion", "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::H);
+  controller.tick(1.0);
+  ui::Viewport viewport = controller.viewport();
+  SECTION("size") {
+    viewport.width += 100;
+  }
+  SECTION("reduced motion") {
+    viewport.reduced_motion = true;
+  }
+  open(controller, UiScreen::Settings);
+  controller.tick(0.05);
+  REQUIRE(controller.state().has_leaving());
+  const std::uint64_t revision = controller.revision();
+  controller.set_viewport(viewport);
+  CHECK_FALSE(controller.state().has_leaving());
+  CHECK(controller.revision() > revision);
+  controller.tick(0.01);
+  CHECK(controller.state().reveals[ui::panel_surface(UiScreen::Settings)] == 1.0F);
 }
 
 TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing it",
@@ -1696,6 +1844,7 @@ TEST_CASE("leaving a button that went away with its message clears the hover",
   controller.handle_pointer_motion(undo.x + undo.w / 2.0F, undo.y + undo.h / 2.0F);
   REQUIRE(controller.state().hovered_id == "undo");
   controller.tick(10.0);
+  controller.tick(0.3); // The message has faded.
   REQUIRE_FALSE(controller.state().has_content());
 
   controller.handle_pointer_motion(5.0F, 5.0F);
@@ -3502,6 +3651,7 @@ TEST_CASE("after Restore all on a phone, Never show this again works with Settin
     REQUIRE(director.hidden_count() == 4U);
     REQUIRE((director.current_preset() != nullptr) == with_last_resort);
     open(controller, UiScreen::Settings);
+    controller.tick(0.3);
     REQUIRE(controller.visual_covered());
     frame();
 

@@ -159,7 +159,7 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - Back order: sheet, then controls, then leave the app. Closing a sheet shows the controls.
 - A sheet opened from Settings (mood, sound source, About) returns to Settings when it closes. Nothing nests deeper than that.
 - While a full-screen `solid` screen covers the visual (Library and Settings on phones, Library on TV, first run), the engine does not render. Sound analysis goes on.
-- Motion: 220 ms ease-out, 18 dp upward slide with a fade. None of it when the system asks for reduced motion.
+- Motion: 220 ms ease-out, 18 dp upward slide with a fade, for the controls, sheets, side panels, and full-screen views; they leave the same way. From one to another both move at once, so the screen is never empty. Messages fade without sliding. Everything reacts from the first frame, and what is leaving reacts to nothing. The first-run warning appears at once. None of it moves when the system asks for reduced motion.
 
 ![Full screen](mockups/phone-fullscreen.jpg)
 

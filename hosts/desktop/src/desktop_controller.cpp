@@ -24,19 +24,19 @@ using ui::UiScreen;
 
 constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
-constexpr double kPanelMotionSeconds = 0.22;
+constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
-// The faintest the controls are drawn.
-constexpr double kPanelFloor = 0.05;
+// The faintest an open surface is drawn.
+constexpr double kRevealFloor = 0.05;
 
-// Compares what the layout of the open screen draws. `ring_progress` and `panel_reveal` are left
+// Compares what the layout of the open screen draws. `ring_progress` and `reveals` are left
 // out: renderers read them when they draw. `visuals_same` tracks changes to `state_.visuals`
 // without deep-comparing or copying the vector.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
   if (a.screen != b.screen || a.message != b.message || a.custom_message != b.custom_message ||
       a.heart != b.heart || a.start_hint != b.start_hint || a.focused_id != b.focused_id ||
       a.focus_visible != b.focus_visible || a.hovered_id != b.hovered_id ||
-      a.tooltip != b.tooltip || a.panel_leaving != b.panel_leaving ||
+      a.tooltip != b.tooltip || a.leaving != b.leaving ||
       a.show_performance != b.show_performance) {
     return false;
   }
@@ -45,8 +45,7 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
        a.audio_source_label != b.audio_source_label)) {
     return false;
   }
-  const bool controls = a.screen == UiScreen::Controls || b.panel_leaving;
-  if (controls) {
+  if (a.screen == UiScreen::Controls) {
     return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
            a.liked == b.liked && a.locked == b.locked && a.pool == b.pool &&
            a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen;
@@ -572,7 +571,7 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   if (state_.screen == UiScreen::Controls) {
     return dispatch(UiAction::HideOverlay);
   }
-  if (ui::is_sheet(state_.screen) && !visual_covered()) {
+  if (ui::is_sheet(state_.screen) && !ui::covers_visual(state_.screen, viewport_)) {
     return dispatch(UiAction::CloseScreen);
   }
   return dispatch(UiAction::ShowOverlay);
@@ -746,7 +745,7 @@ bool DesktopController::is_point_in_library_chips(float x, float y) const {
 
 bool DesktopController::is_point_on_visual(float x, float y) const {
   const ui::LayoutResult current = layout();
-  return !visual_covered() &&
+  return !ui::covers_visual(state_.screen, viewport_) &&
          std::none_of(current.widgets.begin(), current.widgets.end(),
                       [x, y](const ui::WidgetBox& widget) { return hit_widget(widget, x, y); });
 }
@@ -834,16 +833,13 @@ void DesktopController::set_screen(UiScreen screen) {
   }
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
-  const bool from_controls = state_.screen == UiScreen::Controls;
-  state_.panel_leaving = from_controls && screen == UiScreen::None && !viewport_.reduced_motion;
-  // Only the plain way out is animated. Either way starts from where the panel is now.
-  if (screen == UiScreen::Controls) {
-    panel_reveal_ = viewport_.reduced_motion ? 1.0 : panel_reveal_;
-  } else if (!state_.panel_leaving) {
-    panel_reveal_ = 0.0;
+  leave_behind(ui::panel_surface(state_.screen));
+  leave_behind(ui::message_surface(state_.screen));
+  state_.leaving[ui::panel_surface(screen)].reset();
+  if (screen == UiScreen::FirstRun) {
+    // The warning about flashing comes before any visual, so nothing may show through it.
+    motions_[ui::panel_surface(screen)] = {.shown = true, .value = 1.0, .from = 1.0};
   }
-  panel_from_ = panel_reveal_;
-  panel_time_ = 0.0;
   hover({});
   state_.screen = screen;
   state_.library_scroll_offset = 0.0F;
@@ -1345,18 +1341,48 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   return request;
 }
 
-// Eases the controls out to their place, or out of sight.
-void DesktopController::advance_panel(double dt_seconds) {
-  if (state_.screen != UiScreen::Controls && !state_.panel_leaving) {
+void DesktopController::leave_behind(ui::Surface surface) {
+  if (viewport_.reduced_motion || surface == ui::kStill || motions_[surface].value <= 0.0) {
     return;
   }
-  const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kPanelMotionSeconds;
-  panel_time_ = std::min(panel_time_ + step, 1.0);
-  const double left = 1.0 - panel_time_;
-  const double target = state_.panel_leaving ? 0.0 : 1.0;
-  panel_reveal_ = target + (panel_from_ - target) * left * left * left;
-  if (state_.panel_leaving && panel_time_ >= 1.0) {
-    state_.panel_leaving = false;
+  std::vector<ui::DrawCmd> commands = layout().draw_list.commands;
+  std::erase_if(commands, [surface](const ui::DrawCmd& command) {
+    return ui::surface_of(command) != surface;
+  });
+  if (!commands.empty()) {
+    state_.leaving[surface] = std::make_shared<const std::vector<ui::DrawCmd>>(std::move(commands));
+  }
+}
+
+// What is leaving was drawn for another viewport: everything is at its end at once.
+void DesktopController::drop_motion() {
+  state_.leaving = {};
+  for (Motion& motion : motions_) {
+    motion.value = motion.from = motion.shown ? 1.0 : 0.0;
+    motion.time = 1.0;
+  }
+}
+
+// Eases every surface out to its place, or out of sight, always from where it is now.
+void DesktopController::advance_motion(double dt_seconds) {
+  const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kMotionSeconds;
+  const std::size_t panel = ui::panel_surface(state_.screen);
+  const std::size_t message = ui::message_surface(state_.screen);
+  for (std::size_t surface = 0; surface < motions_.size(); ++surface) {
+    Motion& motion = motions_[surface];
+    const bool shown = surface == message ? state_.message != UiMessage::None : surface == panel;
+    if (shown != motion.shown) {
+      motion = {.shown = shown, .value = motion.value, .from = motion.value, .time = 0.0};
+    }
+    if (motion.time < 1.0) {
+      motion.time = std::min(motion.time + step, 1.0);
+      const double left = 1.0 - motion.time;
+      const double target = shown ? 1.0 : 0.0;
+      motion.value = target + (motion.from - target) * left * left * left;
+    }
+    if (!shown && motion.time >= 1.0) {
+      state_.leaving[surface].reset();
+    }
   }
 }
 
@@ -1367,7 +1393,7 @@ void DesktopController::tick(double dt_seconds) {
                               screen_reader_active_)) {
     set_screen(UiScreen::None);
   }
-  advance_panel(dt);
+  advance_motion(dt);
   if (state_.start_hint) {
     start_hint_left_ -= dt;
     if (start_hint_left_ <= 0.0) {
@@ -1408,7 +1434,8 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
                        viewport.text_scale != viewport_.text_scale ||
                        viewport.insets != viewport_.insets || viewport.is_tv != viewport_.is_tv;
   viewport_ = viewport;
-  if (changed) {
+  if (changed || (viewport.reduced_motion && state_.has_leaving())) {
+    drop_motion();
     ++revision_;
   }
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
@@ -1577,8 +1604,6 @@ void DesktopController::sync() {
   if (message_ == UiMessage::None && !pending_status_.empty()) {
     set_status_message(std::exchange(pending_status_, {}));
   }
-  // Never quite 0 while open, so the first frame already draws something.
-  state_.panel_reveal = static_cast<float>(std::max(panel_reveal_, kPanelFloor));
   state_.show_performance = settings_.show_performance;
   state_.skip_flashing = settings_.skip_flashing;
   state_.keep_screen_clean = settings_.keep_screen_clean;
@@ -1588,9 +1613,26 @@ void DesktopController::sync() {
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
-  state_.message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
+  const UiMessage message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
+  const ui::Surface message_surface = ui::message_surface(state_.screen);
+  if (message != UiMessage::None) {
+    state_.leaving[message_surface].reset();
+  } else if (state_.message != UiMessage::None) {
+    leave_behind(message_surface);
+  }
+  state_.message = message;
   state_.custom_message = state_.message == message_ ? custom_message_ : std::string{};
   state_.heart = !keep_clean && heart_left_ > 0.0;
+  for (std::size_t surface = 0; surface < motions_.size(); ++surface) {
+    // Never quite 0 while open, so the first frame already draws something.
+    const bool shown = surface == ui::panel_surface(state_.screen) ||
+                       (surface == message_surface && message != UiMessage::None);
+    const double value = motions_[surface].value;
+    state_.reveals[surface] =
+        static_cast<float>(!shown                     ? value
+                           : viewport_.reduced_motion ? 1.0
+                                                      : std::max(value, kRevealFloor));
+  }
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));
   }

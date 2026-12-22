@@ -2,7 +2,9 @@
 
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
+#include "ui/draw_list.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -74,6 +76,19 @@ enum class UiScreen : std::uint8_t {
   SoundSource,
   About,
 };
+static_assert(static_cast<std::size_t>(UiScreen::About) + 1U == kUiScreenCount);
+
+// A screen's panel, or kStill for the bare visual. Higher ones are drawn over lower ones while both
+// are on their way, so the controls stay below every sheet, and Listening to over Settings.
+[[nodiscard]] constexpr Surface panel_surface(UiScreen screen) {
+  return static_cast<Surface>(screen);
+}
+// The message shown with a screen. Each screen has its own place for it.
+[[nodiscard]] constexpr Surface message_surface(UiScreen screen) {
+  return static_cast<Surface>(kUiScreenCount + static_cast<std::size_t>(screen));
+}
+// What still draws a surface that is gone: its commands as they were last.
+using LeavingSurfaces = std::array<std::shared_ptr<const std::vector<DrawCmd>>, kSurfaceCount>;
 
 // Everything except the bare visual and the controls. The controls are hidden while one is open.
 [[nodiscard]] constexpr bool is_sheet(UiScreen screen) {
@@ -368,18 +383,22 @@ struct UiState {
   std::string hovered_id{};
   bool tooltip = false;
 
-  // How far the controls have slid and faded in, 0 to 1. Like `ring_progress`, renderers read it
-  // when they draw, so it never counts as a change of the layout.
-  float panel_reveal = 1.0F;
-  // The controls are on their way out: still drawn, but nothing on them reacts.
-  bool panel_leaving = false;
+  // How far each surface has come in. Like `ring_progress`, renderers read it when they draw, so it
+  // never counts as a change of the layout.
+  Reveals reveals = all_revealed();
+  // Pictures of what is on its way out. No widget belongs to them, so nothing on them reacts.
+  LeavingSurfaces leaving{};
 
   [[nodiscard]] bool overlay_visible() const {
     return screen != UiScreen::None;
   }
+  [[nodiscard]] bool has_leaving() const {
+    return std::any_of(leaving.begin(), leaving.end(),
+                       [](const auto& commands) { return commands != nullptr; });
+  }
   // True if there is anything to draw: a message can outlive the controls.
   [[nodiscard]] bool has_content() const {
-    return overlay_visible() || message != UiMessage::None || heart || panel_leaving ||
+    return overlay_visible() || message != UiMessage::None || heart || has_leaving() ||
            show_performance || start_hint;
   }
 };

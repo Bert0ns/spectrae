@@ -43,14 +43,11 @@ bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewpor
     has_ring_ = std::any_of(commands.begin(), commands.end(), [](const ui::DrawCmd& command) {
       return std::holds_alternative<ui::DrawArcCmd>(command);
     });
-    has_reveal_ = std::any_of(commands.begin(), commands.end(), ui::has_reveal);
     layout_key_ = std::move(key);
   }
 
   const ui::AnimationValues animation = ui::animation_values(state);
-  const std::pair drawn{has_ring_ ? overlay_ring_step(state) : 0,
-                        has_reveal_ ? ui::animation_value(ui::AnimationTag::Reveal, animation)
-                                    : 1.0F};
+  const std::pair drawn{has_ring_ ? overlay_ring_step(state) : 0, state.reveals};
   if (!new_layout && drawn == drawn_) {
     return false;
   }

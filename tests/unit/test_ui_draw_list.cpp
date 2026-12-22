@@ -492,7 +492,8 @@ TEST_CASE("Animation values are held between 0 and 1", "[ui][arc]") {
   CHECK(value(kNan) == 0.0F);
 }
 
-TEST_CASE("A revealing command fades and slides in, and others stay", "[ui][raster]") {
+TEST_CASE("A panel's command fades and slides in, and others stay", "[ui][raster]") {
+  constexpr ui::Surface kPanel = ui::panel_surface(ui::UiScreen::Controls);
   MapImages images;
   images.images["picture"] = ui::make_solid_image(2, 2, kGreen);
   const Rect box{10.0F, 10.0F, 10.0F, 10.0F};
@@ -501,33 +502,37 @@ TEST_CASE("A revealing command fades and slides in, and others stay", "[ui][rast
   const auto at = [&](const DrawCmd& command, float reveal) {
     list.commands = {still, command};
     RgbaImage img = ui::make_solid_image(40, 40, kNone);
-    ui::rasterize_draw_list(img, list, 1.0F, 1.0F,
-                            {.images = &images, .animation = {.reveal = reveal}});
+    ui::rasterize_draw_list(
+        img, list, 1.0F, 1.0F,
+        {.images = &images,
+         .animation = {.change_progress = 1.0F, .reveals = ui::all_revealed(reveal)}});
     CHECK(pixel(img, 31, 1).a == 255U);
     return img;
   };
   const std::vector<DrawCmd> kinds{
-      DrawRectCmd{
-          .rect = box, .clip_rect = box, .fill_rgba = kGreen, .border_rgba = kNone, .reveal = true},
+      DrawRectCmd{.rect = box,
+                  .clip_rect = box,
+                  .fill_rgba = kGreen,
+                  .border_rgba = kNone,
+                  .surface = kPanel},
       DrawIconCmd{.icon = IconId::HeartFilled,
                   .rect = {5.0F, 5.0F, 20.0F, 20.0F},
                   .clip_rect = box,
                   .tint_rgba = kGreen,
-                  .reveal = true},
-      DrawImageCmd{.key = "picture", .rect = box, .clip_rect = box, .reveal = true},
+                  .surface = kPanel},
+      DrawImageCmd{.key = "picture", .rect = box, .clip_rect = box, .surface = kPanel},
       DrawImageCmd{.key = "missing",
                    .rect = box,
                    .clip_rect = box,
                    .placeholder_rgba = kGreen,
-                   .reveal = true},
+                   .surface = kPanel},
       DrawArcCmd{.center_x = 15.0F,
                  .center_y = 15.0F,
                  .radius = 1.0F,
                  .stroke_width = 8.0F,
-                 .sweep = ui::AnimationTag::Reveal,
                  .clip_rect = box,
                  .color_rgba = kGreen,
-                 .reveal = true},
+                 .surface = kPanel},
   };
   for (const DrawCmd& command : kinds) {
     INFO("kind " << command.index());
@@ -541,11 +546,17 @@ TEST_CASE("A revealing command fades and slides in, and others stay", "[ui][rast
   }
 
   const DrawTextCmd text{
-      .text = "Text", .x = 2.0F, .y = 2.0F, .color_rgba = kWhite, .reveal = true};
+      .text = "Text", .x = 2.0F, .y = 2.0F, .color_rgba = kWhite, .surface = kPanel};
   DrawTextCmd lower = text;
   lower.y += 3.0F;
   lower.color_rgba.a = 191;
   CHECK(at(text, 0.75F).rgba == at(lower, 1.0F).rgba);
+
+  // A message fades in its place.
+  DrawTextCmd message = text;
+  message.surface = ui::message_surface(ui::UiScreen::Controls);
+  lower.y = text.y;
+  CHECK(at(message, 0.75F).rgba == at(lower, 1.0F).rgba);
 }
 
 // All commands ------------------------------------------------------------------------------------

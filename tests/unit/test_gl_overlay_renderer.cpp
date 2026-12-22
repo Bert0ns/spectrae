@@ -15,6 +15,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -232,11 +233,11 @@ TEST_CASE("GlOverlayRenderer draws every kind of command like the software rende
   images.images["small"] = picture(20, 30);
   DrawList list = every_command();
   list.slide_distance = 18.0F;
-  const bool revealing = GENERATE(false, true);
-  if (revealing) {
-    for (ui::DrawCmd& command : list.commands) {
-      std::visit([](auto& cmd) { cmd.reveal = true; }, command);
-    }
+  const ui::Surface surface = GENERATE(ui::kStill, ui::panel_surface(ui::UiScreen::About),
+                                       ui::message_surface(ui::UiScreen::Controls),
+                                       ui::message_surface(ui::UiScreen::About));
+  for (ui::DrawCmd& command : list.commands) {
+    std::visit([surface](auto& cmd) { cmd.surface = surface; }, command);
   }
   const RgbaImage background = ui::make_test_pattern(list.width, list.height);
   Canvas canvas(background);
@@ -245,9 +246,9 @@ TEST_CASE("GlOverlayRenderer draws every kind of command like the software rende
   renderer.set_draw_list(list);
 
   for (const float progress : {0.0F, 0.004F, 0.3F, 0.5F, 0.8F, 1.0F}) {
-    const ui::AnimationValues animation{.change_progress = progress,
-                                        .reveal = revealing ? progress : 1.0F};
-    INFO("progress " << progress << " revealing " << revealing);
+    ui::AnimationValues animation{.change_progress = progress};
+    animation.reveals[surface] = progress;
+    INFO("progress " << progress << " surface " << static_cast<int>(surface));
     RgbaImage expected = background;
     ui::rasterize_draw_list(expected, list, 1.0F, 1.0F,
                             {.images = &images, .animation = animation});
@@ -347,6 +348,7 @@ TEST_CASE("The controls slide and fade like in the software renderer", "[render]
   state.seconds_left = 13;
   state.ring_progress = 0.35F;
   state.show_performance = true; // Stays in place.
+  state.message = ui::UiMessage::Liked;
   for (const ui::Viewport& viewport : ui::default_viewports()) {
     const RgbaImage background = ui::make_test_pattern(viewport.width, viewport.height);
     const ui::InputMode mode = ui::default_input_mode(viewport);
@@ -356,7 +358,7 @@ TEST_CASE("The controls slide and fade like in the software renderer", "[render]
     renderer.set_frame(canvas.target(), 1);
     for (const float reveal : {0.05F, 0.5F, 0.9F, 1.0F}) {
       INFO(viewport.name << " reveal " << reveal);
-      state.panel_reveal = reveal;
+      state.reveals = ui::all_revealed(reveal);
       RgbaImage expected = background;
       ui::SoftwareOverlayRenderer(expected).render_overlay(state, viewport, mode);
       canvas.reset();
@@ -387,6 +389,7 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
   controller.set_input_mode(ui::InputMode::Touch);
   controller.bind_director(&session.director());
   const ui::UiState& state = controller.state();
+  const float& reveal = state.reveals[ui::panel_surface(ui::UiScreen::Controls)];
 
   const Canvas canvas(ui::make_solid_image(viewport.width, viewport.height, {0, 0, 0, 255}));
   GlOverlayRenderer renderer;
@@ -400,7 +403,7 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
       renderer.set_frame(canvas.target(), controller.revision());
       renderer.render_overlay(state, viewport, ui::InputMode::Touch);
       CHECK(renderer.stats().draw_calls == draw_calls + (state.has_content() ? 1U : 0U));
-      moving += state.has_content() && state.panel_reveal < 1.0F ? 1 : 0;
+      moving += state.has_content() && reveal < 1.0F ? 1 : 0;
     }
     return moving;
   };
@@ -408,7 +411,7 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
   controller.dispatch(ui::UiAction::ShowOverlay);
   const float ring = state.ring_progress;
   CHECK(run(40) >= 24); // 220 ms are 26 frames.
-  CHECK(state.panel_reveal == 1.0F);
+  CHECK(reveal == 1.0F);
   CHECK(state.ring_progress > ring);
   CHECK(renderer.stats().layouts == 1U); // Also the only time glyphs are looked up or rasterized.
   CHECK(renderer.stats().texture_uploads == 1U);
@@ -418,6 +421,68 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
   CHECK_FALSE(state.has_content());
   CHECK(renderer.stats().layouts == 2U);
   CHECK(renderer.stats().texture_uploads == 1U);
+}
+
+TEST_CASE(
+    "Moving between the controls and a sheet draws both, without uploads or layouts per frame",
+    "[render][overlay]") {
+  context(HeadlessGlApi::Gles30);
+  constexpr double kFrame = 1.0 / 30.0;
+  const ui::Viewport viewport = GENERATE(Catch::Generators::from_range(ui::default_viewports()));
+  const ui::InputMode mode = ui::default_input_mode(viewport);
+  INFO(viewport.name);
+  hosts::desktop::DesktopController controller;
+  controller.set_viewport(viewport);
+  controller.set_input_mode(mode);
+  const ui::UiState& state = controller.state();
+  const RgbaImage background = ui::make_test_pattern(viewport.width, viewport.height);
+  Canvas canvas(background);
+  GlOverlayRenderer renderer;
+  const auto draw = [&] {
+    renderer.set_frame(canvas.target(), controller.revision());
+    renderer.render_overlay(state, viewport, mode);
+  };
+  const auto settle = [&] {
+    for (int i = 0; i < 3; ++i) {
+      controller.tick(0.15);
+      draw();
+    }
+  };
+  controller.dispatch(ui::UiAction::ShowOverlay);
+  settle();
+  for (const ui::UiScreen screen : {ui::UiScreen::Library, ui::UiScreen::Mood,
+                                    ui::UiScreen::Settings, ui::UiScreen::SoundSource}) {
+    INFO("screen " << static_cast<int>(screen));
+    controller.dispatch(ui::UiAction::OpenScreen, {.screen = screen});
+    for (const bool closing : {false, true}) {
+      INFO("closing " << closing);
+      if (closing) {
+        controller.dispatch(ui::UiAction::CloseScreen);
+      }
+      controller.tick(kFrame);
+      draw();
+      const GlOverlayRenderer::Stats first = renderer.stats();
+      for (int i = 0; i < 5; ++i) {
+        controller.tick(kFrame);
+        draw();
+        CHECK(state.has_leaving());
+      }
+      CHECK(renderer.stats().layouts == first.layouts);
+      CHECK(renderer.stats().texture_uploads == first.texture_uploads);
+
+      // Both renderers agree on a frame with two surfaces on their way.
+      RgbaImage expected = background;
+      ui::SoftwareOverlayRenderer(expected).render_overlay(state, viewport, mode);
+      canvas.reset();
+      draw();
+      CHECK(compare(canvas.pixels().rgba, expected.rgba).worst <= 5);
+
+      settle();
+      CHECK_FALSE(state.has_leaving());
+      CHECK(renderer.stats().layouts == first.layouts + 1U); // Without the picture of the old one.
+    }
+    CHECK(state.screen == ui::UiScreen::Controls);
+  }
 }
 
 // `count` images of `side` pixels in one row, starting with number `first`.

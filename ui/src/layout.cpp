@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -298,15 +299,18 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
   if (!layout.overlay_visible) {
     return dl;
   }
+  dl.slide_distance = kPanelSlideDp * density_of(layout.viewport);
   if (layout.visual_covered) {
+    // Reaches above the top edge, so no strip of the visual shows there while it slides up.
     dl.commands.push_back(DrawRectCmd{
-        .rect = {0.0F, 0.0F, static_cast<float>(dl.width), static_cast<float>(dl.height)},
+        .rect = {0.0F, -dl.slide_distance, static_cast<float>(dl.width),
+                 static_cast<float>(dl.height) + dl.slide_distance},
         .clip_rect = std::nullopt,
         .fill_rgba = theme.solid,
         .border_rgba = {0, 0, 0, 0},
+        .surface = layout.panel,
     });
   }
-  dl.slide_distance = kPanelSlideDp * density_of(layout.viewport);
 
   for (const WidgetBox& w : layout.widgets) {
     if (!w.visible) {
@@ -444,12 +448,42 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     }
 
     for (std::size_t i = first; i < dl.commands.size(); ++i) {
-      std::visit([&w](auto& cmd) { cmd.reveal = w.reveal; }, dl.commands[i]);
+      std::visit([&w](auto& cmd) { cmd.surface = w.surface; }, dl.commands[i]);
     }
   }
 
   return dl;
 }
+
+namespace {
+
+// Draws what is on its way out around the panel of the open screen, below what floats over it.
+void add_leaving(DrawList& list, const UiState& state) {
+  if (!state.has_leaving()) {
+    return;
+  }
+  const std::size_t open = panel_surface(state.screen);
+  std::vector<DrawCmd> commands;
+  const auto add = [&](std::size_t from, std::size_t to) {
+    for (std::size_t surface = from; surface < to; ++surface) {
+      if (const auto& leaving = state.leaving[surface]) {
+        commands.insert(commands.end(), leaving->begin(), leaving->end());
+      }
+    }
+  };
+  auto rest = list.commands.begin();
+  if (open != kStill) {
+    rest = std::find_if(rest, list.commands.end(),
+                        [open](const DrawCmd& command) { return surface_of(command) != open; });
+  }
+  add(0, open);
+  std::move(list.commands.begin(), rest, std::back_inserter(commands));
+  add(open, kSurfaceCount);
+  std::move(rest, list.commands.end(), std::back_inserter(commands));
+  list.commands = std::move(commands);
+}
+
+} // namespace
 
 LayoutResult compute_layout(const UiState& state, const Viewport& viewport, InputMode input_mode,
                             const UiTheme& theme) {
@@ -469,22 +503,9 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   detail::FocusRows rows;
   Rect message_area = frame.safe;
   float message_bottom = frame.safe.y + frame.safe.h - frame.px(viewport.is_tv ? 8.0F : 20.0F);
-  const bool leaving = state.screen == UiScreen::None && state.panel_leaving;
-  if (state.screen == UiScreen::Controls || leaving) {
+  if (state.screen == UiScreen::Controls) {
     message_bottom = detail::layout_controls(frame, rows) - frame.px(12.0F);
-    for (WidgetBox& w : result.widgets) {
-      w.reveal = true;
-      if (leaving) {
-        w.passive = true;
-        w.focusable = false;
-        w.touch_target = false;
-      }
-    }
-    if (leaving) {
-      rows.clear();
-    } else {
-      result.initial_focus_id = "next";
-    }
+    result.initial_focus_id = "next";
   } else if (is_sheet(state.screen)) {
     const Rect sheet = detail::layout_sheet(frame, rows);
     if (sheet.x > frame.safe.x + frame.px(1.0F)) {
@@ -496,10 +517,18 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   } else if (state.start_hint) {
     detail::layout_start_hint(frame);
   }
+  result.panel = panel_surface(state.screen);
+  for (WidgetBox& w : result.widgets) {
+    w.surface = result.panel;
+  }
   detail::layout_performance(frame);
   detail::layout_heart(frame, message_bottom);
   if (state.message != UiMessage::None) {
+    const std::size_t first = result.widgets.size();
     detail::layout_message(frame, message_area, message_bottom, rows);
+    for (std::size_t i = first; i < result.widgets.size(); ++i) {
+      result.widgets[i].surface = message_surface(state.screen);
+    }
   }
   link_rows(result, rows);
 
@@ -522,6 +551,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   }
 
   result.draw_list = build_draw_list(result, theme);
+  add_leaving(result.draw_list, state);
   return result;
 }
 
