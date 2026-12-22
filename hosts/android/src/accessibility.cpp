@@ -110,7 +110,7 @@ int accessibility_virtual_id(std::string_view widget_id) noexcept {
 std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layout) {
   std::vector<AccessibilityNode> nodes;
   const ui::Viewport& viewport = layout.viewport;
-  if (!layout.overlay_visible && !layout.visual_covered) {
+  if (layout.panel == ui::kStill) { // No screen is open, whatever floats or is still leaving.
     nodes.push_back(
         {.virtual_id = accessibility_virtual_id(kVisualId),
          .widget_id = std::string(kVisualId),

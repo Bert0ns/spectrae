@@ -546,7 +546,7 @@ TEST_CASE("gaps between the buttons belong to the panel, the visual around it ke
     CHECK(f.screen() == ui::UiScreen::None);
 
     // The panel is still fading out, but the visual under it already takes the gestures.
-    REQUIRE(controller.state().panel_leaving);
+    REQUIRE(controller.state().has_leaving());
     CHECK(touch_target(controller, gaps.front()) == TouchTarget::Visual);
     f.stroke(gaps.front(), {gaps.front().x, gaps.front().y - 400.0F});
     CHECK(f.screen() == ui::UiScreen::Library);

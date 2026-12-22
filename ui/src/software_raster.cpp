@@ -513,10 +513,11 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
     std::visit([&](const auto& cmd) { draw(target, cmd, Scale{scale_x, scale_y}, inputs); },
                command);
   };
-  const float reveal = animation_value(AnimationTag::Reveal, inputs.animation);
   for (const DrawCmd& command : draw_list.commands) {
-    if (reveal < 1.0F && has_reveal(command)) {
-      draw_any(apply_reveal(command, reveal, draw_list.slide_distance));
+    const Reveal reveal =
+        reveal_of(surface_of(command), inputs.animation.reveals, draw_list.slide_distance);
+    if (reveal.opacity < 1.0F) {
+      draw_any(apply_reveal(command, reveal));
     } else {
       draw_any(command);
     }

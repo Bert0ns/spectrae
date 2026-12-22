@@ -8,6 +8,7 @@
 #include "contract/null_visualizer_engine.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <string>
@@ -424,6 +425,56 @@ TEST_CASE("queued actions run on the next frame", "[android][a11y]") {
   CHECK(rig.current_id() == first);
   (void)bridge.apply_actions(rig.controller);
   CHECK(rig.current_id() != first);
+}
+
+TEST_CASE("hiding a screen offers Show controls from the first frame", "[android][a11y]") {
+  Rig rig;
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  rig.controller.tick(1.0);
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::NoSound});
+  if (GENERATE(false, true)) {
+    rig.controller.dispatch(ui::UiAction::CloseScreen);
+  }
+  rig.controller.tick(1.0);
+  rig.controller.dispatch(ui::UiAction::HideOverlay);
+  REQUIRE(rig.controller.state().has_leaving());
+  const std::vector<AccessibilityNode> nodes = rig.nodes();
+  REQUIRE(nodes.size() == 1U);
+  CHECK(nodes[0].label == "Show controls");
+}
+
+TEST_CASE("Show controls stays below what floats over the bare visual", "[android][a11y]") {
+  ui::UiState state;
+  std::string_view text;
+  SECTION("message") {
+    state.message = ui::UiMessage::Hidden;
+    state.custom_message = "Hidden: Sphere";
+    text = "message_text";
+  }
+  SECTION("performance readout") {
+    state.show_performance = true;
+    text = "perf_text";
+  }
+  SECTION("start hint") {
+    state.start_hint = true;
+  }
+  const ui::Viewport viewport = state.start_hint ? ui::tv_viewport() : ui::mobile_viewport();
+  const std::vector<AccessibilityNode> nodes =
+      accessibility_nodes(ui::compute_layout(state, viewport, ui::default_input_mode(viewport)));
+  REQUIRE(nodes.size() > 1U);
+  // The bridge picks the last node under a finger, so the others win where they are.
+  CHECK(nodes[0].label == "Show controls");
+  if (!text.empty()) {
+    CHECK(find(nodes, text) != nullptr);
+  }
+  CHECK((find(nodes, "undo") != nullptr) == (state.message == ui::UiMessage::Hidden));
+
+  // An open screen offers it no more.
+  state.screen = ui::UiScreen::Mood;
+  for (const AccessibilityNode& node :
+       accessibility_nodes(ui::compute_layout(state, viewport, ui::default_input_mode(viewport)))) {
+    CHECK(node.label != "Show controls");
+  }
 }
 
 TEST_CASE("messages are announced once, the countdown never", "[android][a11y]") {

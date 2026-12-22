@@ -157,6 +157,7 @@ using GLsizeiptr = std::ptrdiff_t;
   X(void, glUniform1fv, (GLint, GLsizei, const GLfloat*)) \
   X(void, glUniform1i, (GLint, GLint)) \
   X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
+  X(void, glUniform2fv, (GLint, GLsizei, const GLfloat*)) \
   X(GLboolean, glUnmapBuffer, (GLenum)) \
   X(void, glUseProgram, (GLuint)) \
   X(void, glVertexAttribDivisor, (GLuint, GLuint)) \

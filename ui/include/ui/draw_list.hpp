@@ -3,6 +3,8 @@
 #include "ui/text.hpp"
 #include "ui/theme.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
 #include <optional>
@@ -48,13 +50,28 @@ enum class IconId {
 // renderer looks up the value when it draws, so an animation never forces a new layout (ADR-0006).
 enum class AnimationTag {
   ChangeProgress, // Time played of the current visual: the ring around Stay.
-  Reveal,         // How far a panel has faded and slid in.
 };
 
-// Current values of the animation tags, from 0 to 1.
+// What a command belongs to: a screen's panel, the message shown with a screen, or kStill for what
+// never moves. panel_surface() and message_surface() in ui_state.hpp give the numbers. Each surface
+// comes and goes on its own, so several can be on their way at once.
+using Surface = std::uint8_t;
+inline constexpr Surface kStill = 0;
+inline constexpr std::size_t kUiScreenCount = 9;
+inline constexpr std::size_t kSurfaceCount = 2U * kUiScreenCount;
+
+// How far each surface has come in, from 0 (gone) to 1 (at rest). By Surface.
+using Reveals = std::array<float, kSurfaceCount>;
+[[nodiscard]] constexpr Reveals all_revealed(float value = 1.0F) {
+  Reveals reveals{};
+  reveals.fill(value);
+  return reveals;
+}
+
+// Current values of the animations, from 0 to 1.
 struct AnimationValues {
   float change_progress = 0.0F;
-  float reveal = 1.0F; // At rest.
+  Reveals reveals = all_revealed();
 };
 
 // The current values for `state`, which every renderer reads when it draws.
@@ -64,8 +81,7 @@ struct AnimationValues {
 [[nodiscard]] float animation_value(AnimationTag tag, const AnimationValues& values) noexcept;
 
 // Coordinates and sizes of all commands are viewport pixels. `clip_rect` cuts a command off,
-// rounded out to whole target pixels. A command with `reveal` fades and slides in with
-// AnimationTag::Reveal.
+// rounded out to whole target pixels. A command with a `surface` fades and slides with it.
 
 struct DrawRectCmd {
   Rect rect{};
@@ -75,7 +91,7 @@ struct DrawRectCmd {
   float border_width = 0.0F; // Inside the edge of `rect`.
   float corner_radius = 0.0F;
   bool is_focus_ring = false;
-  bool reveal = false;
+  Surface surface = kStill;
 };
 
 // One line of text. `x`, `y` is the top left corner of the line box; a positive `max_width` cuts
@@ -89,7 +105,7 @@ struct DrawTextCmd {
   ColorRgba color_rgba{};
   TextStyle style = TextStyle::Label;
   float density = 1.0F;
-  bool reveal = false;
+  Surface surface = kStill;
 };
 
 // An icon as large as fits in `rect`, centered, and moved to whole target pixels.
@@ -98,7 +114,7 @@ struct DrawIconCmd {
   Rect rect{};
   std::optional<Rect> clip_rect;
   ColorRgba tint_rgba{255, 255, 255, 255}; // The logo keeps its colors and takes only the alpha.
-  bool reveal = false;
+  Surface surface = kStill;
 };
 
 // An image from the renderer's IImageProvider, cropped around its center to fill `rect`.
@@ -109,7 +125,7 @@ struct DrawImageCmd {
   float corner_radius = 0.0F;
   ColorRgba placeholder_rgba = UiTheme{}.raised; // Fills `rect` while the image is missing.
   float opacity = 1.0F;                          // Of the image; the placeholder has its own alpha.
-  bool reveal = false;
+  Surface surface = kStill;
 };
 
 // An arc with round caps that grows clockwise from `start_angle` to a full circle as the value of
@@ -123,7 +139,7 @@ struct DrawArcCmd {
   AnimationTag sweep = AnimationTag::ChangeProgress;
   std::optional<Rect> clip_rect;
   ColorRgba color_rgba{};
-  bool reveal = false;
+  Surface surface = kStill;
 };
 
 using DrawCmd = std::variant<DrawRectCmd, DrawTextCmd, DrawIconCmd, DrawImageCmd, DrawArcCmd>;
@@ -133,16 +149,20 @@ struct DrawList {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
   std::vector<DrawCmd> commands;
-  float slide_distance = 0.0F; // How far below their place commands with `reveal` start.
+  float slide_distance = 0.0F; // How far below their place panels start.
 };
 
-[[nodiscard]] bool has_reveal(const DrawCmd& command) noexcept;
+[[nodiscard]] Surface surface_of(const DrawCmd& command) noexcept;
 
-// How much lower commands with `reveal` are drawn at `reveal` (from animation_value()): whole
-// pixels, so text stays sharp while it moves.
-[[nodiscard]] float reveal_offset(float reveal, float slide_distance) noexcept;
+// How a surface is drawn while it comes or goes.
+struct Reveal {
+  float opacity = 1.0F;
+  // How much lower: whole pixels, so text stays sharp while it moves. Messages only fade.
+  float offset = 0.0F;
+};
+[[nodiscard]] Reveal reveal_of(Surface surface, const Reveals& reveals,
+                               float slide_distance) noexcept;
 
-// `command` as it looks while `reveal` is below 1: more transparent and reveal_offset() lower.
-[[nodiscard]] DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance);
+[[nodiscard]] DrawCmd apply_reveal(DrawCmd command, const Reveal& reveal);
 
 } // namespace spectrae::ui

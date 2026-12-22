@@ -5,6 +5,7 @@
 #include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -186,10 +187,11 @@ public:
   [[nodiscard]] ui::InputMode input_mode() const {
     return input_mode_;
   }
-  // True while an opaque full-screen screen hides the visual. The host then calls
-  // Session::tick_covered() and measures no frame cost.
+  // True while an opaque full-screen screen hides the visual, so not while it is still coming in.
+  // The host then calls Session::tick_covered() and measures no frame cost.
   [[nodiscard]] bool visual_covered() const {
-    return ui::covers_visual(state_.screen, viewport_);
+    return ui::covers_visual(state_.screen, viewport_) &&
+           state_.reveals[ui::panel_surface(state_.screen)] >= 1.0F;
   }
   // Increments whenever state() changes in a way that alters the overlay's pixels, so hosts can
   // skip re-rasterizing an unchanged overlay.
@@ -235,7 +237,10 @@ private:
   [[nodiscard]] float* list_scroll_offset();
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
-  void advance_panel(double dt_seconds);
+  // Keeps drawing `surface`, which is about to go, from the current state until it has faded.
+  void leave_behind(ui::Surface surface);
+  void drop_motion();
+  void advance_motion(double dt_seconds);
   void sync();
   void project_playback();
   void refresh_visuals();
@@ -253,9 +258,14 @@ private:
   double heart_left_ = 0.0;
   std::string undo_id_;                   // The visual Undo brings back.
   std::vector<std::string> restored_ids_; // What Undo of Restore all hides again.
-  double panel_reveal_ = 0.0;             // Of the controls' slide and fade, 0 to 1.
-  double panel_from_ = 0.0;               // panel_reveal_ when the running motion began.
-  double panel_time_ = 0.0;               // How much of that motion has passed, 0 to 1.
+  // The slide and fade of one surface.
+  struct Motion {
+    bool shown = false;
+    double value = 0.0; // How far it has come in, 0 to 1.
+    double from = 0.0;  // `value` when the running motion began.
+    double time = 1.0;  // How much of that motion has passed, 0 to 1.
+  };
+  std::array<Motion, ui::kSurfaceCount> motions_{}; // By ui::Surface.
   double hover_seconds_ = 0.0;
   bool no_sound_enabled_ = false;
   bool no_sound_shown_ = false;

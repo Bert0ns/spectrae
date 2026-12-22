@@ -58,8 +58,8 @@ struct WidgetBox {
   ColorRgba track_rgba{0, 0, 0, 0}; // Ring just inside the box, `ring_px` wide.
   ColorRgba arc_rgba{0, 0, 0, 0};   // The elapsed time, on that ring.
   float ring_px = 0.0F;
-  bool passive = false; // Only drawn: clicks and the pointer go to what is below.
-  bool reveal = false;  // Fades and slides in with AnimationTag::Reveal, like the whole panel.
+  bool passive = false;     // Only drawn: clicks and the pointer go to what is below.
+  Surface surface = kStill; // What it comes and goes with.
 
   // Focus. A button with `focus_fill` turns white with dark text while it shows the focus, and so
   // do the widgets inside it that name it as `focus_owner`. `focus_pad_dp` widens a row whose text
@@ -124,6 +124,7 @@ struct LayoutResult {
   InputMode input_mode = InputMode::Pointer;
   bool overlay_visible = true;
   bool visual_covered = false; // An opaque background fills the viewport.
+  Surface panel = kStill;      // Of the open screen.
   bool focus_visible = false;  // Draw the ring around focused_id.
   // How far the outline of the focused widget reaches past its box, in pixels.
   float focus_outset_px = 0.0F;

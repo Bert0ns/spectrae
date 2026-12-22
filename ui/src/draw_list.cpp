@@ -9,6 +9,13 @@
 #include <utility>
 
 namespace spectrae::ui {
+namespace {
+
+float held(float value) noexcept {
+  return value > 0.0F ? std::min(value, 1.0F) : 0.0F; // False for NaN.
+}
+
+} // namespace
 
 float animation_value(AnimationTag tag, const AnimationValues& values) noexcept {
   float value = 0.0F;
@@ -16,29 +23,31 @@ float animation_value(AnimationTag tag, const AnimationValues& values) noexcept 
   case AnimationTag::ChangeProgress:
     value = values.change_progress;
     break;
-  case AnimationTag::Reveal:
-    value = values.reveal;
-    break;
   }
-  return value > 0.0F ? std::min(value, 1.0F) : 0.0F; // False for NaN.
+  return held(value);
 }
 
 AnimationValues animation_values(const UiState& state) noexcept {
-  return {.change_progress = state.ring_progress, .reveal = state.panel_reveal};
+  return {.change_progress = state.ring_progress, .reveals = state.reveals};
 }
 
-bool has_reveal(const DrawCmd& command) noexcept {
-  return std::visit([](const auto& cmd) { return cmd.reveal; }, command);
+Surface surface_of(const DrawCmd& command) noexcept {
+  return std::visit([](const auto& cmd) { return cmd.surface; }, command);
 }
 
-float reveal_offset(float reveal, float slide_distance) noexcept {
-  return std::round((1.0F - reveal) * slide_distance);
+Reveal reveal_of(Surface surface, const Reveals& reveals, float slide_distance) noexcept {
+  if (surface == kStill || surface >= kSurfaceCount) {
+    return {};
+  }
+  const float value = held(reveals[surface]);
+  const bool slides = surface < kUiScreenCount;
+  return {.opacity = value, .offset = slides ? std::round((1.0F - value) * slide_distance) : 0.0F};
 }
 
-DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance) {
-  const float down = reveal_offset(reveal, slide_distance);
-  const auto fade = [reveal](ColorRgba& color) {
-    color.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(color.a) * reveal));
+DrawCmd apply_reveal(DrawCmd command, const Reveal& reveal) {
+  const float down = reveal.offset;
+  const auto fade = [opacity = reveal.opacity](ColorRgba& color) {
+    color.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(color.a) * opacity));
   };
   std::visit(
       [&](auto& cmd) {
@@ -61,7 +70,7 @@ DrawCmd apply_reveal(DrawCmd command, float reveal, float slide_distance) {
             fade(cmd.tint_rgba);
           } else {
             fade(cmd.placeholder_rgba);
-            cmd.opacity *= reveal;
+            cmd.opacity *= reveal.opacity;
           }
         }
       },
