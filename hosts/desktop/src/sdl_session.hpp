@@ -11,6 +11,10 @@ struct SdlSession {
 #if defined(__linux__)
     // GLES through EGL on X11 too, so libGLESv2 entry points match the current context.
     SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
+#elif defined(_WIN32)
+    // Load RT_GROUP_ICON #1 (hosts/desktop/resources/spectrae.rc) onto the window class; leaving
+    // SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL unset lets Windows pick the DPI-matched small frame.
+    SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
 #endif
     ok = SDL_Init(SDL_INIT_VIDEO);
   }

@@ -1,0 +1,3 @@
+// Embedded application icon (Explorer, taskbar, Alt+Tab, window titlebar).
+// Resource ID 1 is also selected explicitly via SDL_HINT_WINDOWS_INTRESOURCE_ICON.
+1 ICON "spectrae.ico"
