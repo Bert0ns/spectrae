@@ -19,6 +19,7 @@
 #include "hosts/android/accessibility.hpp"
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
+#include "hosts/android/tv_input.hpp"
 #include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
@@ -244,6 +245,34 @@ void notify_accessibility(const std::string& announcement) {
   });
 }
 
+// Android's TV UI mode (SDL_IsTV), or else the system feature of leanback or of Fire TV, which
+// Amazon documents for telling its devices apart.
+bool detect_television() {
+  bool found = SDL_IsTV();
+  with_activity([&found](JNIEnv* env, jobject activity) {
+    jobject packages =
+        call(env, activity, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    if (packages == nullptr) {
+      return;
+    }
+    jmethodID has =
+        unless_threw(env, env->GetMethodID(env->GetObjectClass(packages), "hasSystemFeature",
+                                           "(Ljava/lang/String;)Z"));
+    if (has == nullptr) {
+      return;
+    }
+    for (const char* feature : {"android.software.leanback", "amazon.hardware.fire_tv"}) {
+      jstring name = unless_threw(env, env->NewStringUTF(feature));
+      if (name == nullptr) {
+        return;
+      }
+      const jboolean present = env->CallBooleanMethod(packages, has, name);
+      found = found || (!threw(env) && present == JNI_TRUE);
+    }
+  });
+  return found;
+}
+
 // The system's font size and animation settings, which the UI follows. Both are changed outside the
 // app, so they are read at start, on return, and when the window gets the focus back.
 DisplaySettings read_display_settings() {
@@ -375,6 +404,7 @@ struct EnginePipeline {
 
 struct App {
   SDL_Window* window = nullptr;
+  bool television = false; // The TV layout and the remote instead of touch.
   DisplaySettings display;
   // What read_bars_and_cutout() said, read again only when `insets_stale`.
   std::optional<android::EdgeInsets> bars_and_cutout;
@@ -739,6 +769,8 @@ void refresh_viewport(App& app) {
                                   .density_scale = app.density,
                                   .text_scale = app.display.text_scale,
                                   .reduced_motion = app.display.reduced_motion};
+  viewport = android::fit_television(viewport, app.television);
+  app.density = viewport.density_scale;
   int window_w = 0;
   int window_h = 0;
   SDL_Rect safe{};
@@ -1359,14 +1391,19 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     // Parsed first, so a startup failure still reaches the report.
     app->selftest = android::SelftestDriver::from_args(argc, argv);
     app->display = read_display_settings();
+    app->television = detect_television();
+    SDL_Log("spectrae: television=%d", app->television ? 1 : 0);
     refresh_viewport(*app);
     prepare_preset_pack(*app);
     create_gl_objects(*app);
     SDL_Log("spectrae: GPU frame timer %s",
             app->gpu_timer->supported() ? "on (GL_EXT_disjoint_timer_query)" : "off (CPU only)");
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
-    app->controller.set_input_mode(spectrae::ui::InputMode::Touch);
-    app->controller.set_microphone_supported(call_activity_bool("hasMicrophone"));
+    app->controller.set_input_mode(app->television ? spectrae::ui::InputMode::DPad
+                                                   : spectrae::ui::InputMode::Touch);
+    // docs/ui/spec.md lists no microphone on a TV.
+    app->controller.set_microphone_supported(!app->television &&
+                                             call_activity_bool("hasMicrophone"));
     with_activity([&app](JNIEnv* env, jobject activity) {
       app->controller.set_media_control(&app->media.emplace(env, activity));
     });
@@ -1490,8 +1527,15 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.touch.cancel();
     break;
   case SDL_EVENT_KEY_DOWN:
-    // Back closes the sheet, then hides the controls, then leaves the app.
-    if (event->key.key == SDLK_AC_BACK || event->key.key == SDLK_ESCAPE) {
+    if (app.television) {
+      const android::TvPress press =
+          android::press_tv_key(app.controller, event->key.raw, event->key.repeat);
+      if (press.player_key && app.media) {
+        app.media->send_key(*press.player_key);
+      }
+      request = press.request;
+    } else if (event->key.key == SDLK_AC_BACK || event->key.key == SDLK_ESCAPE) {
+      // Back closes the sheet, then hides the controls, then leaves the app.
       request = app.controller.handle_key(desktop::Key::Escape);
     }
     break;

@@ -1,10 +1,11 @@
-# Touch gesture, screen reader mapping, selftest, and preset-pack extraction logic: no SDL, JNI,
+# Touch gesture, TV remote, screen reader mapping, selftest, and preset-pack extraction logic: no SDL, JNI,
 # or GL, so desktop unit tests cover it.
 add_library(spectrae_android_lib STATIC
   src/accessibility.cpp
   src/pack_extractor.cpp
   src/selftest.cpp
   src/touch_input.cpp
+  src/tv_input.cpp
 )
 target_include_directories(spectrae_android_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spectrae_android_lib
