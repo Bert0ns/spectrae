@@ -106,17 +106,23 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
     }
   } else if (p95_ms_ < config_.low_watermark_ms) {
     if (step_index_ < max_step_index_) {
-      const float current_scale = kScaleSteps[step_index_];
-      const float next_scale = kScaleSteps[step_index_ + 1U];
-      const float ratio = next_scale / current_scale;
-      // Pixel fill-rate scales roughly quadratically with render scale; avoid stepping into load
-      // that would immediately breach the high watermark and oscillate.
-      const float projected_ms = p95_ms_ * ratio * ratio;
-      if (projected_ms < config_.high_watermark_ms) {
+      // The highest step whose projected load stays under the high watermark, in one go: every
+      // change makes the engine reallocate its targets, a 25 to 100 ms stall on the reference
+      // phone. Pixel fill-rate scales roughly quadratically with render scale, so stepping into
+      // more load than that would oscillate.
+      std::size_t target = step_index_;
+      while (target < max_step_index_) {
+        const float ratio = kScaleSteps[target + 1U] / kScaleSteps[step_index_];
+        if (p95_ms_ * ratio * ratio >= config_.high_watermark_ms) {
+          break;
+        }
+        ++target;
+      }
+      if (target > step_index_) {
         ++under_frames_;
         over_frames_ = 0;
         if (under_frames_ >= up_hold) {
-          ++step_index_;
+          step_index_ = target;
           cooldown_remaining_ = config_.cooldown_frames;
           count_ = 0;
           write_index_ = 0;
