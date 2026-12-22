@@ -68,7 +68,11 @@ class SiteTest(unittest.TestCase):
                     if url.startswith("#"):
                         self.assertIn(url[1:], page.ids)
                     elif not url.startswith("https://"):
-                        self.assert_local_file(path.parent, url)
+                        target, _, anchor = url.partition("#")
+                        self.assert_local_file(path.parent, target)
+                        if anchor:
+                            linked = (path.parent / target).resolve() / "index.html"
+                            self.assertIn(anchor, self.pages[linked].ids)
 
     def test_downloads_name_no_version(self) -> None:
         for page in self.pages.values():
@@ -83,10 +87,23 @@ class SiteTest(unittest.TestCase):
         self.assertIn("privacy/", self.pages[SITE / "index.html"].linked)
         self.assertIn(SITE / "privacy/index.html", self.pages)
 
-    def test_script_fetches_nothing(self) -> None:
+    def test_scripts_name_no_other_site(self) -> None:
         for script in SITE.glob("*.js"):
             source = script.read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"https?:|\bfetch\(|XMLHttpRequest|\bimport\b")
+            self.assertNotRegex(source, r"https?:|XMLHttpRequest|\bimport\b")
+            # Only the contact form sends anything, and only to the address its page gives.
+            fetches = ["fetch(endpoint, {"] if script.name == "contact.js" else []
+            self.assertEqual(re.findall(r"\bfetch\(.{0,11}", source), fetches, script.name)
+
+    def test_the_privacy_policy_has_the_contact_form_exactly_when_it_is_on(self) -> None:
+        contact = (SITE / "contact/index.html").read_text(encoding="utf-8")
+        endpoint = re.search(r'data-endpoint="([^"]*)"', contact)[1]
+        policy = (SITE / "privacy/index.html").read_text(encoding="utf-8")
+        self.assertIn('<section id="write" aria-labelledby="write-title" hidden>', contact)
+        if endpoint:
+            self.assertTrue(endpoint.startswith("https://"), endpoint)
+        for processor in ("Cloudflare", "Resend"):
+            self.assertEqual(processor in policy, bool(endpoint), processor)
 
 
 if __name__ == "__main__":

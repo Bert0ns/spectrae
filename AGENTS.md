@@ -82,5 +82,6 @@ Commit subjects and PR titles must match `commit-format`: `type(scope): subject`
 - `ui/`: UI state, layout, gallery scenes, depends on `app/` and `ports/`.
 - `hosts/`: composition roots (`desktop/`, `android/`).
 - `tools/`: offline CLIs (`triage/`, `golden/`).
-- `tests/`: `unit/`, `contract/`, `golden/`, `tools/`.
+- `site/`: the website; `contact/`: the Cloudflare Worker behind its contact form ([ADR-0008](docs/adr/0008-contact-form-cloudflare-resend.md)).
+- `tests/`: `unit/`, `contract/`, `golden/`, `tools/`, `contact/` (Node).
 - `fixtures/`, `assets/`, `third_party/`, `docs/{design.md,adr/,ui/}`, `x`.
