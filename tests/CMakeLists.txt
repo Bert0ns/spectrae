@@ -63,6 +63,7 @@ if(TARGET spectrae_android_lib)
     unit/test_android_pack_extractor.cpp
     unit/test_android_selftest.cpp
     unit/test_android_touch_input.cpp
+    unit/test_android_tv_input.cpp
   )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_android_lib spectrae_build_version)
   target_compile_definitions(spectrae_unit_tests PRIVATE

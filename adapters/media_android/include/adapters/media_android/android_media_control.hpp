@@ -18,6 +18,8 @@ public:
   AndroidMediaControl& operator=(const AndroidMediaControl&) = delete;
 
   void send(ports::MediaCommand command) override;
+  // Sends the media key `key_code` (android.view.KeyEvent.KEYCODE_*) on as it came.
+  void send_key(jint key_code);
   // AudioManager.isMusicActive(): any app that plays on the music stream counts.
   [[nodiscard]] std::optional<bool> is_playing() override;
 

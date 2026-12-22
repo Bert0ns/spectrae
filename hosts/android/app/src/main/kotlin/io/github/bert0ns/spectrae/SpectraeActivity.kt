@@ -1,6 +1,7 @@
 package io.github.bert0ns.spectrae
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -229,8 +230,7 @@ class SpectraeActivity : SDLActivity() {
                 type = "*/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            @Suppress("DEPRECATION")
-            startActivityForResult(pickIntent, REQUEST_IMPORT_VISUALS)
+            startPicker(pickIntent, REQUEST_IMPORT_VISUALS)
         }
     }
 
@@ -243,8 +243,19 @@ class SpectraeActivity : SDLActivity() {
                 type = "application/zip"
                 putExtra(Intent.EXTRA_TITLE, "spectrae-liked.zip")
             }
+            startPicker(saveIntent, REQUEST_EXPORT_LIKED)
+        }
+    }
+
+    /** Some televisions ship without the system file picker. */
+    private fun startPicker(intent: Intent, requestCode: Int) {
+        try {
             @Suppress("DEPRECATION")
-            startActivityForResult(saveIntent, REQUEST_EXPORT_LIKED)
+            startActivityForResult(intent, requestCode)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "no file picker: ${e.message}")
+            val text = "This device has no file picker"
+            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
