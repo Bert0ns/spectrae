@@ -20,18 +20,12 @@ constexpr std::array<LibraryFilter, 5> kLibraryFilters{
 };
 
 constexpr std::size_t kGridColumns = 2;
-// Below this height the tall sheets (Library, Settings) drop what is not content.
-constexpr float kShortHeightDp = 480.0F;
 // Tallest side panel in the wide dock, so that its header stays within reach of the controls.
 constexpr float kWideDockPanelMaxHeightDp = 600.0F;
 // Side panel on TV, wide enough for a Settings row in the TV type sizes.
 constexpr float kTvPanelWidthDp = 520.0F;
 // Narrowest chip strip that may share the header row of a short library.
 constexpr float kMinInlineChipsWidthDp = 160.0F;
-
-bool is_short(const Frame& f) {
-  return f.form != FormFactor::Tv && f.safe.h < f.px(kShortHeightDp);
-}
 
 std::string_view sheet_title(UiScreen screen) {
   switch (screen) {

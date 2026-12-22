@@ -65,6 +65,8 @@ std::vector<SceneSpec> default_scenes() {
       .author = "shifter, Geiss",
       .seconds_left = 13,
       .ring_progress = 0.35F,
+      .music_controls = true,
+      .music_playing = true,
       .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
   };
   const auto scene = [&playing](std::string id, std::string description, auto change) {
@@ -137,6 +139,20 @@ std::vector<SceneSpec> default_scenes() {
       scene("tooltip", "The pointer resting on Next",
             [](UiState& s) {
               s.hovered_id = "next";
+              s.tooltip = true;
+            }),
+      scene("music_paused", "Music paused: the button offers Play (desktop cannot tell)",
+            [](UiState& s) { s.music_playing = false; }),
+      scene("music_unsupported", "A host without music controls: no row, no gap",
+            [](UiState& s) { s.music_controls = false; }),
+      scene("music_focused", "The keyboard focus on Play or pause",
+            [](UiState& s) {
+              s.focused_id = "music_play_pause";
+              s.focus_visible = true;
+            }),
+      scene("music_tooltip", "The pointer resting on Next song",
+            [](UiState& s) {
+              s.hovered_id = "music_next";
               s.tooltip = true;
             }),
       SceneSpec{
@@ -390,6 +406,8 @@ std::vector<SceneSpec> default_scenes() {
                            .author = "martin",
                            .liked = true,
                            .locked = true,
+                           .music_controls = true,
+                           .music_playing = true,
                            .focused_id = "play_pause_lock",
                            .focus_visible = true},
           .dpad_sequence = {},
@@ -402,6 +420,8 @@ std::vector<SceneSpec> default_scenes() {
                            .title = "molten glass wrap",
                            .author = "martin",
                            .seconds_left = 13,
+                           .music_controls = true,
+                           .music_playing = true,
                            .focused_id = "mood",
                            .focus_visible = true},
           .dpad_sequence = {},
@@ -465,6 +485,9 @@ SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport)
   UiState effective_state = scene.state;
   // The gallery plays the host: only the phone host has a microphone, not the desktop or a TV.
   effective_state.microphone_supported = mode == InputMode::Touch;
+  if (mode == InputMode::Pointer) {
+    effective_state.music_playing.reset(); // Windows media keys give no answer.
+  }
   LayoutResult layout = compute_layout(effective_state, viewport, mode);
   if (scene.id == "library_scrolled" && layout.library_scroll.max_scroll > 0.0F) {
     effective_state.library_scroll_offset =

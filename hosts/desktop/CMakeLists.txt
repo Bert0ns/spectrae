@@ -59,7 +59,7 @@ endif()
 if(WIN32)
   enable_language(RC)
   target_sources(spectrae_desktop PRIVATE resources/spectrae.rc)
-  target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi)
+  target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi spectrae_media_windows)
 endif()
 target_compile_definitions(spectrae_desktop PRIVATE
   SPECTRAE_DESKTOP_HAS_GL=$<BOOL:${SPECTRAE_HAS_GL}>

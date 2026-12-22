@@ -40,9 +40,14 @@ enum class IconId {
   Mood,
   More,
   Mute,
+  Pause,
   Pin,
   PinFilled,
+  Play,
+  PlayPause,
   Settings,
+  SkipNext,
+  SkipPrevious,
   Logo,
 };
 

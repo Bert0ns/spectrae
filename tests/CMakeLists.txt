@@ -89,6 +89,11 @@ if(TARGET spectrae_audio_wasapi)
   target_link_libraries(spectrae_contract_tests PRIVATE spectrae_audio_wasapi)
 endif()
 
+if(TARGET spectrae_media_windows)
+  target_sources(spectrae_contract_tests PRIVATE contract/test_media_windows_contract.cpp)
+  target_link_libraries(spectrae_contract_tests PRIVATE spectrae_media_windows)
+endif()
+
 include(Catch)
 catch_discover_tests(spectrae_unit_tests)
 catch_discover_tests(spectrae_contract_tests)

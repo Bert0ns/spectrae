@@ -97,7 +97,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 38);
+  REQUIRE(scenes.size() == 42);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -1304,7 +1304,9 @@ TEST_CASE("the dock has the sizes of the spec on a phone, a narrow phone, and a 
 }
 
 TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]") {
-  const LayoutResult desktop = controls_on(ui::desktop_viewport());
+  UiState no_music = ui::default_scenes().front().state;
+  no_music.music_controls = false;
+  const LayoutResult desktop = controls_on(ui::desktop_viewport(), no_music);
   const LayoutResult landscape = controls_on(ui::landscape_phone_viewport());
   for (const LayoutResult* layout : {&desktop, &landscape}) {
     float x = 0.0F;
@@ -1338,8 +1340,10 @@ TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]"
 }
 
 TEST_CASE("every layout shows, focuses, and reads the buttons in one order", "[ui][layout][dpad]") {
-  const std::vector<std::string> order{"favorite", "presets_drawer", "prev", "play_pause_lock",
-                                       "next",     "more",           "mood"};
+  std::vector<std::string> order{"favorite", "presets_drawer", "prev", "play_pause_lock",
+                                 "next",     "more",           "mood"};
+  const std::vector<std::string> tv_order = order;
+  order.insert(order.end(), {"music_prev", "music_play_pause", "music_next"});
   const std::array<std::string_view, 5> transport{"presets_drawer", "prev", "play_pause_lock",
                                                   "next", "more"};
   std::vector<Viewport> viewports = ui::default_viewports();
@@ -1354,14 +1358,14 @@ TEST_CASE("every layout shows, focuses, and reads the buttons in one order", "[u
         read.push_back(w.id);
       }
     }
-    CHECK(read == order);
+    CHECK(read == (vp.is_tv ? tv_order : order));
     std::vector<std::string> focus;
     for (const ui::FocusLink& link : layout.focus_links) {
       if (link.from != "fullscreen") {
         focus.push_back(link.from);
       }
     }
-    CHECK(focus == order);
+    CHECK(focus == (vp.is_tv ? tv_order : order));
     for (std::size_t i = 1; i < transport.size(); ++i) {
       const ui::Rect left = widget(layout, transport[i - 1])->rect;
       CHECK(widget(layout, transport[i])->rect.x >= left.x + left.w);
@@ -1375,6 +1379,112 @@ TEST_CASE("every layout shows, focuses, and reads the buttons in one order", "[u
       CHECK(center("play_pause_lock") ==
             Catch::Approx((center("prev") + center("next")) * 0.5F).margin(0.5));
     }
+  }
+}
+
+TEST_CASE("the music controls fit every screen and never touch another control",
+          "[ui][layout][lint][music]") {
+  const std::array<std::string_view, 3> music{"music_prev", "music_play_pause", "music_next"};
+  UiState state = ui::default_scenes().front().state;
+  state.liked = true;
+  UiState no_music = state;
+  no_music.music_controls = false;
+  std::vector<std::pair<Viewport, InputMode>> screens;
+  for (const std::uint32_t w : {320U, 360U, 390U, 480U, 599U, 600U, 640U, 680U, 740U, 800U, 840U,
+                                851U, 915U, 999U, 1000U, 1280U, 1439U, 1440U, 1920U}) {
+    for (const std::uint32_t h : {320U, 360U, 400U, 479U, 480U, 720U, 1080U}) {
+      for (const float text : {1.0F, 1.3F}) {
+        const Viewport vp{
+            .name = "v", .width = w, .height = h, .density_scale = 1.0F, .text_scale = text};
+        screens.emplace_back(vp, InputMode::Touch);
+        screens.emplace_back(vp, InputMode::Pointer);
+      }
+    }
+  }
+  for (const auto& [vp, mode] : screens) {
+    INFO(vp.width << "x" << vp.height << " text " << vp.text_scale << " mode "
+                  << static_cast<int>(mode));
+    const LayoutResult layout = ui::compute_layout(state, vp, mode);
+    CHECK(ui::lint_layout(layout).passed());
+    const ui::Rect panel = widget(layout, "transport_dock")->rect;
+    CHECK(panel.y >= 0.0F);
+    // The name keeps some room, unless the window had none for it before.
+    const float name_w = widget(layout, "preset_title")->rect.w;
+    const float name_w_without =
+        widget(ui::compute_layout(no_music, vp, mode), "preset_title")->rect.w;
+    CHECK(name_w >= std::min(name_w_without, 110.0F));
+    CHECK(widget(layout, "mood_name")->label == "Everything");
+    for (const std::string_view id : music) {
+      const ui::Rect rect = widget(layout, id)->rect;
+      CHECK(rect.x >= panel.x);
+      CHECK(rect.y >= panel.y);
+      CHECK(rect.x + rect.w <= panel.x + panel.w);
+      CHECK(rect.y + rect.h <= panel.y + panel.h);
+      for (const WidgetBox& other : layout.widgets) {
+        if (other.id == id || other.id == "transport_dock") {
+          continue;
+        }
+        INFO(id << " and " << other.id);
+        CHECK((other.rect.x + other.rect.w <= rect.x + 0.01F ||
+               rect.x + rect.w <= other.rect.x + 0.01F ||
+               other.rect.y + other.rect.h <= rect.y + 0.01F ||
+               rect.y + rect.h <= other.rect.y + 0.01F));
+      }
+    }
+  }
+}
+
+TEST_CASE("music has a labelled row, and shares one where height is short", "[ui][layout][music]") {
+  const auto below_mood = [](const LayoutResult& layout) {
+    const ui::Rect mood = widget(layout, "mood")->rect;
+    return widget(layout, "music_next")->rect.y >= mood.y + mood.h;
+  };
+  for (const Viewport& vp : {ui::mobile_viewport(), ui::narrow_phone_viewport(),
+                             ui::large_text_phone_viewport(), ui::foldable_viewport()}) {
+    INFO(vp.name);
+    const LayoutResult layout = controls_on(vp);
+    CHECK(below_mood(layout));
+    CHECK(widget(layout, "music_label")->label == "Music");
+  }
+  // Half of a split screen, and a phone in landscape.
+  CHECK_FALSE(below_mood(controls_on({"phone_split", 390, 420, 1.0F, false})));
+  const LayoutResult landscape = controls_on(ui::landscape_phone_viewport());
+  CHECK_FALSE(below_mood(landscape));
+  UiState state = ui::default_scenes().front().state;
+  state.music_controls = false;
+  CHECK(widget(landscape, "transport_dock")->rect.h ==
+        widget(controls_on(ui::landscape_phone_viewport(), state), "transport_dock")->rect.h);
+  // The desktop keeps Stay in the center beside it.
+  const LayoutResult desktop = controls_on(ui::desktop_viewport());
+  const ui::Rect stay = widget(desktop, "play_pause_lock")->rect;
+  CHECK(stay.x + stay.w / 2.0F == Catch::Approx(640.0F));
+  CHECK(widget(desktop, "music_label").has_value());
+}
+
+TEST_CASE("the play button says only what the host knows", "[ui][layout][music]") {
+  UiState state = ui::default_scenes().front().state;
+  const auto button = [&state] {
+    return *widget(controls_on(ui::mobile_viewport(), state), "music_play_pause");
+  };
+  state.music_playing = true;
+  CHECK(button().accessible_label == "Pause music");
+  CHECK(button().icon == ui::IconId::Pause);
+  state.music_playing = false;
+  CHECK(button().accessible_label == "Play music");
+  CHECK(button().icon == ui::IconId::Play);
+  state.music_playing.reset();
+  CHECK(button().accessible_label == "Play or pause music");
+  CHECK(button().icon == ui::IconId::PlayPause);
+
+  // Without support, and on TV, nothing of it is there.
+  const auto has_music = [](const LayoutResult& layout) {
+    return std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                       [](const WidgetBox& w) { return w.id.starts_with("music"); });
+  };
+  CHECK_FALSE(has_music(controls_on(ui::tv_viewport(), state)));
+  state.music_controls = false;
+  for (const Viewport& vp : ui::default_viewports()) {
+    CHECK_FALSE(has_music(controls_on(vp, state)));
   }
 }
 

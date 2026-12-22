@@ -24,6 +24,10 @@
 #include "spectrae_gl/gl.hpp"
 #endif
 
+#ifdef _WIN32
+#include "adapters/media_windows/windows_media_control.hpp"
+#endif
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -519,10 +523,16 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
   int exit_code = 0;
   try {
     const std::uint64_t seed = random_seed();
+#ifdef _WIN32
+    adapters::media_windows::WindowsMediaControl media;
+#endif
     DesktopController controller(options.fullscreen);
     controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
+#ifdef _WIN32
+    controller.set_media_control(&media);
+#endif
     if (!options.selftest && !options.frames_given) {
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
@@ -695,10 +705,16 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
   };
   try {
     SteadyClock clock;
+#ifdef _WIN32
+    adapters::media_windows::WindowsMediaControl media;
+#endif
     DesktopController controller(options.fullscreen);
     controller.set_settings(keeper.settings());
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
+#ifdef _WIN32
+    controller.set_media_control(&media);
+#endif
     if (!options.selftest && !options.frames_given) {
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);

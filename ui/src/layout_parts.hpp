@@ -37,6 +37,12 @@ struct Frame {
   }
 };
 
+// Too short for roomy layouts, such as a phone in landscape or half of a split screen.
+inline constexpr float kShortHeightDp = 480.0F;
+[[nodiscard]] inline bool is_short(const Frame& f) {
+  return f.form != FormFactor::Tv && f.safe.h < f.px(kShortHeightDp);
+}
+
 // A fill behind other widgets.
 [[nodiscard]] WidgetBox fill_box(std::string id, Rect rect, ColorRgba color, float radius);
 

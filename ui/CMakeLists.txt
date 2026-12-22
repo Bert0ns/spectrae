@@ -35,7 +35,8 @@ endforeach()
 
 # ChevronDown is chevron-down.svg.
 foreach(_icon IN ITEMS ChevronDown ChevronLeft ChevronRight ChevronUp Close Export Fullscreen Grid
-        Heart HeartFilled Hide Import Mood More Mute Pin PinFilled Settings)
+        Heart HeartFilled Hide Import Mood More Mute Pause Pin PinFilled Play
+        PlayPause Settings SkipNext SkipPrevious)
   string(REGEX REPLACE "([a-z])([A-Z])" "\\1-\\2" _file "${_icon}")
   string(TOLOWER "${_file}" _file)
   spectrae_ui_embed("${PROJECT_SOURCE_DIR}/assets/icons/ui/${_file}.svg"

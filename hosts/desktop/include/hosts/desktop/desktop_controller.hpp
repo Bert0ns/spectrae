@@ -2,6 +2,7 @@
 
 #include "app/director.hpp"
 #include "core/user_settings.hpp"
+#include "ports/i_media_control.hpp"
 #include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
@@ -101,6 +102,9 @@ public:
   // Declares that the host can listen through a microphone, so the UI offers it. Off until a host
   // says so; a stored microphone choice then shows and counts as the device's own audio.
   void set_microphone_supported(bool supported);
+  // Shows the music controls and sends them to `media`, which must outlive the controller. Null,
+  // the default, for a host that cannot control other apps.
+  void set_media_control(ports::IMediaControl* media);
   // Reports whether Android microphone permission is granted. If denied right after the user
   // requested it, opens No sound yet with Allow access (unless suppressed).
   void set_audio_permission_granted(bool granted);
@@ -242,10 +246,14 @@ private:
   void drop_motion();
   void advance_motion(double dt_seconds);
   void sync();
+  void control_music(ports::MediaCommand command);
+  void poll_music(double dt_seconds);
   void project_playback();
   void refresh_visuals();
 
   app::Director* director_ = nullptr;
+  ports::IMediaControl* media_ = nullptr;
+  double music_poll_left_ = 0.0; // Until the controls ask again whether music is playing.
   core::UserSettings settings_;
   ui::OverlayAutoHide auto_hide_;
   // Where a closing sheet goes: Settings when it was opened from there, else the controls.
