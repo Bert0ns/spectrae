@@ -63,6 +63,10 @@ android {
         release {
             // SDL and the capture bridge are reached from native code by name.
             isMinifyEnabled = false
+            // The app bundle carries these, so Play can symbolize native crash reports.
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
         }
     }
 

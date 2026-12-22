@@ -1,4 +1,4 @@
-"""`./x android`: find the toolchain and build the arm64-v8a debug or release APK."""
+"""`./x android`: find the toolchain and build the arm64-v8a APK or release app bundle."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from xlib import apk_check, common, lock, procutil, release
 ANDROID_DIR = common.REPO_ROOT / "hosts" / "android"
 ANDROID_APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
 RELEASE_APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "release" / "app-release-unsigned.apk"
+RELEASE_AAB = ANDROID_DIR / "app" / "build" / "outputs" / "bundle" / "release" / "app-release.aab"
 ANDROID_NDK_VERSION = "27.1.12297006"
 ANDROID_MIN_CMAKE = (3, 25)
 # Must match the SDL3 pin in CMakeLists.txt: Gradle compiles SDL's Java sources from this tree.
@@ -98,6 +100,19 @@ def ensure_local_properties(path: Path, sdk: Path, cmake_dir: Path) -> None:
         path.write_text("\n".join([*lines, *added]) + "\n", encoding="utf-8")
 
 
+def download(url: str, sha256: str, target: Path) -> None:
+    """Downloads `url` to `target`, which only appears once its checksum matched."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        part = Path(tmp) / target.name
+        with urllib.request.urlopen(url, timeout=120) as response:
+            part.write_bytes(response.read())
+        digest = hashlib.sha256(part.read_bytes()).hexdigest()
+        if digest != sha256:
+            raise RuntimeError(f"{target.name} checksum mismatch: {digest}")
+        part.replace(target)
+
+
 def ensure_sdl3_source(cache: Path) -> Path:
     """The SDL3 source tree shared with CMake's FetchContent, downloaded when missing."""
     target = cache / f"sdl3-{SDL3_VERSION}-src"
@@ -106,11 +121,7 @@ def ensure_sdl3_source(cache: Path) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         archive = Path(tmp) / "sdl3.tar.gz"
-        with urllib.request.urlopen(SDL3_URL, timeout=120) as response:
-            archive.write_bytes(response.read())
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if digest != SDL3_SHA256:
-            raise RuntimeError(f"SDL3 archive checksum mismatch: {digest}")
+        download(SDL3_URL, SDL3_SHA256, archive)
         extract_dir = Path(tmp) / "src"
         with tarfile.open(archive) as tar:
             tar.extractall(extract_dir, filter="data")
@@ -139,6 +150,7 @@ def gradle_command(
     system_name: str | None = None,
     release_version: release.Version | None = None,
     dev_version: str = "unknown",
+    bundle: bool = False,
 ) -> list[str]:
     sys_name = system_name if system_name is not None else platform.system()
     wrapper = ANDROID_DIR / ("gradlew.bat" if sys_name == "Windows" else "gradlew")
@@ -153,7 +165,7 @@ def gradle_command(
             [
                 f"-Pspectrae.versionName={release_version.name}",
                 f"-Pspectrae.versionCode={release_version.code}",
-                "assembleRelease",
+                "bundleRelease" if bundle else "assembleRelease",
             ]
             if release_version
             else [f"-Pspectrae.versionName={dev_version}", "assembleDebug"]
@@ -162,11 +174,17 @@ def gradle_command(
 
 
 def run_android(
-    jobs: int, release_version: release.Version | None = None
+    jobs: int, release_version: release.Version | None = None, bundle: bool = False
 ) -> tuple[int, dict[str, Any], list[str]]:
+    """Builds the APK, or with `bundle` (which needs a release version) the app bundle."""
+    # Imported here: both import this module.
+    from xlib import bundle as aab, release_package
+
     jobs = max(1, jobs)
     variant = "release" if release_version else "debug"
     built_apk = RELEASE_APK if release_version else ANDROID_APK
+    if bundle:
+        built_apk = RELEASE_AAB
     sdk = find_android_sdk()
     ndk = find_android_ndk(sdk)
     cmake_dir, cmake_version = find_cmake_dir(sdk)
@@ -200,11 +218,19 @@ def run_android(
         missing.append("CMake >= 3.25 not found: sudo apt install -y cmake (or sdkmanager)")
     if shutil.which("java") is None and not os.environ.get("JAVA_HOME"):
         missing.append("JDK 17 not found: sudo apt install -y openjdk-17-jdk-headless")
+    signed = False
+    if bundle:
+        try:
+            signed = release_package.signing_config(
+                dict(os.environ), False, aab.UPLOAD_SIGNING_VARS
+            )
+        except RuntimeError as exc:
+            missing.append(str(exc))
     if missing:
         payload["error"] = "; ".join(missing)
         report_path = common.write_json("android", payload)
         return 1, payload, [
-            "android: fail (missing toolchain)",
+            "android: fail (missing toolchain or configuration)",
             f"report: {common.rel_path(report_path)}",
             *missing[:8],
         ]
@@ -216,7 +242,11 @@ def run_android(
     cmd = [
         *procutil.throttle_prefix(include_ionice=True),
         *gradle_command(
-            jobs, cache, release_version=release_version, dev_version=source_version(cmake_dir)
+            jobs,
+            cache,
+            release_version=release_version,
+            dev_version=source_version(cmake_dir),
+            bundle=bundle,
         ),
     ]
     start = time.monotonic()
@@ -246,30 +276,49 @@ def run_android(
     log_path = common.write_log("android", log)
     payload["log"] = common.rel_path(log_path)
     ok = payload["gradle_rc"] == 0 and built_apk.is_file()
-    if ok:
+    kind = "aab" if bundle else "apk"
+    if ok and bundle:
+        assert release_version is not None
+        try:
+            built_apk = aab.finish_bundle(built_apk, release_version, sdk, cache, signed, payload)
+        except (OSError, RuntimeError, ValueError, SyntaxError, KeyError, zipfile.BadZipFile,
+                subprocess.TimeoutExpired) as exc:  # fmt: skip
+            ok = False
+            payload["error"] = str(exc)
+    elif ok:
         apk_error = apk_check.check_apk(built_apk, apk_check.find_zipalign(sdk), payload)
         if apk_error:
             ok = False
             payload["error"] = apk_error
     if ok:
-        payload["apk"] = common.rel_path(built_apk)
-        payload["apk_bytes"] = built_apk.stat().st_size
+        payload[kind] = common.rel_path(built_apk)
+        payload[f"{kind}_bytes"] = built_apk.stat().st_size
         payload["status"] = "ok"
     elif payload["gradle_rc"] == 0 and not payload["error"]:
-        payload["error"] = "gradle succeeded but produced no APK"
+        payload["error"] = f"gradle succeeded but produced no {kind.upper()}"
+    if bundle:
+        assert release_version is not None
+        payload.update(signed=signed, version=release_version.name, version_code=release_version.code)
     report_path = common.write_json("android", payload)
 
     if ok:
-        size_mb = payload["apk_bytes"] / (1024 * 1024)
+        size_mb = payload[f"{kind}_bytes"] / (1024 * 1024)
         lines = [
-            f"android: ok (arm64-v8a {variant} APK, {size_mb:.1f} MiB, jobs={jobs}, "
+            f"android: ok (arm64-v8a {variant} {kind.upper()}, {size_mb:.1f} MiB, jobs={jobs}, "
             f"{payload['duration_s']:.2f}s)",
-            f"apk: {payload['apk']}",
+            f"{kind}: {payload[kind]}",
         ]
+        if bundle:
+            assert release_version is not None
+            note = "signed with the upload key" if signed else (
+                "UNSIGNED, Play rejects it: set ANDROID_UPLOAD_* (docs/releasing.md)"
+            )
+            lines.append(f"version {release_version.name} (code {release_version.code}), {note}")
     else:
         lines = [f"android: fail ({payload['error'] or 'gradle rc=' + str(payload['gradle_rc'])})"]
     lines += [f"report: {common.rel_path(report_path)}", f"log: {common.rel_path(log_path)}"]
-    if not ok:
+    # A check that failed after a good build is already explained by the first line.
+    if not ok and payload["gradle_rc"] != 0:
         failure_lines = [
             line
             for line in log.splitlines()
@@ -287,12 +336,12 @@ def default_android_jobs(cpu_count: int | None = None) -> int:
 def cmd_android(args: argparse.Namespace) -> int:
     jobs = args.jobs if args.jobs is not None else default_android_jobs()
     release_version = None
-    if args.release:
+    if args.release or args.bundle:
         try:
             release_version = release.parse_tag(args.tag or release.DRY_RUN_TAG)
         except ValueError as exc:
             common.emit_summary([f"android: fail ({exc})"])
             return 1
-    rc, _payload, lines = run_android(jobs, release_version)
+    rc, _payload, lines = run_android(jobs, release_version, bundle=args.bundle)
     common.emit_summary(lines)
     return rc

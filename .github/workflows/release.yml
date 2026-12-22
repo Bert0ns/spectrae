@@ -171,10 +171,11 @@ jobs:
             ~/.gradle/wrapper
             ~/.gradle/caches/modules-2
           key: ${{ runner.os }}-release-android-${{ hashFiles('CMakeLists.txt', 'hosts/android/**/*.gradle.kts', 'hosts/android/gradle/wrapper/gradle-wrapper.properties') }}
+      # Google's Maven repository sometimes does not answer, so try a second time.
       - name: Build the release APK
         env:
           TAG: ${{ needs.plan.outputs.tag }}
-        run: ./x android --release --tag "$TAG"
+        run: ./x android --release --tag "$TAG" || { sleep 30; ./x android --release --tag "$TAG"; }
       - name: Sign, verify 16 KB alignment, and package
         env:
           TAG: ${{ needs.plan.outputs.tag }}
