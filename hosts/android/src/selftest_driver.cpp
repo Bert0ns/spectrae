@@ -86,7 +86,7 @@ bool SelftestDriver::end_frame(const FrameInfo& info) {
   }
   const core::SpectrumSnapshot& spectrum = info.director.latest_spectrum();
   test_.add_spectrum(spectrum.rms, spectrum.beat_detected);
-  test_.add_frame(info.interval_seconds, info.render_ms, info.overlay_visible);
+  test_.add_frame(info.interval_seconds, info.render_ms, info.overlay_visible, info.work);
   if (!test_.finished()) {
     return false;
   }

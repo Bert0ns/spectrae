@@ -134,6 +134,7 @@ void BackgroundImages::collect() {
       broken_.insert(std::move(key));
       continue;
     }
+    ++decoded_;
     bytes_ += image->rgba.size();
     images_.emplace_front(std::move(key), std::move(*image));
     index_.emplace(images_.front().first, images_.begin());

@@ -151,6 +151,26 @@ std::size_t MeteredAudioSource::read(std::span<float> out) {
   return count;
 }
 
+bool MeteredEngine::load_preset(const ports::PresetRef& preset,
+                                const ports::Transition& transition) {
+  const auto start = std::chrono::steady_clock::now();
+  const bool loaded = inner_->load_preset(preset, transition);
+  work_.load_ms += elapsed_ms(start);
+  ++work_.preset_loads;
+  return loaded;
+}
+
+void MeteredEngine::render_frame(const core::FrameTime& time, const ports::RenderTarget& target) {
+  const auto start = std::chrono::steady_clock::now();
+  inner_->render_frame(time, target);
+  work_.render_ms += elapsed_ms(start);
+}
+
+double elapsed_ms(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+      .count();
+}
+
 core::WavData make_synthetic_audio(double duration_seconds) {
   const core::SignalFormat format{48000, 2, std::max(duration_seconds, 0.5)};
   core::WavData clicks = core::generate_click_track(format, 120.0, 0.8F);

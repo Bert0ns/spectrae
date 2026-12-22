@@ -38,6 +38,7 @@ public:
     std::uint32_t height = 0;
     double display_hz = 0.0;
     bool overlay_visible = false;
+    FrameWork work;
   };
   // Records the presented frame. Returns true when the host should quit.
   bool end_frame(const FrameInfo& info);

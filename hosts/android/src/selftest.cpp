@@ -66,7 +66,64 @@ std::optional<Selftest::Screen> scripted_screen(ui::UiScreen screen) {
   }
 }
 
+std::string_view screen_name(ui::UiScreen screen) {
+  const std::optional<Selftest::Screen> scripted = scripted_screen(screen);
+  return scripted ? kScreenNames[static_cast<std::size_t>(*scripted)] : "other";
+}
+
+// By FrameEvent, then the name for a frame no event explains.
+constexpr std::array<std::string_view, static_cast<std::size_t>(FrameEvent::Count) + 1> kCauseNames{
+    "engine_switch", "preset_load", "screen_change", "thumbnail",
+    "scale_change",  "pixel_probe", "none"};
+
+std::size_t cause_index(const FrameAttribution& attribution) {
+  return static_cast<std::size_t>(attribution.cause.value_or(FrameEvent::Count));
+}
+
+std::string event_list(std::uint32_t events) {
+  std::string out;
+  for (std::size_t i = 0; i < static_cast<std::size_t>(FrameEvent::Count); ++i) {
+    if ((events >> i & 1U) != 0U) {
+      out += (out.empty() ? "" : ", ") + desktop::json_string(kCauseNames[i]);
+    }
+  }
+  return "[" + out + "]";
+}
+
 } // namespace
+
+FrameAttribution attribute_frame(const FrameWork& work, const FrameWork& previous,
+                                 double interval_ms) {
+  struct Event {
+    bool happened;
+    double ms;
+  };
+  const bool switched = work.engine_switches != previous.engine_switches;
+  const std::array<Event, static_cast<std::size_t>(FrameEvent::Count)> events{{
+      {switched, work.load_ms},
+      {!switched && work.preset_loads > 0U, work.load_ms},
+      {work.screen != previous.screen, work.input_ms + work.overlay_ms},
+      {work.image_uploads > 0U || work.images_decoded > 0U, work.upload_ms},
+      // The engine resizes its targets inside render_frame.
+      {work.scale != previous.scale, work.engine_ms},
+      {work.probe_ms > 0.0, work.probe_ms},
+  }};
+  FrameAttribution out;
+  double longest = 0.0;
+  for (std::size_t i = 0; i < events.size(); ++i) {
+    if (!events[i].happened) {
+      continue;
+    }
+    out.events |= 1U << i;
+    if (events[i].ms > longest) {
+      longest = events[i].ms;
+      if (longest >= 0.5 * interval_ms) {
+        out.cause = static_cast<FrameEvent>(i);
+      }
+    }
+  }
+  return out;
+}
 
 SelftestArgs parse_selftest_args(std::span<const char* const> argv) {
   SelftestArgs args;
@@ -239,7 +296,23 @@ void Selftest::add_spectrum(float rms, bool beat) {
   beats_ += beat ? 1U : 0U;
 }
 
-void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay_visible) {
+void Selftest::add_slow_frame(const SlowFrame& frame) {
+  if (slow_frames_.size() < kSlowFrames) {
+    slow_frames_.push_back(frame);
+    return;
+  }
+  const auto fastest =
+      std::min_element(slow_frames_.begin(), slow_frames_.end(),
+                       [](const auto& a, const auto& b) { return a.interval_ms < b.interval_ms; });
+  if (frame.interval_ms > fastest->interval_ms) {
+    *fastest = frame;
+  }
+}
+
+void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay_visible,
+                         const FrameWork& work) {
+  const FrameAttribution attribution =
+      attribute_frame(work, previous_work_, interval_seconds * 1000.0);
   if (frames_ >= kWarmupFrames) {
     interval_ms_.push_back(interval_seconds * 1000.0);
     render_ms_.push_back(render_ms);
@@ -250,6 +323,13 @@ void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay
           static_cast<std::uint64_t>(std::llround(interval_seconds / kTargetFrameSeconds) - 1);
     }
     dropped_frames_ += dropped;
+    dropped_by_cause_[cause_index(attribution)] += dropped;
+    add_slow_frame({.frame = frames_,
+                    .interval_ms = interval_seconds * 1000.0,
+                    .render_ms = render_ms,
+                    .work = work,
+                    .attribution = attribution,
+                    .previous_events = previous_events_});
     if (screen_) {
       ScreenTimes& times = screen_times_[static_cast<std::size_t>(*screen_)];
       times.interval_ms.push_back(interval_seconds * 1000.0);
@@ -261,6 +341,8 @@ void Selftest::add_frame(double interval_seconds, double render_ms, bool overlay
       overlay_dropped_frames_ += dropped;
     }
   }
+  previous_work_ = work;
+  previous_events_ = attribution.events;
   ++frames_;
   seconds_ += interval_seconds;
   ++(overlay_visible ? overlay_visible_frames_ : overlay_hidden_frames_);
@@ -356,6 +438,34 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
     os << "}";
   }
   os << "},\n";
+  os << "  \"slow_frames\": {\"dropped_by_cause\": {";
+  for (std::size_t i = 0; i < dropped_by_cause_.size(); ++i) {
+    os << (i == 0 ? "" : ", ") << json_string(kCauseNames[i]) << ": " << dropped_by_cause_[i];
+  }
+  os << "}, \"slowest\": [";
+  std::vector<SlowFrame> slowest = slow_frames_;
+  std::sort(slowest.begin(), slowest.end(),
+            [](const auto& a, const auto& b) { return a.interval_ms > b.interval_ms; });
+  for (std::size_t i = 0; i < slowest.size(); ++i) {
+    const SlowFrame& slow = slowest[i];
+    const FrameWork& w = slow.work;
+    os << (i == 0 ? "\n    " : ",\n    ") << "{\"frame\": " << slow.frame
+       << ", \"frame_ms\": " << json_number(slow.interval_ms)
+       << ", \"render_ms\": " << json_number(slow.render_ms)
+       << ", \"cause\": " << json_string(kCauseNames[cause_index(slow.attribution)])
+       << ", \"events\": " << event_list(slow.attribution.events)
+       << ", \"previous_events\": " << event_list(slow.previous_events)
+       << ", \"screen\": " << json_string(screen_name(w.screen))
+       << ", \"scale\": " << json_number(w.scale) << ", \"preset_loads\": " << w.preset_loads
+       << ", \"image_uploads\": " << w.image_uploads << ", \"images_decoded\": " << w.images_decoded
+       << ", \"ms\": {\"cpu\": " << json_number(w.cpu_ms)
+       << ", \"swap\": " << json_number(w.swap_ms) << ", \"input\": " << json_number(w.input_ms)
+       << ", \"load\": " << json_number(w.load_ms) << ", \"engine\": " << json_number(w.engine_ms)
+       << ", \"overlay\": " << json_number(w.overlay_ms)
+       << ", \"upload\": " << json_number(w.upload_ms) << ", \"probe\": " << json_number(w.probe_ms)
+       << "}}";
+  }
+  os << (slowest.empty() ? "" : "\n  ") << "]},\n";
   os << "  \"audio\": {\n";
   os << "    \"mode\": " << json_string(device.capture_mode) << ",\n";
   os << "    \"reason\": " << json_string(device.capture_reason) << ",\n";

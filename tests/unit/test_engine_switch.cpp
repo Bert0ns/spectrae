@@ -1,12 +1,15 @@
 #include "hosts/desktop/engine_switch.hpp"
+#include "hosts/desktop/host_support.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace spectrae {
@@ -115,6 +118,64 @@ TEST_CASE("settings reach both engines", "[desktop][engine-switch]") {
   CHECK(rig.milkdrop.bass_percent == 150);
   CHECK(rig.native.bass_percent == 150);
   CHECK(rig.milkdrop.mesh_width == 48U);
+}
+
+TEST_CASE("the metered engine passes calls through and times loads and frames",
+          "[desktop][metered-engine]") {
+  class SlowEngine final : public ports::IVisualizerEngine {
+  public:
+    explicit SlowEngine(Log& log) : log_(log) {}
+    [[nodiscard]] ports::EngineCapabilities capabilities() const override {
+      return {"slow", true, true};
+    }
+    void submit_audio(const core::AudioFrame& frame) override {
+      log_.first_samples.push_back(frame.interleaved_pcm.front());
+    }
+    bool load_preset(const ports::PresetRef& preset, const ports::Transition&) override {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      log_.loaded.push_back(preset.id);
+      return preset.id != "broken";
+    }
+    void render_frame(const core::FrameTime& time, const ports::RenderTarget&) override {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      log_.rendered_at.push_back(time.seconds);
+    }
+    void set_mesh_size(std::uint32_t width, std::uint32_t) override {
+      log_.mesh_width = width;
+    }
+    void set_bass_reaction_percent(int percent) override {
+      log_.bass_percent = percent;
+    }
+
+  private:
+    Log& log_;
+  };
+
+  Log log;
+  hosts::desktop::EngineWork work;
+  hosts::desktop::MeteredEngine engine(std::make_unique<SlowEngine>(log), work);
+  CHECK(engine.capabilities().name == "slow");
+  CHECK(engine.load_preset({"a", "a.milk"}, {}));
+  CHECK(work.preset_loads == 1U);
+  CHECK(work.load_ms >= 5.0);
+  CHECK(work.render_ms == 0.0);
+  CHECK_FALSE(engine.load_preset({"broken", "broken.milk"}, {}));
+  CHECK(work.preset_loads == 2U); // A failed load takes time too.
+  CHECK(log.loaded == std::vector<std::string>{"a", "broken"});
+
+  const double load_ms = work.load_ms;
+  engine.render_frame({3.0, 1.0, 1U}, {0U, 64U, 64U});
+  CHECK(work.render_ms >= 2.0);
+  CHECK(work.load_ms == load_ms);
+  CHECK(log.rendered_at == std::vector<double>{3.0});
+
+  const std::array<float, 2> pcm{0.5F, 0.5F};
+  engine.submit_audio({pcm, 48000U, 2U});
+  engine.set_mesh_size(48U, 32U);
+  engine.set_bass_reaction_percent(150);
+  CHECK(log.first_samples == std::vector<float>{0.5F});
+  CHECK(log.mesh_width == 48U);
+  CHECK(log.bass_percent == 150);
 }
 
 } // namespace

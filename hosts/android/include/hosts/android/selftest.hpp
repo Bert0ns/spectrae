@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hosts/desktop/desktop_controller.hpp"
+#include "ui/ui_state.hpp"
 
 #include <array>
 #include <cstddef>
@@ -16,7 +17,7 @@
 // only arrives as arguments, so desktop unit tests cover it.
 namespace spectrae::hosts::android {
 
-inline constexpr int kSelftestSchema = 1;
+inline constexpr int kSelftestSchema = 2;
 
 struct SelftestOptions {
   // The run ends once both are reached.
@@ -57,6 +58,46 @@ struct SelftestDevice {
   std::uint64_t stale_dropped_frames = 0;
 };
 
+// How long the render thread spent on each kind of work in one frame, as the host timed it.
+struct FrameWork {
+  double cpu_ms = 0.0;            // The whole frame up to the swap; the parts below are inside it.
+  double swap_ms = 0.0;           // SDL_GL_SwapWindow, which also waits for vsync and the GPU.
+  double input_ms = 0.0;          // The scripted input, without the preset loads it caused.
+  double load_ms = 0.0;           // IVisualizerEngine::load_preset.
+  double engine_ms = 0.0;         // IVisualizerEngine::render_frame.
+  double overlay_ms = 0.0;        // Drawing the overlay, without the uploads.
+  double upload_ms = 0.0;         // Turning thumbnails and the logo into textures.
+  double probe_ms = 0.0;          // The selftest's own pixel readback.
+  std::uint64_t preset_loads = 0; // Failed ones included.
+  std::uint64_t image_uploads = 0;
+  std::uint64_t images_decoded = 0; // Thumbnails the decoder thread handed over.
+  // The state after the frame. A difference from the frame before is an event.
+  ui::UiScreen screen = ui::UiScreen::None;
+  std::uint64_t engine_switches = 0; // Running total.
+  double scale = 1.0;                // Internal resolution.
+};
+
+// What can happen in a frame, in report order.
+enum class FrameEvent : std::uint8_t {
+  EngineSwitch, // A preset load that also changed the engine.
+  PresetLoad,
+  ScreenChange, // The overlay or a sheet opened, closed, or changed.
+  Thumbnail,    // An image was handed over by the decoder thread or uploaded.
+  ScaleChange,
+  PixelProbe,
+  Count
+};
+
+struct FrameAttribution {
+  std::uint32_t events = 0; // Bit 1 << FrameEvent for each event of the frame.
+  // The event with the longest measured work, if that is at least half of the interval. An event
+  // that merely happened in a slow frame is not its cause.
+  std::optional<FrameEvent> cause;
+};
+
+[[nodiscard]] FrameAttribution attribute_frame(const FrameWork& work, const FrameWork& previous,
+                                               double interval_ms);
+
 class Selftest {
 public:
   // Frames left out of the timing statistics while shaders compile and capture starts.
@@ -66,6 +107,8 @@ public:
   static constexpr double kTargetFrameSeconds = 1.0 / 60.0;
   // A sample pixel is black when no channel exceeds this.
   static constexpr std::uint8_t kBlackLevel = 8;
+  // How many of the slowest measured frames the report details.
+  static constexpr std::size_t kSlowFrames = 12;
   // A visual the script just changed to may start dark: black samples this soon after are counted
   // apart and do not fail the run.
   static constexpr double kSettleSeconds = 1.0;
@@ -87,8 +130,10 @@ public:
   // One render-thread read of the capture ring; an empty span is an underrun.
   void add_audio(std::span<const float> interleaved, std::uint32_t channels);
   void add_spectrum(float rms, bool beat);
-  // `interval_seconds` is present to present; `render_ms` is the CPU and GPU work of the frame.
-  void add_frame(double interval_seconds, double render_ms, bool overlay_visible);
+  // `interval_seconds` is present to present and `work` what the render thread did in it;
+  // `render_ms` is the CPU and GPU work of the frame.
+  void add_frame(double interval_seconds, double render_ms, bool overlay_visible,
+                 const FrameWork& work = {});
   // True for the frame that opens the measured window, so the host can snapshot its counters.
   [[nodiscard]] bool measurement_starts() const {
     return frames_ == kWarmupFrames;
@@ -112,7 +157,17 @@ private:
     std::uint64_t dropped_frames = 0;
   };
 
+  struct SlowFrame {
+    std::uint64_t frame = 0;
+    double interval_ms = 0.0;
+    double render_ms = 0.0;
+    FrameWork work;
+    FrameAttribution attribution;
+    std::uint32_t previous_events = 0; // The GPU can stall a frame after the work that caused it.
+  };
+
   [[nodiscard]] double progress() const;
+  void add_slow_frame(const SlowFrame& frame);
 
   SelftestOptions options_;
   std::uint64_t frames_ = 0;
@@ -131,6 +186,12 @@ private:
   std::vector<double> overlay_interval_ms_;
   std::vector<double> overlay_render_ms_;
   std::uint64_t overlay_dropped_frames_ = 0;
+
+  FrameWork previous_work_;
+  std::uint32_t previous_events_ = 0;
+  std::vector<SlowFrame> slow_frames_; // The kSlowFrames slowest, unordered.
+  // By FrameEvent, and last those without a cause.
+  std::array<std::uint64_t, static_cast<std::size_t>(FrameEvent::Count) + 1> dropped_by_cause_{};
 
   std::uint64_t audio_reads_ = 0;
   std::uint64_t underruns_ = 0;

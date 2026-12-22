@@ -84,7 +84,7 @@ class FakeAdb:
                 return 1, "cat: No such file or directory\n"
             return 0, json.dumps({**self.report, "run_id": self.run_id})
         if "thermalservice" in args:
-            return 0, "IsStatusOverride: false\nThermal Status: 1\n"
+            return 0, f"IsStatusOverride: false\nThermal Status: {2 if self.run_id else 1}\n"
         if "pidof" in args:
             return (0, "42\n") if self.alive else (1, "")
         if "screencap" in args:
@@ -153,7 +153,8 @@ class HwPhoneTest(unittest.TestCase):
         for key in ("mode", "callbacks_per_second", "underruns", "nonzero_frame_ratio", "peak", "rms"):
             self.assertIn(key, payload["audio"])
         self.assertTrue(payload["clean_exit"])
-        self.assertEqual(payload["thermal_status"], 1)
+        self.assertEqual((payload["thermal_status_start"], payload["thermal_status"]), (1, 2))
+        self.assertEqual(payload["selftest"]["slow_frames"]["slowest"][0]["cause"], "preset_load")
         self.assertEqual((self.out / "hw_phone.png").read_bytes(), PNG)
         self.assertIn("hw phone: ok (SM-F966B, API 37", lines[0])
         self.assertIn(
@@ -161,6 +162,12 @@ class HwPhoneTest(unittest.TestCase):
             "settings 12.0 (0), library 13.4 (1)",
             lines,
         )
+        self.assertIn(
+            "dropped by cause: preset_load 1, none 1; slowest: 35.6 ms preset_load (load 27.9), "
+            "26.1 ms none (swap 22.5); thermal 1 -> 2",
+            lines,
+        )
+        self.assertTrue(lines[-1].startswith("report: "))
 
     def test_uses_adb_exe_with_a_windows_path_and_no_appops(self) -> None:
         fake = FakeAdb()

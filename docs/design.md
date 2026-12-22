@@ -243,20 +243,24 @@ It picks `--serial`, `ANDROID_SERIAL`, or the only attached non-emulator, builds
 
 It exits non-zero when: there is no device or several, install or permission fails, the report does not arrive in time or the app exits first, the device report has failures (all-black or frozen samples, too few frames, overlay not shown and hidden, a startup or frame exception), `--engine projectm` or `native` was requested and the report names the other engine (a mid-run fallback), FPS is below 50 or p95 frame time above 25 ms, no capture backend started, the audio signal is missing (peak below 0.02, fewer than 10% non-zero frames, or under 1 callback/s; a warning with `--allow-silence`), there is no screenshot, the app does not exit cleanly, or the log has a crash of the app.
 
-`out/hw_phone.json` holds `status`, `failures`, `warnings`, `device` (`serial`, `manufacturer`, `model`, `android`, `api_level`, `abi`), `screenshot`, `log`, `clean_exit`, `thermal_status`, `fatal_errors`, copies of `gl_renderer`, `engine`, `fps`, `frame_ms`, `dropped_frames`, `audio`, and `video`, and the whole device report as `selftest` (`schema` 1):
+`out/hw_phone.json` holds `status`, `failures`, `warnings`, `device` (`serial`, `manufacturer`, `model`, `android`, `api_level`, `abi`), `screenshot`, `log`, `clean_exit`, `thermal_status_start` and `thermal_status` (Android's 0 to 6, before the app starts and when the report arrives), `fatal_errors`, copies of `gl_renderer`, `engine`, `fps`, `frame_ms`, `dropped_frames`, `audio`, and `video`, and the whole device report as `selftest` (`schema` 2):
 
 | Device report field | Meaning |
 |---|---|
 | `frames_rendered`, `duration_s`, `fps` | Run length; FPS over the frames after a 30-frame warmup, as are the timings below |
-| `frame_ms`, `render_ms` | p50, p95, p99 of present-to-present time and of the frame cost fed to the governor (max of engine-tick CPU time and the newest timer-query GPU time) |
+| `frame_ms`, `render_ms` | p50, p95, p99 of present-to-present time (swap return to swap return) and of the frame cost fed to the governor (max of engine-tick CPU time and the newest timer-query GPU time) |
 | `dropped_frames` | 60 FPS refreshes missed by frames longer than 25 ms |
 | `overlay.dropped_frames`, `overlay.frame_ms`, `overlay.render_ms` | The same for the frames that showed the overlay |
 | `screens.<name>.frames`, `dropped_frames`, `frame_ms` | The same per scripted screen: `visual`, `controls`, `mood`, `settings`, `library` |
+| `slow_frames.dropped_by_cause` | `dropped_frames` split by cause, see below; `none` is a dropped frame no event explains |
+| `slow_frames.slowest` | The 12 slowest frames: `frame`, `frame_ms`, `render_ms`, `cause`, `events`, `previous_events` (of the frame before, whose GPU work can stall this one), `screen`, `scale`, `preset_loads`, `image_uploads`, `images_decoded`, and `ms`, the measured render-thread time: `cpu` (the whole frame up to the swap), `swap`, and the parts of `cpu`: `input` (the script), `load` (`load_preset`), `engine` (`render_frame`), `overlay`, `upload` (images), `probe` (the selftest's readback) |
 | `audio.mode`, `audio.reason` | `visualizer`, `playback`, `mic`, or `none`, and why |
 | `audio.callbacks_per_second` | Capture blocks delivered |
 | `audio.underruns`, `audio.reads` | Render reads that found the ring empty (normal for the roughly 20 Hz `Visualizer`) |
 | `audio.nonzero_frame_ratio`, `peak`, `rms`, `max_spectrum_rms`, `beats` | Signal the renderer read and how the analyzer reacted |
 | `video.samples`, `non_black_samples`, `mean_luma`, `mean_delta`, `max_delta`, `settling_black_samples` | Visualization samples, the change between them, and the black ones excused right after a scripted change |
+
+A slow frame has the events `engine_switch`, `preset_load`, `screen_change`, `thumbnail` (decoded off the render thread and handed over, or uploaded), `scale_change`, and `pixel_probe`. Its `cause` is the event with the longest measured work, and only when that work took at least half of the frame; otherwise it is `none`, and `ms` shows where the time went. `MeteredEngine` times the engine, `GlOverlayRenderer::Stats` the uploads. Compare runs only at the same thermal status: a warm phone (status 2) is a few FPS slower.
 
 ### Phone verification
 
