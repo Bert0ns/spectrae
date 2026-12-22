@@ -93,7 +93,7 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 ### Icons
 
-[`assets/icons/ui/`](../../assets/icons/ui/): 23 icons, 24x24 view box, 2 dp white stroke, round caps; the music icons are also filled, which sets them apart from the chevrons. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out, and the status bar icon has three thicker bars because five blur at 24 dp. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
+[`assets/icons/ui/`](../../assets/icons/ui/): 23 icons, 24x24 view box, 2 dp white stroke, round caps; the music icons are also filled, which sets them apart from the chevrons. Tint them in code. The app logo is `assets/icons/spectrae_foreground.svg`; it keeps its own colors. It is a spectre with a spectrum for a face: five equalizer bars from violet to orange (`#7A2BE0`, `#B5269E`, `#DB2B62`, `#E8481F`, `#E07400`) on a white body whose hem is a sound wave. The Android launcher icon is the same drawing on `solid`. The themed icon is one color with the bars cut out. Icon files must not use `clipPath` or masks, which the rasterizer ignores.
 
 ## Form factors
 

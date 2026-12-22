@@ -2051,7 +2051,7 @@ TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][la
       .bass_reaction_percent = 140,
       .fps = 120.0F,
       .internal_scale = 0.75F,
-      .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+      .audio_source_label = "AUDIO: VISUALIZER(0)",
   };
   for (const Viewport& vp : ui::default_viewports()) {
     INFO("viewport=" << vp.name);
@@ -2118,7 +2118,7 @@ TEST_CASE("Settings Listening to row reflects permission loss and fallback sourc
   CHECK(widget(missing, "settings_listening")->label == "Allow");
   CHECK(ui::lint_layout(missing).passed());
 
-  // Android fallback from PlaybackCapture to Visualizer(0).
+  // Android fallback from the microphone to Visualizer(0).
   UiState android_fallback{
       .screen = UiScreen::Settings,
       .audio_source = core::AudioInput::Device,

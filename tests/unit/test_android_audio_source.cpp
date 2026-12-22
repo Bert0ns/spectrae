@@ -106,10 +106,6 @@ TEST_CASE("capture mode drives the source label and fallback banner", "[audio][a
   REQUIRE(source.audio_source_label() == "AUDIO: NONE");
   REQUIRE(source.status_banner().empty());
 
-  source.set_capture_mode(AndroidCaptureMode::PlaybackCapture);
-  REQUIRE(source.audio_source_label() == "AUDIO: PLAYBACK CAPTURE");
-  REQUIRE(source.status_banner().empty());
-
   // Visualizer(0) is the ADR-0003 default: no fallback banner.
   source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, std::string(kDefaultModeReason));
   REQUIRE(source.audio_source_label() == "AUDIO: VISUALIZER(0)");
@@ -118,20 +114,21 @@ TEST_CASE("capture mode drives the source label and fallback banner", "[audio][a
   source.set_capture_mode(AndroidCaptureMode::VisualizerSession0);
   REQUIRE(source.status_banner().empty());
 
-  // A downgrade from playback capture reports a status string without the old FALLBACK prefix.
-  source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, "playback capture is silent");
+  // A fallback from the microphone reports a status string without the old FALLBACK prefix.
+  source.set_capture_mode(AndroidCaptureMode::VisualizerSession0, "microphone unavailable");
   REQUIRE(source.audio_source_label() == "AUDIO: VISUALIZER(0)");
   REQUIRE(source.status_banner() == "Visualizer API active");
-  REQUIRE(source.mode_reason() == "playback capture is silent");
+  REQUIRE(source.mode_reason() == "microphone unavailable");
 
   source.set_capture_mode(AndroidCaptureMode::Microphone);
   REQUIRE(source.audio_source_label() == "AUDIO: MICROPHONE");
   REQUIRE(source.status_banner() == "Microphone capture active");
   REQUIRE(source.mode_reason().empty());
 
-  source.set_capture_mode(AndroidCaptureMode::PlaybackCapture);
+  source.set_capture_mode(AndroidCaptureMode::None);
+  REQUIRE(source.audio_source_label() == "AUDIO: NONE");
   REQUIRE(source.status_banner().empty());
-  REQUIRE(source.stats().mode_switches == 4U);
+  REQUIRE(source.stats().mode_switches == 3U);
 }
 
 TEST_CASE("mark_finished ends the stream until reset", "[audio][android]") {

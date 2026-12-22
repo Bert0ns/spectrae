@@ -142,8 +142,6 @@ std::string AndroidAudioSource::mode_reason() const {
 
 std::string_view AndroidAudioSource::audio_source_label() const noexcept {
   switch (capture_mode()) {
-  case AndroidCaptureMode::PlaybackCapture:
-    return "AUDIO: PLAYBACK CAPTURE";
   case AndroidCaptureMode::VisualizerSession0:
     return "AUDIO: VISUALIZER(0)";
   case AndroidCaptureMode::Microphone:
@@ -164,7 +162,6 @@ std::string_view AndroidAudioSource::status_banner() const noexcept {
   case AndroidCaptureMode::Microphone:
     return "Microphone capture active";
   case AndroidCaptureMode::None:
-  case AndroidCaptureMode::PlaybackCapture:
     break;
   }
   return {};

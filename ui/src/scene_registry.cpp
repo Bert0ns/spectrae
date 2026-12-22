@@ -101,7 +101,7 @@ std::vector<SceneSpec> default_scenes() {
       .ring_progress = 0.35F,
       .music_controls = true,
       .music_playing = true,
-      .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+      .audio_source_label = "AUDIO: VISUALIZER(0)",
   };
   const auto scene = [&playing](std::string id, std::string description, auto change) {
     UiState state = playing;
@@ -331,7 +331,7 @@ std::vector<SceneSpec> default_scenes() {
                   .exportable_count = 5,
                   .fps = 120.0F,
                   .internal_scale = 1.0F,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .focused_id = "settings_hide",
               },
           .dpad_sequence = {},
@@ -350,7 +350,7 @@ std::vector<SceneSpec> default_scenes() {
                   .fps = 120.0F,
                   .internal_scale = 1.0F,
                   .show_performance = true,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .app_info = app_info,
                   .focused_id = "settings_about",
               },
@@ -364,7 +364,7 @@ std::vector<SceneSpec> default_scenes() {
                   .screen = UiScreen::Settings,
                   .message = UiMessage::Restored,
                   .custom_message = "Restored 12 visuals",
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .settings_scroll_offset = 100000.0F,
                   .focused_id = "undo",
               },
@@ -376,7 +376,7 @@ std::vector<SceneSpec> default_scenes() {
           .state =
               UiState{
                   .screen = UiScreen::Settings,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .settings_scroll_offset = 100000.0F,
                   .focused_id = "settings_performance",
               },
@@ -429,7 +429,7 @@ std::vector<SceneSpec> default_scenes() {
               UiState{
                   .screen = UiScreen::SoundSource,
                   .audio_source = core::AudioInput::Device,
-                  .audio_source_label = "AUDIO: PLAYBACK CAPTURE",
+                  .audio_source_label = "AUDIO: VISUALIZER(0)",
                   .focused_id = "sound_device_0",
               },
           .dpad_sequence = {},
