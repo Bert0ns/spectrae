@@ -38,6 +38,7 @@ Run checks through `./x` (at most 10 summary lines; full logs and JSON in `out/`
 - `./x test [--filter <pattern>]`: run deterministic unit and contract tests.
 - `./x gallery`: render headless UI gallery (desktop, mobile, TV) and run layout lints.
 - `./x react`: verify headless audio reactivity and frame sanity against fixtures.
+- `./x framerate [--filter <text>]`: compare the bundled presets at 30, 120, and 180 fps with 60 fps (minutes).
 - `./x check`: full local PR gate (`lint-deps`, format, `build`, `test`, `gallery`, `react`).
 - `./x android [--jobs N] [--release]`: build the `arm64-v8a` debug (or unsigned release) APK from `hosts/android/` (Gradle + NDK, throttled like `./x build`).
 - `./x release plan|package|checksums`: version, package, and verify tagged releases (see [`docs/releasing.md`](docs/releasing.md)).

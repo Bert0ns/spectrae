@@ -24,6 +24,7 @@ struct Log {
   std::vector<float> first_samples;
   std::uint32_t mesh_width = 0;
   int bass_percent = 100;
+  bool catch_up = true;
 };
 
 class LoggingEngine final : public ports::IVisualizerEngine {
@@ -52,6 +53,9 @@ public:
   }
   void set_bass_reaction_percent(int percent) override {
     log_.bass_percent = percent;
+  }
+  void set_catch_up(bool allowed) override {
+    log_.catch_up = allowed;
   }
 
 private:
@@ -115,9 +119,12 @@ TEST_CASE("settings reach both engines", "[desktop][engine-switch]") {
   SwitchRig rig;
   rig.engine.set_bass_reaction_percent(150);
   rig.engine.set_mesh_size(48U, 32U);
+  rig.engine.set_catch_up(false);
   CHECK(rig.milkdrop.bass_percent == 150);
   CHECK(rig.native.bass_percent == 150);
   CHECK(rig.milkdrop.mesh_width == 48U);
+  CHECK_FALSE(rig.milkdrop.catch_up);
+  CHECK_FALSE(rig.native.catch_up);
 }
 
 TEST_CASE("the metered engine passes calls through and times loads and frames",
@@ -146,6 +153,9 @@ TEST_CASE("the metered engine passes calls through and times loads and frames",
     void set_bass_reaction_percent(int percent) override {
       log_.bass_percent = percent;
     }
+    void set_catch_up(bool allowed) override {
+      log_.catch_up = allowed;
+    }
 
   private:
     Log& log_;
@@ -173,9 +183,11 @@ TEST_CASE("the metered engine passes calls through and times loads and frames",
   engine.submit_audio({pcm, 48000U, 2U});
   engine.set_mesh_size(48U, 32U);
   engine.set_bass_reaction_percent(150);
+  engine.set_catch_up(false);
   CHECK(log.first_samples == std::vector<float>{0.5F});
   CHECK(log.mesh_width == 48U);
   CHECK(log.bass_percent == 150);
+  CHECK_FALSE(log.catch_up);
 }
 
 } // namespace

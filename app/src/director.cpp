@@ -122,9 +122,17 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   }
   leave_stopped_preset();
 
-  const ResolutionDecision decision = (block && observed_gpu_ms > 0.0)
-                                          ? governor_.observe(static_cast<float>(observed_gpu_ms))
-                                          : governor_.current();
+  // Above 60 fps only some frames run an animation step, so of the frames that share a sample the
+  // dearest counts. A cost of 0 means that the ones before it no longer do.
+  pending_cost_ms_ = observed_gpu_ms > 0.0 ? std::max(pending_cost_ms_, observed_gpu_ms) : 0.0;
+  const ResolutionDecision decision =
+      (block && pending_cost_ms_ > 0.0)
+          ? governor_.observe(static_cast<float>(std::exchange(pending_cost_ms_, 0.0)))
+          : governor_.current();
+  if (engine_ != nullptr && catch_up_ != governor_.catch_up()) {
+    catch_up_ = governor_.catch_up();
+    engine_->set_catch_up(catch_up_);
+  }
   result.resolution = decision;
   result.mesh_updated = sync_mesh_size(decision);
 

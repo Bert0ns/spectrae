@@ -62,4 +62,9 @@ void EngineSwitch::set_bass_reaction_percent(int percent) {
   native_->set_bass_reaction_percent(percent);
 }
 
+void EngineSwitch::set_catch_up(bool allowed) {
+  milkdrop_->set_catch_up(allowed);
+  native_->set_catch_up(allowed);
+}
+
 } // namespace spectrae::hosts::desktop

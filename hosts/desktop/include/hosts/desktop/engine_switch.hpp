@@ -28,6 +28,7 @@ public:
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
   void set_bass_reaction_percent(int percent) override;
+  void set_catch_up(bool allowed) override;
 
   [[nodiscard]] bool native_shown() const {
     return shown_ == native_.get();

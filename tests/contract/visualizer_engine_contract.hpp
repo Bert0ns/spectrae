@@ -52,6 +52,9 @@ inline void run_visualizer_engine_contract(ports::IVisualizerEngine& engine,
     engine.set_bass_reaction_percent(percent);
   }
 
+  engine.set_catch_up(false);
+  engine.set_catch_up(true);
+
   // Sequential deterministic frame rendering succeeds.
   core::FixedStepClock clock(1.0 / 60.0);
   for (int frame = 0; frame < 5; ++frame) {

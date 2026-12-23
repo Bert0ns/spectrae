@@ -35,6 +35,8 @@ public:
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
   // The submitted audio already carries the setting, so this is ignored.
   void set_bass_reaction_percent(int percent) override;
+  // Does nothing: every frame is drawn from the time and the sound alone.
+  void set_catch_up(bool allowed) override;
 
 private:
   struct Impl;

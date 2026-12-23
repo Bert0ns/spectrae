@@ -64,6 +64,13 @@ public:
   void reset();
 
   [[nodiscard]] ResolutionDecision current() const;
+  // Whether a frame may run two animation steps to keep its speed below 60 fps, see
+  // ports::IVisualizerEngine::set_catch_up(). Frames that are slow because of what they cost would
+  // only get slower. Without a limit below 60 fps, that is any cost above the high watermark. With
+  // one, the frames are meant to be slow, so a lower scale has to fail to make them fit first.
+  [[nodiscard]] bool catch_up() const {
+    return catch_up_;
+  }
   [[nodiscard]] Dimensions compute_internal_dimensions(std::uint32_t output_w,
                                                        std::uint32_t output_h) const;
 
@@ -85,6 +92,7 @@ private:
   std::uint32_t over_frames_ = 0;
   std::uint32_t under_frames_ = 0;
   std::uint32_t cooldown_remaining_ = 0;
+  bool catch_up_ = true;
 };
 
 } // namespace spectrae::app

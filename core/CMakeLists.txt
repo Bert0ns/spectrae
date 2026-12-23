@@ -4,6 +4,7 @@ add_library(spectrae_core STATIC
   src/json.cpp
   src/preset_catalog.cpp
   src/scheduler.cpp
+  src/step_pacer.cpp
   src/user_settings.cpp
   src/wav.cpp
 )

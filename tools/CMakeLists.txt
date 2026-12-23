@@ -75,6 +75,22 @@ if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL)
       spectrae_adapter_render_gl
       spectrae_warnings
   )
+
+  add_executable(spectrae_framerate
+    triage/framerate_main.cpp
+    triage/flash.cpp
+  )
+  # Compares every pixel of tens of thousands of frames, too slow in Debug builds without this.
+  target_compile_options(spectrae_framerate PRIVATE -O2)
+  target_link_libraries(spectrae_framerate
+    PRIVATE
+      spectrae_triage_lib
+      spectrae_core
+      spectrae_adapter_engine_projectm
+      spectrae_adapter_render_gl
+      spectrae_warnings
+      GLESv2
+  )
 endif()
 
 if(SPECTRAE_ENABLE_PROJECTM AND SPECTRAE_ENABLE_HEADLESS_EGL AND NOT ANDROID
