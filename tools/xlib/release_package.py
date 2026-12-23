@@ -56,7 +56,7 @@ PLATFORM_NOTES = {
     "PipeWire (libpulse-simple).\n",
     "windows": "Needs 64-bit Windows 10 or newer and an OpenGL 3.3 driver.\n"
     "A terminal does not wait for the program. To wait for it, for example in a script, use\n"
-    "`start /wait spectrae_desktop.exe --help` in cmd, or\n"
+    "`start /wait /b spectrae_desktop.exe --help` in cmd, or\n"
     "`.\\spectrae_desktop.exe --help | Out-Host` in PowerShell.\n",
 }
 
