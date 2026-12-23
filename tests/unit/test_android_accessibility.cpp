@@ -317,7 +317,8 @@ TEST_CASE("scroll actions scroll the library and settings and step the slider", 
     perform_accessibility_action(rig.controller, "a11y_settings",
                                  AccessibilityAction::ScrollBackward);
   }
-  const AccessibilityNode* slider = find(rig.nodes(), "settings_bass_slider");
+  nodes = rig.nodes();
+  const AccessibilityNode* slider = find(nodes, "settings_bass_slider");
   REQUIRE(slider != nullptr);
   CHECK(slider->role == AccessibilityRole::Slider);
   CHECK((slider->actions & kAccessibilityClick) == 0U);
