@@ -124,6 +124,7 @@ using GLsizeiptr = std::ptrdiff_t;
   X(void, glEnableVertexAttribArray, (GLuint)) \
   X(void, glEndQuery, (GLenum)) \
   X(void, glFinish, ()) \
+  X(void, glFlush, ()) \
   X(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
   X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
   X(void, glGenBuffers, (GLsizei, GLuint*)) \
