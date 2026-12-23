@@ -57,6 +57,7 @@ endif()
 
 # Composition root: SDL3 window, GL pipeline, live audio, and the headless --selftest.
 add_executable(spectrae_desktop
+  src/console.cpp
   src/main.cpp
   src/runtime.cpp
   src/selftest.cpp
@@ -78,6 +79,8 @@ if(WIN32)
   enable_language(RC)
   target_sources(spectrae_desktop PRIVATE resources/spectrae.rc)
   target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi spectrae_media_windows)
+  # The GUI subsystem: Windows opens no console window for it. src/console.cpp uses the terminal's.
+  set_target_properties(spectrae_desktop PROPERTIES WIN32_EXECUTABLE ON)
 endif()
 target_compile_definitions(spectrae_desktop PRIVATE
   SPECTRAE_DESKTOP_HAS_GL=$<BOOL:${SPECTRAE_HAS_GL}>

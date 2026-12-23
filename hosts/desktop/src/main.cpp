@@ -2,6 +2,7 @@
 // audio capture, and the overlay UI. Pure control logic lives in spectrae_desktop_lib.
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
+#include "console.hpp"
 #include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
@@ -417,7 +418,7 @@ std::uint64_t random_seed() {
 }
 
 int fail(std::string_view what) {
-  std::cerr << "spectrae_desktop: " << what << ": " << SDL_GetError() << "\n";
+  report_fatal(std::string(what) + ": " + SDL_GetError());
   return 1;
 }
 
@@ -674,7 +675,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     }
     controller.bind_director(nullptr);
   } catch (const std::exception& e) {
-    std::cerr << "spectrae_desktop: " << e.what() << "\n";
+    report_fatal(e.what(), window);
     exit_code = 1;
   }
   return exit_code;
@@ -770,7 +771,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
       loop.end_frame(1.0F);
     }
   } catch (const std::exception& e) {
-    std::cerr << "spectrae_desktop: " << e.what() << "\n";
+    report_fatal(e.what(), window);
     exit_code = 1;
   }
   SDL_DestroyTexture(overlay_texture);
@@ -799,17 +800,17 @@ std::string run_cli_imports(const DesktopCliOptions& options) {
 } // namespace
 
 int run_window(const DesktopCliOptions& options) {
-  const std::string initial_status = run_cli_imports(options);
+  std::string initial_status = run_cli_imports(options);
   AudioSetup audio = make_audio(options);
   if (!audio.error.empty()) {
-    std::cerr << "spectrae_desktop: " << audio.error << "\n";
+    report_fatal(audio.error);
     return 2;
   }
   SettingsKeeper keeper(make_settings_store(options));
   std::string engine_error;
   const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
   if (!kind) {
-    std::cerr << "spectrae_desktop: " << engine_error << "\n";
+    report_fatal(engine_error);
     return 2;
   }
   SdlSession sdl;
@@ -827,11 +828,13 @@ int run_window(const DesktopCliOptions& options) {
     try {
       return finish(run_window_gl(options, *kind, audio, keeper, initial_status));
     } catch (const GlUnavailable& e) {
-      std::cerr << "spectrae_desktop: " << e.what() << "\n";
       if (options.engine != EngineChoice::Auto) {
+        report_fatal(e.what());
         return 1;
       }
+      std::cerr << "spectrae_desktop: " << e.what() << "\n";
       std::cerr << "spectrae_desktop: showing the overlay without an engine\n";
+      initial_status = "OpenGL is unavailable, so there are no visuals";
     }
   }
 #endif
@@ -846,9 +849,11 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     args.emplace_back(argv[i]);
   }
+  attach_parent_console(args);
   const CliParseResult parsed = parse_cli(args);
   if (!parsed.options) {
-    std::cerr << "spectrae_desktop: " << parsed.error << "\n" << usage_text();
+    report_fatal(parsed.error);
+    std::cerr << usage_text();
     return 2;
   }
   if (parsed.options->show_help) {
@@ -867,5 +872,10 @@ int main(int argc, char** argv) {
     }
     return run_selftest(*parsed.options);
   }
-  return run_window(*parsed.options);
+  try {
+    return run_window(*parsed.options);
+  } catch (const std::exception& e) {
+    report_fatal(e.what());
+    return 1;
+  }
 }

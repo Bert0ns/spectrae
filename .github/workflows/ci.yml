@@ -96,6 +96,16 @@ jobs:
           $exe = (Resolve-Path build/windows-msvc/hosts/desktop/spectrae_desktop.exe).Path
           Add-Type -Namespace Spectrae -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);'
           if ([Spectrae.Shell]::ExtractIconEx($exe, -1, $null, $null, 0) -lt 1) { throw "spectrae_desktop.exe has no embedded icon" }
+          # Subsystem 2 is GUI. With 3 (console) Windows opens a terminal window next to the app.
+          $pe = [IO.File]::ReadAllBytes($exe)
+          $subsystem = [BitConverter]::ToUInt16($pe, [BitConverter]::ToInt32($pe, 0x3C) + 0x5C)
+          if ($subsystem -ne 2) { throw "spectrae_desktop.exe has PE subsystem $subsystem, not 2 (GUI)" }
+          # Piped output and exit codes still work without a console subsystem.
+          $help = & $exe --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $help -notmatch "usage: spectrae_desktop") { throw "--help printed nothing or failed ($LASTEXITCODE)" }
+          $bad = & $exe --selftest --no-such-flag 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 2 -or $bad -notmatch "no-such-flag") { throw "a bad flag did not print an error and exit 2 ($LASTEXITCODE)" }
+          exit 0
       - name: Print failure logs
         if: failure()
         shell: pwsh

@@ -54,7 +54,10 @@ Source: https://github.com/Bert0ns/spectrae/tree/{tag}
 PLATFORM_NOTES = {
     "linux": "Needs glibc 2.39 or newer, OpenGL ES 3.0 (Mesa or vendor drivers), and PulseAudio or\n"
     "PipeWire (libpulse-simple).\n",
-    "windows": "Needs 64-bit Windows 10 or newer and an OpenGL 3.3 driver.\n",
+    "windows": "Needs 64-bit Windows 10 or newer and an OpenGL 3.3 driver.\n"
+    "A terminal does not wait for the program. To wait for it, for example in a script, use\n"
+    "`start /wait /b spectrae_desktop.exe --help` in cmd, or\n"
+    "`.\\spectrae_desktop.exe --help | Out-Host` in PowerShell.\n",
 }
 
 
