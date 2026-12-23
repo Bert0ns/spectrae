@@ -201,7 +201,6 @@ footer a { display: inline-block; padding: 0.25rem 0; }
 .policy li { margin-bottom: 0.5rem; }
 
 /* The contact form. */
-[hidden] { display: none; }
 .contact-form { display: grid; gap: 1.25rem; margin-top: 1.5rem; }
 .contact-form label { display: block; margin-bottom: 0.35rem; color: var(--ink); font-weight: 600; }
 .contact-form input, .contact-form textarea {
@@ -215,11 +214,10 @@ footer a { display: inline-block; padding: 0.25rem 0; }
 }
 .contact-form input { min-height: 48px; }
 .contact-form textarea { display: block; resize: vertical; }
-.contact-form [aria-invalid="true"] { border: 2px solid var(--accent); }
 .contact-form .button { justify-self: start; }
-.contact-form .button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .hint { font-size: 0.9375rem; }
-.status { margin: 0; color: var(--ink); }
-.status:not(:empty) { padding: 0.75rem 1rem; border-left: 4px solid var(--ink); background: var(--raised); }
-.status[data-state="error"] { border-color: var(--accent); }
+/* The scroll margin keeps the title in view when the browser goes to #sent. */
+.sent { display: none; margin: 1.5rem 0 0; padding: 0.75rem 1rem; border-left: 4px solid var(--ink); background: var(--raised); color: var(--ink); scroll-margin-top: 10rem; }
+.sent:target { display: block; }
+.sent:focus { outline: none; }
 .trap { position: absolute; left: -10000px; }

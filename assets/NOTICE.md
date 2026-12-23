@@ -11,4 +11,4 @@
 
 No license is confirmed for them. Spectrae's license does not cover them, and their authors may hold the copyright. Preset names credit their authors where they can; the textures name none.
 
-If you made one of the files in these archives and want it removed, [open an issue](https://github.com/Bert0ns/spectrae/issues) that names it. [ADR-0007](../docs/adr/0007-community-presets-without-confirmed-license.md) says why they are here and how a removal is handled.
+If you made one of the files in these archives and want it removed, name it through the [contact form](https://bert0ns.github.io/spectrae/contact/) or in a [GitHub issue](https://github.com/Bert0ns/spectrae/issues). [ADR-0007](../docs/adr/0007-community-presets-without-confirmed-license.md) says why they are here and how a removal is handled.

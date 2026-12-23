@@ -6,7 +6,7 @@ For the maintainer, to fill in the Play Console ([#74](https://github.com/Bert0n
 
 - URL, in the Play Console field and in the app (**Settings → About → Privacy policy**): `https://bert0ns.github.io/spectrae/privacy/`
 - It names the app, Spectrae, and the developer, Davide Bertoni. The developer name on the store listing has to match.
-- Contact: GitHub Issues. [#176](https://github.com/Bert0ns/spectrae/issues/176) adds a contact form.
+- Contact: the website's [contact form](https://bert0ns.github.io/spectrae/contact/) or GitHub Issues. The form belongs to the website, not the app, so it changes no answer below.
 
 ## Data safety form
 

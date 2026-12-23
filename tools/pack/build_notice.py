@@ -182,7 +182,9 @@ https://github.com/projectM-visualizer""",
         """No license is confirmed for these presets and textures. Spectrae's AGPL-3.0-only license
 does not cover them, and their authors may hold the copyright. Spectrae includes them on the
 assumption that presets shared freely for two decades are in the public domain.""",
-        """If you made one of them and want it removed, open an issue that names it:
+        """If you made one of them and want it removed, name it in a message:
+https://bert0ns.github.io/spectrae/contact/
+or in a public issue:
 https://github.com/Bert0ns/spectrae/issues""",
         """Preset credits, as author: title, taken from the preset names ("unknown" if the name
 credits nobody). The authors of the textures are unknown.""",
