@@ -42,7 +42,7 @@ TEST_CASE("FramePacer without a limit never sleeps", "[app][pacer]") {
 }
 
 TEST_CASE("FramePacer keeps the limit at an even pace, late sleeps included", "[app][pacer]") {
-  for (const int fps : {60, 30}) {
+  for (const int fps : {180, 120, 60, 30}) {
     CAPTURE(fps);
     app::FramePacer pacer;
     pacer.set_limit(fps, 0.0);
@@ -98,6 +98,36 @@ TEST_CASE("FramePacer matches its pace to the display v-sync waits for", "[app][
   CHECK(fps_for(60, 24.0) == Catch::Approx(60.0));
   // Unknown.
   CHECK(fps_for(60, 0.0) == Catch::Approx(60.0));
+
+  // 120 and 180 fps: slower displays leave the limit itself, so v-sync alone holds the loop.
+  CHECK(fps_for(120, 60.0) == Catch::Approx(120.0));
+  CHECK(fps_for(180, 60.0) == Catch::Approx(180.0));
+  CHECK(fps_for(180, 120.0) == Catch::Approx(180.0));
+  CHECK(fps_for(180, 144.0) == Catch::Approx(180.0));
+  // The display runs at the limit.
+  CHECK(fps_for(120, 120.0) == Catch::Approx(120.0 / 0.97));
+  CHECK(fps_for(180, 180.0) == Catch::Approx(180.0 / 0.97));
+  // Faster, and not a multiple.
+  CHECK(fps_for(120, 144.0) == Catch::Approx(120.0));
+  CHECK(fps_for(120, 180.0) == Catch::Approx(120.0));
+}
+
+TEST_CASE("120 and 180 fps never delay a loop that v-sync holds below the limit", "[app][pacer]") {
+  for (const int fps : {180, 120}) {
+    for (const double refresh_hz : {60.0, 120.0, 144.0, 180.0}) {
+      if (refresh_hz > fps) {
+        continue;
+      }
+      CAPTURE(fps, refresh_hz);
+      app::FramePacer pacer;
+      pacer.set_limit(fps, refresh_hz);
+      std::uint64_t now = 0U;
+      for (int i = 0; i < 1000; ++i) {
+        now += static_cast<std::uint64_t>(1e9 / refresh_hz); // The swap returns at the refresh.
+        CHECK(pacer.sleep_ns(now) == 0U);
+      }
+    }
+  }
 }
 
 TEST_CASE("FramePacer never delays a loop that v-sync holds at the limit", "[app][pacer]") {

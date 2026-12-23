@@ -3527,8 +3527,10 @@ TEST_CASE("the frame limit applies at once by click and by keyboard", "[desktop]
   open(controller, UiScreen::Settings);
   controller.scroll_settings(100000.0F);
   CHECK(controller.settings().frame_limit_fps == 0);
-  for (const auto& [id, fps] : {std::pair{"frame_limit_60", 60}, std::pair{"frame_limit_30", 30},
-                                std::pair{"frame_limit_none", 0}}) {
+  for (const auto& [id, fps] :
+       {std::pair{"frame_limit_180", 180}, std::pair{"frame_limit_120", 120},
+        std::pair{"frame_limit_60", 60}, std::pair{"frame_limit_30", 30},
+        std::pair{"frame_limit_none", 0}}) {
     const std::uint64_t revision = controller.revision();
     click(controller, id);
     CHECK(controller.settings().frame_limit_fps == fps);
@@ -3540,9 +3542,11 @@ TEST_CASE("the frame limit applies at once by click and by keyboard", "[desktop]
 
   controller.focus_widget("frame_limit_none");
   controller.handle_key(Key::Right); // The first arrow shows the focus.
-  controller.handle_key(Key::Right);
-  controller.handle_key(Key::Right);
-  CHECK(controller.layout().focused_id == "frame_limit_30");
+  for (const char* next :
+       {"frame_limit_180", "frame_limit_120", "frame_limit_60", "frame_limit_30"}) {
+    controller.handle_key(Key::Right);
+    CHECK(controller.layout().focused_id == next);
+  }
   controller.handle_key(Key::Enter);
   CHECK(controller.settings().frame_limit_fps == 30);
 }

@@ -9,8 +9,8 @@ namespace spectrae::core {
 
 inline constexpr int kMinBassReactionPercent = 0;
 inline constexpr int kMaxBassReactionPercent = 200;
-// 0 is no limit.
-inline constexpr std::array<int, 3> kFrameLimits{0, 60, 30};
+// 0 is no limit. In the order Settings offers them.
+inline constexpr std::array<int, 5> kFrameLimits{0, 180, 120, 60, 30};
 
 // What the user chose in the app. Likes and hidden presets are stored by IPresetRepository.
 // The microphone and the demo beat are missing on purpose: a choice of them lasts for one run.

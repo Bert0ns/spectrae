@@ -162,6 +162,20 @@ struct UiActionArgs {
   std::size_t license = 0; // Index into AppInfo::licenses.
 };
 
+// The frame limit buttons of Settings, one for each of core::kFrameLimits and in its order.
+struct FrameLimitChoice {
+  int fps = 0;
+  std::string_view id;
+  std::string_view label;
+};
+inline constexpr std::array<FrameLimitChoice, core::kFrameLimits.size()> kFrameLimitChoices{{
+    {0, "frame_limit_none", "No limit"},
+    {180, "frame_limit_180", "180 fps"},
+    {120, "frame_limit_120", "120 fps"},
+    {60, "frame_limit_60", "60 fps"},
+    {30, "frame_limit_30", "30 fps"},
+}};
+
 struct AudioDeviceOption {
   std::string id;
   std::string label;

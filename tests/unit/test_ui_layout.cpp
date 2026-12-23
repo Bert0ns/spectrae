@@ -2079,7 +2079,21 @@ TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][la
     CHECK(widget(top, "settings_frame_limit_title")->label == "Frame limit");
     CHECK(widget(top, "frame_limit_none")->active);
     CHECK_FALSE(widget(top, "frame_limit_60")->active);
-    CHECK(widget(top, "frame_limit_30")->accessible_label == "Frame limit, 30 fps");
+    // Every limit of core has its button, left to right, and none overlaps the next.
+    float right_edge = 0.0F;
+    for (std::size_t i = 0; i < core::kFrameLimits.size(); ++i) {
+      const ui::FrameLimitChoice& choice = ui::kFrameLimitChoices[i];
+      CHECK(choice.fps == core::kFrameLimits[i]);
+      const auto button = widget(top, choice.id);
+      REQUIRE(button.has_value());
+      CHECK(button->label == choice.label); // Not cut short.
+      CHECK(button->accessible_label == "Frame limit, " + std::string(choice.label));
+      CHECK(button->rect.x >= right_edge - 0.5F);
+      // One text size for all, also where they shrink.
+      CHECK(button->text_density ==
+            Catch::Approx(widget(top, "frame_limit_none")->text_density).epsilon(0.01));
+      right_edge = button->rect.x + button->rect.w;
+    }
     CHECK(widget(top, "settings_about_title")->label == "About");
 
     // Scrolled end also passes all lint rules.
