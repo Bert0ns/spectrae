@@ -25,17 +25,17 @@ Play asks for alt text of at most 140 characters with each graphic.
 | Image | Visual shown | Alt text |
 |---|---|---|
 | `icon.png` | None: the app's logo (`assets/icons/spectrae_foreground.svg`) | |
-| `feature-graphic.jpg` | Spectrum bars | Spectrae, music visualizer, over colored spectrum bars |
-| `phone-1-visual.jpg` | Spectrum bars | Colored spectrum bars filling the screen |
-| `phone-2-controls.jpg` | Spectrum bars | Controls over the visual: like, library, previous, stay, next, more, and music buttons |
+| `feature-graphic.jpg` | Event Horizon | Spectrae, music visualizer, beside a black hole with a glowing gold and pink disk |
+| `phone-1-visual.jpg` | Northern Lake | Green and purple northern lights over snowy mountains, reflected in a lake |
+| `phone-2-controls.jpg` | Event Horizon | Controls over a black hole visual: like, library, previous, stay, next, more, and music buttons |
 | `phone-3-first-run.jpg` | None: first-run screen | First start: why Android asks for the microphone, a flashing warning, and Skip flashing visuals |
-| `phone-4-sound-source.jpg` | Spectrum bars | Listening to: this device, microphone, or demo beat |
+| `phone-4-sound-source.jpg` | Silk Threads | Listening to: this device, microphone, or demo beat, below flowing blue and purple ribbons |
 | `phone-5-settings.jpg` | None: Settings | Settings for sound, reaction to bass, playback, and your own visuals |
-| `phone-6-landscape.jpg` | Spectrum bars | Landscape: controls in one row along the bottom |
+| `phone-6-landscape.jpg` | Lotus | Landscape: a purple and pink flower, with the controls in one row along the bottom |
 
-**Only Spectrae's own visual appears.** No community preset has a confirmed license ([ADR-0007](../adr/0007-community-presets-without-confirmed-license.md)), and publishing a listing gives Google a license to use its images for promotion, which Spectrae cannot give for them. That is why there is no screenshot of the library or of What plays next: both show preset thumbnails.
+**Only Spectrae's own visuals appear**, the four in [`assets/visuals/`](../../assets/visuals/) ([ADR-0007](../adr/0007-community-presets-without-confirmed-license.md#spectraes-own-presets)). No community preset has a confirmed license, and publishing a listing gives Google a license to use its images for promotion, which Spectrae cannot give for them. That is why there is no screenshot of the library or of What plays next: both show preset thumbnails.
 
-**How they were made:** not device captures. A temporary headless renderer, not committed (as for the README screenshots), drove the `DesktopController`, `GlOverlayRenderer`, and engines of the Android host in touch mode on Mesa, with the bundled pack loaded, synthetic music fed as `Visualizer(0)` blocks, and a music control that reports music playing. Portrait is 1080x1920 at density 2.625, landscape 1920x1080 at density 2. Render them again when the UI, the pack size, or the logo changes.
+**How they were made:** not device captures. A temporary headless renderer, not committed (as for the README screenshots), drove the `DesktopController`, `GlOverlayRenderer`, and engines of the Android host in touch mode on Mesa, with the bundled pack loaded, synthetic music fed as `Visualizer(0)` blocks, and a music control that reports music playing. Portrait is 1080x1920 at density 2.625, landscape 1920x1080 at density 2. The feature graphic is the left part of a wider frame of the visual, with the name drawn over it by `GlOverlayRenderer`. Render them again when the UI, the visuals shown, the pack size, or the logo changes.
 
 ## Left to the account owner
 
@@ -50,9 +50,6 @@ Before the first upload:
 - **Title:** the app's own name is `Spectrae`; the proposed store title adds `Music Visualizer`.
 - **Testers:** personal developer accounts created after 13 November 2023 need [12 testers opted in for 14 days in a row](https://support.google.com/googleplay/android-developer/answer/14151465) before production. Create the list or Google Group and put the links in the [tester guide](tester-guide.md).
 
-Confirm on a phone before submitting, and delete the line from the full description if it fails:
+Confirm on a phone before submitting, and delete the line from the full description if it fails: `Adds your own .milk files or .zip archives, and exports the ones you like` (the Android file pickers).
 
-- `Sends previous, play or pause, and next to your music player` (not tried with a player on a device when it was added).
-- `Adds your own .milk files or .zip archives, and exports the ones you like` (the Android file pickers).
-
-The description does not mention TalkBack: the app supports it, but it has not been tried with TalkBack on a phone. Add it once it has.
+The owner confirmed on a phone on 2026-12-23 that the previous, play or pause, and next buttons work with a music player, and that the app works with TalkBack.

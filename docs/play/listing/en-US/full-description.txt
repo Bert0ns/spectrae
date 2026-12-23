@@ -12,6 +12,7 @@ What it does
 • Sends previous, play or pause, and next to your music player.
 • Lets you turn the reaction to bass up or down.
 • Works with touch: swipe to change, double tap to like, tap for the controls.
+• Works with TalkBack, Android's screen reader.
 
 How it hears the music
 Android calls the permission Spectrae asks for "microphone" (or "record audio"). By default Spectrae reads the sound your phone is playing, not the room. You can switch to the real microphone, which hears what is around you, or to a built-in demo beat that needs no permission.
