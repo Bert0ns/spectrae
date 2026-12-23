@@ -7,6 +7,8 @@ namespace spectrae::app {
 namespace {
 
 constexpr std::uint32_t kMinInternalDimension = 64U;
+// The part of a frame's time its cost may take, as the default high watermark has it at 60 fps.
+constexpr float kFrameTimeShare = 0.9F;
 
 struct MeshDimensions {
   MeshTier tier;
@@ -53,6 +55,7 @@ AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : 
   config_.min_scale = min_scale;
   config_.max_scale = max_scale;
   config_.low_watermark_ms = std::min(config_.low_watermark_ms, config_.high_watermark_ms);
+  step_down_ms_ = config_.high_watermark_ms;
 
   min_step_index_ = 0;
   while (min_step_index_ + 1 < kScaleSteps.size() && kScaleSteps[min_step_index_] < min_scale) {
@@ -68,6 +71,12 @@ AdaptiveResolutionGovernor::AdaptiveResolutionGovernor(GovernorConfig config) : 
     --initial_step_index_;
   }
   step_index_ = initial_step_index_;
+}
+
+void AdaptiveResolutionGovernor::set_frame_limit_fps(int fps) {
+  step_down_ms_ = fps > 0 ? std::max(config_.high_watermark_ms,
+                                     kFrameTimeShare * 1000.0F / static_cast<float>(fps))
+                          : config_.high_watermark_ms;
 }
 
 ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
@@ -91,7 +100,7 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
   const std::uint32_t down_hold = std::max<std::uint32_t>(config_.down_hold_frames, 1U);
   const std::uint32_t up_hold = std::max<std::uint32_t>(config_.up_hold_frames, 1U);
 
-  if (p95_ms_ > config_.high_watermark_ms) {
+  if (p95_ms_ > step_down_ms_) {
     ++over_frames_;
     under_frames_ = 0;
     if (over_frames_ >= down_hold) {

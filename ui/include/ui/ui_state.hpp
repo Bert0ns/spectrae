@@ -135,6 +135,8 @@ enum class UiAction : std::uint8_t {
   ToggleSkipFlashing,
   ToggleKeepScreenClean,
   ToggleShowPerformance,
+  ToggleVsync,
+  SetFrameLimit,     // UiActionArgs::fps
   SelectAudioSource, // This device or an output device: UiActionArgs::output_device
   AcceptFirstRun,
   StartDemoBeat,
@@ -155,6 +157,7 @@ struct UiActionArgs {
   LibraryFilter filter = LibraryFilter::All;
   int seconds = 0;
   int percent = 100;
+  int fps = 0; // One of core::kFrameLimits.
   std::string output_device{};
   std::size_t license = 0; // Index into AppInfo::licenses.
 };
@@ -364,6 +367,10 @@ struct UiState {
   bool skip_flashing = false;
   bool keep_screen_clean = false;
   int bass_reaction_percent = 100;
+  // Whether v-sync is on, as the host found it. Empty for a host that has no choice.
+  std::optional<bool> vsync{};
+  bool vsync_refused = false; // The driver keeps `vsync` as it is, against the setting.
+  int frame_limit_fps = 0;    // One of core::kFrameLimits.
   // Set by the host when it can listen through a microphone. Device audio and the demo beat work
   // on every host.
   bool microphone_supported = false;

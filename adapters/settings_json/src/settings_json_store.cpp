@@ -178,6 +178,8 @@ core::UserSettings SettingsJsonStore::load() {
   settings.open_on_spectrum_bars = old_style == kOldSpectrumStyle;
   read(*root, "output_device", settings.output_device);
   read(*root, "show_performance", settings.show_performance);
+  read(*root, "vsync", settings.vsync);
+  read(*root, "frame_limit_fps", settings.frame_limit_fps);
   read(*root, "photosensitivity_accepted", settings.photosensitivity_accepted);
   read(*root, "first_run_done", settings.first_run_done);
   return core::validated(std::move(settings));
@@ -204,6 +206,8 @@ bool SettingsJsonStore::save(const core::UserSettings& settings) {
   std::erase_if(*root, [](const auto& member) { return member.first == kOldAudioKey; });
   write(*root, "output_device", JsonValue{valid.output_device});
   write(*root, "show_performance", JsonValue{valid.show_performance});
+  write(*root, "vsync", JsonValue{valid.vsync});
+  write(*root, "frame_limit_fps", JsonValue{static_cast<double>(valid.frame_limit_fps)});
   write(*root, "photosensitivity_accepted", JsonValue{valid.photosensitivity_accepted});
   write(*root, "first_run_done", JsonValue{valid.first_run_done});
   return write_atomically(path_, core::write_json(JsonValue{*std::move(root)}));

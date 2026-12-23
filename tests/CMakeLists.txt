@@ -6,6 +6,7 @@ add_executable(spectrae_unit_tests
   unit/test_bass_shelf.cpp
   unit/test_catalog_scheduler.cpp
   unit/test_wav.cpp
+  unit/test_frame_pacer.cpp
   unit/test_governor.cpp
   unit/test_session_director.cpp
   unit/test_json.cpp

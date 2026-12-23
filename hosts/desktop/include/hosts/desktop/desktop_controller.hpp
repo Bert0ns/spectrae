@@ -105,6 +105,10 @@ public:
   // Declares that the host can listen through a microphone, so the UI offers it. Off until a host
   // says so.
   void set_microphone_supported(bool supported);
+  // Reports whether the display is really synchronized, after the host tried to apply
+  // UserSettings::vsync. Settings has a V-sync row once a host called this, and no switch in it
+  // when the driver refused the setting. The setting itself stays, for a driver that accepts it.
+  void set_vsync_in_use(bool in_use);
   // Shows the music controls and sends them to `media`, which must outlive the controller. Null,
   // the default, for a host that cannot control other apps.
   void set_media_control(ports::IMediaControl* media);

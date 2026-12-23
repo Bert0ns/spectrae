@@ -97,7 +97,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 48);
+  REQUIRE(scenes.size() == 50);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -2075,6 +2075,11 @@ TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][la
     CHECK(widget(top, "settings_performance_subtitle")->label ==
           "120 fps, scale 0.75, system sound");
 
+    CHECK_FALSE(widget(top, "settings_vsync_title").has_value());
+    CHECK(widget(top, "settings_frame_limit_title")->label == "Frame limit");
+    CHECK(widget(top, "frame_limit_none")->active);
+    CHECK_FALSE(widget(top, "frame_limit_60")->active);
+    CHECK(widget(top, "frame_limit_30")->accessible_label == "Frame limit, 30 fps");
     CHECK(widget(top, "settings_about_title")->label == "About");
 
     // Scrolled end also passes all lint rules.
