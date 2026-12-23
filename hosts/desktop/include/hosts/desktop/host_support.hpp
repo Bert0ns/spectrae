@@ -146,6 +146,9 @@ public:
   void set_bass_reaction_percent(int percent) override {
     inner_->set_bass_reaction_percent(percent);
   }
+  void set_catch_up(bool allowed) override {
+    inner_->set_catch_up(allowed);
+  }
 
 private:
   std::unique_ptr<ports::IVisualizerEngine> inner_;

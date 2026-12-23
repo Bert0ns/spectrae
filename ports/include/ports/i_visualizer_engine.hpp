@@ -52,6 +52,11 @@ public:
   // submitted audio already went through core::BassShelf, so only an engine that cancels the shelf,
   // as projectM does by normalizing its bass level, has to act on it.
   virtual void set_bass_reaction_percent(int percent) = 0;
+
+  // An engine whose visuals advance in fixed steps may run more than one per frame to keep their
+  // speed below 60 fps, at the cost of that many. Not allowed, they run one and slow down, which
+  // frames that already cost too much need. Engines that only follow the time ignore it.
+  virtual void set_catch_up(bool allowed) = 0;
 };
 
 } // namespace spectrae::ports

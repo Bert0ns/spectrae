@@ -50,6 +50,14 @@ public:
     bass_reaction_percent_ = percent;
   }
 
+  void set_catch_up(bool allowed) override {
+    catch_up_ = allowed;
+  }
+
+  [[nodiscard]] bool catch_up() const {
+    return catch_up_;
+  }
+
   [[nodiscard]] int bass_reaction_percent() const {
     return bass_reaction_percent_;
   }
@@ -100,6 +108,7 @@ public:
 
 private:
   bool supports_mesh_size_ = true;
+  bool catch_up_ = true;
   int bass_reaction_percent_ = 100;
   std::uint64_t audio_submissions_ = 0;
   std::uint64_t audio_samples_submitted_ = 0;

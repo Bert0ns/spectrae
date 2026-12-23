@@ -161,6 +161,7 @@ public:
   void render_frame(const core::FrameTime&, const ports::RenderTarget&) override {}
   void set_mesh_size(std::uint32_t, std::uint32_t) override {}
   void set_bass_reaction_percent(int) override {}
+  void set_catch_up(bool) override {}
 
 private:
   std::string fail_marker_;

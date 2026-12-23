@@ -341,6 +341,43 @@ TEST_CASE("OpenGL 3.3 Core renders the native engine exactly like GLES 3.0", "[r
   }
 }
 
+// It draws every frame from the time and the sound alone, so unlike MilkDrop it has no steps.
+TEST_CASE("NativeShaderEngine presets look alike at any frame rate", "[render][native]") {
+  constexpr std::size_t kSeconds = 4;
+  constexpr std::size_t kPictures = 30; // Per second; every rate has a frame at each of these.
+  const core::WavData music =
+      tools::triage::generate_thumbnail_music({kRate, 2, static_cast<double>(kSeconds)});
+  const std::span<const float> pcm(music.samples);
+  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+    const auto run_at = [&](std::size_t fps) {
+      context().make_current();
+      OffscreenFramebuffer fbo(kWidth, kHeight);
+      NativeShaderEngine engine;
+      REQUIRE(engine.load_preset(preset(builtin.id), {}));
+      core::FixedStepClock clock(1.0 / static_cast<double>(fps));
+      Run run;
+      for (std::size_t i = 0; i < kSeconds * fps; ++i) {
+        const std::size_t begin = i * kRate / fps * 2;
+        engine.submit_audio({pcm.subspan(begin, (i + 1) * kRate / fps * 2 - begin), kRate, 2});
+        engine.render_frame(clock.advance(), fbo.target());
+        if ((i + 1) % (fps / kPictures) == 0) {
+          run.frames.push_back(fbo.read_pixels());
+        }
+      }
+      return run;
+    };
+    const Run at_60 = run_at(60);
+    for (const std::size_t fps : {30U, 120U, 180U}) {
+      const Run other = run_at(fps);
+      INFO(builtin.id << " at " << fps << " fps");
+      // Shorter blocks look for the peaks of the sound more often, which holds the bars a bit
+      // higher.
+      CHECK(other.luminance() == Catch::Approx(at_60.luminance()).epsilon(0.10));
+      CHECK(other.motion() == Catch::Approx(at_60.motion()).epsilon(0.15));
+    }
+  }
+}
+
 // native_builtin_presets() holds the numbers of the next two tests, measured the way triage does.
 TEST_CASE("NativeShaderEngine presets move as much as their mood says",
           "[render][native][motion]") {

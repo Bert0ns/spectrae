@@ -305,4 +305,6 @@ void NativeShaderEngine::set_mesh_size(std::uint32_t /*width*/, std::uint32_t /*
 
 void NativeShaderEngine::set_bass_reaction_percent(int /*percent*/) {}
 
+void NativeShaderEngine::set_catch_up(bool /*allowed*/) {}
+
 } // namespace spectrae::adapters::engine_native

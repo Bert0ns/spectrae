@@ -23,6 +23,7 @@ from xlib import (
     common,
     doctor,
     format_check,
+    framerate,
     gallery,
     lint_deps,
     lock,
@@ -630,6 +631,58 @@ class XCliTest(unittest.TestCase):
             self.assertIn("tv-safe=1, desktop-only=1, blocked=2", lines[0])
             self.assertTrue((out_dir / "triage.json").is_file())
             self.assertLessEqual(len(lines), 10)
+
+    @unittest.skipIf(os.name == "nt", "the stand-in tool is a script with a shebang")
+    def test_run_framerate_merges_the_parts_and_counts_what_differs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "build" / "tools" / "spectrae_framerate"
+            binary.parent.mkdir(parents=True)
+            # Preset "0" is twice as fast at 30 fps and flashes more, "1" is the same as at 60 fps.
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import json, sys\n"
+                "arg = lambda name: sys.argv[sys.argv.index(name) + 1]\n"
+                "shard = arg('--shard').split('/')[0]\n"
+                "run = dict(brightness=0.5, motion=0.1, turnover=0.2, detail=0.1, cost_ms=2.0,\n"
+                "           repeated=0.0, flashes=0)\n"
+                "run['mixed'] = dict(run, detail=0.05)\n"
+                "off = dict(run, motion=0.2, flashes=4) if shard == '0' else run\n"
+                "preset = {'id': shard, '60': run, 'noise': {'flashes': 1}, '30': off,\n"
+                "          '30_differs': ['motion'] if shard == '0' else []}\n"
+                "json.dump([preset], open(arg('--out'), 'w'))\n"
+                "sys.exit(int(arg('--filter') == 'broken'))\n",
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+            with (
+                mock.patch.object(common, "OUT_DIR", root / "out"),
+                mock.patch.object(build, "load_preset_info", return_value=(root / "build", None)),
+                mock.patch.object(procutil, "throttle_prefix", return_value=[]),
+                mock.patch.object(procutil, "default_jobs", return_value=2),
+            ):
+                rc, payload, lines = framerate.run_framerate("linux-debug", [30], system_name="Linux")
+                broken_rc, broken, _ = framerate.run_framerate(
+                    "linux-debug", [30], "broken", system_name="Linux"
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual([p["id"] for p in payload["presets"]], ["0", "1"])
+        summary = payload["rates"]["30"]
+        self.assertEqual(summary["differing"], {"0": ["motion"]})
+        self.assertEqual(summary["ratios"]["motion"], round(2**0.5, 3))
+        self.assertEqual(summary["ratios"]["brightness"], 1.0)
+        self.assertEqual(summary["mixed_ratios"]["detail"], 0.5)
+        self.assertEqual(summary["flashing_more"], ["0"])
+        self.assertIn("1 differ", lines[2])
+        self.assertEqual((broken_rc, broken["status"]), (1, "fail"))
+
+    def test_run_framerate_is_skipped_on_windows(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(common, "OUT_DIR", Path(tmp)),
+        ):
+            rc, payload, _ = framerate.run_framerate("windows-msvc", [30], system_name="Windows")
+        self.assertEqual((rc, payload["status"]), (0, "skipped"))
 
     def test_run_triage_removes_stale_outputs_when_binary_fails(self) -> None:
         import zipfile

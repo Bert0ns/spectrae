@@ -981,5 +981,38 @@ TEST_CASE("The governor waits as long at 1000 fps as at 120 fps before it raises
   CHECK(seconds_to_full_scale(1000.0) > 0.5);
 }
 
+// Above 60 fps only some frames run an animation step. At 240 fps that is every fourth, and every
+// second gives the governor a sample, so it could miss all of them.
+TEST_CASE("The governor sees the frames that run an animation step at any frame rate",
+          "[app][director][pacing]") {
+  for (const int fps : {120, 180, 240, 960}) {
+    for (int phase = 0; phase < fps / 60; ++phase) {
+      INFO(fps << " fps, phase " << phase);
+      contract::NullVisualizerEngine engine;
+      app::Director director(nullptr, &engine, nullptr);
+      for (int i = 1; i <= fps; ++i) {
+        const double cost = i % (fps / 60) == phase ? 20.0 : 1.0;
+        director.step({static_cast<double>(i) / fps, 1.0 / fps, static_cast<std::uint64_t>(i)},
+                      {0U, 640U, 360U}, cost);
+      }
+      CHECK(director.latest_resolution().scale < 1.0F);
+    }
+  }
+}
+
+TEST_CASE("Director tells the engine whether frames may catch up", "[app][director][governor]") {
+  contract::NullVisualizerEngine engine;
+  app::Director director(nullptr, &engine, nullptr);
+  const auto run = [&](double cost) {
+    for (std::uint64_t i = 1; i <= 120; ++i) {
+      director.step({static_cast<double>(i) / 60.0, 1.0 / 60.0, i}, {0U, 640U, 360U}, cost);
+    }
+    return engine.catch_up();
+  };
+  CHECK(run(3.0));
+  CHECK_FALSE(run(20.0));
+  CHECK(run(3.0));
+}
+
 } // namespace
 } // namespace spectrae

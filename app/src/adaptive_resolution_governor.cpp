@@ -9,6 +9,9 @@ namespace {
 constexpr std::uint32_t kMinInternalDimension = 64U;
 // The part of a frame's time its cost may take, as the default high watermark has it at 60 fps.
 constexpr float kFrameTimeShare = 0.9F;
+// Two steps instead of one have to fit into this part of the high watermark, so that allowing them
+// does not end in forbidding them again.
+constexpr float kCatchUpShare = 0.9F;
 
 struct MeshDimensions {
   MeshTier tier;
@@ -77,6 +80,9 @@ void AdaptiveResolutionGovernor::set_frame_limit_fps(int fps) {
   step_down_ms_ = fps > 0 ? std::max(config_.high_watermark_ms,
                                      kFrameTimeShare * 1000.0F / static_cast<float>(fps))
                           : config_.high_watermark_ms;
+  if (step_down_ms_ > config_.high_watermark_ms) {
+    catch_up_ = true;
+  }
 }
 
 ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
@@ -89,6 +95,11 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
     ++count_;
   }
   p95_ms_ = compute_p95();
+  if (2.0F * p95_ms_ <= kCatchUpShare * step_down_ms_) {
+    catch_up_ = true;
+  } else if (p95_ms_ > step_down_ms_ && step_down_ms_ <= config_.high_watermark_ms) {
+    catch_up_ = false;
+  }
 
   if (cooldown_remaining_ > 0) {
     --cooldown_remaining_;
@@ -110,6 +121,8 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
         // Discard pre-change timings so stale frames from the heavier scale do not cascade.
         count_ = 0;
         write_index_ = 0;
+      } else {
+        catch_up_ = false;
       }
       over_frames_ = 0;
     }
@@ -162,6 +175,7 @@ void AdaptiveResolutionGovernor::reset() {
   over_frames_ = 0;
   under_frames_ = 0;
   cooldown_remaining_ = 0;
+  catch_up_ = true;
 }
 
 ResolutionDecision AdaptiveResolutionGovernor::current() const {

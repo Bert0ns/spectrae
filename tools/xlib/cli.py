@@ -11,6 +11,7 @@ from xlib import (
     common,
     doctor,
     format_check,
+    framerate,
     gallery,
     hw,
     lint_deps,
@@ -37,6 +38,13 @@ def _non_negative_int(text: str) -> int:
     if value < 0:
         raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
     return value
+
+
+def _frame_rates(text: str) -> list[int]:
+    rates = [_non_negative_int(part) for part in text.split(",")]
+    if any(rate == 0 or rate % 30 for rate in rates):
+        raise argparse.ArgumentTypeError(f"expected multiples of 30, got {text!r}")
+    return rates
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -93,6 +101,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--flashes", action="store_true", help="Also measure how often tv-safe presets flash (slow)"
     )
     p_triage.add_argument("--out", help="Manifest path (default: out/triage/manifest.json)")
+    p_framerate = sub.add_parser(
+        "framerate", help="Compare the bundled presets at other frame rates with 60 fps (minutes)"
+    )
+    p_framerate.add_argument("--preset", help="CMake preset name")
+    p_framerate.add_argument(
+        "--rates", type=_frame_rates, default=[30, 120, 180], help="Default: 30,120,180"
+    )
+    p_framerate.add_argument("--filter", default="", help="Only presets with this in their name")
+    p_framerate.add_argument(
+        "--seconds", type=_non_negative_int, default=6, help="Length of each run, at least 4"
+    )
     p_android = sub.add_parser("android", help="Build the arm64-v8a APK or AAB (hosts/android)")
     p_android.add_argument("--jobs", type=int, help="Native compile jobs and Gradle workers")
     p_android.add_argument("--release", action="store_true", help="Unsigned release APK")
@@ -157,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         "gallery": gallery.cmd_gallery,
         "react": react.cmd_react,
         "triage": triage.cmd_triage,
+        "framerate": framerate.cmd_framerate,
         "android": android.cmd_android,
         "hw": hw.cmd_hw,
         "release": release.cmd_release,

@@ -167,6 +167,8 @@ private:
 
   std::size_t audio_chunk_frames_ = 1024;
   double pending_block_seconds_ = 0.0;
+  double pending_cost_ms_ = 0.0; // The highest since the last governor sample.
+  bool catch_up_ = true;         // As the engine knows it.
   std::uint32_t audio_sample_rate_ = 48000U;
   std::uint32_t audio_channels_ = 2U;
   bool supports_mesh_size_ = false;

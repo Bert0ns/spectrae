@@ -63,7 +63,10 @@ set(ENABLE_INSTALL OFF)
 set(BUILD_TESTING OFF)
 set(BUILD_DOCS OFF)
 # Created before the -O2 below so Spectrae's own adapter code keeps Debug flags as configured.
-add_library(spectrae_adapter_engine_projectm STATIC src/projectm_engine.cpp)
+add_library(spectrae_adapter_engine_projectm STATIC
+  src/frame_blender.cpp
+  src/projectm_engine.cpp
+)
 
 # Debug builds still optimize libprojectM: unoptimized, its frames take about 1.5x longer on
 # llvmpipe, which pushes ./x react past its time budget. add_compile_options() only reaches targets

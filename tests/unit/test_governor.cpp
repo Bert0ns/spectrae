@@ -318,5 +318,39 @@ TEST_CASE("A limit of 60 fps or more leaves the frame budget as without a limit"
   }
 }
 
+TEST_CASE("The governor lets frames catch up only while they can afford it", "[app][governor]") {
+  const auto feed = [](app::AdaptiveResolutionGovernor& governor, float frame_ms, int frames) {
+    for (int i = 0; i < frames; ++i) {
+      governor.observe(frame_ms);
+    }
+  };
+  app::AdaptiveResolutionGovernor governor;
+  CHECK(governor.catch_up());
+  // Frames that miss 60 fps because of their cost would only cost more.
+  feed(governor, 17.0F, 1);
+  CHECK_FALSE(governor.catch_up());
+  // Neither do frames that would miss it with a second step.
+  feed(governor, 9.0F, 120);
+  CHECK_FALSE(governor.catch_up());
+  feed(governor, 6.0F, 120);
+  CHECK(governor.catch_up());
+
+  // With a limit of 30 fps the scale goes down first, and one step is what is left when that does
+  // not help.
+  app::AdaptiveResolutionGovernor limited;
+  limited.set_frame_limit_fps(30);
+  feed(limited, 40.0F, 60);
+  CHECK(limited.current().scale < 1.0F);
+  CHECK(limited.catch_up());
+  feed(limited, 40.0F, 300);
+  CHECK(limited.current().scale == 0.5F);
+  CHECK_FALSE(limited.catch_up());
+  // Half of that cost comes from running half of the steps, so it is no reason to try again.
+  feed(limited, 20.0F, 300);
+  CHECK_FALSE(limited.catch_up());
+  feed(limited, 12.0F, 120);
+  CHECK(limited.catch_up());
+}
+
 } // namespace
 } // namespace spectrae

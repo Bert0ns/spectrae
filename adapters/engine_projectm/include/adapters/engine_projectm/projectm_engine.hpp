@@ -33,7 +33,11 @@ struct ProjectMConfig {
 // GLES 3.0 context must be current for every call except capabilities(), submit_audio(),
 // set_mesh_size(), and set_bass_reaction_percent(), and for destruction. Output depends only on the
 // submitted PCM, the FrameTime sequence, the presets, the seed, the target size, and the bass
-// reaction. Unlike NativeShaderEngine, every render_frame() advances the preset's feedback buffers.
+// reaction.
+//
+// MilkDrop feeds each picture into the next, so how fast a preset moves and fades depends on how
+// many steps it runs. The engine runs 60 per second at any frame rate: frames above 60 fps that
+// fall between two steps show a mix of both.
 //
 // libprojectM draws its randomness from the C library rand(), so this engine calls std::srand().
 // Do not drive two engines on interleaved threads.
@@ -45,21 +49,23 @@ public:
   ProjectMEngine& operator=(const ProjectMEngine&) = delete;
 
   [[nodiscard]] ports::EngineCapabilities capabilities() const override;
-  // Mono and stereo pass through; extra channels are dropped. Non-finite samples become 0. Of the
-  // audio submitted before libprojectM exists (before the first load_preset or render_frame), only
-  // the newest block is kept, for the first frame.
+  // Mono and stereo pass through; extra channels are dropped. Non-finite samples become 0. The next
+  // step hears it; of what comes before one, only the newest 4096 samples per channel are kept.
   void submit_audio(const core::AudioFrame& frame) override;
   // Returns false if the path is empty or missing, or projectM fails to parse the preset. A
   // positive, finite transition duration cross-fades; anything else is a hard cut.
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
-  // Negative or non-finite time.seconds renders as 0. A non-finite or non-positive delta_seconds
-  // keeps the previous FPS; otherwise 1 / delta_seconds is clamped to [1, 1000] FPS.
+  // Runs as many steps as core::StepPacer asks for, which can be none, and draws the picture for
+  // this moment. Negative or non-finite time.seconds renders as 0. A non-finite or non-positive
+  // delta_seconds counts as another frame at the same rate; others are clamped to [1 ms, 1 s].
   // Throws std::runtime_error if libprojectM cannot be created or a GL call fails.
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
   // Scales how far the bass and bass_att values that presets read swing around 1: not at all at 0%,
   // twice as far at 200%. Clamped to the range of UserSettings::bass_reaction_percent.
   void set_bass_reaction_percent(int percent) override;
+  // While allowed, which is the default, a frame below 60 fps may run two steps.
+  void set_catch_up(bool allowed) override;
 
 private:
   struct Impl;
