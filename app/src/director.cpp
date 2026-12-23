@@ -11,6 +11,10 @@ namespace {
 
 constexpr std::size_t kMaxAudioFramesPerStep = 4096;
 constexpr std::size_t kMaxPresetLoadAttempts = 8;
+// Above 160 fps several frames share one audio block and one governor sample. The energy of a
+// shorter block follows the bass wave itself, which the beat detector would take for beats, and the
+// governor counts its hold times in samples.
+constexpr double kMinBlockSeconds = 1.0 / 160.0;
 
 std::uint64_t resolve_seed(ports::IRng* rng, std::uint64_t fallback_seed) {
   return rng != nullptr ? rng->next_u64() : fallback_seed;
@@ -53,14 +57,25 @@ void Director::refresh_device_info() {
   }
 }
 
-std::size_t Director::consume_audio(const core::FrameTime& time) {
+std::optional<double> Director::block_seconds(const core::FrameTime& time) {
+  if (!(time.delta_seconds > 0.0)) {
+    return 0.0;
+  }
+  pending_block_seconds_ += time.delta_seconds;
+  if (pending_block_seconds_ < kMinBlockSeconds) {
+    return std::nullopt;
+  }
+  return std::exchange(pending_block_seconds_, 0.0);
+}
+
+std::size_t Director::consume_audio(double seconds) {
   if (audio_source_ == nullptr) {
     return 0;
   }
   const std::size_t channels = static_cast<std::size_t>(audio_channels_);
   std::size_t desired_frames = audio_chunk_frames_;
-  if (time.delta_seconds > 0.0 && audio_sample_rate_ > 0U) {
-    const double exact = static_cast<double>(audio_sample_rate_) * time.delta_seconds;
+  if (seconds > 0.0 && audio_sample_rate_ > 0U) {
+    const double exact = static_cast<double>(audio_sample_rate_) * seconds;
     desired_frames =
         std::clamp<std::size_t>(static_cast<std::size_t>(std::max(1.0, std::floor(exact + 0.5))),
                                 1U, kMaxAudioFramesPerStep);
@@ -81,7 +96,8 @@ std::size_t Director::consume_audio(const core::FrameTime& time) {
 }
 
 std::size_t Director::step_covered(const core::FrameTime& time) {
-  const std::size_t samples = consume_audio(time);
+  const std::optional<double> block = block_seconds(time);
+  const std::size_t samples = block ? consume_audio(*block) : 0U;
   // Not the first pick, which waits until a visual can be seen. Later, the schedule can be empty
   // because everything was hidden, and it picks again once visuals are back.
   if (presets_loaded_ > 0) {
@@ -97,7 +113,8 @@ std::size_t Director::step_covered(const core::FrameTime& time) {
 StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget& output_target,
                           double observed_gpu_ms, std::span<const std::uint8_t> rendered_rgba) {
   StepResult result{};
-  result.audio_samples_consumed = consume_audio(time);
+  const std::optional<double> block = block_seconds(time);
+  result.audio_samples_consumed = block ? consume_audio(*block) : 0U;
 
   adopt_last_resort();
   if (const std::optional<core::PresetChange> change = scheduler_.update(time)) {
@@ -105,7 +122,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   }
   leave_stopped_preset();
 
-  const ResolutionDecision decision = (observed_gpu_ms > 0.0)
+  const ResolutionDecision decision = (block && observed_gpu_ms > 0.0)
                                           ? governor_.observe(static_cast<float>(observed_gpu_ms))
                                           : governor_.current();
   result.resolution = decision;
@@ -338,6 +355,10 @@ void Director::set_bass_reaction_percent(int percent) {
   if (engine_ != nullptr) {
     engine_->set_bass_reaction_percent(bass_shelf_.percent());
   }
+}
+
+void Director::set_frame_limit_fps(int fps) {
+  governor_.set_frame_limit_fps(fps);
 }
 
 int Director::bass_reaction_percent() const {

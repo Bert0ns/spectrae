@@ -2,12 +2,15 @@
 
 #include "core/preset_catalog.hpp"
 
+#include <array>
 #include <string>
 
 namespace spectrae::core {
 
 inline constexpr int kMinBassReactionPercent = 0;
 inline constexpr int kMaxBassReactionPercent = 200;
+// 0 is no limit.
+inline constexpr std::array<int, 3> kFrameLimits{0, 60, 30};
 
 // What the user chose in the app. Likes and hidden presets are stored by IPresetRepository.
 // The microphone and the demo beat are missing on purpose: a choice of them lasts for one run.
@@ -19,6 +22,8 @@ struct UserSettings {
   bool keep_screen_clean = false;
   std::string output_device{}; // Desktop only: device id, empty for the system default.
   bool show_performance = false;
+  bool vsync = true;       // Desktop only: Android always follows the display.
+  int frame_limit_fps = 0; // One of kFrameLimits.
   bool photosensitivity_accepted = false;
   bool first_run_done = false;
   // The file still holds the old Spectrum style, from before Spectrum bars was a visual. The next
@@ -28,7 +33,7 @@ struct UserSettings {
   bool operator==(const UserSettings&) const = default;
 };
 
-// Replaces every out-of-range number with its default.
+// Replaces every number that is no valid choice with its default.
 [[nodiscard]] UserSettings validated(UserSettings settings);
 
 } // namespace spectrae::core

@@ -2,6 +2,7 @@
 // audio capture, and the overlay UI. Pure control logic lives in spectrae_desktop_lib.
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
+#include "app/frame_pacer.hpp"
 #include "console.hpp"
 #include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
@@ -42,6 +43,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -171,14 +173,18 @@ void SDLCALL on_save_dialog_done(void* userdata, const char* const* filelist, in
       std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(filelist[0])));
 }
 
+// Asks the driver for v-sync on or off, and returns what it does from then on.
+using ApplyVsync = std::function<bool(bool)>;
+
 // Input and frame pacing shared by the GL and software presentation paths.
 class WindowLoop {
 public:
   WindowLoop(SDL_Window* window, const DesktopCliOptions& options, DesktopController& controller,
-             SettingsKeeper& keeper, DemoAudioSource* demo_audio = nullptr,
+             SettingsKeeper& keeper, ApplyVsync apply_vsync, DemoAudioSource* demo_audio = nullptr,
              std::string live_audio_label = {})
       : window_(window), options_(options), controller_(controller), keeper_(keeper),
-        demo_audio_(demo_audio), live_audio_label_(std::move(live_audio_label)),
+        apply_vsync_(std::move(apply_vsync)), demo_audio_(demo_audio),
+        live_audio_label_(std::move(live_audio_label)),
         pending_dialogs_(std::make_shared<PendingDialogs>()) {}
 
   std::vector<std::filesystem::path> take_pending_imports() {
@@ -358,6 +364,15 @@ public:
     controller_.tick(dt);
     keeper_.update(controller_.settings());
     keeper_.tick(dt);
+    if (const bool wanted = controller_.settings().vsync; wanted != vsync_wanted_) {
+      vsync_wanted_ = wanted;
+      vsync_in_use_ = apply_vsync_(wanted);
+      controller_.set_vsync_in_use(vsync_in_use_);
+      if (vsync_in_use_ != wanted) {
+        std::cerr << "spectrae_desktop: the graphics driver keeps v-sync "
+                  << (vsync_in_use_ ? "on" : "off") << "\n";
+      }
+    }
 
     const WindowSize size = window_size(window_);
     controller_.set_viewport(ui::Viewport{.name = "desktop",
@@ -379,7 +394,9 @@ public:
     return size;
   }
 
-  // Throttles the FPS / scale readout so the overlay is not re-rasterized every frame.
+  // Call after the frame is presented. Throttles the FPS / scale readout so the overlay is not
+  // re-rasterized every frame, and sleeps for the frame limit: outside every measured part of the
+  // frame, and right before the next pump(), so input is never older than the frame it changes.
   void end_frame(float scale) {
     ++frames_;
     const auto now = std::chrono::steady_clock::now();
@@ -387,6 +404,11 @@ public:
         std::chrono::duration<double>(now - last_stats_).count() >= kStatsIntervalSeconds) {
       last_stats_ = now;
       controller_.set_frame_stats(static_cast<float>(std::round(smoothed_fps_)), scale);
+    }
+    const int limit = controller_.settings().frame_limit_fps;
+    pacer_.set_limit(limit, limit != 0 && vsync_in_use_ ? refresh_hz() : 0.0);
+    if (const std::uint64_t wait_ns = pacer_.sleep_ns(SDL_GetTicksNS()); wait_ns > 0U) {
+      SDL_DelayNS(wait_ns);
     }
   }
 
@@ -396,10 +418,20 @@ public:
   }
 
 private:
+  // 0 when unknown.
+  [[nodiscard]] double refresh_hz() const {
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+    return mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0;
+  }
+
   SDL_Window* window_;
   const DesktopCliOptions& options_;
   DesktopController& controller_;
   SettingsKeeper& keeper_;
+  ApplyVsync apply_vsync_;
+  std::optional<bool> vsync_wanted_; // As last applied; empty before the first frame.
+  bool vsync_in_use_ = false;
+  app::FramePacer pacer_;
   DemoAudioSource* demo_audio_ = nullptr;
   std::string live_audio_label_;
   bool dragging_slider_ = false;
@@ -527,7 +559,6 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
                     static_cast<int>(effective_window_height(options)), window_flags(options));
   SDL_Window* window = gl.window();
-  SDL_GL_SetSwapInterval(1);
 
   int exit_code = 0;
   try {
@@ -551,7 +582,13 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       controller.show_status_message(std::move(initial_status));
     }
     DemoAudioSource demo_audio(audio.source.get());
-    WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
+    // Reading the interval back also catches a driver that reports success and ignores the change.
+    const ApplyVsync apply_vsync = [](bool on) {
+      int interval = 0;
+      const bool applied = SDL_GL_SetSwapInterval(on ? 1 : 0);
+      return SDL_GL_GetSwapInterval(&interval) ? interval != 0 : applied == on;
+    };
+    WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
@@ -652,6 +689,11 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         overlay.render_overlay(state, controller.viewport(), controller.input_mode());
       }
       gpu_timer.end();
+      if (controller.settings().frame_limit_fps != 0) {
+        // The query's end must reach the GPU before the limiter sleeps, or the sleep counts as GPU
+        // time. Presenting usually flushes, but not on every driver.
+        glFlush();
+      }
       frame_cost_ms = frame_cost.cost_ms(tick_ms);
       const float scale = director.latest_resolution().scale;
       if (scale != scale_before || pipeline->engine_switches() != switches_before) {
@@ -693,7 +735,6 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
                                    &renderer)) {
     return fail("SDL_CreateWindowAndRenderer");
   }
-  SDL_SetRenderVSync(renderer, 1);
 
   int exit_code = 0;
   SDL_Texture* background = nullptr;
@@ -734,7 +775,13 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
       controller.show_status_message(std::move(initial_status));
     }
     DemoAudioSource demo_audio(audio.source.get());
-    WindowLoop loop(window, options, controller, keeper, &demo_audio, audio.label);
+    const ApplyVsync apply_vsync = [renderer](bool on) {
+      int vsync = SDL_RENDERER_VSYNC_DISABLED;
+      const bool applied = SDL_SetRenderVSync(renderer, on ? 1 : SDL_RENDERER_VSYNC_DISABLED);
+      return SDL_GetRenderVSync(renderer, &vsync) ? vsync != SDL_RENDERER_VSYNC_DISABLED
+                                                  : applied == on;
+    };
+    WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
     std::unique_ptr<Pipeline> pipeline = make_pipeline(
         EngineKind::None, options, clock, &demo_audio, random_seed(), controller.settings());
     controller.bind_director(&pipeline->session->director());

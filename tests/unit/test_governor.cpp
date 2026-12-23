@@ -259,5 +259,41 @@ TEST_CASE("initial_scale_for_output caps dense outputs near a 1280x720 pixel bud
   REQUIRE(app::initial_scale_for_output(2560, 1440) == Catch::Approx(0.5F));
 }
 
+TEST_CASE("A 30 fps limit does not lower the scale of frames that fit its longer frame time",
+          "[app][governor]") {
+  const auto scale_after = [](int limit, float frame_ms) {
+    app::AdaptiveResolutionGovernor governor;
+    governor.set_frame_limit_fps(limit);
+    for (int i = 0; i < 600; ++i) {
+      governor.observe(frame_ms);
+    }
+    return governor.current().scale;
+  };
+  // A GPU that lowers its clocks takes longer for the same frame.
+  CHECK(scale_after(30, 25.0F) == 1.0F);
+  CHECK(scale_after(60, 25.0F) < 1.0F);
+  CHECK(scale_after(0, 25.0F) < 1.0F);
+  CHECK(scale_after(30, 32.0F) < 1.0F);
+  CHECK(scale_after(60, 14.5F) == 1.0F);
+
+  // The scale rises no further than without a limit, and lifting the limit brings the old rule
+  // back.
+  app::GovernorConfig config;
+  config.initial_scale = 0.5F;
+  app::AdaptiveResolutionGovernor governor(config);
+  governor.set_frame_limit_fps(30);
+  for (int i = 0; i < 600; ++i) {
+    governor.observe(14.0F);
+  }
+  CHECK(governor.current().scale == 0.5F);
+  app::AdaptiveResolutionGovernor lifted;
+  lifted.set_frame_limit_fps(30);
+  lifted.set_frame_limit_fps(0);
+  for (int i = 0; i < 60; ++i) {
+    lifted.observe(25.0F);
+  }
+  CHECK(lifted.current().scale < 1.0F);
+}
+
 } // namespace
 } // namespace spectrae

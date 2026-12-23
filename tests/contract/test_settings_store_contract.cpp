@@ -59,6 +59,8 @@ UserSettings changed_settings() {
           .keep_screen_clean = true,
           .output_device = "{0.0.0}.\"Caf\xC3\xA9\" \\ 2",
           .show_performance = true,
+          .vsync = false,
+          .frame_limit_fps = 30,
           .photosensitivity_accepted = true,
           .first_run_done = true,
           .open_on_spectrum_bars = true};
@@ -90,6 +92,8 @@ TEST_CASE("Settings store without a file gives the defaults", "[contract][settin
   CHECK(settings.pool == core::PlaybackPool::Everything);
   CHECK(settings.auto_advance_seconds == 20);
   CHECK(settings.bass_reaction_percent == 100);
+  CHECK(settings.vsync);
+  CHECK(settings.frame_limit_fps == 0);
   CHECK_FALSE(settings.open_on_spectrum_bars);
   CHECK_FALSE(settings.photosensitivity_accepted);
   CHECK_FALSE(std::filesystem::exists(path)); // Loading never writes.
@@ -208,7 +212,7 @@ TEST_CASE("Settings store keeps unknown fields", "[contract][settings]") {
   const auto json = core::parse_json(read_text(path));
   REQUIRE(json.has_value());
   const auto& root = std::get<core::JsonObject>(json->data);
-  CHECK(root.size() == 13U); // 10 settings, the version, and the two unknown fields.
+  CHECK(root.size() == 15U); // 12 settings, the version, and the two unknown fields.
   REQUIRE(core::find_field(root, "future") != nullptr);
   CHECK(core::write_json(*core::find_field(root, "future")) ==
         core::write_json(*core::parse_json(R"({"list": [1, 0.25, "x", null]})")));
@@ -243,6 +247,24 @@ TEST_CASE("A failed write leaves the old settings intact", "[contract][settings]
   SettingsJsonStore blocked(tmp.path);
   CHECK(blocked.load() == UserSettings{});
   CHECK_FALSE(blocked.save(UserSettings{}));
+}
+
+TEST_CASE("Settings store reads the frame limit and v-sync, or their defaults",
+          "[contract][settings]") {
+  TempDir tmp;
+  const std::filesystem::path path = tmp.path / "settings.json";
+  SettingsJsonStore store(path);
+  for (const int limit : core::kFrameLimits) {
+    write_text(path, "{\"version\": 1, \"vsync\": false, \"frame_limit_fps\": " +
+                         std::to_string(limit) + "}");
+    CHECK(store.load().frame_limit_fps == limit);
+    CHECK_FALSE(store.load().vsync);
+  }
+  for (const char* bad : {"1", "-30", "59.5", "120", "\"60\"", "null", "1e300"}) {
+    CAPTURE(bad);
+    write_text(path, std::string("{\"vsync\": 0, \"frame_limit_fps\": ") + bad + "}");
+    CHECK(store.load() == UserSettings{});
+  }
 }
 
 } // namespace

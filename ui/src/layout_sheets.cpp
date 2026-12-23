@@ -1311,6 +1311,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     ButtonRow,
     SwitchRow,
     BassSlider,
+    FrameLimit, // The title and explanation above one button per choice.
     Divider,
     AppName,   // The logo, the name, and the version.
     Paragraph, // `sub_lines`
@@ -1440,6 +1441,17 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     items.push_back(std::move(item));
   };
 
+  const auto push_frame_limit = [&]() {
+    Item item{.kind = ItemKind::FrameLimit, .id = "settings_frame_limit", .title = "Frame limit"};
+    item.label_density = fit_density(row_title_style, item.title, inner_w, f.text, min_d);
+    item.sub_density = f.text;
+    item.sub_lines = wrap_subtitle("Fewer frames mean less heat and power use", inner_w);
+    item.height = row_pad_y + line_height(row_title_style, item.label_density) +
+                  static_cast<float>(item.sub_lines.size()) * row_sub_lh + f.px(8.0F) + btn_h +
+                  row_pad_y;
+    items.push_back(std::move(item));
+  };
+
   const std::string version = state.app_info != nullptr && !state.app_info->version.empty()
                                   ? state.app_info->version
                                   : "unknown";
@@ -1531,6 +1543,20 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     push_section("settings_section_advanced", "Advanced");
     push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
                     true);
+    push_divider();
+    if (state.vsync) {
+      if (state.vsync_refused) {
+        push_button_row("settings_vsync", "V-sync",
+                        *state.vsync ? "On. The graphics driver does not turn it off"
+                                     : "Off. The graphics driver does not turn it on",
+                        "");
+      } else {
+        push_switch_row("settings_vsync", "V-sync", "Waits for the display, so nothing tears",
+                        *state.vsync);
+      }
+      push_divider();
+    }
+    push_frame_limit();
     push_divider();
     push_button_row("settings_about", "About", "Version " + version, "Open");
   }
@@ -1755,6 +1781,50 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       knob.focus_bg_rgba = f.theme.ink_on_light;
       f.add(std::move(knob));
       rows.push_back({"settings_bass_slider"});
+      y += item.height;
+      continue;
+    }
+    if (item.kind == ItemKind::FrameLimit) {
+      const float title_h = line_height(row_title_style, item.label_density);
+      const float text_h = title_h + static_cast<float>(item.sub_lines.size()) * row_sub_lh;
+      WidgetBox title = text_box(std::string(item.id) + "_title", item.title,
+                                 {content_x, y + row_pad_y, inner_w, title_h}, f.theme.ink,
+                                 row_title_style, item.label_density);
+      title.clip_rect = content_rect;
+      f.add(std::move(title));
+      add_subtitle_lines(f, item.id, item.sub_lines, content_x, y + row_pad_y + title_h, inner_w,
+                         row_sub_lh, row_sub_style, item.sub_density, content_rect);
+
+      const float radius = f.px(f.theme.radius_card);
+      const Rect track_rect{content_x, y + row_pad_y + text_h + f.px(8.0F), inner_w, btn_h};
+      WidgetBox track =
+          fill_box(std::string(item.id) + "_track", track_rect, f.theme.raised, radius);
+      track.passive = true;
+      track.clip_rect = content_rect;
+      f.add(std::move(track));
+      struct Choice {
+        std::string_view id;
+        std::string_view label;
+        int fps;
+      };
+      constexpr std::array<Choice, core::kFrameLimits.size()> kChoices{{
+          {"frame_limit_none", "No limit", 0},
+          {"frame_limit_60", "60 fps", 60},
+          {"frame_limit_30", "30 fps", 30},
+      }};
+      const float choice_w = inner_w / static_cast<float>(kChoices.size());
+      for (std::size_t choice = 0; choice < kChoices.size(); ++choice) {
+        const Choice& spec = kChoices[choice];
+        WidgetBox button = sheet_button(
+            f, std::string(spec.id), spec.label,
+            {content_x + static_cast<float>(choice) * choice_w, track_rect.y, choice_w, btn_h},
+            btn_style, ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius,
+            state.frame_limit_fps == spec.fps);
+        button.accessible_label = "Frame limit, " + std::string(spec.label);
+        button.clip_rect = content_rect;
+        f.add(std::move(button));
+      }
+      rows.push_back({"frame_limit_none", "frame_limit_60", "frame_limit_30"});
       y += item.height;
     }
   }

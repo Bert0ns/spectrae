@@ -3519,6 +3519,73 @@ void check_only_selected(const DesktopController& controller, ui::LibraryFilter 
   }
 }
 
+TEST_CASE("the frame limit applies at once by click and by keyboard", "[desktop][settings]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.scroll_settings(100000.0F);
+  CHECK(controller.settings().frame_limit_fps == 0);
+  for (const auto& [id, fps] : {std::pair{"frame_limit_60", 60}, std::pair{"frame_limit_30", 30},
+                                std::pair{"frame_limit_none", 0}}) {
+    const std::uint64_t revision = controller.revision();
+    click(controller, id);
+    CHECK(controller.settings().frame_limit_fps == fps);
+    CHECK(controller.state().frame_limit_fps == fps);
+    CHECK(controller.revision() > revision);
+  }
+  controller.dispatch(UiAction::SetFrameLimit, {.fps = 45});
+  CHECK(controller.settings().frame_limit_fps == 0);
+
+  controller.focus_widget("frame_limit_none");
+  controller.handle_key(Key::Right); // The first arrow shows the focus.
+  controller.handle_key(Key::Right);
+  controller.handle_key(Key::Right);
+  CHECK(controller.layout().focused_id == "frame_limit_30");
+  controller.handle_key(Key::Enter);
+  CHECK(controller.settings().frame_limit_fps == 30);
+}
+
+TEST_CASE("the V-sync row says what the driver does", "[desktop][settings]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.set_viewport(ui::desktop_viewport());
+  open(controller, UiScreen::Settings);
+  const auto has = [&controller](std::string_view id) {
+    const ui::LayoutResult layout = controller.layout();
+    return std::any_of(layout.widgets.begin(), layout.widgets.end(),
+                       [id](const ui::WidgetBox& widget) { return widget.id == id; });
+  };
+  // A host without a choice, such as Android.
+  CHECK_FALSE(has("settings_vsync_title"));
+  controller.dispatch(UiAction::ToggleVsync);
+  CHECK(controller.settings().vsync);
+
+  controller.set_vsync_in_use(true);
+  REQUIRE(has("settings_vsync"));
+  controller.focus_widget("settings_vsync");
+  controller.press_widget("settings_vsync");
+  CHECK_FALSE(controller.settings().vsync);
+  CHECK(controller.state().vsync == false);
+  controller.set_vsync_in_use(false);
+  CHECK(has("settings_vsync"));
+  controller.press_widget("settings_vsync");
+  CHECK(controller.settings().vsync);
+
+  // The driver refuses: the row shows what is so, without a switch, and the choice stays stored.
+  controller.press_widget("settings_vsync");
+  controller.set_vsync_in_use(true);
+  CHECK(controller.state().vsync == true);
+  CHECK(controller.state().vsync_refused);
+  CHECK_FALSE(controller.settings().vsync);
+  CHECK(has("settings_vsync_title"));
+  CHECK_FALSE(has("settings_vsync"));
+  CHECK(controller.layout().focused_id == "frame_limit_none");
+  controller.dispatch(UiAction::ToggleVsync);
+  CHECK_FALSE(controller.settings().vsync);
+}
+
 } // namespace
 
 TEST_CASE("the library maps every pool to its chip", "[desktop][library]") {

@@ -2,6 +2,8 @@
 
 #include "core/scheduler.hpp"
 
+#include <algorithm>
+
 namespace spectrae::core {
 
 UserSettings validated(UserSettings settings) {
@@ -13,6 +15,10 @@ UserSettings validated(UserSettings settings) {
   if (settings.bass_reaction_percent < kMinBassReactionPercent ||
       settings.bass_reaction_percent > kMaxBassReactionPercent) {
     settings.bass_reaction_percent = defaults.bass_reaction_percent;
+  }
+  if (std::find(kFrameLimits.begin(), kFrameLimits.end(), settings.frame_limit_fps) ==
+      kFrameLimits.end()) {
+    settings.frame_limit_fps = defaults.frame_limit_fps;
   }
   return settings;
 }

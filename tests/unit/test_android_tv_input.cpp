@@ -288,7 +288,8 @@ TEST_CASE("every TV screen is walked with the D-pad, OK, and Back alone", "[andr
   REQUIRE(tv.screen() == UiScreen::Settings);
   check_walk(tv, {"close", "settings_hide", "settings_listening", "settings_bass_slider",
                   "settings_mood", "settings_skip_flashing", "settings_performance",
-                  "settings_keep_clean", "settings_add_visuals", "settings_about"});
+                  "settings_keep_clean", "settings_add_visuals", "frame_limit_none",
+                  "frame_limit_60", "frame_limit_30", "settings_about"});
 
   choose(tv, "settings_listening");
   REQUIRE(tv.screen() == UiScreen::SoundSource);

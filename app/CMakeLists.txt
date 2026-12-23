@@ -1,6 +1,7 @@
 add_library(spectrae_app STATIC
   src/adaptive_resolution_governor.cpp
   src/director.cpp
+  src/frame_pacer.cpp
   src/session.cpp
 )
 

@@ -929,5 +929,57 @@ TEST_CASE("Director counts only liked presets with a file as exportable", "[app]
   CHECK(director.exportable_count() == 1U);
 }
 
+TEST_CASE("Beats and visual changes follow real time at any frame rate",
+          "[app][director][pacing]") {
+  // Steady 55 Hz bass: no beat once the running average has settled.
+  const core::WavData bass = core::generate_sine({48000U, 2, 11.0}, 55.0, 0.5F);
+  for (const double fps : {30.0, 60.0, 144.0, 500.0, 1000.0}) {
+    CAPTURE(fps);
+    ports::MemoryAudioSource audio(bass);
+    contract::NullVisualizerEngine engine;
+    MemoryPresetRepository repository(make_presets());
+    app::DirectorConfig config;
+    config.scheduler.auto_advance_seconds = 5.0;
+    app::Director director(&audio, &engine, &repository, nullptr, nullptr, config);
+    const auto frames = static_cast<std::uint64_t>(10.0 * fps);
+    std::uint64_t beats = 0;
+    std::size_t samples = 0;
+    for (std::uint64_t i = 1; i <= frames; ++i) {
+      const app::StepResult step =
+          director.step({static_cast<double>(i) / fps, 1.0 / fps, i}, {0U, 640U, 360U});
+      samples += step.audio_samples_consumed;
+      if (static_cast<double>(i) / fps > 3.0 && step.audio_samples_consumed > 0U &&
+          director.latest_spectrum().beat_detected) {
+        ++beats;
+      }
+    }
+    CHECK(beats == 0U);
+    CHECK(static_cast<double>(samples) == Catch::Approx(960000.0).epsilon(0.005));
+    CHECK(engine.frames_rendered() == frames);
+    CHECK(engine.audio_submissions() <= 1600U);
+    CHECK(director.presets_loaded() ==
+          2U); // At the start and after 5 s; the next is due past 10 s.
+  }
+}
+
+TEST_CASE("The governor waits as long at 1000 fps as at 120 fps before it raises the scale",
+          "[app][director][pacing]") {
+  const auto seconds_to_full_scale = [](double fps) {
+    app::DirectorConfig config;
+    config.governor.initial_scale = 0.5F;
+    contract::NullVisualizerEngine engine;
+    app::Director director(nullptr, &engine, nullptr, nullptr, nullptr, config);
+    for (std::uint64_t i = 1; i < 100000U; ++i) {
+      const double now = static_cast<double>(i) / fps;
+      if (director.step({now, 1.0 / fps, i}, {0U, 640U, 360U}, 1.0).resolution.scale == 1.0F) {
+        return now;
+      }
+    }
+    return 0.0;
+  };
+  CHECK(seconds_to_full_scale(120.0) == Catch::Approx(0.75).margin(0.02));
+  CHECK(seconds_to_full_scale(1000.0) > 0.5);
+}
+
 } // namespace
 } // namespace spectrae

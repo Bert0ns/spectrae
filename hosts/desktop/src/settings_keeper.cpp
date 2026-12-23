@@ -60,6 +60,7 @@ bool SettingsKeeper::flush() {
 void apply_settings(app::Director& director, const core::UserSettings& settings) {
   director.set_auto_advance_seconds(settings.auto_advance_seconds);
   director.set_bass_reaction_percent(settings.bass_reaction_percent);
+  director.set_frame_limit_fps(settings.frame_limit_fps);
   director.set_pool(settings.pool);
   director.set_skip_flashing(settings.skip_flashing);
 }

@@ -315,6 +315,8 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | | Export liked | One `.zip`. No button while there is nothing to export: `Nothing liked yet`, or `Built-in visuals have no file` | |
 | | Hidden visuals | Restore all, with a count; offers Undo. No button at `None hidden` | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
+| | V-sync | Switch, desktop only; `Waits for the display, so nothing tears`. No switch when the graphics driver refuses the change: `On. The graphics driver does not turn it off`, or `Off. The graphics driver does not turn it on` | On |
+| | Frame limit | A three-part switch below the text, `No limit`, `60 fps`, `30 fps`; `Fewer frames mean less heat and power use` | No limit |
 | | About | Open: shows [About](#about). The row reads `Version 0.2.0` | |
 
 Changes apply at once and survive a restart, except the source under `Listening to`. Every start listens to this device, and the microphone runs only after it is chosen in that run, in the app or with the `Microphone` shortcut. Desktop keeps the chosen output device. The mark in the list and the name in the row are the source in use: when the microphone cannot start or stops working, they go back to this device. Choosing the demo beat stops the microphone.

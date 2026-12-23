@@ -15,6 +15,7 @@
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
+#include "app/frame_pacer.hpp"
 #include "app/session.hpp"
 #include "hosts/android/accessibility.hpp"
 #include "hosts/android/pack_extractor.hpp"
@@ -455,6 +456,7 @@ struct App {
   std::uint64_t last_frame_ns = 0;
   std::uint64_t last_present_ns = 0; // When the last swap returned.
   double smoothed_fps = 60.0;
+  spectrae::app::FramePacer pacer; // For the frame limit; a selftest runs without one.
   double overlay_stats_age = kOverlayStatsSeconds;
   double log_age = 0.0;
   std::uint64_t frames = 0;
@@ -1044,12 +1046,34 @@ void render_visual(App& app, double dt) {
     draw_overlay(app);
   }
   app.gpu_timer->end();
+  if (app.controller.settings().frame_limit_fps != 0) {
+    // The query's end must reach the GPU before the limiter sleeps, or the sleep counts as GPU
+    // time. Presenting usually flushes, but not on every driver.
+    glFlush();
+  }
   app.frame_cost_ms = app.frame_cost.cost_ms(tick_ms);
   if (app.engine_switches() != switches_before ||
       app.session().director().latest_resolution().scale != scale_before) {
     // Frames still in flight ran at the old scale (or on the engine before a switch): fed to
     // the new scale's governor window, heavy ones would trigger a second, cascading step-down.
     app.discard_frame_cost();
+  }
+}
+
+// Sleeps for the frame limit, once a frame is presented: outside every measured part of the frame,
+// and right before SDL delivers the next events, so input is never older than the frame it changes.
+void limit_frame_rate(App& app) {
+  const int limit = app.controller.settings().frame_limit_fps;
+  double refresh_hz = 0.0;
+  if (limit != 0) {
+    if (const SDL_DisplayMode* mode =
+            SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(app.window))) {
+      refresh_hz = static_cast<double>(mode->refresh_rate);
+    }
+  }
+  app.pacer.set_limit(limit, refresh_hz);
+  if (const std::uint64_t wait_ns = app.pacer.sleep_ns(SDL_GetTicksNS()); wait_ns > 0U) {
+    SDL_DelayNS(wait_ns);
   }
 }
 
@@ -1224,6 +1248,7 @@ SDL_AppResult render_frame(App& app) {
          .work = work});
     return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
   }
+  limit_frame_rate(app);
   return SDL_APP_CONTINUE;
 }
 

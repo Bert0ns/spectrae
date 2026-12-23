@@ -312,10 +312,10 @@ TEST_CASE("scroll actions scroll the library and settings and step the slider", 
     CHECK(rig.controller.state().settings_scroll_offset > 0.0F);
     CHECK(settings->role == AccessibilityRole::List);
   }
-  // Bring the slider on screen, then step it.
+  // Bring the slider back on screen, then step it.
   for (int i = 0; i < 10 && find(rig.nodes(), "settings_bass_slider") == nullptr; ++i) {
     perform_accessibility_action(rig.controller, "a11y_settings",
-                                 AccessibilityAction::ScrollForward);
+                                 AccessibilityAction::ScrollBackward);
   }
   const AccessibilityNode* slider = find(rig.nodes(), "settings_bass_slider");
   REQUIRE(slider != nullptr);

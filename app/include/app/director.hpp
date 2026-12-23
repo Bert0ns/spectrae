@@ -125,6 +125,9 @@ public:
   void set_bass_reaction_percent(int percent);
   [[nodiscard]] int bass_reaction_percent() const;
 
+  // See AdaptiveResolutionGovernor. The host does the limiting (FramePacer).
+  void set_frame_limit_fps(int fps);
+
   [[nodiscard]] bool is_locked() const;
   [[nodiscard]] const core::PresetMetadata* current_preset() const;
   [[nodiscard]] const core::SpectrumSnapshot& latest_spectrum() const;
@@ -137,7 +140,9 @@ public:
   [[nodiscard]] std::uint64_t presets_loaded() const;
 
 private:
-  std::size_t consume_audio(const core::FrameTime& time);
+  // The time since audio was last read, once it is worth a block; empty for the frames in between.
+  std::optional<double> block_seconds(const core::FrameTime& time);
+  std::size_t consume_audio(double seconds);
   bool save_preference(std::string_view id);
   // When the scheduler has nothing left to play, switches to the last resort, or to no preset.
   // step() picks again as soon as a preset may play.
@@ -161,6 +166,7 @@ private:
   AdaptiveResolutionGovernor governor_;
 
   std::size_t audio_chunk_frames_ = 1024;
+  double pending_block_seconds_ = 0.0;
   std::uint32_t audio_sample_rate_ = 48000U;
   std::uint32_t audio_channels_ = 2U;
   bool supports_mesh_size_ = false;

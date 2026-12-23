@@ -56,6 +56,11 @@ public:
   explicit AdaptiveResolutionGovernor(GovernorConfig config = {});
 
   ResolutionDecision observe(float frame_ms);
+  // The frame limit in use, 0 for none. A limit below 60 fps leaves more time per frame, and GPUs
+  // lower their clocks to use it, so the same frame costs more: only a cost that no longer fits
+  // that time lowers the scale. The scale still rises only as far as 60 fps would allow, since a
+  // limit is there to save power.
+  void set_frame_limit_fps(int fps);
   void reset();
 
   [[nodiscard]] ResolutionDecision current() const;
@@ -66,6 +71,7 @@ private:
   [[nodiscard]] float compute_p95() const;
 
   GovernorConfig config_;
+  float step_down_ms_ = 0.0F; // high_watermark_ms, or more with a low frame limit.
   std::size_t min_step_index_ = 0;
   std::size_t max_step_index_ = kScaleSteps.size() - 1;
   std::size_t initial_step_index_ = kScaleSteps.size() - 1;

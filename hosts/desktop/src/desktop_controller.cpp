@@ -83,7 +83,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
            a.audio_permission_missing == b.audio_permission_missing &&
            a.audio_source_label == b.audio_source_label &&
            a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
-           a.internal_scale == b.internal_scale &&
+           a.internal_scale == b.internal_scale && a.vsync == b.vsync &&
+           a.vsync_refused == b.vsync_refused && a.frame_limit_fps == b.frame_limit_fps &&
            a.settings_scroll_offset == b.settings_scroll_offset;
   case UiScreen::SoundSource:
     return a.sound_source_scroll_offset == b.sound_source_scroll_offset &&
@@ -215,6 +216,18 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   }
   if (id == "settings_performance") {
     return ui_action(UiAction::ToggleShowPerformance);
+  }
+  if (id == "settings_vsync") {
+    return ui_action(UiAction::ToggleVsync);
+  }
+  if (id == "frame_limit_none") {
+    return ui_action(UiAction::SetFrameLimit, {.fps = 0});
+  }
+  if (id == "frame_limit_60") {
+    return ui_action(UiAction::SetFrameLimit, {.fps = 60});
+  }
+  if (id == "frame_limit_30") {
+    return ui_action(UiAction::SetFrameLimit, {.fps = 30});
   }
   if (id == "settings_about") {
     return open_action(UiScreen::About);
@@ -461,6 +474,14 @@ void DesktopController::set_microphone_supported(bool supported) {
     ++revision_;
     sync();
   }
+}
+
+void DesktopController::set_vsync_in_use(bool in_use) {
+  state_.vsync = in_use;
+  if (in_use != settings_.vsync && state_.focused_id == "settings_vsync") {
+    state_.focused_id = "frame_limit_none"; // The switch goes: the next row takes the focus.
+  }
+  sync();
 }
 
 void DesktopController::set_app_info(std::shared_ptr<const ui::AppInfo> info) {
@@ -1383,6 +1404,20 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   case UiAction::ToggleShowPerformance:
     settings_.show_performance = !settings_.show_performance;
     break;
+  case UiAction::ToggleVsync:
+    if (!state_.vsync || state_.vsync_refused) {
+      break;
+    }
+    settings_.vsync = !settings_.vsync;
+    state_.vsync = settings_.vsync; // Until the host reports what the driver made of it.
+    break;
+  case UiAction::SetFrameLimit:
+    settings_.frame_limit_fps = args.fps;
+    settings_ = core::validated(std::move(settings_));
+    if (director_ != nullptr) {
+      director_->set_frame_limit_fps(settings_.frame_limit_fps);
+    }
+    break;
   case UiAction::SelectAudioSource:
     demo_mode_ = false;
     silence_seconds_ = 0.0;
@@ -1732,6 +1767,8 @@ void DesktopController::sync() {
   state_.skip_flashing = settings_.skip_flashing;
   state_.keep_screen_clean = settings_.keep_screen_clean;
   state_.bass_reaction_percent = settings_.bass_reaction_percent;
+  state_.vsync_refused = state_.vsync && *state_.vsync != settings_.vsync;
+  state_.frame_limit_fps = settings_.frame_limit_fps;
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
