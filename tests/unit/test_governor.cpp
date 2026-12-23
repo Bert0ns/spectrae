@@ -1,4 +1,5 @@
 #include "app/adaptive_resolution_governor.hpp"
+#include "core/user_settings.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -293,6 +294,28 @@ TEST_CASE("A 30 fps limit does not lower the scale of frames that fit its longer
     lifted.observe(25.0F);
   }
   CHECK(lifted.current().scale < 1.0F);
+}
+
+TEST_CASE("A limit of 60 fps or more leaves the frame budget as without a limit",
+          "[app][governor]") {
+  // 120 and 180 fps have 8.3 and 5.6 ms a frame. A budget that tight would lower the scale of
+  // frames that run fine without a limit, also on a display slower than the limit.
+  for (const int limit : core::kFrameLimits) {
+    if (limit != 0 && limit < 60) {
+      continue;
+    }
+    CAPTURE(limit);
+    const auto scale_after = [limit](float frame_ms) {
+      app::AdaptiveResolutionGovernor governor;
+      governor.set_frame_limit_fps(limit);
+      for (int i = 0; i < 600; ++i) {
+        governor.observe(frame_ms);
+      }
+      return governor.current().scale;
+    };
+    CHECK(scale_after(14.5F) == 1.0F);
+    CHECK(scale_after(16.0F) < 1.0F);
+  }
 }
 
 } // namespace

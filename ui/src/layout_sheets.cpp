@@ -1802,29 +1802,33 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       track.passive = true;
       track.clip_rect = content_rect;
       f.add(std::move(track));
-      struct Choice {
-        std::string_view id;
-        std::string_view label;
-        int fps;
-      };
-      constexpr std::array<Choice, core::kFrameLimits.size()> kChoices{{
-          {"frame_limit_none", "No limit", 0},
-          {"frame_limit_60", "60 fps", 60},
-          {"frame_limit_30", "30 fps", 30},
-      }};
-      const float choice_w = inner_w / static_cast<float>(kChoices.size());
-      for (std::size_t choice = 0; choice < kChoices.size(); ++choice) {
-        const Choice& spec = kChoices[choice];
-        WidgetBox button = sheet_button(
-            f, std::string(spec.id), spec.label,
-            {content_x + static_cast<float>(choice) * choice_w, track_rect.y, choice_w, btn_h},
-            btn_style, ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius,
-            state.frame_limit_fps == spec.fps);
+      // Each button is as wide as its label needs, so the gaps are even and, where the labels do
+      // not fit, all of them shrink by the same amount.
+      const float choice_pad = f.px(4.0F);
+      const float count = static_cast<float>(kFrameLimitChoices.size());
+      float labels_w = 0.0F;
+      for (const FrameLimitChoice& spec : kFrameLimitChoices) {
+        labels_w += measure_text(btn_style, spec.label, f.text);
+      }
+      const float room = std::max(0.0F, inner_w - 2.0F * choice_pad * count);
+      const float shrink = std::min(1.0F, room / labels_w);
+      const float spare = std::max(0.0F, room - labels_w) / count;
+      float choice_x = content_x;
+      std::vector<std::string> focus_row;
+      for (const FrameLimitChoice& spec : kFrameLimitChoices) {
+        const float choice_w =
+            measure_text(btn_style, spec.label, f.text) * shrink + 2.0F * choice_pad + spare;
+        WidgetBox button = sheet_button(f, std::string(spec.id), spec.label,
+                                        {choice_x, track_rect.y, choice_w, btn_h}, btn_style,
+                                        ColorRgba{0, 0, 0, 0}, choice_pad, radius,
+                                        state.frame_limit_fps == spec.fps);
+        choice_x += choice_w;
         button.accessible_label = "Frame limit, " + std::string(spec.label);
         button.clip_rect = content_rect;
         f.add(std::move(button));
+        focus_row.emplace_back(spec.id);
       }
-      rows.push_back({"frame_limit_none", "frame_limit_60", "frame_limit_30"});
+      rows.push_back(std::move(focus_row));
       y += item.height;
     }
   }

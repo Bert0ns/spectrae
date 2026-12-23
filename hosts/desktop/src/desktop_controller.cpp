@@ -220,14 +220,10 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "settings_vsync") {
     return ui_action(UiAction::ToggleVsync);
   }
-  if (id == "frame_limit_none") {
-    return ui_action(UiAction::SetFrameLimit, {.fps = 0});
-  }
-  if (id == "frame_limit_60") {
-    return ui_action(UiAction::SetFrameLimit, {.fps = 60});
-  }
-  if (id == "frame_limit_30") {
-    return ui_action(UiAction::SetFrameLimit, {.fps = 30});
+  for (const ui::FrameLimitChoice& choice : ui::kFrameLimitChoices) {
+    if (id == choice.id) {
+      return ui_action(UiAction::SetFrameLimit, {.fps = choice.fps});
+    }
   }
   if (id == "settings_about") {
     return open_action(UiScreen::About);

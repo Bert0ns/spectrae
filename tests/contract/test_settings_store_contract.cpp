@@ -260,7 +260,7 @@ TEST_CASE("Settings store reads the frame limit and v-sync, or their defaults",
     CHECK(store.load().frame_limit_fps == limit);
     CHECK_FALSE(store.load().vsync);
   }
-  for (const char* bad : {"1", "-30", "59.5", "120", "\"60\"", "null", "1e300"}) {
+  for (const char* bad : {"1", "-30", "59.5", "90", "240", "\"60\"", "null", "1e300"}) {
     CAPTURE(bad);
     write_text(path, std::string("{\"vsync\": 0, \"frame_limit_fps\": ") + bad + "}");
     CHECK(store.load() == UserSettings{});
