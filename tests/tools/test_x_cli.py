@@ -632,6 +632,7 @@ class XCliTest(unittest.TestCase):
             self.assertTrue((out_dir / "triage.json").is_file())
             self.assertLessEqual(len(lines), 10)
 
+    @unittest.skipIf(os.name == "nt", "the stand-in tool is a script with a shebang")
     def test_run_framerate_merges_the_parts_and_counts_what_differs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -664,9 +665,6 @@ class XCliTest(unittest.TestCase):
                 broken_rc, broken, _ = framerate.run_framerate(
                     "linux-debug", [30], "broken", system_name="Linux"
                 )
-                skipped_rc, skipped, _ = framerate.run_framerate(
-                    "windows-msvc", [30], system_name="Windows"
-                )
         self.assertEqual(rc, 0)
         self.assertEqual([p["id"] for p in payload["presets"]], ["0", "1"])
         summary = payload["rates"]["30"]
@@ -677,7 +675,14 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(summary["flashing_more"], ["0"])
         self.assertIn("1 differ", lines[2])
         self.assertEqual((broken_rc, broken["status"]), (1, "fail"))
-        self.assertEqual((skipped_rc, skipped["status"]), (0, "skipped"))
+
+    def test_run_framerate_is_skipped_on_windows(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(common, "OUT_DIR", Path(tmp)),
+        ):
+            rc, payload, _ = framerate.run_framerate("windows-msvc", [30], system_name="Windows")
+        self.assertEqual((rc, payload["status"]), (0, "skipped"))
 
     def test_run_triage_removes_stale_outputs_when_binary_fails(self) -> None:
         import zipfile
