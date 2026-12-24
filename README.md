@@ -43,6 +43,10 @@ Needs Android 9 or newer on a 64-bit ARM device.
 2. Play Protect may warn about an app it does not know, because Spectrae is not from an app store.
 3. Start Spectrae and tap **Allow and start**, then allow microphone access.
 
+**Updates through Obtainium:** the free [Obtainium](https://obtainium.imranr.dev/) app can install Spectrae from the GitHub releases and tell you about new versions. Install Obtainium first, then tap this button on the phone and add Spectrae.
+
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBert0ns%2Fspectrae"><img src="site/images/badge-obtainium.png" width="161" height="48" alt="Get it on Obtainium"></a>
+
 **How it hears the music:** Android calls the permission "microphone", but by default Spectrae reads the sound your phone is playing, not the room. It has no internet permission. Under **Listening to** in the settings you can pick the real microphone or a demo beat.
 
 **Fire TV is not verified.** The APK has a TV layout but has not been tested on a Fire TV, and it does not install on 32-bit Fire OS.
@@ -108,4 +112,4 @@ cd spectrae
 
 Copyright (C) 2026 Davide Bertoni. Spectrae is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
 
-Third-party code, fonts, and the community's MilkDrop presets and textures keep their own terms; see [`NOTICE.txt`](hosts/android/app/src/main/assets/licenses/NOTICE.txt).
+Third-party code, fonts, and the community's MilkDrop presets and textures keep their own terms; see [`NOTICE.txt`](hosts/android/app/src/main/assets/licenses/NOTICE.txt). The “Get it on Obtainium” badge is from [Obtainium](https://github.com/ImranR98/Obtainium) (GPL-3.0), with its transparent padding trimmed.
