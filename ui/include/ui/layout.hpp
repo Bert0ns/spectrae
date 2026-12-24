@@ -26,6 +26,12 @@ enum class FormFactor : std::uint8_t {
 // Picked from the size in dp left inside the insets.
 [[nodiscard]] FormFactor form_factor(const Viewport& viewport, InputMode input_mode) noexcept;
 
+// True where the sheet of `screen` is a drawer: it comes up from the bottom edge, leaves the top of
+// the visual in view, and a finger can pull it down. Every sheet but the first run and No sound yet
+// is one on a touch screen of any size, and in a desktop window as narrow as a phone.
+[[nodiscard]] bool is_drawer(UiScreen screen, const Viewport& viewport,
+                             InputMode input_mode) noexcept;
+
 // One element: a button, a panel, one line of text, or an icon on top of one of those.
 struct WidgetBox {
   std::string id;
@@ -97,6 +103,7 @@ struct LibraryScrollInfo {
   float max_scroll = 0.0F;
   float row_height = 0.0F;
   float row_stride = 0.0F;
+  std::size_t columns = 1;
   float chips_content_width = 0.0F;
   float chips_scroll_offset = 0.0F;
   float chips_max_scroll = 0.0F;
@@ -133,6 +140,7 @@ struct LayoutResult {
   float focus_outset_px = 0.0F;
   std::string initial_focus_id;
   std::string focused_id;
+  Rect drawer_rect{}; // Of the open drawer, down to the screen's edge. Empty for other sheets.
   LibraryScrollInfo library_scroll{};
   SettingsScrollInfo settings_scroll{};
   std::vector<WidgetBox> widgets;

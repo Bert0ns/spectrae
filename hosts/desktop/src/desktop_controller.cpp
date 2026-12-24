@@ -855,21 +855,25 @@ bool DesktopController::is_point_in_library_chips(float x, float y) const {
 }
 
 bool DesktopController::can_pull_drawer(float x, float y) const {
-  if (state_.screen != UiScreen::Library || !ui::library_is_drawer(viewport_)) {
+  const ui::LayoutResult current = layout();
+  if (!contains(current.drawer_rect, x, y)) {
     return false;
   }
-  const ui::LibraryScrollInfo scroll = layout().library_scroll;
-  return contains(scroll.panel_rect, x, y) &&
-         (y < scroll.grid_rect.y || scroll.scroll_offset <= 0.0F);
+  const ui::LibraryScrollInfo& library = current.library_scroll;
+  const ui::SettingsScrollInfo& list = current.settings_scroll;
+  if (library.open) {
+    return y < library.grid_rect.y || library.scroll_offset <= 0.0F;
+  }
+  return !list.open || y < list.content_rect.y || list.scroll_offset <= 0.0F;
 }
 
 void DesktopController::grab_drawer() {
-  if (state_.screen != UiScreen::Library || !ui::library_is_drawer(viewport_)) {
+  if (!ui::is_drawer(state_.screen, viewport_, input_mode_)) {
     return;
   }
-  const ui::Surface drawer = ui::panel_surface(UiScreen::Library);
+  const ui::Surface drawer = ui::panel_surface(state_.screen);
   drawer_pull_ = {.from = static_cast<double>(state_.reveals[drawer]),
-                  .distance = static_cast<double>(layout().draw_list.drawer_distance)};
+                  .distance = static_cast<double>(layout().draw_list.drawers[drawer])};
   pull_drawer(0.0F);
 }
 
@@ -879,7 +883,7 @@ void DesktopController::pull_drawer(float distance) {
   }
   const double value = std::clamp(
       drawer_pull_->from - static_cast<double>(distance) / drawer_pull_->distance, 0.0, 1.0);
-  motions_[ui::panel_surface(UiScreen::Library)] = {
+  motions_[ui::panel_surface(state_.screen)] = {
       .shown = true, .value = value, .from = value, .by_hand = true};
   sync();
 }
@@ -901,7 +905,7 @@ void DesktopController::let_go_of_drawer() {
   if (!std::exchange(drawer_pull_, std::nullopt)) {
     return;
   }
-  Motion& motion = motions_[ui::panel_surface(UiScreen::Library)];
+  Motion& motion = motions_[ui::panel_surface(state_.screen)];
   if (viewport_.reduced_motion) {
     motion.value = motion.from = 1.0;
   } else {
@@ -1007,7 +1011,21 @@ void DesktopController::set_screen(UiScreen screen) {
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
   const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
-  leave_behind(ui::panel_surface(state_.screen));
+  const bool from_drawer = ui::is_drawer(state_.screen, viewport_, input_mode_);
+  const bool to_drawer = ui::is_drawer(screen, viewport_, input_mode_);
+  const float replaced = to_drawer ? replace_drawers(screen) : 0.0F;
+  if (from_drawer && !to_drawer) {
+    // Those that still fade on this one would stay behind while it slides down.
+    for (std::size_t panel = 0; panel < ui::kUiScreenCount; ++panel) {
+      if (panel != ui::panel_surface(state_.screen)) {
+        state_.leaving[panel].reset();
+        motions_[panel] = {};
+      }
+    }
+  }
+  if (!from_drawer || !to_drawer) {
+    leave_behind(ui::panel_surface(state_.screen));
+  }
   leave_behind(ui::message_surface(state_.screen));
   state_.leaving[ui::panel_surface(screen)].reset();
   if (screen == UiScreen::FirstRun) {
@@ -1046,6 +1064,15 @@ void DesktopController::set_screen(UiScreen screen) {
   }
   if (ui::is_sheet(screen)) {
     clear_message();
+  }
+  if (replaced > 0.0F) {
+    // From the same upper edge up to its own, or at once where it is lower.
+    const ui::Surface panel = ui::panel_surface(screen);
+    const float distance = layout().draw_list.drawers[panel];
+    const double value =
+        distance > replaced ? static_cast<double>(replaced) / static_cast<double>(distance) : 1.0;
+    motions_[panel] = {
+        .shown = true, .value = value, .from = value, .time = value < 1.0 ? 0.0 : 1.0};
   }
 }
 
@@ -1189,7 +1216,7 @@ void DesktopController::scroll_library_to_current() {
     state_.library_scroll_offset = 0.0F;
     return;
   }
-  const std::size_t row = *pos / 2U;
+  const std::size_t row = *pos / scroll.columns;
   const float row_top = static_cast<float>(row) * scroll.row_stride;
   const float target = row_top - (scroll.grid_rect.h - scroll.row_height) * 0.5F;
   state_.library_scroll_offset = std::clamp(target, 0.0F, scroll.max_scroll);
@@ -1247,7 +1274,7 @@ void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
 
 void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll) {
   if (const std::optional<std::size_t> target = ui::library_card_index(state_.focused_id)) {
-    const float top = static_cast<float>(*target / 2U) * scroll.row_stride;
+    const float top = static_cast<float>(*target / scroll.columns) * scroll.row_stride;
     const float min_offset = std::max(top + scroll.row_height - scroll.grid_rect.h, 0.0F);
     state_.library_scroll_offset = std::clamp(scroll.scroll_offset, std::min(min_offset, top),
                                               std::min(top, scroll.max_scroll));
@@ -1300,18 +1327,19 @@ void DesktopController::move_focus(ui::DPadKey direction) {
   const ui::LayoutResult current = layout();
   const std::optional<std::size_t> card = ui::library_card_index(current.focused_id);
   const std::size_t count = current.library_scroll.filtered_count;
+  const std::size_t columns = current.library_scroll.columns;
   if (!current.focus_visible) {
     state_.focus_visible = true;
     state_.focused_id = current.focused_id;
   } else if (tv_library()) {
     const ui::DPadKey keys[1]{direction};
     state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
-  } else if (card && direction == ui::DPadKey::Down && *card + 2U < count) {
-    state_.focused_id = ui::library_card_id(*card + 2U);
-  } else if (card && direction == ui::DPadKey::Down && (*card % 2U) == 1U && *card + 1U < count) {
-    state_.focused_id = ui::library_card_id(*card + 1U);
-  } else if (card && direction == ui::DPadKey::Up && *card >= 2U) {
-    state_.focused_id = ui::library_card_id(*card - 2U);
+  } else if (card && direction == ui::DPadKey::Down && *card + columns < count) {
+    state_.focused_id = ui::library_card_id(*card + columns);
+  } else if (card && direction == ui::DPadKey::Down && *card / columns < (count - 1U) / columns) {
+    state_.focused_id = ui::library_card_id(count - 1U); // The last row is shorter.
+  } else if (card && direction == ui::DPadKey::Up && *card >= columns) {
+    state_.focused_id = ui::library_card_id(*card - columns);
   } else {
     const ui::DPadKey keys[1]{direction};
     state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
@@ -1601,6 +1629,31 @@ void DesktopController::leave_behind(ui::Surface surface) {
   }
 }
 
+float DesktopController::replace_drawers(UiScreen next) {
+  if (viewport_.reduced_motion) {
+    return 0.0F;
+  }
+  const ui::DrawList list = layout().draw_list;
+  float shown = 0.0F;
+  for (std::size_t i = 0; i < ui::kUiScreenCount; ++i) {
+    const auto panel = static_cast<ui::Surface>(i);
+    if (list.drawers[panel] <= 0.0F || panel == ui::panel_surface(next)) {
+      continue;
+    }
+    const float offset = ui::reveal_of(panel, state_.reveals, list).offset;
+    shown = std::max(shown, list.drawers[panel] - offset);
+    std::vector<ui::DrawCmd> commands;
+    for (const ui::DrawCmd& command : list.commands) {
+      if (ui::surface_of(command) == panel) {
+        commands.push_back(ui::apply_reveal(command, {.opacity = 1.0F, .offset = offset}));
+      }
+    }
+    state_.leaving[panel] = std::make_shared<const std::vector<ui::DrawCmd>>(std::move(commands));
+    motions_[panel] = {.shown = true, .value = 1.0, .from = 1.0};
+  }
+  return shown;
+}
+
 // What is leaving was drawn for another viewport: everything is at its end at once.
 void DesktopController::drop_motion() {
   drawer_pull_.reset();
@@ -1695,7 +1748,16 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
     place = license->place_of(
         static_cast<std::size_t>(scroll.scroll_offset / std::max(scroll.line_height, 1.0F)));
   }
+  // The library stays at the same visuals, although a row holds more or fewer of them.
+  const bool library = changed && state_.screen == UiScreen::Library;
+  const ui::LibraryScrollInfo before = library ? layout().library_scroll : ui::LibraryScrollInfo{};
   viewport_ = viewport;
+  if (library && before.row_stride > 0.0F) {
+    const ui::LibraryScrollInfo after = layout().library_scroll;
+    const float visuals =
+        before.scroll_offset / before.row_stride * static_cast<float>(before.columns);
+    state_.library_scroll_offset = visuals / static_cast<float>(after.columns) * after.row_stride;
+  }
   if (license != nullptr) {
     const float line = layout().settings_scroll.line_height;
     state_.license_scroll_offset = static_cast<float>(license->line_at(place)) * line;
@@ -1706,7 +1768,7 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
   }
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
-  if (changed && state_.screen == UiScreen::Library) {
+  if (library) {
     const ui::LibraryScrollInfo scroll = layout().library_scroll;
     state_.library_scroll_offset = scroll.scroll_offset;
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;

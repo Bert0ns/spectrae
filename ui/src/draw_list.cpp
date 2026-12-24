@@ -40,10 +40,10 @@ Reveal reveal_of(Surface surface, const Reveals& reveals, const DrawList& list) 
     return {};
   }
   const float value = held(reveals[surface]);
-  if (surface == list.drawer) {
-    return {.opacity = 1.0F, .offset = std::round((1.0F - value) * list.drawer_distance)};
-  }
   const bool slides = surface < kUiScreenCount;
+  if (slides && list.drawers[surface] > 0.0F) {
+    return {.opacity = 1.0F, .offset = std::round((1.0F - value) * list.drawers[surface])};
+  }
   return {.opacity = value,
           .offset = slides ? std::round((1.0F - value) * list.slide_distance) : 0.0F};
 }

@@ -105,11 +105,11 @@ TextStyle message_style(const Frame& f) {
   return f.form == FormFactor::Tv ? TextStyle::TvButton : TextStyle::Label;
 }
 
+} // namespace
+
 float message_height(const Frame& f) {
   return std::max(f.px(f.form == FormFactor::Tv ? 64.0F : 52.0F), f.line(message_style(f)));
 }
-
-} // namespace
 
 void layout_heart(Frame& f, float message_bottom) {
   if (!f.state.heart) {
@@ -130,7 +130,7 @@ void layout_heart(Frame& f, float message_bottom) {
   f.add(std::move(heart));
 }
 
-void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
+void layout_message(Frame& f, Rect area, float bottom, bool on_sheet, FocusRows& rows) {
   const bool undo = offers_undo(f.state.message);
   const std::string_view text = message_text(f.state, f.result.input_mode);
   if (text.empty()) {
@@ -157,8 +157,8 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   const float clamped_bottom = std::max(area.y + height, bottom);
   const Rect pane{area.x + (area.w - width) * 0.5F, clamped_bottom - height, width, height};
   WidgetBox panel = fill_box("message", pane, f.theme.pane, f.px(f.theme.radius_panel));
-  if (f.result.visual_covered) {
-    // Over the rows of a full-screen list: they neither show through nor take its taps.
+  if (on_sheet) {
+    // Over the rows of a list: they neither show through nor take its taps.
     f.add(fill_box("message_back", pane, f.theme.solid, f.px(f.theme.radius_panel)));
     panel.bg_rgba = f.theme.raised;
     panel.passive = false;

@@ -1,5 +1,6 @@
 #include "ui/layout.hpp"
 #include "ui/layout_lint.hpp"
+#include "ui/long_text.hpp"
 #include "ui/scene_registry.hpp"
 #include "ui/software_raster.hpp"
 #include "ui/ui_state.hpp"
@@ -98,7 +99,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
   REQUIRE(scenes.size() == 68);
-  REQUIRE(viewports.size() == 7);
+  REQUIRE(viewports.size() == 9);
 
   for (const SceneSpec& scene : scenes) {
     for (const Viewport& vp : viewports) {
@@ -417,31 +418,22 @@ TEST_CASE("the countdown shows whole seconds, and minutes above 90 s", "[ui][ove
   CHECK(ui::countdown_seconds(241.0) == ui::countdown_seconds(299.0));
 }
 
-TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
+TEST_CASE("only the first run and the TV library cover the visual", "[ui][overlay]") {
   using ui::covers_visual;
   using ui::UiScreen;
   const Viewport phone = ui::mobile_viewport();
-  const Viewport foldable{"foldable", 1968, 2184, 2.625F, false};
-  for (const Viewport& vp : {phone, foldable, ui::desktop_viewport(), ui::tv_viewport()}) {
+  for (const Viewport& vp : ui::default_viewports()) {
     INFO("viewport=" << vp.name);
-    CHECK(covers_visual(UiScreen::FirstRun, vp));
-    CHECK(covers_visual(UiScreen::Library, vp) == vp.is_tv); // A drawer on the phone.
-    for (const UiScreen screen : {UiScreen::Settings, UiScreen::About, UiScreen::License}) {
-      CHECK(covers_visual(screen, vp) == (vp.name == "mobile"));
-    }
-    for (const UiScreen screen : {UiScreen::None, UiScreen::Controls, UiScreen::Mood,
-                                  UiScreen::NoSound, UiScreen::SoundSource}) {
-      CHECK_FALSE(covers_visual(screen, vp));
+    for (std::size_t i = 0; i < ui::kUiScreenCount; ++i) {
+      const auto screen = static_cast<UiScreen>(i);
+      CHECK(covers_visual(screen, vp) ==
+            (screen == UiScreen::FirstRun || (screen == UiScreen::Library && vp.is_tv)));
     }
   }
 
-  // Half of a split screen has no height to give away.
-  const Viewport half{"half", 1080, 1200, 3.0F, false};
-  CHECK(covers_visual(UiScreen::Library, half));
-
   // What the host skips is really hidden: every pixel of the overlay is opaque.
   for (const auto& [screen, vp] :
-       {std::pair{UiScreen::Settings, phone}, std::pair{UiScreen::Library, half}}) {
+       {std::pair{UiScreen::FirstRun, phone}, std::pair{UiScreen::Library, ui::tv_viewport()}}) {
     ui::RgbaImage image = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
     ui::SoftwareOverlayRenderer(image).render_overlay({.screen = screen}, vp, InputMode::Touch);
     bool opaque = true;
@@ -1499,17 +1491,18 @@ TEST_CASE("the play button says only what the host knows", "[ui][layout][music]"
   }
 }
 
-TEST_CASE("tall side panels sit at the bottom of the opened foldable", "[ui][layout]") {
-  const Viewport fold{"foldable", 750, 832, 1.0F, false};
+TEST_CASE("tall side panels sit at the bottom of a medium desktop window", "[ui][layout]") {
+  const Viewport window{"desktop", 750, 832, 1.0F, false};
   for (const UiScreen screen : {UiScreen::Library, UiScreen::Settings}) {
-    const LayoutResult layout = controls_on(fold, UiState{.screen = screen});
+    const LayoutResult layout =
+        ui::compute_layout(UiState{.screen = screen}, window, InputMode::Pointer);
     const ui::Rect panel =
         widget(layout, screen == UiScreen::Library ? "library_panel" : "settings_panel")->rect;
     CHECK(panel.y + panel.h == Catch::Approx(832.0F - 16.0F));
     CHECK(panel.h == Catch::Approx(600.0F));
     // A low window shrinks the panel instead of pushing it off the top.
-    const LayoutResult low =
-        controls_on({"split", 600, 620, 1.0F, false}, UiState{.screen = screen});
+    const LayoutResult low = ui::compute_layout(
+        UiState{.screen = screen}, {"desktop", 600, 620, 1.0F, false}, InputMode::Pointer);
     const ui::Rect rect =
         widget(low, screen == UiScreen::Library ? "library_panel" : "settings_panel")->rect;
     CHECK(rect.y == Catch::Approx(16.0F));
@@ -1544,9 +1537,9 @@ TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]")
     CHECK(chips.x + chips.w <= close.x);
     CHECK(chips.y < close.y + close.h);
     CHECK(lib.library_scroll.grid_rect.y >= chips.y + chips.h);
-    if (text_scale == 1.0F) { // Two rows of thumbnails.
+    if (text_scale == 1.0F) { // One row and most of the next one's pictures.
       const ui::LibraryScrollInfo& s = lib.library_scroll;
-      CHECK(s.grid_rect.h >= s.row_stride + s.row_height * 0.75F);
+      CHECK(s.grid_rect.h >= s.row_stride + s.row_height * 0.5F);
     }
 
     const LayoutResult set = controls_on(vp, settings);
@@ -1664,10 +1657,8 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
                                  : w.rect.y + w.rect.h;
         if (right > left && bottom > top) {
           CHECK(top >= vp.insets.top - 0.1F);
-          if ((w.id == "sheet_panel" || w.id == "library_panel") &&
-              eval.layout.input_mode == InputMode::Touch &&
-              right - left == static_cast<float>(vp.width)) {
-            continue; // The background of a bottom sheet fills the insets below its content.
+          if (eval.layout.drawer_rect.h > 0.0F && w.id.ends_with("_panel")) {
+            continue; // The background of a drawer fills the insets below its content.
           }
           CHECK(left >= vp.insets.left - 0.1F);
           CHECK(right <= static_cast<float>(vp.width) - vp.insets.right + 0.1F);
@@ -1795,54 +1786,176 @@ TEST_CASE("folding keeps the open screen and moves it to the new shape", "[ui][l
   CHECK(closed.library_scroll.open);
   CHECK_FALSE(open.visual_covered);
   CHECK_FALSE(closed.visual_covered);
-  CHECK(open.library_scroll.panel_rect.w == Catch::Approx(1968.0F / 2.0F)); // Half beats 400 dp.
+  CHECK(open.library_scroll.panel_rect.w == Catch::Approx(1968.0F));
   CHECK(closed.library_scroll.panel_rect.w == Catch::Approx(1080.0F));
 }
 
-TEST_CASE("the library is a drawer over three quarters of a phone in portrait",
-          "[ui][layout][library]") {
-  UiState state = library_state(numbered_visuals(32, "Preset "));
-  std::vector<Viewport> phones{ui::mobile_viewport(), ui::narrow_phone_viewport(),
-                               ui::large_text_phone_viewport()};
-  phones.push_back(ui::mobile_viewport());
-  phones.back().insets = {.left = 0.0F, .top = 120.0F, .right = 0.0F, .bottom = 72.0F};
-  for (const Viewport& vp : phones) {
-    INFO("viewport=" << vp.name << " bottom=" << vp.insets.bottom);
-    REQUIRE(ui::library_is_drawer(vp));
-    const float width = static_cast<float>(vp.width);
-    const float height = static_cast<float>(vp.height);
-    state.message = ui::UiMessage::None;
-    const LayoutResult layout = controls_on(vp, state);
-    CHECK(ui::lint_layout(layout).passed());
-    CHECK_FALSE(layout.visual_covered);
-    const ui::Rect panel = layout.library_scroll.panel_rect;
-    CHECK(panel.x == 0.0F);
-    CHECK(panel.w == width);
-    CHECK(panel.h == Catch::Approx(height * 0.75F).margin(1.0F));
-    CHECK(panel.y + panel.h == height); // It fills the inset below its content too.
-    const WidgetBox handle = *widget(layout, "library_handle");
-    CHECK(handle.passive);
-    CHECK(handle.rect.x + handle.rect.w * 0.5F == Catch::Approx(width * 0.5F));
-    CHECK(handle.rect.y > panel.y);
-    CHECK(handle.rect.y + handle.rect.h <= widget(layout, "close")->rect.y);
-    const ui::Rect grid = layout.library_scroll.grid_rect;
-    CHECK(grid.y + grid.h == Catch::Approx(height - vp.insets.bottom));
+namespace {
 
-    // A message goes over the visual, between the status bar and the drawer.
-    state.message = ui::UiMessage::Liked;
-    const LayoutResult with_message = controls_on(vp, state);
-    CHECK(ui::lint_layout(with_message).passed());
-    const ui::Rect message = widget(with_message, "message")->rect;
-    CHECK(message.y >= vp.insets.top);
-    CHECK(message.y + message.h < panel.y);
+constexpr std::array<UiScreen, 6> kDrawerScreens{UiScreen::Library,  UiScreen::Mood,
+                                                 UiScreen::Settings, UiScreen::SoundSource,
+                                                 UiScreen::About,    UiScreen::License};
+
+// Everything a drawer shows, with more visuals than fit.
+UiState drawer_state(UiScreen screen, ui::Language language = ui::Language::English) {
+  UiState state = library_state(numbered_visuals(32, "Preset "));
+  state.screen = screen;
+  state.language = language;
+  state.microphone_supported = true;
+  ui::AppInfo info{.version = "1.2.0"};
+  std::string text;
+  for (int i = 0; i < 80; ++i) {
+    text += "Permission is hereby granted, free of charge, to any person obtaining a copy.\n\n";
   }
-  for (const Viewport& vp :
-       {ui::landscape_phone_viewport(), ui::foldable_viewport(), ui::desktop_viewport(),
-        ui::tv_viewport(), Viewport{"half", 1080, 1200, 3.0F, false}}) {
-    INFO("viewport=" << vp.name);
-    CHECK_FALSE(ui::library_is_drawer(vp));
-    CHECK_FALSE(widget(controls_on(vp, state), "library_handle").has_value());
+  info.licenses.push_back({.title = ui::words::kLicense,
+                           .about = ui::words::kLicense,
+                           .text = std::make_shared<const ui::LongText>(text)});
+  state.app_info = std::make_shared<const ui::AppInfo>(std::move(info));
+  return state;
+}
+
+} // namespace
+
+TEST_CASE("every sheet is a drawer on a touch screen and in a narrow window", "[ui][layout]") {
+  const Viewport half{"half", 1080, 1200, 3.0F, false};
+  std::vector<Viewport> touch = ui::default_viewports();
+  touch.push_back(half);
+  for (const UiScreen screen : kDrawerScreens) {
+    INFO("screen=" << static_cast<int>(screen));
+    for (const Viewport& vp : touch) {
+      INFO("viewport=" << vp.name);
+      CHECK(ui::is_drawer(screen, vp, InputMode::Touch) == !vp.is_tv);
+    }
+    // The same sizes with a mouse: only a narrow window follows the phone.
+    CHECK(ui::is_drawer(screen, ui::mobile_viewport(), InputMode::Pointer));
+    CHECK(ui::is_drawer(screen, half, InputMode::Pointer));
+    CHECK_FALSE(ui::is_drawer(screen, ui::foldable_viewport(), InputMode::Pointer));
+    CHECK_FALSE(ui::is_drawer(screen, ui::tablet_viewport(), InputMode::Pointer));
+    CHECK_FALSE(ui::is_drawer(screen, ui::desktop_viewport(), InputMode::Pointer));
+    CHECK_FALSE(ui::is_drawer(screen, ui::tv_viewport(), InputMode::DPad));
   }
+  for (const UiScreen screen :
+       {UiScreen::None, UiScreen::Controls, UiScreen::FirstRun, UiScreen::NoSound}) {
+    CHECK_FALSE(ui::is_drawer(screen, ui::mobile_viewport(), InputMode::Touch));
+  }
+}
+
+TEST_CASE("drawers share their height, handle, and place on every touch screen",
+          "[ui][layout][lint]") {
+  std::vector<Viewport> screens;
+  for (const Viewport& vp : ui::default_viewports()) {
+    if (ui::default_input_mode(vp) == InputMode::Touch) {
+      screens.push_back(vp);
+    }
+  }
+  screens.push_back(ui::mobile_viewport());
+  screens.back().insets = {.left = 0.0F, .top = 120.0F, .right = 0.0F, .bottom = 72.0F};
+  screens.push_back({"phone_half", 1080, 1200, 3.0F, false});
+  screens.push_back({"phone_small_landscape", 1280, 720, 2.0F, false});
+  for (Viewport vp : screens) {
+    for (const float text_scale : {1.0F, 1.3F}) {
+      vp.text_scale = text_scale;
+      const float height = static_cast<float>(vp.height);
+      const float width = static_cast<float>(vp.width);
+      const float dp = vp.density_scale;
+      const float safe_h = height - vp.insets.top - vp.insets.bottom;
+      float library_top = 0.0F;
+      for (const UiScreen screen : kDrawerScreens) {
+        for (const ui::Language language : {ui::Language::English, ui::Language::Italian}) {
+          INFO("viewport=" << vp.name << " bottom=" << vp.insets.bottom << " text=" << text_scale
+                           << " screen=" << static_cast<int>(screen)
+                           << " language=" << static_cast<int>(language));
+          UiState state = drawer_state(screen, language);
+          const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Touch);
+          CHECK(ui::lint_layout(layout).passed());
+          const ui::Rect panel = layout.drawer_rect;
+          CHECK(panel.x == 0.0F);
+          CHECK(panel.w == width);
+          CHECK(panel.y + panel.h == height); // It fills the inset below its content too.
+          CHECK(layout.draw_list.drawers[ui::panel_surface(screen)] == panel.h);
+          if (screen == UiScreen::Library) {
+            library_top = panel.y;
+          }
+          const bool tall = screen != UiScreen::Mood && screen != UiScreen::SoundSource;
+          CHECK((tall ? panel.y == library_top : panel.y >= library_top));
+
+          // Room for a message above, and for a tap.
+          CHECK(panel.y - vp.insets.top >= 64.0F * dp - 1.0F);
+          if (safe_h >= 640.0F * dp) {
+            CHECK(library_top == Catch::Approx(height * 0.25F).margin(1.0F));
+          }
+
+          const WidgetBox handle = *widget(layout, "drawer_handle");
+          const WidgetBox close = *widget(layout, "close");
+          CHECK(handle.passive);
+          CHECK(handle.rect.x + handle.rect.w * 0.5F == Catch::Approx(width * 0.5F));
+          CHECK(handle.rect.y > panel.y);
+          CHECK(handle.rect.y + handle.rect.h <= close.rect.y);
+          CHECK(close.accessible_label == ui::words::kClose.in(language));
+          for (const WidgetBox& w : layout.widgets) {
+            const bool cut = w.clip_rect.has_value();
+            if (w.focusable && !cut) {
+              INFO("widget=" << w.id);
+              CHECK(w.rect.y >= panel.y);
+              CHECK(w.rect.y + w.rect.h <= height - vp.insets.bottom + 0.5F);
+            }
+            if (w.focusable && screen != UiScreen::Library) { // Rows keep a readable width.
+              INFO("widget=" << w.id);
+              CHECK(w.rect.w <= 528.0F * dp + 0.5F);
+              CHECK(w.rect.x >= (width - 560.0F * dp) * 0.5F);
+              CHECK(w.rect.x + w.rect.w <= (width + 560.0F * dp) * 0.5F);
+            }
+          }
+
+          state.message = ui::UiMessage::Liked;
+          const LayoutResult with_message = ui::compute_layout(state, vp, InputMode::Touch);
+          CHECK(ui::lint_layout(with_message).passed());
+          const ui::Rect message = widget(with_message, "message")->rect;
+          CHECK(message.y >= vp.insets.top - 0.5F);
+          CHECK(message.y + message.h < panel.y);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("the library fits more columns into a wider drawer", "[ui][layout][library]") {
+  const UiState state = drawer_state(UiScreen::Library);
+  const auto columns = [&state](const Viewport& vp, InputMode mode = InputMode::Touch) {
+    const LayoutResult layout = ui::compute_layout(state, vp, mode);
+    const ui::LibraryScrollInfo& scroll = layout.library_scroll;
+    // Focus: Right walks the first row, and Down goes to the card below.
+    const std::array<DPadKey, 1> right{DPadKey::Right};
+    const std::array<DPadKey, 1> down{DPadKey::Down};
+    std::string card = "library_card_0";
+    for (std::size_t i = 1; i < scroll.columns; ++i) {
+      card = ui::apply_dpad_sequence(layout, card, right);
+      CHECK(card == ui::library_card_id(i));
+      CHECK(widget(layout, card)->rect.y == widget(layout, "library_card_0")->rect.y);
+    }
+    CHECK(ui::apply_dpad_sequence(layout, card, right) == card);
+    CHECK(ui::apply_dpad_sequence(layout, card, down) ==
+          ui::library_card_id(2U * scroll.columns - 1U));
+    const float card_w = widget(layout, "library_card_0")->rect.w / vp.density_scale;
+    CHECK(card_w >= 138.0F);
+    CHECK(card_w <= 270.0F);
+    return scroll.columns;
+  };
+  CHECK(columns(ui::narrow_phone_viewport()) == 2U);
+  CHECK(columns(ui::mobile_viewport()) == 2U);
+  CHECK(columns(ui::foldable_viewport()) == 3U);
+  CHECK(columns(ui::landscape_phone_viewport()) == 4U);
+  CHECK(columns(ui::tablet_viewport()) == 3U);
+  CHECK(columns(ui::landscape_tablet_viewport()) == 5U);
+  CHECK(columns(ui::desktop_viewport(), InputMode::Pointer) == 2U); // The side panel.
+
+  // From a card with nothing right below it, Down goes to the last one.
+  UiState few = state;
+  few.visuals.resize(4);
+  few.library_cache.reset();
+  const LayoutResult layout = ui::compute_layout(few, ui::foldable_viewport(), InputMode::Touch);
+  const std::array<DPadKey, 1> down{DPadKey::Down};
+  CHECK(ui::apply_dpad_sequence(layout, "library_card_2", down) == "library_card_3");
 }
 
 TEST_CASE("every button says what it does, and internals stay off the screen", "[ui][layout]") {
@@ -1962,7 +2075,7 @@ TEST_CASE("panels slide and fade, messages fade, and nothing else moves", "[ui][
   }
 }
 
-TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhere",
+TEST_CASE("What plays next is as high as its content, and a right panel on desktop",
           "[ui][layout][mood]") {
   const UiState state{
       .screen = UiScreen::Mood,
@@ -1979,10 +2092,9 @@ TEST_CASE("What plays next is a bottom sheet on phones and a right panel elsewhe
   CHECK(phone_panel.y + phone_panel.h - widget(phone, "sheet_panel")->corner_radius ==
         Catch::Approx(static_cast<float>(ui::mobile_viewport().height)));
 
-  for (const Viewport& vp :
-       {ui::desktop_viewport(), ui::foldable_viewport(), ui::landscape_phone_viewport()}) {
+  for (const Viewport& vp : {ui::desktop_viewport(), ui::foldable_viewport()}) {
     INFO("viewport=" << vp.name);
-    const LayoutResult layout = controls_on(vp, state);
+    const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
     const ui::Rect panel = widget(layout, "sheet_panel")->rect;
     CHECK(panel.x > 0.0F);
     CHECK(panel.w <= static_cast<float>(vp.width) * 0.5F + 0.1F);
@@ -2244,13 +2356,16 @@ TEST_CASE("a message over Settings stays clear of its header and its close butto
                       .message = ui::UiMessage::Restored,
                       .custom_message = "Restored 1234 visuals",
                       .settings_scroll_offset = 10000.0F};
-  for (const Viewport& vp : ui::default_viewports()) {
+  std::vector<Viewport> viewports = ui::default_viewports();
+  viewports.push_back({"phone_low", 1080, 720, 3.0F, false}); // No room for it above the drawer.
+  for (const Viewport& vp : viewports) {
     INFO("viewport=" << vp.name);
     const LayoutResult layout = controls_on(vp, state);
     CHECK(ui::lint_layout(layout).passed());
     const ui::Rect message = widget(layout, "message")->rect;
     const ui::Rect panel = layout.settings_scroll.panel_rect;
-    const bool beside = message.x + message.w <= panel.x;
+    const bool beside = message.x + message.w <= panel.x || message.y + message.h <= panel.y;
+    CHECK(widget(layout, "message_back").has_value() == (vp.name == "phone_low"));
     CHECK((beside || message.y >= panel.y + panel.h * 0.5F));
     CHECK(message.y + message.h <= static_cast<float>(vp.height) - vp.insets.bottom);
   }

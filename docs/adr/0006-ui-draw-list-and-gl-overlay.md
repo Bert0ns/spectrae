@@ -20,7 +20,7 @@ The approved UI ([`docs/ui/spec.md`](../ui/spec.md)) needs real type, icons, thu
    - GLES 3.0 cannot index samplers per instance, so each image command is its own draw call and splits the batch around it. At most about 20 images are visible at once, so this is cheap enough. If it is not on Fire TV, put thumbnails in a `GL_TEXTURE_2D_ARRAY`.
    - The list holds layout, not animation. The arc for the time left carries an animation tag, and whatever fades or slides carries its surface, and the renderer reads their current value when it draws. They never force a new layout or upload.
 5. **A hidden overlay still costs nothing:** no layout, draw call, or upload.
-6. **A covered visual costs nothing either.** While an opaque full-screen screen is open, the host skips the engine's frame. Those frames are kept out of the adaptive resolution governor.
+6. **A covered visual costs nothing either.** While an opaque full-screen screen is open (the library on TV and the first run; sheets on phones are drawers since #221), the host skips the engine's frame. Those frames are kept out of the adaptive resolution governor.
 
 Rejected: Dear ImGui, because it would bring a second layout and input model that the lints and the gallery cannot see; an icon font, because building one adds a font toolchain; native Android views, because the UI must be the same C++ on every platform.
 

@@ -4,6 +4,7 @@
 #include "hosts/desktop/host_support.hpp"
 #include "ports/i_clock.hpp"
 #include "ui/layout.hpp"
+#include "ui/long_text.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
 
@@ -11,9 +12,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -478,10 +481,10 @@ TEST_CASE("buttons and the visual beside a panel react at once", "[android]") {
   f.wait(1000);
   CHECK(f.screen() == ui::UiScreen::Controls);
 
-  // A panel beside the visual closes at once on a tap next to it.
+  // A sheet closes at once on a tap on the visual above it.
   f.rig.controller.set_viewport({"tablet", 2400, 1600, 2.0F, false});
   f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
-  const TouchPoint beside{100.0F, 700.0F};
+  const TouchPoint beside{100.0F, 300.0F};
   REQUIRE(touch_target(f.rig.controller, beside) == TouchTarget::BesideSheet);
   f.tap(beside);
   CHECK(f.screen() == ui::UiScreen::Controls);
@@ -492,7 +495,7 @@ TEST_CASE("a tap above the library's drawer closes it at once", "[android][libra
   DesktopController& controller = f.rig.controller;
   controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
   const TouchPoint above{540.0F, 300.0F};
-  const TouchPoint handle = widget_center(controller, "library_handle");
+  const TouchPoint handle = widget_center(controller, "drawer_handle");
   CHECK(touch_target(controller, above) == TouchTarget::BesideSheet);
   CHECK(touch_target(controller, handle) == TouchTarget::Library);
   CHECK(touch_target(controller, {540.0F, 1500.0F}) == TouchTarget::Library);
@@ -713,7 +716,7 @@ TEST_CASE("a drag that begins lower in the list only scrolls", "[android][librar
 }
 
 TEST_CASE("the drawer's header pulls it at any scroll position", "[android][library]") {
-  for (const char* const id : {"library_handle", "library_header", "close", "library_chip_calm"}) {
+  for (const char* const id : {"drawer_handle", "library_header", "close", "library_chip_calm"}) {
     INFO(id);
     DrawerFingers f;
     f.controller.scroll_library(500.0F);
@@ -899,23 +902,204 @@ TEST_CASE("with reduced motion the drawer follows the finger and settles at once
   CHECK_FALSE(f.controller.state().has_leaving());
 }
 
-TEST_CASE("only the drawer is pulled: other shapes of the library just scroll",
-          "[android][library]") {
-  for (const ui::Viewport& viewport : {ui::landscape_phone_viewport(), ui::foldable_viewport(),
-                                       ui::Viewport{"half", 1080, 1200, 3.0F, false}}) {
-    INFO(viewport.name);
-    DrawerFingers f(viewport);
-    const ui::LibraryScrollInfo scroll = f.controller.layout().library_scroll;
-    for (const float y : {scroll.panel_rect.y + 90.0F, scroll.grid_rect.y + 90.0F}) {
-      TouchPoint at{scroll.grid_rect.x + 100.0F, y};
-      CHECK_FALSE(f.controller.can_pull_drawer(at.x, at.y));
+namespace {
+
+constexpr std::array<ui::UiScreen, 6> kDrawerScreens{
+    ui::UiScreen::Library,     ui::UiScreen::Mood,  ui::UiScreen::Settings,
+    ui::UiScreen::SoundSource, ui::UiScreen::About, ui::UiScreen::License};
+
+std::shared_ptr<const ui::AppInfo> long_license() {
+  ui::AppInfo info{.version = "1.2.0"};
+  std::string text;
+  for (int i = 0; i < 80; ++i) {
+    text += "Everyone is permitted to copy and distribute verbatim copies of this license.\n\n";
+  }
+  info.licenses.push_back({.title = ui::words::kLicense,
+                           .about = ui::words::kLicense,
+                           .text = std::make_shared<const ui::LongText>(text)});
+  return std::make_shared<const ui::AppInfo>(std::move(info));
+}
+
+// Any drawer, opened the way a user gets there, at rest.
+struct SheetFingers : DrawerFingers {
+  explicit SheetFingers(ui::UiScreen screen, const ui::Viewport& viewport = ui::mobile_viewport())
+      : DrawerFingers(viewport) {
+    controller.set_microphone_supported(true);
+    controller.set_app_info(long_license());
+    controller.dispatch(ui::UiAction::CloseScreen);
+    const auto go = [this](ui::UiScreen next) {
+      controller.dispatch(ui::UiAction::OpenScreen, {.screen = next});
+      controller.tick(0.3);
+      REQUIRE(this->screen() == next);
+    };
+    if (screen != ui::UiScreen::Library) {
+      go(ui::UiScreen::Settings);
+    }
+    if (screen == ui::UiScreen::License) {
+      go(ui::UiScreen::About);
+    }
+    if (screen != ui::UiScreen::Settings) {
+      go(screen);
+    }
+    controller.scroll_library(-100000.0F);
+  }
+  [[nodiscard]] float position() const {
+    const ui::UiState& state = controller.state();
+    return ui::reveal_of(ui::panel_surface(state.screen), state.reveals,
+                         controller.layout().draw_list)
+        .offset;
+  }
+  [[nodiscard]] float list_offset() const {
+    const ui::LayoutResult layout = controller.layout();
+    return layout.library_scroll.open ? layout.library_scroll.scroll_offset
+                                      : layout.settings_scroll.scroll_offset;
+  }
+};
+
+// Where Close and Back lead from a sheet that was opened from Settings or About.
+ui::UiScreen parent_of(ui::UiScreen screen) {
+  return screen == ui::UiScreen::License    ? ui::UiScreen::About
+         : screen == ui::UiScreen::Library  ? ui::UiScreen::Controls
+         : screen == ui::UiScreen::Settings ? ui::UiScreen::Controls
+                                            : ui::UiScreen::Settings;
+}
+
+} // namespace
+
+TEST_CASE("every sheet is pulled by one set of rules on every touch screen", "[android][drawer]") {
+  for (ui::Viewport viewport :
+       {ui::mobile_viewport(), ui::landscape_phone_viewport(), ui::foldable_viewport(),
+        ui::tablet_viewport(), ui::landscape_tablet_viewport(),
+        ui::Viewport{"phone_half", 1080, 1200, 3.0F, false}}) {
+    for (const ui::UiScreen screen : kDrawerScreens) {
+      INFO(viewport.name << " screen=" << static_cast<int>(screen));
+      SheetFingers f(screen, viewport);
+      const ui::Rect drawer = f.controller.layout().drawer_rect;
+      REQUIRE(drawer.h > 0.0F);
+      const TouchPoint header{drawer.w * 0.5F, drawer.y + 20.0F};
+      const TouchPoint body{drawer.w * 0.5F, drawer.y + drawer.h * 0.5F};
+
+      for (const TouchPoint from : {header, body}) {
+        // It follows the finger, down and up, and springs back before a third of its height.
+        TouchPoint at = from;
+        f.down(at);
+        f.drag_to(at, from.y + kSlop + drawer.h * 0.3F);
+        CHECK(f.position() == Catch::Approx(drawer.h * 0.3F).margin(1.0F));
+        CHECK(f.list_offset() == 0.0F);
+        f.drag_to(at, from.y + kSlop + drawer.h * 0.1F);
+        CHECK(f.position() == Catch::Approx(drawer.h * 0.1F).margin(1.0F));
+        f.up(at);
+        f.controller.tick(0.3);
+        CHECK(f.position() == 0.0F);
+        REQUIRE(f.screen() == screen);
+      }
+
+      // Inside a scrolled list a drag only scrolls.
+      if (f.controller.layout().settings_scroll.max_scroll > 100.0F) {
+        f.controller.scroll_settings(100.0F);
+        CHECK(f.controller.can_pull_drawer(header.x, header.y));
+        CHECK_FALSE(f.controller.can_pull_drawer(body.x, body.y));
+        TouchPoint at = body;
+        f.down(at);
+        f.drag_to(at, body.y + 60.0F);
+        CHECK(f.position() == 0.0F);
+        CHECK(f.list_offset() == Catch::Approx(40.0F));
+        f.drag_to(at, body.y + 300.0F);
+        CHECK(f.position() == 0.0F);
+        f.up(at);
+        CHECK(f.list_offset() == 0.0F);
+        REQUIRE(f.screen() == screen);
+      }
+
+      // Past a third, a drag does the same as Close.
+      TouchPoint at = body;
       f.down(at);
-      f.drag_to(at, y + 600.0F);
-      CHECK(f.controller.state().reveals[ui::panel_surface(ui::UiScreen::Library)] == 1.0F);
+      f.drag_to(at, body.y + kSlop + drawer.h * 0.4F);
       f.up(at);
-      CHECK(f.screen() == ui::UiScreen::Library);
+      CHECK(f.screen() == parent_of(screen));
+      CHECK(f.rig.current_id() == f.playing);
     }
   }
+}
+
+TEST_CASE("every drawer closes with a fling, a tap above it, Close, and Back",
+          "[android][drawer]") {
+  for (const ui::UiScreen screen : kDrawerScreens) {
+    INFO("screen=" << static_cast<int>(screen));
+    {
+      SheetFingers f(screen);
+      const ui::Rect drawer = f.controller.layout().drawer_rect;
+      TouchPoint at{540.0F, drawer.y + 40.0F};
+      f.down(at);
+      for (int i = 0; i < 6; ++i) { // 1500 px/s, 500 dp/s.
+        f.now_ms += 10;
+        at.y += 15.0F;
+        f.move(at);
+      }
+      f.up(at);
+      CHECK(f.screen() == parent_of(screen));
+    }
+    {
+      SheetFingers f(screen);
+      f.tap({540.0F, 200.0F});
+      CHECK(f.screen() == parent_of(screen));
+    }
+    {
+      SheetFingers f(screen);
+      f.tap(widget_center(f.controller, "close"));
+      CHECK(f.screen() == parent_of(screen));
+    }
+    {
+      SheetFingers f(screen);
+      f.controller.handle_key(hosts::desktop::Key::Escape);
+      CHECK(f.screen() == parent_of(screen));
+    }
+  }
+}
+
+TEST_CASE("the bass slider keeps its sideways drag inside the drawer", "[android][drawer]") {
+  SheetFingers f(ui::UiScreen::Settings);
+  const ui::Rect slider = f.controller.layout().settings_scroll.bass_slider_rect;
+  const TouchPoint from{slider.x + slider.w * 0.5F, slider.y + slider.h * 0.5F};
+  REQUIRE(touch_target(f.controller, from) == TouchTarget::SettingsSlider);
+  REQUIRE(f.controller.settings().bass_reaction_percent == 100);
+
+  TouchPoint at = from;
+  f.down(at);
+  for (int i = 0; i < 10; ++i) { // Sideways, and a little down.
+    at.x += slider.w * 0.04F;
+    at.y += 10.0F;
+    f.now_ms += 10;
+    f.move(at);
+    CHECK(f.position() == 0.0F);
+  }
+  f.up(at);
+  const int moved = f.controller.settings().bass_reaction_percent;
+  CHECK(moved > 150);
+  CHECK(f.screen() == ui::UiScreen::Settings);
+
+  // Downwards, and a little sideways, it pulls the drawer and leaves the value alone.
+  at = from;
+  f.down(at);
+  for (int i = 0; i < 10; ++i) {
+    at.x += 6.0F;
+    at.y += 80.0F;
+    f.now_ms += 10;
+    f.move(at);
+  }
+  CHECK(f.position() > 700.0F);
+  f.now_ms += 200;
+  f.up(at);
+  CHECK(f.controller.settings().bass_reaction_percent == moved);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("the library stays a side panel for a mouse, which has no drag", "[android][drawer]") {
+  DrawerFingers f(ui::desktop_viewport());
+  f.controller.set_input_mode(ui::InputMode::Pointer);
+  const ui::LibraryScrollInfo scroll = f.controller.layout().library_scroll;
+  CHECK_FALSE(
+      f.controller.can_pull_drawer(scroll.grid_rect.x + 20.0F, scroll.panel_rect.y + 20.0F));
 }
 
 TEST_CASE("gaps between the buttons belong to the panel, the visual around it keeps its gestures",
@@ -1028,12 +1212,12 @@ TEST_CASE("swipes from panels and system edges are ignored", "[android]") {
   CHECK(f.screen() == ui::UiScreen::Controls);
   CHECK(f.rig.current_id() == first);
 
-  // Nor is one inside the library, or on a screen that covers the visual.
+  // Nor is one inside the library or Settings.
   f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
   f.stroke(kVisual, {kVisual.x - 400.0F, kVisual.y});
   CHECK(f.rig.current_id() == first);
   f.rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
-  f.stroke({540.0F, 100.0F}, {140.0F, 100.0F});
+  f.stroke({540.0F, 700.0F}, {140.0F, 700.0F});
   CHECK(f.rig.current_id() == first);
 }
 

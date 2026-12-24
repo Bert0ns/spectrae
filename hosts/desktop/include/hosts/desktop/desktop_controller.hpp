@@ -160,12 +160,12 @@ public:
   [[nodiscard]] bool is_point_in_library(float x, float y) const;
   // True when the library is open and `(x, y)` lies inside its filter chip strip.
   [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
-  // True when a drag down from `(x, y)` pulls the library's drawer: from its header at any time,
-  // and from the grid while the list is at its top. Never where the library is not a drawer.
+  // True when a drag down from `(x, y)` pulls the open drawer: from its header at any time, and
+  // from its content while that is at its top. Never where the sheet is no drawer.
   [[nodiscard]] bool can_pull_drawer(float x, float y) const;
-  // A finger moves the library's drawer. grab_drawer() takes it where it is now, pull_drawer() puts
+  // A finger moves the open drawer. grab_drawer() takes it where it is now, pull_drawer() puts
   // it `distance` viewport pixels below that place (above it when negative, up to its full height),
-  // and release_drawer() closes the library or lets the drawer go back up, from where it is. A new
+  // and release_drawer() closes the sheet or lets the drawer go back up, from where it is. A new
   // screen or viewport takes it out of the finger's hold, and then the last two do nothing.
   void grab_drawer();
   void pull_drawer(float distance);
@@ -267,6 +267,9 @@ private:
   void hover(std::string id);
   // Keeps drawing `surface`, which is about to go, from the current state until it has faded.
   void leave_behind(ui::Surface surface);
+  // The drawer of `next` takes the place of the drawers in view, which fade where they are.
+  // Returns how many pixels of them show.
+  float replace_drawers(ui::UiScreen next);
   void drop_motion();
   void let_go_of_drawer();
   void advance_motion(double dt_seconds);

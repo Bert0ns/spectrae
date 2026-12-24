@@ -83,7 +83,8 @@ enum class UiScreen : std::uint8_t {
 static_assert(static_cast<std::size_t>(UiScreen::License) + 1U == kUiScreenCount);
 
 // A screen's panel, or kStill for the bare visual. Higher ones are drawn over lower ones while both
-// are on their way, so the controls stay below every sheet, and Listening to over Settings.
+// are on their way, so the controls stay below every sheet. An open drawer is below those it takes
+// the place of.
 [[nodiscard]] constexpr Surface panel_surface(UiScreen screen) {
   return static_cast<Surface>(screen);
 }
@@ -98,10 +99,6 @@ using LeavingSurfaces = std::array<std::shared_ptr<const std::vector<DrawCmd>>, 
 [[nodiscard]] constexpr bool is_sheet(UiScreen screen) {
   return screen != UiScreen::None && screen != UiScreen::Controls;
 }
-
-// True where the library is a drawer: a bottom sheet that leaves the top of the visual in view.
-// Side panels, the TV, and viewports too short to give height away have none.
-[[nodiscard]] bool library_is_drawer(const Viewport& viewport);
 
 // True if the screen is opaque and fills the viewport, so the host can skip the visual's frame.
 [[nodiscard]] bool covers_visual(UiScreen screen, const Viewport& viewport);
@@ -487,6 +484,8 @@ struct UiState {
 [[nodiscard]] Viewport large_text_phone_viewport();
 [[nodiscard]] Viewport landscape_phone_viewport();
 [[nodiscard]] Viewport foldable_viewport();
+[[nodiscard]] Viewport tablet_viewport();
+[[nodiscard]] Viewport landscape_tablet_viewport();
 // Every screen shape the gallery covers.
 [[nodiscard]] std::vector<Viewport> default_viewports();
 [[nodiscard]] InputMode default_input_mode(const Viewport& viewport);
