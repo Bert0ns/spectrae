@@ -874,14 +874,24 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
   controller.handle_pointer_click(640.0F, 360.0F);
   CHECK(state.screen == UiScreen::None);
 
-  // Where the library covers everything, there is no visual to click on.
+  // Above the library's drawer there is, on the drawer there is not.
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Library);
   controller.tick(0.3);
+  CHECK_FALSE(controller.visual_covered());
+  const ui::Rect handle = widget_rect(controller, "library_handle");
+  controller.handle_pointer_click(handle.x + 1.0F, handle.y + 1.0F);
+  CHECK(state.screen == UiScreen::Library);
+  controller.handle_pointer_click(540.0F, 300.0F);
+  CHECK(state.screen == UiScreen::Controls);
+
+  // Where Settings cover everything, there is no visual to click on.
+  open(controller, UiScreen::Settings);
+  controller.tick(0.3);
   CHECK(controller.visual_covered());
   controller.handle_pointer_click(2.0F, 2.0F);
-  CHECK(state.screen == UiScreen::Library);
+  CHECK(state.screen == UiScreen::Settings);
 }
 
 TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desktop][focus]") {
@@ -1712,7 +1722,6 @@ TEST_CASE("a new screen takes input, focus and the visual's cover from its first
   click(controller, "presets_drawer");
   REQUIRE(state.screen == UiScreen::Library);
   controller.tick(0.01);
-  CHECK_FALSE(controller.visual_covered()); // Still seen through the library.
   CHECK_FALSE(controller.is_point_on_visual(next.x + 1.0F, next.y + 1.0F));
   CHECK(controller.layout().focused_id != "next");
   controller.handle_pointer_click(next.x + next.w / 2.0F, next.y + next.h / 2.0F);
@@ -1724,11 +1733,50 @@ TEST_CASE("a new screen takes input, focus and the visual's cover from its first
   click(controller, "next");
   CHECK(rig.current_id() != playing);
 
-  open(controller, UiScreen::Library);
+  open(controller, UiScreen::Settings);
+  controller.tick(0.01);
+  CHECK_FALSE(controller.visual_covered()); // Still seen through Settings.
   controller.tick(0.3);
   CHECK(controller.visual_covered());
   controller.handle_key(Key::Escape);
   CHECK_FALSE(controller.visual_covered()); // Drawn again from the first frame of the way out.
+}
+
+TEST_CASE("the visual goes on behind the library's drawer, which Back slides down",
+          "[desktop][motion][library]") {
+  Rig rig(numbered_presets(40));
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const ui::Surface drawer = ui::panel_surface(UiScreen::Library);
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Library);
+  for (int i = 0; i < 40; ++i) { // On its way and at rest.
+    CHECK_FALSE(controller.visual_covered());
+    controller.tick(0.016);
+  }
+  CHECK(state.reveals[drawer] == 1.0F);
+
+  // Turning the phone and back keeps the place in the list.
+  controller.scroll_library(-100000.0F);
+  controller.scroll_library(900.0F);
+  controller.set_viewport(ui::landscape_phone_viewport());
+  CHECK(state.screen == UiScreen::Library);
+  controller.set_viewport(ui::mobile_viewport());
+  CHECK(state.library_scroll_offset == 900.0F);
+  CHECK(controller.layout().library_scroll.scroll_offset == 900.0F);
+
+  controller.handle_key(Key::Escape);
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(state.leaving[drawer] != nullptr);
+  controller.tick(0.05);
+  const ui::DrawList list = controller.layout().draw_list;
+  const ui::Reveal reveal = ui::reveal_of(drawer, state.reveals, list);
+  CHECK(reveal.opacity == 1.0F);
+  CHECK(reveal.offset > 0.0F);
+  CHECK(reveal.offset < 1800.0F);
+  controller.tick(0.2);
+  CHECK(state.leaving[drawer] == nullptr);
 }
 
 TEST_CASE("the first-run warning covers the visual at once", "[desktop][motion]") {

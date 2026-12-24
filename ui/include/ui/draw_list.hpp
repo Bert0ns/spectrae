@@ -86,7 +86,7 @@ struct AnimationValues {
 [[nodiscard]] float animation_value(AnimationTag tag, const AnimationValues& values) noexcept;
 
 // Coordinates and sizes of all commands are viewport pixels. `clip_rect` cuts a command off,
-// rounded out to whole target pixels. A command with a `surface` fades and slides with it.
+// rounded out to whole target pixels. A command with a `surface` moves with it, see Reveal.
 
 struct DrawRectCmd {
   Rect rect{};
@@ -155,6 +155,10 @@ struct DrawList {
   std::uint32_t height = 0;
   std::vector<DrawCmd> commands;
   float slide_distance = 0.0F; // How far below their place panels start.
+  // The panel that comes all the way up from below the screen instead, without a fade, and how far
+  // that is. Set wherever the viewport has one, also while another screen is open and it leaves.
+  Surface drawer = kStill;
+  float drawer_distance = 0.0F;
 };
 
 [[nodiscard]] Surface surface_of(const DrawCmd& command) noexcept;
@@ -162,11 +166,12 @@ struct DrawList {
 // How a surface is drawn while it comes or goes.
 struct Reveal {
   float opacity = 1.0F;
-  // How much lower: whole pixels, so text stays sharp while it moves. Messages only fade.
+  // How much lower: whole pixels, so text stays sharp while it moves. Messages only fade, and the
+  // drawer only moves.
   float offset = 0.0F;
 };
 [[nodiscard]] Reveal reveal_of(Surface surface, const Reveals& reveals,
-                               float slide_distance) noexcept;
+                               const DrawList& list) noexcept;
 
 [[nodiscard]] DrawCmd apply_reveal(DrawCmd command, const Reveal& reveal);
 

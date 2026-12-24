@@ -425,7 +425,7 @@ TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
   for (const Viewport& vp : {phone, foldable, ui::desktop_viewport(), ui::tv_viewport()}) {
     INFO("viewport=" << vp.name);
     CHECK(covers_visual(UiScreen::FirstRun, vp));
-    CHECK(covers_visual(UiScreen::Library, vp) == (vp.name == "mobile" || vp.is_tv));
+    CHECK(covers_visual(UiScreen::Library, vp) == vp.is_tv); // A drawer on the phone.
     for (const UiScreen screen : {UiScreen::Settings, UiScreen::About, UiScreen::License}) {
       CHECK(covers_visual(screen, vp) == (vp.name == "mobile"));
     }
@@ -435,15 +435,21 @@ TEST_CASE("only opaque full-screen screens cover the visual", "[ui][overlay]") {
     }
   }
 
+  // Half of a split screen has no height to give away.
+  const Viewport half{"half", 1080, 1200, 3.0F, false};
+  CHECK(covers_visual(UiScreen::Library, half));
+
   // What the host skips is really hidden: every pixel of the overlay is opaque.
-  const UiState library{.screen = UiScreen::Library};
-  ui::RgbaImage image = ui::make_solid_image(phone.width, phone.height, {0, 0, 0, 0});
-  ui::SoftwareOverlayRenderer(image).render_overlay(library, phone, InputMode::Touch);
-  bool opaque = true;
-  for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
-    opaque = opaque && image.rgba[i] == 255U;
+  for (const auto& [screen, vp] :
+       {std::pair{UiScreen::Settings, phone}, std::pair{UiScreen::Library, half}}) {
+    ui::RgbaImage image = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
+    ui::SoftwareOverlayRenderer(image).render_overlay({.screen = screen}, vp, InputMode::Touch);
+    bool opaque = true;
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
+      opaque = opaque && image.rgba[i] == 255U;
+    }
+    CHECK(opaque);
   }
-  CHECK(opaque);
 }
 
 TEST_CASE("every sheet hides the controls and can be closed", "[ui][layout][lint]") {
@@ -1655,7 +1661,8 @@ TEST_CASE("insets keep every control clear of cutouts and bars", "[ui][layout]")
                                  : w.rect.y + w.rect.h;
         if (right > left && bottom > top) {
           CHECK(top >= vp.insets.top - 0.1F);
-          if (w.id == "sheet_panel" && eval.layout.input_mode == InputMode::Touch &&
+          if ((w.id == "sheet_panel" || w.id == "library_panel") &&
+              eval.layout.input_mode == InputMode::Touch &&
               right - left == static_cast<float>(vp.width)) {
             continue; // The background of a bottom sheet fills the insets below its content.
           }
@@ -1784,9 +1791,55 @@ TEST_CASE("folding keeps the open screen and moves it to the new shape", "[ui][l
   CHECK(open.library_scroll.open);
   CHECK(closed.library_scroll.open);
   CHECK_FALSE(open.visual_covered);
-  CHECK(closed.visual_covered);
+  CHECK_FALSE(closed.visual_covered);
   CHECK(open.library_scroll.panel_rect.w == Catch::Approx(1968.0F / 2.0F)); // Half beats 400 dp.
   CHECK(closed.library_scroll.panel_rect.w == Catch::Approx(1080.0F));
+}
+
+TEST_CASE("the library is a drawer over three quarters of a phone in portrait",
+          "[ui][layout][library]") {
+  UiState state = library_state(numbered_visuals(32, "Preset "));
+  std::vector<Viewport> phones{ui::mobile_viewport(), ui::narrow_phone_viewport(),
+                               ui::large_text_phone_viewport()};
+  phones.push_back(ui::mobile_viewport());
+  phones.back().insets = {.left = 0.0F, .top = 120.0F, .right = 0.0F, .bottom = 72.0F};
+  for (const Viewport& vp : phones) {
+    INFO("viewport=" << vp.name << " bottom=" << vp.insets.bottom);
+    REQUIRE(ui::library_is_drawer(vp));
+    const float width = static_cast<float>(vp.width);
+    const float height = static_cast<float>(vp.height);
+    state.message = ui::UiMessage::None;
+    const LayoutResult layout = controls_on(vp, state);
+    CHECK(ui::lint_layout(layout).passed());
+    CHECK_FALSE(layout.visual_covered);
+    const ui::Rect panel = layout.library_scroll.panel_rect;
+    CHECK(panel.x == 0.0F);
+    CHECK(panel.w == width);
+    CHECK(panel.h == Catch::Approx(height * 0.75F).margin(1.0F));
+    CHECK(panel.y + panel.h == height); // It fills the inset below its content too.
+    const WidgetBox handle = *widget(layout, "library_handle");
+    CHECK(handle.passive);
+    CHECK(handle.rect.x + handle.rect.w * 0.5F == Catch::Approx(width * 0.5F));
+    CHECK(handle.rect.y > panel.y);
+    CHECK(handle.rect.y + handle.rect.h <= widget(layout, "close")->rect.y);
+    const ui::Rect grid = layout.library_scroll.grid_rect;
+    CHECK(grid.y + grid.h == Catch::Approx(height - vp.insets.bottom));
+
+    // A message goes over the visual, between the status bar and the drawer.
+    state.message = ui::UiMessage::Liked;
+    const LayoutResult with_message = controls_on(vp, state);
+    CHECK(ui::lint_layout(with_message).passed());
+    const ui::Rect message = widget(with_message, "message")->rect;
+    CHECK(message.y >= vp.insets.top);
+    CHECK(message.y + message.h < panel.y);
+  }
+  for (const Viewport& vp :
+       {ui::landscape_phone_viewport(), ui::foldable_viewport(), ui::desktop_viewport(),
+        ui::tv_viewport(), Viewport{"half", 1080, 1200, 3.0F, false}}) {
+    INFO("viewport=" << vp.name);
+    CHECK_FALSE(ui::library_is_drawer(vp));
+    CHECK_FALSE(widget(controls_on(vp, state), "library_handle").has_value());
+  }
 }
 
 TEST_CASE("every button says what it does, and internals stay off the screen", "[ui][layout]") {
@@ -1865,6 +1918,33 @@ TEST_CASE("panels slide and fade, messages fade, and nothing else moves", "[ui][
   CHECK(half_y == full_y + 27U);
   CHECK(half_alpha < full_alpha);
   CHECK(first_row(render(0.0F)).second == 0U);
+
+  // The library's drawer moves its whole height and keeps its color, also while it leaves.
+  UiState drawer{.screen = UiScreen::Library};
+  const auto draw = [&phone](const UiState& shown, float reveal) {
+    const ui::DrawList drawn = ui::compute_layout(shown, phone, ui::InputMode::Touch).draw_list;
+    ui::AnimationValues animation;
+    animation.reveals[ui::panel_surface(UiScreen::Library)] = reveal;
+    animation.reveals[ui::panel_surface(UiScreen::Controls)] = 0.0F;
+    ui::RgbaImage image = ui::make_solid_image(drawn.width, drawn.height, {0, 0, 0, 0});
+    ui::rasterize_draw_list(image, drawn, 1.0F, 1.0F, {.animation = animation});
+    return image;
+  };
+  const auto alpha_at = [](const ui::RgbaImage& image, std::uint32_t y) {
+    return image.rgba[(std::size_t{y} * image.width + 100U) * 4U + 3U];
+  };
+  UiState leaving{.screen = UiScreen::Controls};
+  leaving.leaving[ui::panel_surface(UiScreen::Library)] =
+      std::make_shared<const std::vector<ui::DrawCmd>>(
+          ui::compute_layout(drawer, phone, ui::InputMode::Touch).draw_list.commands);
+  for (const UiState& shown : {drawer, leaving}) {
+    const ui::RgbaImage half = draw(shown, 0.5F); // 1800 px high: from 600, now from 1500.
+    CHECK(alpha_at(half, 1498U) == 0U);
+    CHECK(alpha_at(half, 1502U) == 255U);
+    CHECK(alpha_at(half, 2399U) == 255U);
+    CHECK(first_row(draw(shown, 0.0F)).second == 0U);
+    CHECK(first_row(draw(shown, 1.0F)).first == 600U);
+  }
 
   // The performance readout and the heart stay where they are.
   UiState state;

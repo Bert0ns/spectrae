@@ -97,6 +97,10 @@ using LeavingSurfaces = std::array<std::shared_ptr<const std::vector<DrawCmd>>, 
   return screen != UiScreen::None && screen != UiScreen::Controls;
 }
 
+// True where the library is a drawer: a bottom sheet that leaves the top of the visual in view.
+// Side panels, the TV, and viewports too short to give height away have none.
+[[nodiscard]] bool library_is_drawer(const Viewport& viewport);
+
 // True if the screen is opaque and fills the viewport, so the host can skip the visual's frame.
 [[nodiscard]] bool covers_visual(UiScreen screen, const Viewport& viewport);
 

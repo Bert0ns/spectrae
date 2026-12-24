@@ -479,6 +479,21 @@ TEST_CASE("buttons and the visual beside a panel react at once", "[android]") {
   CHECK(f.screen() == ui::UiScreen::Controls);
 }
 
+TEST_CASE("a tap above the library's drawer closes it at once", "[android][library]") {
+  Fingers f;
+  DesktopController& controller = f.rig.controller;
+  controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  const TouchPoint above{540.0F, 300.0F};
+  const TouchPoint handle = widget_center(controller, "library_handle");
+  CHECK(touch_target(controller, above) == TouchTarget::BesideSheet);
+  CHECK(touch_target(controller, handle) == TouchTarget::Library);
+  CHECK(touch_target(controller, {540.0F, 1500.0F}) == TouchTarget::Library);
+  f.tap(handle);
+  CHECK(f.screen() == ui::UiScreen::Library);
+  f.tap(above);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
 TEST_CASE("gaps between the buttons belong to the panel, the visual around it keeps its gestures",
           "[android]") {
   for (const ui::Viewport& viewport :

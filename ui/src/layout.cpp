@@ -300,6 +300,10 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     return dl;
   }
   dl.slide_distance = kPanelSlideDp * density_of(layout.viewport);
+  if (library_is_drawer(layout.viewport)) {
+    dl.drawer = panel_surface(UiScreen::Library);
+    dl.drawer_distance = static_cast<float>(dl.height) - detail::drawer_top(layout.viewport);
+  }
   if (layout.visual_covered) {
     // Reaches above the top edge, so no strip of the visual shows there while it slides up.
     dl.commands.push_back(DrawRectCmd{

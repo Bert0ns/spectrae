@@ -99,12 +99,12 @@ Android's font size setting scales text, up to 1.3 times (`Viewport::text_scale`
 
 Pick the first rule that matches. Sizes are in dp after removing display cutouts and system insets.
 
-| Layout | When | Controls | Library, Settings, About | Mood |
-|---|---|---|---|---|
-| TV | `Viewport::is_tv` | TV panel | Full screen | Panel replaces the controls |
-| Bar | Landscape, height < 600, and width >= 680; or pointer input and width >= 840 | One row along the bottom | Right panel | Right panel, bottom aligned |
-| Wide dock | Width >= 600 | Stacked panel, 452 wide, centered | Right panel | Right panel, bottom aligned |
-| Dock | Otherwise | Stacked panel, full width minus 16 each side | Full screen | Bottom sheet |
+| Layout | When | Controls | Library | Settings, About | Mood |
+|---|---|---|---|---|---|
+| TV | `Viewport::is_tv` | TV panel | Full screen | Side panel | Panel replaces the controls |
+| Bar | Landscape, height < 600, and width >= 680; or pointer input and width >= 840 | One row along the bottom | Right panel | Right panel | Right panel, bottom aligned |
+| Wide dock | Width >= 600 | Stacked panel, 452 wide, centered | Right panel | Right panel | Right panel, bottom aligned |
+| Dock | Otherwise | Stacked panel, full width minus 16 each side | [Drawer](#library), full screen below 480 high | Full screen | Bottom sheet |
 
 - Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, [music](#music), and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
@@ -163,8 +163,8 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 - Changing the visual by swipe, arrow, or by itself never shows a hidden overlay.
 - Back order: sheet, then controls, then leave the app. Closing a sheet shows the controls.
 - A sheet opened from Settings (mood, sound source, About) returns to Settings when it closes. A license text opened from About returns to About. Nothing nests deeper than that.
-- While a full-screen `solid` screen covers the visual (Library, Settings, About, and license texts on phones, Library on TV, first run), the engine does not render. Sound analysis goes on.
-- Motion: 220 ms ease-out, 18 dp upward slide with a fade, for the controls, sheets, side panels, and full-screen views; they leave the same way. From one to another both move at once, so the screen is never empty. Messages fade without sliding. Everything reacts from the first frame, and what is leaving reacts to nothing. The first-run warning appears at once. None of it moves when the system asks for reduced motion.
+- While a full-screen `solid` screen covers the visual (Settings, About, and license texts on phones, Library on TV and in a dock below 480 high, first run), the engine does not render. Sound analysis goes on. Beside a panel, and above the Library's drawer, the visual keeps moving.
+- Motion: 220 ms ease-out, 18 dp upward slide with a fade, for the controls, sheets, side panels, and full-screen views; they leave the same way. The Library's drawer slides its whole height instead, up from below the screen and down again, and does not fade. From one to another both move at once, so the screen is never empty. Messages fade without sliding. Everything reacts from the first frame, and what is leaving reacts to nothing. The first-run warning appears at once. None of it moves when the system asks for reduced motion.
 
 ![Full screen](mockups/phone-fullscreen.jpg)
 
@@ -243,6 +243,7 @@ One visual among the others: a card in the library with a picture, a name, and n
 ![Library](mockups/phone-library.jpg)
 
 - Chips: All, Liked, Calm, Flow, Wild, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that.
+- In the dock (phone in portrait) it is a drawer: a bottom sheet over the lower 75% of the screen, with rounded top corners (radius 26) and a handle (36x4, `ink_secondary`, 8 below the edge). The visual keeps moving above it, a tap there closes it, and messages show there. Below 480 high (half of a split screen) it fills the screen. In phone landscape and on desktop it stays the right panel, which already leaves the visual in view beside it and has the full height for cards. The mockup is older and shows it full screen.
 - Two columns of 16:9 cards (radius 14): thumbnail, name, author, and a heart badge when liked. The visual that is playing has a 3 dp orange outline.
 - A tap plays the visual, closes the library, and shows the controls.
 - Hidden visuals are not listed. A visual without a thumbnail has a plain `raised` picture, with its name below as usual.

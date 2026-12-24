@@ -242,9 +242,11 @@ TEST_CASE("GlOverlayRenderer draws every kind of command like the software rende
   images.images["small"] = picture(20, 30);
   DrawList list = every_command();
   list.slide_distance = 18.0F;
-  const ui::Surface surface = GENERATE(ui::kStill, ui::panel_surface(ui::UiScreen::About),
-                                       ui::message_surface(ui::UiScreen::Controls),
-                                       ui::message_surface(ui::UiScreen::About));
+  list.drawer = ui::panel_surface(ui::UiScreen::Library);
+  list.drawer_distance = 0.75F * static_cast<float>(list.height);
+  const ui::Surface surface = GENERATE(
+      ui::kStill, ui::panel_surface(ui::UiScreen::About), ui::panel_surface(ui::UiScreen::Library),
+      ui::message_surface(ui::UiScreen::Controls), ui::message_surface(ui::UiScreen::About));
   for (ui::DrawCmd& command : list.commands) {
     std::visit([surface](auto& cmd) { cmd.surface = surface; }, command);
   }

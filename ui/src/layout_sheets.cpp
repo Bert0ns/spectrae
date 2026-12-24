@@ -27,6 +27,8 @@ constexpr float kWideDockPanelMaxHeightDp = 600.0F;
 constexpr float kTvPanelWidthDp = 520.0F;
 // Narrowest chip strip that may share the header row of a short library.
 constexpr float kMinInlineChipsWidthDp = 160.0F;
+// The part of the screen's height the library covers where it is a drawer.
+constexpr float kDrawerHeight = 0.75F;
 
 std::string_view sheet_title(UiScreen screen) {
   switch (screen) {
@@ -73,6 +75,10 @@ Rect sheet_area(const Frame& f) {
     return {f.safe.x + f.safe.w - width, f.safe.y, width, f.safe.h};
   }
   if (f.form == FormFactor::Dock) {
+    if (screen == UiScreen::Library && library_is_drawer(f.result.viewport)) {
+      const float top = drawer_top(f.result.viewport);
+      return {f.safe.x, top, f.safe.w, std::max(0.0F, f.safe.y + f.safe.h - top)};
+    }
     return f.safe;
   }
   // A panel on the right, with the visual running beside it.
@@ -99,6 +105,11 @@ TextStyle header_style(const Frame& f) {
 }
 
 } // namespace
+
+float drawer_top(const Viewport& viewport) {
+  return std::max(std::round(static_cast<float>(viewport.height) * (1.0F - kDrawerHeight)),
+                  viewport.insets.top);
+}
 
 // Greedily wraps `text` on spaces into lines fitting `max_width` pixels.
 std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, float max_width,
@@ -582,8 +593,8 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
   f.add(std::move(button));
 }
 
-void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
-                      TextStyle title_style) {
+// The fill behind a sheet. Returns the part of the screen it covers.
+Rect add_sheet_panel(Frame& f, std::string id, const Rect& sheet) {
   const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
   const float radius = full_screen ? 0.0F : f.px(f.theme.radius_panel);
   if (f.form == FormFactor::Dock && !full_screen) {
@@ -591,13 +602,19 @@ void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, fl
     // are past it, so no visual shows around them.
     const float width = static_cast<float>(f.result.viewport.width);
     const float height = static_cast<float>(f.result.viewport.height);
-    WidgetBox panel = fill_box("sheet_panel", {0.0F, sheet.y, width, height - sheet.y + radius},
+    WidgetBox panel = fill_box(std::move(id), {0.0F, sheet.y, width, height - sheet.y + radius},
                                f.theme.solid, radius);
     panel.clip_rect = Rect{0.0F, 0.0F, width, height};
     f.add(std::move(panel));
-  } else {
-    f.add(fill_box("sheet_panel", sheet, f.theme.solid, radius));
+    return {0.0F, sheet.y, width, height - sheet.y};
   }
+  f.add(fill_box(std::move(id), sheet, f.theme.solid, radius));
+  return sheet;
+}
+
+void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
+                      TextStyle title_style) {
+  add_sheet_panel(f, "sheet_panel", sheet);
   add_sheet_header(f, sheet, pad, pad, header_h, gap, title_style, "sheet_header");
 }
 
@@ -787,7 +804,7 @@ Rect layout_library(Frame& f) {
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
   const Rect sheet = sheet_area(f);
-  const bool full_screen = covers_visual(state.screen, f.result.viewport);
+  const bool drawer = library_is_drawer(f.result.viewport);
 
   const TextStyle title_style = header_style(f);
   const TextStyle name_style = tv ? TextStyle::TvCardName : TextStyle::Label;
@@ -795,7 +812,7 @@ Rect layout_library(Frame& f) {
   const TextStyle chip_style = TextStyle::Label;
   const bool compact = is_short(f);
   const float pad = f.px(16.0F);
-  const float pad_top = compact ? f.px(8.0F) : pad;
+  const float pad_top = compact ? f.px(8.0F) : drawer ? f.px(20.0F) : pad; // Below the handle.
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float header_gap = f.px(10.0F);
   const float section_gap = f.px(compact ? 8.0F : 12.0F);
@@ -871,9 +888,19 @@ Rect layout_library(Frame& f) {
   const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
 
   // Panel background and header (drawn before scrolled items for contrast checks and z-order).
+  Rect panel_rect = sheet;
   if (sheet.h > 0.0F) {
-    f.add(fill_box("library_panel", sheet, f.theme.solid,
-                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    panel_rect = add_sheet_panel(f, "library_panel", sheet);
+    if (drawer) {
+      const float handle_w = f.px(36.0F);
+      const float handle_h = f.px(4.0F);
+      WidgetBox handle = fill_box(
+          "library_handle",
+          {sheet.x + (sheet.w - handle_w) * 0.5F, sheet.y + f.px(8.0F), handle_w, handle_h},
+          f.theme.ink_secondary, handle_h * 0.5F);
+      handle.passive = true;
+      f.add(std::move(handle));
+    }
     add_sheet_header(f, sheet, pad, pad_top, row_h, header_gap, title_style, "library_header");
   }
   // With the chips between them, the title ends at its text and Close is read after the chips.
@@ -1086,7 +1113,7 @@ Rect layout_library(Frame& f) {
 
   f.result.library_scroll = LibraryScrollInfo{
       .open = true,
-      .panel_rect = sheet,
+      .panel_rect = panel_rect,
       .grid_rect = grid_rect,
       .chips_rect = chips_rect,
       .content_height = content_h,
@@ -2012,9 +2039,7 @@ Rect layout_license(Frame& f, FocusRows& rows) {
   const float line_h = f.line(style);
 
   if (sheet.h > 0.0F) {
-    const bool full_screen = covers_visual(state.screen, f.result.viewport);
-    f.add(fill_box("license_panel", sheet, f.theme.solid,
-                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
+    add_sheet_panel(f, "license_panel", sheet);
     add_sheet_header(f, sheet, pad, pad_top, header_h, f.px(10.0F), title_style, "sheet_header");
   }
   rows.push_back({"close"});
