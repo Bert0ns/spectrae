@@ -17,6 +17,7 @@ from xlib import (
     lint_deps,
     react,
     release,
+    screenshots,
     setup,
     test,
     triage,
@@ -81,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_gallery = sub.add_parser("gallery", help="Render headless UI gallery and layout lints")
     p_gallery.add_argument("--preset", help="CMake preset name")
     p_gallery.add_argument("--out-dir", help="Optional output directory (default: out/gallery)")
+    p_shots = sub.add_parser(
+        "screenshots", help="Render the pictures of the README, website, Play listing, and UI spec"
+    )
+    p_shots.add_argument("--preset", help="CMake preset name")
+    p_shots.add_argument("--filter", default="", help="Only pictures with this in their path")
     p_react = sub.add_parser("react", help="Run headless audio-reactivity checks")
     p_react.add_argument("--preset", help="CMake preset name")
     p_react.add_argument(
@@ -175,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         "test": test.cmd_test,
         "gallery": gallery.cmd_gallery,
         "react": react.cmd_react,
+        "screenshots": screenshots.cmd_screenshots,
         "triage": triage.cmd_triage,
         "framerate": framerate.cmd_framerate,
         "android": android.cmd_android,

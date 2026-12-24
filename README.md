@@ -14,7 +14,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/desktop-library.jpg" width="97%" alt="Desktop: the library of visuals in a side panel, with thumbnails">
+  <img src="docs/images/desktop-library.jpg" width="76%" alt="Desktop: the library of visuals in a side panel, with thumbnails">
+  <img src="docs/images/phone-library.jpg" width="19%" alt="Android phone: the library in a drawer over the lower part of the screen, with the visual still in view above it">
 </p>
 
 ## What it does

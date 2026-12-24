@@ -2,7 +2,7 @@
 
 Approved on 2026-12-16 and revised the same day after an independent review. The redesign it describes ([#64](https://github.com/Bert0ns/spectrae/issues/64)) shipped in December 2026. [`docs/design.md`](../design.md) describes what the code does; a change to the UI updates both.
 
-The mockups in [`mockups/`](mockups/) show the intended look. Where a mockup and this text disagree, this text wins. The visuals in them are real frames of the bundled presets.
+The pictures in [`mockups/`](mockups/) show the app itself, drawn by `./x screenshots` over real frames of the bundled presets. Where a picture and this text disagree, this text wins.
 
 | | |
 |---|---|
@@ -264,7 +264,7 @@ One visual among the others: a card in the library with a picture, a name, and n
 ![Library](mockups/phone-library.jpg)
 
 - Chips: All, Liked, Calm, Flow, Wild, Hidden, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that. Choosing one also brings the edge of the next into view, so a mouse without a wheel gets to all of them.
-- In the dock (phone in portrait) it is a drawer: a bottom sheet over the lower 75% of the screen, with rounded top corners (radius 26) and a handle (36x4, `ink_secondary`, 8 below the edge). The visual keeps moving above it, a tap there closes it, and messages show there. Below 480 high (half of a split screen) it fills the screen. In phone landscape and on desktop it stays the right panel, which already leaves the visual in view beside it and has the full height for cards. The mockup is older and shows it full screen.
+- In the dock (phone in portrait) it is a drawer: a bottom sheet over the lower 75% of the screen, with rounded top corners (radius 26) and a handle (36x4, `ink_secondary`, 8 below the edge). The visual keeps moving above it, a tap there closes it, and messages show there. Below 480 high (half of a split screen) it fills the screen. In phone landscape and on desktop it stays the right panel, which already leaves the visual in view beside it and has the full height for cards.
 - Dragging down closes the drawer. It follows the finger, down and back up, and goes on from there when the finger lifts: it closes when a third of its height is gone or after a downward fling (at least 400 dp/s), and otherwise springs back. An upward fling always brings it back.
   - From the cards this works only when the drag begins with the list at the top and sets out downwards. A drag that begins lower only scrolls, also once it reaches the top, and so does its momentum.
   - From the handle, the title, `Close`, and the chips it works at any scroll position. Their taps and the chips' sideways scroll stay.
