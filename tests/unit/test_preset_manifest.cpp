@@ -397,15 +397,15 @@ TEST_CASE("The bundled pack fills every mood", "[adapters][preset_manifest]") {
   PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, {});
   const std::vector<core::PresetMetadata> presets = repo.list_presets();
   // Floors, not exact counts, so that excluding a preset (ADR-0007) needs no edit here.
-  REQUIRE(presets.size() >= 90U);
+  REQUIRE(presets.size() >= 440U);
   const auto count = [&presets](core::Mood mood) {
     return std::count_if(
         presets.begin(), presets.end(),
         [mood](const core::PresetMetadata& preset) { return core::mood_of(preset) == mood; });
   };
-  CHECK(count(core::Mood::Calm) >= 25);
-  CHECK(count(core::Mood::Flow) >= 25);
-  CHECK(count(core::Mood::Wild) >= 20);
+  CHECK(count(core::Mood::Calm) >= 220);
+  CHECK(count(core::Mood::Flow) >= 130);
+  CHECK(count(core::Mood::Wild) >= 60);
 }
 
 TEST_CASE("The bundled pack has Spectrae's own visuals", "[adapters][preset_manifest]") {
@@ -430,9 +430,9 @@ TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with 
       return p.flashes_per_second.has_value() && core::mood_of(p) == mood && !core::is_flashing(p);
     });
   };
-  CHECK(steady(core::Mood::Calm) >= 25);
-  CHECK(steady(core::Mood::Flow) >= 25);
-  CHECK(steady(core::Mood::Wild) >= 15);
+  CHECK(steady(core::Mood::Calm) >= 220);
+  CHECK(steady(core::Mood::Flow) >= 115);
+  CHECK(steady(core::Mood::Wild) >= 45);
 }
 
 TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest][app]") {

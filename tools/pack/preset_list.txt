@@ -5,102 +5,471 @@
 # Every entry must triage as tv-safe. Deleting a line excludes a preset; rebuild with
 #   ./x build && python3 tools/pack/build_pack.py
 presets-cream-of-the-crop-master/Dancer/Blobby Mirror/AdamFX 2 Geiss - Mash-Up Sphere Xibit Graffiti Warp me Oval Interprise.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/Beat it Adam FX 2 suksma + Future light show  - Ft Che Hexocollie AdamFXRemixed  Again ft Flexi n Fishbrain +  Flexi Again Ugh 5.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/Stahlregen & Flexi + Geiss + Martin + Rovastar + Telek - DiskWasher (Gentle RMX 2)_3.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/suksma - amodal shadowbox monovag dialogue.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/suksma - ancientient visitarz anachronsolipsist goa.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/suksma - bathory kollect kallz.milk
+presets-cream-of-the-crop-master/Dancer/Blobby Mirror/suksma - never churchmouth.milk
+presets-cream-of-the-crop-master/Dancer/Blobby/rce-ordinary - melt spinner (particle only).milk
 presets-cream-of-the-crop-master/Dancer/Blobby/shifter + Geiss - molten glass wrap.milk
 presets-cream-of-the-crop-master/Dancer/Blobby/suksma - Chemlock - Spot (Zylot & Aderrasi equations) martin stahlregen - croxley basket.milk
+presets-cream-of-the-crop-master/Dancer/Comet Mirror/EVET - Tempest-death bunny thing.milk
+presets-cream-of-the-crop-master/Dancer/Comet Mirror/EoS + Phat - chasers 14 sentinel 616_Update_Beta6_Checker_Board_Keyboard_Command.milk
 presets-cream-of-the-crop-master/Dancer/Comet Mirror/Krash & Rovastar - Cerebral Demons - Phat + EoS Killer Death Bunny Remix.milk
 presets-cream-of-the-crop-master/Dancer/Glowsticks Mirror/EoS - subtraction fade.milk
+presets-cream-of-the-crop-master/Dancer/Hatches Mirror/suksma - biotoxins on strings - walk away + flx per vtx equ(1).milk
 presets-cream-of-the-crop-master/Dancer/Infect Mirror/fiShbRaiN - toffee cream and icing sugar.milk
+presets-cream-of-the-crop-master/Dancer/Lasers/EoS + Phat - vacuum deification.milk
+presets-cream-of-the-crop-master/Dancer/Lasers/EoS + Phat - zen prophetmind.milk
 presets-cream-of-the-crop-master/Dancer/Lasers/Roosta  - Bursting Flood meds ye olde rotgasm nz.milk
 presets-cream-of-the-crop-master/Dancer/Lasers/Rovastar - Parallel Universe.milk
+presets-cream-of-the-crop-master/Dancer/Shapes/EoS - dark side of the moon-clean mix.milk
+presets-cream-of-the-crop-master/Dancer/Shapes/EoS - dark side of the moon.milk
+presets-cream-of-the-crop-master/Dancer/Spinner Mirror/ORB - Solar Radiation.milk
+presets-cream-of-the-crop-master/Dancer/Spinner Mirror/ORB - Split Atom.milk
+presets-cream-of-the-crop-master/Dancer/Whirl Mirror/$$$ Royal - Mashup (160).milk
+presets-cream-of-the-crop-master/Dancer/Whirl/EoS+Phat - spectrum bubble new colors WF2 in water dark.milk
+presets-cream-of-the-crop-master/Dancer/Whirl/ORB - Blowtorch chill.milk
+presets-cream-of-the-crop-master/Dancer/Wire/EoS_Phat technicolor E breather B.milk
+presets-cream-of-the-crop-master/Drawing/Trails Mirror/fiShbRaiN - witchcraft (necromancer remix).milk
+presets-cream-of-the-crop-master/Drawing/Trails Mirror/shifter & fiShbRaiN - witchcraft (i'm melting).milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/EVET - Bracer Vortex.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/EVET - Tri-Eye.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/EoS+Phat Cool Bug_arm_Weird_Conjoined_Update_b.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/LuxXx - Hollowed Out Godwheel I.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/Mig_082_version2.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/Rovastar + Loadus + Geiss - FractalDrop (Triple Mix).milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/Rovastar + Loadus - FractalDrop (Active Sparks Mix) Steady.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/Tripgnosis - Chaotica Strobes 2 xfr+.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/Tripgnosis - Chaotica Strobes.milk
 presets-cream-of-the-crop-master/Fractal/Core Mirror/cope - specimen 184.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/fiShbRaiN - when robots take over the world.milk
+presets-cream-of-the-crop-master/Fractal/Core Mirror/phat_CloseIncouneters_update EoS tweak nz+.milk
+presets-cream-of-the-crop-master/Fractal/Core/Rovastar + Loadus + Geiss - FractalDrop (Spinning Mix).milk
+presets-cream-of-the-crop-master/Fractal/Core/Zylot - Crystal Ball.milk
 presets-cream-of-the-crop-master/Fractal/Core/beta106i - Songflower (Ice Flower).milk
 presets-cream-of-the-crop-master/Fractal/Core/fiShbRaiN - submarine.milk
 presets-cream-of-the-crop-master/Fractal/Core/suksma - this pain was saved for you - maggot filigree --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Fractal/Lattice Mirror/EVET - Fractopia Kaleidoscope rot2.milk
+presets-cream-of-the-crop-master/Fractal/Lattice Mirror/EoS - Phat - randombox - mantra 5 response.milk
 presets-cream-of-the-crop-master/Fractal/Lattice Mirror/EoS+Phat Warping_vidio_echo - Bitcore Tweak.milk
+presets-cream-of-the-crop-master/Fractal/Lattice Mirror/Hakan + Cope + Flexi - Dark Tiles (rise clouds of dust) b.milk
 presets-cream-of-the-crop-master/Fractal/Lattice Mirror/Hexcollie - Curly Que.milk
+presets-cream-of-the-crop-master/Fractal/Lattice Mirror/Hexcollie - Personal Mashup5.milk
+presets-cream-of-the-crop-master/Fractal/Lattice Mirror/suksma - pick up the binder.milk
 presets-cream-of-the-crop-master/Fractal/Lattice/By Adam FX  EoS + Zylot - skylight (Stained Glass Majesty mix)Insideout2.milk
 presets-cream-of-the-crop-master/Fractal/Lattice/EVET - Swirlie 4.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - ddg_phat_mix - Bitcore Tweak.milk
 presets-cream-of-the-crop-master/Fractal/Lattice/EoS - ddg_phat_mix.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - skylight a00 [bass response].milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - skylight a1 [music warp switch].milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - skylight a3 [trip colors flux2]_phat_Multi_shaped2_zoe_colours.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - skylight a3 [trip colors flux2]_phat_Multi_shaped2_zoe_colours4.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS - skylight.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS+Phat Cool Bug v2 + (Krash's beat detection).milk
+presets-cream-of-the-crop-master/Fractal/Lattice/EoS+Phat Emergent factors - Bitcore Tweak.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/Pithlit - Golden Rays.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/Rarian Rakista - technocolor forest.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/Reenen & Telek - Slow Shift Matrix (bb4-5 (Dynamic Beat) Mix).milk
+presets-cream-of-the-crop-master/Fractal/Lattice/Rovastar - Fractopia (Galaxy Swirl Mix) (Jelly).milk
 presets-cream-of-the-crop-master/Fractal/Lattice/Stahlregen & Aderrasi + EoS + Geiss + Rovastar + Unchained + Zylot - Slowflowers (MashUp 8 - Oozing Resistance RMX).milk
 presets-cream-of-the-crop-master/Fractal/Lattice/beta106S - Phat - randombox - mantra 4.milk
 presets-cream-of-the-crop-master/Fractal/Lattice/beta106i - Potion of Ink.milk
+presets-cream-of-the-crop-master/Fractal/Lattice/flexi - a julia fractal for hexcollie.milk
 presets-cream-of-the-crop-master/Fractal/Lattice/va ultramix - 244 --- Isosceles edit.milk
 presets-cream-of-the-crop-master/Fractal/Loops/EVET - The Id Machine 2.milk
+presets-cream-of-the-crop-master/Fractal/Loops/EoS+Phat Fractical_dancer_v2d.milk
+presets-cream-of-the-crop-master/Fractal/Loops/Shifter & EoS+Phat - Fractical dancer (inside the neural net).milk
 presets-cream-of-the-crop-master/Fractal/Loops/Shifter & EoS+Phat - Fractical dancer (shattered mind).milk
+presets-cream-of-the-crop-master/Fractal/Loops/Shifter & EoS+Phat - Fractical dancer [liquid silver].milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Bdrv shifter - pinwheel bdrv etAL.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EVET - Approaching Singularity.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EVET - Hexcollie - Prismashells.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EVET - Roach Wormhole.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS - Apocalypse D.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS - Apocalypse E.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS - Apocalypse F.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS+Phat - I_v2 monks brain leach_v4.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS+Phat - I_v2 monks medicine.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS+Phat - I_v2 monks string box.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/EoS+Phat - spectrum bubble Green Pointer.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Esotic & Rozzer - Hippie Hypnotizer.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Esotic & Rozzer - Now And Later.milk
 presets-cream-of-the-crop-master/Fractal/Nested Circle/Esotic & Rozzer - Pixie Party Light (With Liquid Refreshment) (Bonus Round Mix).milk
 presets-cream-of-the-crop-master/Fractal/Nested Circle/Esotic vs Rozzor - Pixie Party Light (No Wave Invasion) Mandala.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/LuX - Digital LifeWheel I Remix3d.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/LuX - Heavy Texture Trip 1_a.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/LuxXx - Heavy Vortex Tech i.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss a104.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss an24 --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss an25.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/NeW Adam Master Mashup FX 2 Geiss and Zylot - Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP .milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Rarian Rakista - Queen of Phoenicians.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Rozzor & Esotic - PPL (NWI) Mandala Chill Color Reactive.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Stahlregen - Bass Pulsing (Geometry Mix).milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Stahlregen - Spiral (Fugly).milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Stahlregen - Spiral (Hey! Thats not a spiral!).milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/Stahlregen - Spiral (Hundertwasser of the Future).milk
 presets-cream-of-the-crop-master/Fractal/Nested Circle/Stahlregen - Spiral (Oh god my eyes, it burns! - rainbow edition).milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/shifter - brain coral primaries.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/shifter - fractal grinder.milk
 presets-cream-of-the-crop-master/Fractal/Nested Circle/shifter - pinwheel.milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/stahlregen - spiral (oh god my eyes, it burns! 2).milk
+presets-cream-of-the-crop-master/Fractal/Nested Circle/yin - 350 - Chromatron.milk
 presets-cream-of-the-crop-master/Fractal/Nested Circle/yin - 352 - Chromatron (warped).milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/CantStop AdamFX 2 Stahlregen & Bmelgren + EoS + Geiss + Krash + Rocke + Rovastar - Glowstick Heart (MashUp 7) + PieturP.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/Chemlock - Lily Hallucinogen (Geiss - Feedback).milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/EoS+Phat last of it's kind_Just_for_when_computers_are_faster_v2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/EoS+Phat trail_of_darkness.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/Hexcollie - Beautiful.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/PieturP - caleidos_sick.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/PieturP - caleidos_sick2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/PieturP - triptrap_(crazed-perspective-mix).milk
 presets-cream-of-the-crop-master/Fractal/Nested Dancer/Roosta - Shine, Spiral, Shine! - High Gamma.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/Stahlregen & Bmelgren + Geiss + Krash + PieturP + TEcHno + Zylot - MashUp 4.milk
+presets-cream-of-the-crop-master/Fractal/Nested Dancer/beta106i - Zap (Jelly Mix).milk
+presets-cream-of-the-crop-master/Fractal/Nested Ellipse/suksma - dimensional drift into sagittal monkey typist.milk
 presets-cream-of-the-crop-master/Fractal/Nested Hexagon/EoS + Phat - chasers 14 sentinel 617_beta5_v2_Flowering --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Fractal/Nested Pyramid/Fvese - The Tunnel (Final Stage Mix).milk
+presets-cream-of-the-crop-master/Fractal/Nested Pyramid/Fvese - Zoom Effects (Remix 3).milk
 presets-cream-of-the-crop-master/Fractal/Nested Pyramid/Phmall - Mayan Sunrize (y).milk
+presets-cream-of-the-crop-master/Fractal/Nested Pyramid/shifter - liquidity --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral Multiple/EoS+Phat - I_v2 gradients.milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/An AdamFX n Martin Infusion 2 flexi - Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Ins2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/Che - Barcode Infidelity (Deep Pricelist Mix).milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/EoS - sectors 3.milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/Flexi - ianus portal.milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/Hexcollie, Krash, Inventive software n Pithlit - That is pretty intense.milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/Phat_Aderrasi - Chromatic Abyss (the other side)_PhatColours6.milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/Stahlregen & Aderrasi + Geiss + Loadus + Rovastar - Tripmaker Dahlia (MashUp 31 RMX) --- Isosceles edit.milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/Stahlregen & baked + Geiss + Tschoey + Rovastar - Dual Helix (Plasma RMX).milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/Stahlregen - Spiral Beats_1.milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/Unchained vs Rovastar - Tripmaker (Floral Overload 2).milk
 presets-cream-of-the-crop-master/Fractal/Nested Spiral/Zylot - Hollow Shell.milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/beta106i - Brilliance (Mind Consuming Substance).milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/beta106i - Trickshot (No Man's Land).milk
+presets-cream-of-the-crop-master/Fractal/Nested Spiral/stahlregen + flexi - spiral beats [rabbit hole]_4.milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/3Dragons&rovastar-mineexploded.milk
 presets-cream-of-the-crop-master/Fractal/Nested Square/EoS - skylight a4 [budding flower].milk
 presets-cream-of-the-crop-master/Fractal/Nested Square/HDFX New Creation Sensation  -  AdamFx,Flexi,AmandioC Martin - Hexocollie  Shadow Harlequin - Ft Rozzor n Exotic FX by AdamFX .milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/Hexcollie, Rova n EOS - Flatliner.milk
 presets-cream-of-the-crop-master/Fractal/Nested Square/ORB - Going nowhere.milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/Ondras - Matrix Blockout (Total Lolipop Remixx).milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/Phat_Rovastar - What_does_your_soul_look_like.milk
 presets-cream-of-the-crop-master/Fractal/Nested Square/Pithlit - Whirlpool --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/TonyMilkdrop + MonGatac - Vertigo --- Isosceles edit2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/bdrv etAL Aderrasi - zoodle2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Square/yin - 100 - Through the ether - Bitcore Tweak.milk
+presets-cream-of-the-crop-master/Fractal/Nested Triangle/NiGHtHawK - Eye of Gawd_Phat_Spiral_edit_v2.milk
+presets-cream-of-the-crop-master/Fractal/Nested Triangle/PieturP - HSL-here-we-go-circles.milk
+presets-cream-of-the-crop-master/Fractal/Nested Triangle/Stahlregen & Geiss + Pithlit + PieturP - Dark Ritual.milk
 presets-cream-of-the-crop-master/Fractal/Nested Triangle/amandio c - future engines.milk
+presets-cream-of-the-crop-master/Fractal/Pointy/Bdrv Aderrasi - Armada (Battleship) bdrv etAL.milk
 presets-cream-of-the-crop-master/Fractal/Pointy/Northern Lights Bud.milk
+presets-cream-of-the-crop-master/Fractal/Pointy/ORB - Starflower blazing sun.milk
+presets-cream-of-the-crop-master/Fractal/Pointy/bdrv etAL Nighthawk - dark Crystal.milk
+presets-cream-of-the-crop-master/Fractal/Radial/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss an18.milk
+presets-cream-of-the-crop-master/Fractal/Radial/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss an36.milk
+presets-cream-of-the-crop-master/Fractal/Radial/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss an39.milk
+presets-cream-of-the-crop-master/Fractal/Radial/NeW Adam Master Mashup FX 2 Geiss - Reaction Diffusion 34 + Swelling Spiral  + Liquid Fire  + Geiss and3.milk
+presets-cream-of-the-crop-master/Fractal/Radial/Rovastar - Explosive Minds [no fnord, good buy].milk
+presets-cream-of-the-crop-master/Fractal/Radial/fed + Rovastar + Unchained - Voodoo Chess Magnet (mashup Mix).milk
 presets-cream-of-the-crop-master/Fractal/Radial/suksma - Fvese - MV Fun 3 - completely juiced by presses - life is the epitomy of a dysfunctional multiversal culmination.milk
+presets-cream-of-the-crop-master/Fractal/Shine/Shifter-yak(yetanotherkaleidoscope)01.milk
 presets-cream-of-the-crop-master/Fractal/Sierpinski/amandio c - Sierpinsky's triangle.milk
 presets-cream-of-the-crop-master/Fractal/Trees/Zylot & Shifter - Tartan (Silent Heaven Mix).milk
+presets-cream-of-the-crop-master/Geometric/Circles Nested/amandio c - embrace 03.milk
+presets-cream-of-the-crop-master/Geometric/Cube Fly/EVET + Esotic & Krash - Rolly Poly.milk
+presets-cream-of-the-crop-master/Geometric/Cube Fly/Halfbreak + martin - crystal city.milk
+presets-cream-of-the-crop-master/Geometric/Cube Fly/martin - ghost city.milk
 presets-cream-of-the-crop-master/Geometric/Cube Fly/suksma - movement within the trout - i love you, i thank you, it meant everything, don't forget.milk
+presets-cream-of-the-crop-master/Geometric/Cube/shifter - tumbling cubes (ripples) Phat_parallel_planes_mix.milk
 presets-cream-of-the-crop-master/Geometric/Sphere Particles/EoS - multisphere 01 B_Phat_Ra_mix (geiss flicker fix).milk
+presets-cream-of-the-crop-master/Geometric/Sphere Particles/EoS+ Phat - magnetosphere 13 - pulsar B.milk
+presets-cream-of-the-crop-master/Geometric/Stripes Circle/BDRV Aderrasi - Potion of Resurrection BDRV et  AL  rmx2 [flexis quasi-psychose mix].milk
 presets-cream-of-the-crop-master/Geometric/Stripes Liquid/amandio c - fume.milk
+presets-cream-of-the-crop-master/Geometric/Triangles Solo/Zylot - new work.milk
+presets-cream-of-the-crop-master/Geometric/Triangles Solo/suksma - mundane side of eden.milk
 presets-cream-of-the-crop-master/Geometric/Wire Circles/Bdrv EoS - blueberry jam .milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/EoS - sarc c.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/EoS - sarc c_Phats Zoom Mix.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/EoS - sarc_phat_remix.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/Hexcollie, Aderassi, Telek, vovon n 3dRaGoNs - Fibbo-who.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/Mind of Zigrot.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/Ondras - Eruptions.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/Tripgnosis - Depth --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/Zylot - Will'o Wisp (Home).milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/amandio c - magnetosphere.milk
+presets-cream-of-the-crop-master/Geometric/Wire Circles/idiot - Great Tulip Majesty.milk
+presets-cream-of-the-crop-master/Geometric/Wire Cube Trace/EoS + Phat - cubetrace - v2_Reenen_edit.milk
+presets-cream-of-the-crop-master/Geometric/Wire Cube Trace/EoS - cubetrace demon B.milk
+presets-cream-of-the-crop-master/Geometric/Wire Cube Trace/EoS - cubetrace demon.milk
+presets-cream-of-the-crop-master/Geometric/Wire Cube Trace/EoS - cubetrace demon_Phat_edit_2.milk
+presets-cream-of-the-crop-master/Geometric/Wire Cube Trace/suksma - diploautomatic autoimmunity vs passivematic aggpressive.milk
 presets-cream-of-the-crop-master/Geometric/Wire Flower/hexcollie - Blooming Squid.milk
+presets-cream-of-the-crop-master/Geometric/Wire Flower/phat + EoS - single cel angel birth.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/Amandio C - Paperflame.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/EVET - Dreamy Days.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/EVET - Superstrings 2.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/EoS - angels of decay 02 + Phat - soulmate.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/EoS - multisphere 01 B_Phat_Ra_mix nexus intelligence.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/ORB - Saturns Rings.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/Phat + EoS - blah_Smooth_Colors_Shadow_Dancer.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/Phat + EoS - blah_Smooth_Colors_Shadow_Dancer_V2.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/amandio c - secret garden 3.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/amandio c - secret garden 5.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/amandio c - secret garden 6.milk
 presets-cream-of-the-crop-master/Geometric/Wire Morph/amandio c - secret garden 7.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/fiShbRaiN - evolution (3d)_phat_edit_v2.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/rarian rakista - Cheap Angels 23.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/rarian rakista - Cheap Angels.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/shifter - lazerspecs.milk
+presets-cream-of-the-crop-master/Geometric/Wire Morph/suksma - truth, rarity --- Isosceles edit05.milk
+presets-cream-of-the-crop-master/Geometric/Wire Orbits/Krash & yin + Phat - Electric universe (uncertainty principle)_unknown_mix.milk
+presets-cream-of-the-crop-master/Geometric/Wire Orbits/Krash & yin - Electric universe (nuclear secrets) (Phat_Carbon_mix).milk
+presets-cream-of-the-crop-master/Geometric/Wire Orbits/Krash & yin - Electric universe (uncertainty principle).milk
+presets-cream-of-the-crop-master/Geometric/Wire Parallel/Mstress - Color Rain.milk
+presets-cream-of-the-crop-master/Geometric/Wire Parallel/Rovastar - Sensual Enjoyment --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Geometric/Wire Parallel/Rovastar-naturalfrequency --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Geometric/Wire Sphere/ORB - Depth Charge.milk
+presets-cream-of-the-crop-master/Geometric/Wire Spiral/Stahlregen - Eckshack's Eyeball (Geometry Mix B3 spiral).milk
 presets-cream-of-the-crop-master/Geometric/Wire Spiral/Zylot - Spiral (Hypnotic Crisis).milk
+presets-cream-of-the-crop-master/Geometric/Wire Spiral/Zylot - Spiral (Hypnotic)_Phat_Double_Spiral_Mix_1 i am no good.milk
+presets-cream-of-the-crop-master/Geometric/Wire Spiral/stahlregen + shifter - hypnotron v 0-75.milk
+presets-cream-of-the-crop-master/Geometric/Wire Spiral/stahlregen - splash! (spiral).milk
+presets-cream-of-the-crop-master/Geometric/Wire Spiral/suksma - exploit, with me, the fishies - payst.milk
+presets-cream-of-the-crop-master/Geometric/Wire Trace/EoS - 7th galaxy c ethereum.milk
+presets-cream-of-the-crop-master/Geometric/Wire Trace/EoS - pointfield 04 arcs demon.milk
+presets-cream-of-the-crop-master/Geometric/Wire Trace/EoS - pointfield 06 changing arcform.milk
+presets-cream-of-the-crop-master/Hypnotic/Illusion Radiate/channelizing emotions you're not able to show your family and nearest friends.milk
 presets-cream-of-the-crop-master/Hypnotic/Illusion/amandio c, flexi, martin - Planet escher - cubesBWa.milk
 presets-cream-of-the-crop-master/Hypnotic/Polar Mirror/Milk King to the ExtreemFX flexi - divine struggle - Ft AdamFX n Martin - Picasso in Milk Molten Meltdown I.milk
+presets-cream-of-the-crop-master/Hypnotic/Polar Mirror/Reenen & Telek - Slow Shift Matrix (bb4-5 (Dynamic Beat) Mix [Flexi Nonlinear Moebius Spiral Kaleidoscope].milk
 presets-cream-of-the-crop-master/Particles/Blobby/Martin - QBikal - Surface Turbulence IIe3 (by hakanh mash-up).milk
 presets-cream-of-the-crop-master/Particles/Blobby/bdrv + al EoS - more waveforms 5 mx.milk
+presets-cream-of-the-crop-master/Particles/Grid/Stahlregen & flexi + Geiss + Rovastar - Tides (Blur-Spark Motion RMX)_1.milk
+presets-cream-of-the-crop-master/Particles/Grid/Stahlregen & flexi + Geiss + martin + Rovastar - Tides (martin's metallics).milk
+presets-cream-of-the-crop-master/Particles/Points Trails/$$$ Royal - Mashup (325).milk
+presets-cream-of-the-crop-master/Particles/Points Trails/$$$ Royal - Mashup (340).milk
 presets-cream-of-the-crop-master/Particles/Points Trails/Flexi - space voyage [organic aftermath 1].milk
+presets-cream-of-the-crop-master/Particles/Points Trails/Flexi - space voyage [shifter's esc shader].milk
 presets-cream-of-the-crop-master/Particles/Points Trails/Phat+fiShbRaiN_Mandala_Bare_No_Border_mix.milk
 presets-cream-of-the-crop-master/Particles/Points Trails/Waltra - Time Travel.milk
 presets-cream-of-the-crop-master/Particles/Points Trails/shifter - comets.milk
+presets-cream-of-the-crop-master/Particles/Points/$$$ Royal - Mashup (102).milk
+presets-cream-of-the-crop-master/Particles/Points/$$$ Royal - Mashup (104).milk
+presets-cream-of-the-crop-master/Particles/Points/Border-magic.milk
+presets-cream-of-the-crop-master/Particles/Points/EoS - pointfield 09 the gases beyond 85b 3d.milk
 presets-cream-of-the-crop-master/Particles/Points/ORB - Gravity Well.milk
+presets-cream-of-the-crop-master/Particles/Points/Waltra - Galactic Super Perspective.milk
 presets-cream-of-the-crop-master/Particles/Points/fiShbRaiN - gandalf does it best (pipeweed remix v2)_phat_rose_mix.milk
+presets-cream-of-the-crop-master/Particles/Points/fiShbRaiN - swarming glory (spiral remix).milk
+presets-cream-of-the-crop-master/Reaction/Cloudy/Halfbreak - Noise-volume Negative.milk
+presets-cream-of-the-crop-master/Reaction/Cloudy/cope - drove through ghosts to get here.milk
 presets-cream-of-the-crop-master/Reaction/Feedback/$$$ Royal - Mashup (41).milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Flexi + Geiss - milky cascade [silver distortion]#.milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Flexi - splatter effects 10 agility.milk
 presets-cream-of-the-crop-master/Reaction/Feedback/LuxXx - Freak i.milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Stahlregen & Boz - Machine Code (Reaction Diffusion)_1 - Isosceles Tweak 08.milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Stahlregen & Boz - Machine Code (Reaction Diffusion)_1 - Isosceles Tweak 10.milk
+presets-cream-of-the-crop-master/Reaction/Feedback/TonyMilkdrop - Haunted [MashUp].milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Zylot - In death there is life (Portal mix).milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Zylot - In death there is life (Wrong Portal mix).milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Zylot - In death there is life (surface reflection mix).milk
+presets-cream-of-the-crop-master/Reaction/Feedback/Zylot - In death there is life.milk
+presets-cream-of-the-crop-master/Reaction/Feedback/cope - ferrofluid [Flexis minor remix].milk
+presets-cream-of-the-crop-master/Reaction/Feedback/martin - unholy amulet.milk
+presets-cream-of-the-crop-master/Reaction/Growth/Shiroijin - Unicorn Hell, Warp 9 Mr Crusher!!! spoonfed gutcake.milk
+presets-cream-of-the-crop-master/Reaction/Growth/suksma - dotty whowho plumage.milk
+presets-cream-of-the-crop-master/Reaction/Growth/suksma - put items adjacent to relatives.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Blobby/$$$ Royal - Mashup (13).milk
+presets-cream-of-the-crop-master/Reaction/Liquid Blobby/$$$ Royal - Mashup (238).milk
 presets-cream-of-the-crop-master/Reaction/Liquid Blobby/MackTuesday - Tokamak Derivative 1 nz2.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Blobby/ORB - Acid Sunrise.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Blobby/ORB - Dark Omen.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Blobby/shifter - spincycle b.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Blobby/suksma - willing you sick of every shader.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Closeup/Chemlock - Metal Mud.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Closeup/Dbleja - Hovering Over Mars.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Closeup/Dbleja - Inside The Tree (White Mix).milk
 presets-cream-of-the-crop-master/Reaction/Liquid Closeup/fiShbRaiN - plasma temptation.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Closeup/shifter - phasm.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/Phat_Rovastar_EoS square_faces_v2.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/Phat_Zylot_EoS square_faces_v2_alt_colours.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/Redi Jedi - bob told me that the universe is all connected, kind of like points on a computer screen with pretty colors swirling.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/bdrv + al Rovastar - Explosive Minds Bug Mix wait a moment  rmx.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/beta106i - Airhandler (Looking Into You - Beholder).milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/beta106i - Potion of Life.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/hexcollie - Alex2.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/rce-ordinary - want (envy mix).milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/shifter - crosshatch neopsy.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/shifter - simple spasm.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Gradient/various - whirygig42.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Ripples/AdamFX 2 Geiss - Crystal Run 2.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Ripples/Flexi - color drops [julia layer].milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/Flexi - color drops [random geiss finish].milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/ORB - Quicksand Lab.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Magellan's Nebula [Flexi - blue wonder power milk + techstyle] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Magellan's Nebula [Flexi - blue wonder power milk] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Magellan's Nebula [Flexi - fancy] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Magellan's Nebula [Flexi - push notification] --- Isosceles edit.milk
 presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Tricolors [Flexi - feedback accomplishment + techstyle] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/TonyMilkdrop - Tricolors [Flexi - the psyched out about loop] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Ripples/shifter + flexi - american pie 3 nz wear like chane.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Simmering/LuxXx - gaseous disconuggets.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Simmering/Stahlregen & Flexi + Geiss + ORB - Spotted Blob_1 nz+ haras spotted and short.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Simmering/TonyMilkdrop - Vroom!!! [MashUp].milk
 presets-cream-of-the-crop-master/Reaction/Liquid Simmering/shut down all survival paradigms.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Simmering/suksma - Phat_TanSpiral + random shaders.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Windy/Flexi + Geiss - I dont know how to call this mashup.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Windy/cope - drove through ghosts to get here2.milk
+presets-cream-of-the-crop-master/Reaction/Liquid Windy/suksma - neuma stratum.milk
+presets-cream-of-the-crop-master/Reaction/Mountains/Cope - The Neverending Explosion of Red Liquid Fire.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/$$$ Royal - Mashup (155).milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/Aderrasi - Airhandler (Last Breath - Angel Evolution) - mash0000 - your mints have arrived, sir.milk
 presets-cream-of-the-crop-master/Reaction/Rorschach/Geiss - Reaction Diffusion 2.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/Geiss - Reaction Diffusion 4 - Petri Mix.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/Geiss - Skin Dots 10c.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/Geiss - Skin Dots 9.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/Geiss and Zylot - Reaction Diffusion 3 (Overload Mix 2).milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/LuxXx - Geiss - Game of Life 4.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/NeW Adam Master Mashup FX 2 Geiss and Zylot - Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP Various Workwithlines 6.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/NeW Adam Master Mashup FX 2 Geiss and Zylot - Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP Various Workwithlines 8.milk
+presets-cream-of-the-crop-master/Reaction/Rorschach/NeW Adam Master Mashup FX 2 Geiss and Zylot - Reaction Diffusion 3 (Overload Mix 2).milk
 presets-cream-of-the-crop-master/Reaction/Rorschach/suksma - Geiss - Cosmic Dust 2 - cloud journey - mash0000 - monochrome-addict millipede visions.milk
 presets-cream-of-the-crop-master/Reaction/Whirlpools/Idiot24-7-gohtsthirdeye.milk
+presets-cream-of-the-crop-master/Reaction/Windy/goody + geiss  - dead cold.milk
+presets-cream-of-the-crop-master/Sparkle/Explosions/LuxXx - WIP.milk
 presets-cream-of-the-crop-master/Sparkle/Jewel/Serge + martin - crystal palace001.milk
+presets-cream-of-the-crop-master/Sparkle/Jewel/martin - pendulum in brass ps2.milk
 presets-cream-of-the-crop-master/Sparkle/Jewel/martin - pendulum in brass ps3.milk
 presets-cream-of-the-crop-master/Sparkle/Mass Squares/Stahlregen - Dots (Pixels - more blur).milk
+presets-cream-of-the-crop-master/Sparkle/Mass Squares/Stahlregen - Dots (Pixels - reactive blur).milk
+presets-cream-of-the-crop-master/Sparkle/Mass Stars/phat + EoS - Bass_responce_Red_Movements_Disorienting nebula.milk
 presets-cream-of-the-crop-master/Sparkle/Mass Stars/phat + EoS - Bass_responce_Red_Movements_Disorienting nebula3_fire_works_uninverted seizure85b.milk
 presets-cream-of-the-crop-master/Sparkle/Mass Stars/stahlregen & fishbrain + flexi + geiss + shifter - starcraft (mashup 19 remix).milk
+presets-cream-of-the-crop-master/Supernova/Burst/$$$ Royal - Mashup (354).milk
+presets-cream-of-the-crop-master/Supernova/Burst/Dark One - Happy Sad Daisy.milk
+presets-cream-of-the-crop-master/Supernova/Burst/InCUbuS - Our Destiny.milk
+presets-cream-of-the-crop-master/Supernova/Burst/Tripgnosis - Kaleidestrobe.milk
+presets-cream-of-the-crop-master/Supernova/Burst/fiShbRaiN - betelguese.milk
+presets-cream-of-the-crop-master/Supernova/Burst/fiShbRaiN - swarming glory (angry remix).milk
+presets-cream-of-the-crop-master/Supernova/Burst/fiShbRaiN - swarming glory (geomancy remix).milk
+presets-cream-of-the-crop-master/Supernova/Burst/suksma + rovaster eos phat gastly geiss stahlgren - copper mine shaft fall.milk
+presets-cream-of-the-crop-master/Supernova/Gas/$$$ Royal - Mashup (176).milk
+presets-cream-of-the-crop-master/Supernova/Gas/Tripgnosis - Flare 2.milk
+presets-cream-of-the-crop-master/Supernova/Gas/mbud tongu.milk
+presets-cream-of-the-crop-master/Supernova/Orbits/EVET - Desmond Axis 2.milk
+presets-cream-of-the-crop-master/Supernova/Orbits/Yin - 250 - Artificial Poles Of The Continuum 3.milk
+presets-cream-of-the-crop-master/Supernova/Orbits/yin - 251 - Artificial poles of the continuum (remix #1).milk
+presets-cream-of-the-crop-master/Supernova/Radiate/$$$ Royal - Mashup (137).milk
+presets-cream-of-the-crop-master/Supernova/Radiate/$$$ Royal - Mashup (355).milk
+presets-cream-of-the-crop-master/Supernova/Radiate/172.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Awakening.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/BlastOffTek - Fluorescence painter.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Dark One - Enni Cened Silmarilli.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/EoS + phat - trinary 02 - afterlife.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Geiss - Luz.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Hexcollie n EoS - sunburst baboon.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Phat_TanSpiral.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Rovastar & Unchained - Further Tastes Of Ambrosia.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Stahlregen & Geiss + ORB - Etheral Waves (3 layers of Rayleigh RMX) nz+ wishes to.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/TobiasWolfBoi - Cataract.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Zylot - Sound Blossom.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/Zylot and Geiss - Enlightenment.milk
 presets-cream-of-the-crop-master/Supernova/Radiate/bmelgren - Liqurido.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/stahlregen - splash! mexupa yay.milk
+presets-cream-of-the-crop-master/Supernova/Radiate/stahlregen - splash! mexupa.milk
 presets-cream-of-the-crop-master/Supernova/Radiate/suksma - last thing i remember was reading tombstones.milk
+presets-cream-of-the-crop-master/Supernova/Shimmer/EoS - starburst 02 charging.milk
 presets-cream-of-the-crop-master/Supernova/Shimmer/EoS - starburst 05 phasing.milk
+presets-cream-of-the-crop-master/Supernova/Stars/PieturP - HSL-tunnelvisions.milk
+presets-cream-of-the-crop-master/Waveform/Spectrum/Phat_shifter - Angel.milk
+presets-cream-of-the-crop-master/Waveform/Spectrum/Phat_shifter - sinkhole web_remix.milk
+presets-cream-of-the-crop-master/Waveform/Spectrum/raron - simple frequency spectrum, clouds vertical scroll - 777.milk
 presets-cream-of-the-crop-master/Waveform/Wire Circular/Aderrasi-spirits.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Cope - The Sunspot.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Cosmic Eclipse.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/EVET + Flexi -Hue Burster.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Bipolar 3.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Bipolar 4.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Mega Swirl 3.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Mosaic Octopus.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Rose 3.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Geiss - Skin Dots 6.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Goody - Unstable Sonic Reactor - Final.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Halfbreak - Atomic Pulsagons.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/LuxXx - ShakeGen I.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Mig_010.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Mr_Zoolook - Hypnodisc.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Rovastar - Cosmic Tornado - mash0000 - stargate, ministry of silly gates.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Rovastar - Explosive Minds - mash0000 - her thoughts felt like peanut butter up my nose.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Rovastar - Explosive Minds.milk
 presets-cream-of-the-crop-master/Waveform/Wire Circular/Rovastar - Touchdown on Mars (FU reflecto).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen & EoS + Geiss + Rovastar + Illusion + Krash + Rozzor - Cyclopean Shift_2.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen & Geiss + Rovastar - Fields of Flowers (Poisoned Flowers).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen - Bass Pulsing (layered).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen - Bass Pulsing x Solar Flare (PS2).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen - Eckshack's Eyeball (popped eyeball mix) (Plastic).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Stahlregen - funky Blur (Tunnel).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/Zylot & Rovastar - Crystal Ball (Cerimonial Decor Mix).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/beta106i - Negative Sun (Haze Star).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/fed - slowfast 1-1 (geiss composite remix).milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/pyrotica-warpcircle [finishing touches] --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/rce-ordinary - thrill.milk
+presets-cream-of-the-crop-master/Waveform/Wire Circular/stahlregen - hypnotron v 0-5.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Geiss - Cepia Dither.milk
 presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Geiss - Cosmic Dust 2 - Laplacian Mix maalol mix.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Geiss - Cycloid 1 - painterly vortex.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Stahlregen & Geiss + Pithlit + PieturP - Dark Ritual (Etheral)_1.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Stahlregen - Do the Wave (V2 minimal - PS2 blur).milk
 presets-cream-of-the-crop-master/Waveform/Wire Flat Double/Stahlregen - Do the Wave (V2 minimal - W).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat Double/suksma - awareness implodes disappears.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Bmelgren & Krash - Rainbow Orb Peacock (Lonely Signal Gone Mad Mix).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Geiss - All-Spark Polar.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Geiss - Color Pox (Van Gogh Mix) (color saturation remix).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Halfbreak - Alternative - dissolution series.milk
 presets-cream-of-the-crop-master/Waveform/Wire Flat/Mig_Oscilloscope008.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Stahlregen - Bass Static (tweak).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Stahlregen - digitally frosted.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Stahlregen - tiling gone wrong.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/Zylot - Sinical.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/goody(2), stahlregen (3), fed (1) - 2nd collaboration(ps2-0) (liquid metal).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/martin - lightning [Goody tunnel artifact tweak].milk
+presets-cream-of-the-crop-master/Waveform/Wire Flat/martin - lightning.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Bmelgren - Shimmer N Shine.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Bmelgren - Tonic.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Brownian Bass.milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Flexi - explosion (Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Geiss - Flower (Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/Stahlregen - Pulse (Dark).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/stahlregen - splash! (Quasi-Crystallization).milk
+presets-cream-of-the-crop-master/Waveform/Wire Flower/suksma + rovastar goody geiss rism - 1982 gremlin pinto hybrid 440 block 2000 watts obscura blaster dasd.milk
+presets-cream-of-the-crop-master/Waveform/Wire Mirror/$$$ Royal - Mashup (129).milk
+presets-cream-of-the-crop-master/Waveform/Wire Mirror/Geiss - Confetti (Kaleidoscope Mix) (color saturation boosted).milk
+presets-cream-of-the-crop-master/Waveform/Wire Mirror/Hexcollie - Cell division.milk
+presets-cream-of-the-crop-master/Waveform/Wire Mirror/Rovastar and Krash - Seas Of Tron.milk
 presets-cream-of-the-crop-master/Waveform/Wire Mirror/Stahlregen & Geiss + Idiot24-7 + Illusion + Zylot - Twist (Hue Shaded Mirror)_2.milk
 presets-cream-of-the-crop-master/Waveform/Wire Mirror/yin - 190 - Temporal fluctuations.milk
+presets-cream-of-the-crop-master/Waveform/Wire Rising/Pithlit - Colourfall (Jelly) --- Isosceles Edit.milk
+presets-cream-of-the-crop-master/Waveform/Wire Rising/Rovastar - Touchdown on Mars (Detailed Pictures Mix) (Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Spirograph/$$$ Royal - Mashup (328).milk
+presets-cream-of-the-crop-master/Waveform/Wire Spirograph/ORB - Acid Cycle.milk
 presets-cream-of-the-crop-master/Waveform/Wire Spirograph/Vovan - Bass With Flover remix a.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Bmelgren&unchained(spacetimeblipknot).milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Geiss - Calligraphy (Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Hexcollie - hairy colors.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Microcosm.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Mig_304 - geiss remix 2.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Mig_Oscilloscope003_v2.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Redi Jedi - your radar may have a few kinks in it.milk
 presets-cream-of-the-crop-master/Waveform/Wire Tangle/Rovastar & Rocke - Sugar Spun Sister.milk
 presets-cream-of-the-crop-master/Waveform/Wire Tangle/Rovastar - Halcyon Dreams 3 (Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Rovastar - Snapshot Of Space (Neon Jelly).milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Rovastar - Snapshot Of Space.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/Unchained-liquardoblitz [shifter's esc shader] --- Isosceles edit2.milk
 presets-cream-of-the-crop-master/Waveform/Wire Tangle/shifter - lattice (eclipse).milk
+presets-cream-of-the-crop-master/Waveform/Wire Tangle/volume zoom --- Isosceles edit.milk
+presets-cream-of-the-crop-master/Waveform/Wire Tunnel/LuxXx - Lightningbug Bottle i.milk
 presets-cream-of-the-crop-master/Waveform/Wire Tunnel/stahlregen + geiss + martin - the origin of galaxies.milk

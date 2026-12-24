@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -41,6 +42,7 @@ import tempfile
 import unicodedata
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -55,8 +57,10 @@ import build_notice  # noqa: E402
 from build_notice import OWNED_LICENSE  # noqa: E402
 from xlib import build, procutil  # noqa: E402
 
-MAX_THUMBNAIL_BYTES = 40 * 1024
-MAX_THUMBNAILS_TOTAL_BYTES = 4 * 1024 * 1024
+# The same limit as kMaxBytes in tools/triage/thumbnails_main.cpp.
+MAX_THUMBNAIL_BYTES = 24 * 1024
+# JPEGs do not compress further, so this is what the pictures may add to the APK.
+MAX_THUMBNAILS_TOTAL_BYTES = 8 * 1024 * 1024
 
 # Visuals the app draws itself. They have no preset file, but their picture ships with the pack.
 BUILT_IN_THUMBNAILS = ("spectrum_bars",)
@@ -129,10 +133,39 @@ def clean_display_name(name: str) -> str:
 
 # Names without " - " that still name their author. Add one only if the name or the file says who.
 NAMED_AUTHORS = {
+    "3Dragons&rovastar-mineexploded": "3Dragons & Rovastar",
     "Aderrasi-spirits": "Aderrasi",
+    "Bmelgren&unchained(spacetimeblipknot)": "Bmelgren & Unchained",
+    "EVET + Flexi -Hue Burster": "EVET + Flexi",
+    "EoS+Phat Cool Bug v2 + (Krash's beat detection)": "EoS+Phat",
+    "EoS+Phat Cool Bug_arm_Weird_Conjoined_Update_b": "EoS+Phat",
+    "EoS+Phat Fractical_dancer_v2d": "EoS+Phat",
+    "EoS+Phat last of it's kind_Just_for_when_computers_are_faster_v2": "EoS+Phat",
+    "EoS+Phat trail_of_darkness": "EoS+Phat",
+    "EoS_Phat technicolor E breather B": "EoS+Phat",
     "Idiot24-7-gohtsthirdeye": "Idiot24-7",
+    "Mig_010": "Mig",
+    "Mig_082_version2": "Mig",
+    "Mig_Oscilloscope003_v2": "Mig",
     "Mig_Oscilloscope008": "Mig",
     "Phat+fiShbRaiN_Mandala_Bare_No_Border_mix": "Phat+fiShbRaiN",
+    "Phat_Rovastar_EoS square_faces_v2": "Phat+Rovastar+EoS",
+    "Phat_TanSpiral": "Phat",
+    "Phat_Zylot_EoS square_faces_v2_alt_colours": "Phat+Zylot+EoS",
+    "Rovastar-naturalfrequency --- Isosceles edit": "Rovastar",
+    "Shifter-yak(yetanotherkaleidoscope)01": "Shifter",
+    "Unchained-liquardoblitz [shifter's esc shader] --- Isosceles edit2": "Unchained",
+    "phat_CloseIncouneters_update EoS tweak nz+": "phat + EoS",
+    "pyrotica-warpcircle [finishing touches] --- Isosceles edit": "pyrotica",
+}
+
+
+# Flash counts, by preset id, for presets whose flashes triage undercounts. Triage plays one random
+# seed at 60 fps; list a preset here when another seed or frame rate gave more, with the highest
+# count seen. This only ever raises the measured value.
+MIN_FLASHES_PER_SECOND = {
+    # Triage counts 1, `./x framerate` counted 4 at 120 fps, and it varies a lot between seeds.
+    "presets/EVET_Esotic_Krash_-_Rolly_Poly_6f5e40d5": 4,
 }
 
 
@@ -254,10 +287,33 @@ def compute_pack_version(files: dict[str, bytes]) -> str:
     return f"v1-{hasher.hexdigest()[:16]}"
 
 
+def split_work(files: dict[str, bytes], jobs: int) -> list[dict[str, bytes]]:
+    """Up to `jobs` parts of `files`. Every preset is rendered alone, so parts change no result."""
+    names = sorted(files)
+    return [{name: files[name] for name in names[i::jobs]} for i in range(min(jobs, len(names)))]
+
+
 def triage_presets(
-    binary: Path, sources: dict[str, bytes], textures_zip: Path | None, out: Path
+    binary: Path, sources: dict[str, bytes], textures_zip: Path | None, out: Path, jobs: int = 1
 ) -> None:
     """Writes the triage manifest of `sources` alone, with flash measurement, to `out`."""
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(jobs) as pool:
+        parts = split_work(sources, jobs)
+        manifests = [Path(tmp) / f"{i}.json" for i in range(len(parts))]
+        # list() re-raises what a part raised.
+        list(pool.map(lambda job: triage_part(binary, job[0], textures_zip, job[1]),
+                      zip(parts, manifests, strict=True)))
+        presets = [
+            entry
+            for path in manifests
+            for entry in json.loads(path.read_text(encoding="utf-8"))["presets"]
+        ]
+    out.write_text(json.dumps({"version": 1, "presets": presets}), encoding="utf-8")
+
+
+def triage_part(
+    binary: Path, sources: dict[str, bytes], textures_zip: Path | None, out: Path
+) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         write_files(root / "presets", sources)
@@ -280,13 +336,22 @@ def triage_presets(
         raise RuntimeError(f"{binary.name} failed (rc={proc.returncode}):\n{proc.stdout}")
 
 
-def thumbnail_renderer(binary: Path) -> ThumbnailRenderer:
+def thumbnail_renderer(binary: Path, jobs: int = 1) -> ThumbnailRenderer:
     """Renders with the spectrae_thumbnails binary on llvmpipe, passing its warnings through."""
 
     def render(pack_dir: Path) -> dict[str, bytes]:
-        with tempfile.TemporaryDirectory() as tmp:
+        presets = {path.name: path.read_bytes() for path in (pack_dir / "presets").iterdir()}
+        with ThreadPoolExecutor(jobs) as pool:
+            parts = pool.map(lambda part: render_part(pack_dir, part), split_work(presets, jobs))
+            return {stem: jpeg for part in parts for stem, jpeg in part.items()}
+
+    def render_part(pack_dir: Path, presets: dict[str, bytes]) -> dict[str, bytes]:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as part_dir:
+            write_files(Path(part_dir) / "presets", presets)
+            if (pack_dir / "textures").is_dir():
+                shutil.copytree(pack_dir / "textures", Path(part_dir) / "textures")
             proc = subprocess.run(
-                [*procutil.throttle_prefix(), str(binary), str(pack_dir), tmp],
+                [*procutil.throttle_prefix(), str(binary), part_dir, tmp],
                 env=procutil.headless_gl_env(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -388,7 +453,9 @@ def build_pack(
         if src_path in owned:
             item["license"] = OWNED_LICENSE
         if entry.get("flashes_per_second") is not None:
-            item["flashes_per_second"] = int(entry["flashes_per_second"])
+            item["flashes_per_second"] = max(
+                int(entry["flashes_per_second"]), MIN_FLASHES_PER_SECOND.get(item["id"], 0)
+            )
         manifest_presets.append(item)
     manifest_presets.sort(key=lambda item: item["id"])
 
@@ -515,7 +582,15 @@ def main(argv: list[str] | None = None) -> int:
         metavar="NAME",
         help="Drop a preset from the list and rebuild from the committed pack (repeatable)",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=max(1, (os.cpu_count() or 2) // 2),
+        help="Presets to measure and render at the same time (default: half the CPU cores)",
+    )
     args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
 
     def find_tool(name: str, given: Path | None = None) -> Path:
         build_dir, config = build.load_preset_info(build.default_preset())
@@ -536,7 +611,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(str(exc))
         render = committed_thumbnails(args.out_dir)
     else:
-        render = thumbnail_renderer(find_tool("spectrae_thumbnails", args.thumbnails_bin))
+        binary = find_tool("spectrae_thumbnails", args.thumbnails_bin)
+        render = thumbnail_renderer(binary, args.jobs)
 
     with tempfile.TemporaryDirectory() as tmp:
         manifest_path = args.manifest
@@ -549,7 +625,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest_path = Path(tmp) / "manifest.json"
             sources = read_archive(args.presets_zip, listed) | read_owned(args.owned_dir)
             print(f"triaging {len(sources)} presets with flash measurement...", flush=True)
-            triage_presets(find_tool("spectrae_triage"), sources, textures_zip, manifest_path)
+            binary = find_tool("spectrae_triage")
+            triage_presets(binary, sources, textures_zip, manifest_path, args.jobs)
         summary = build_pack(
             manifest_path,
             args.presets_zip,

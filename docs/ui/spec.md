@@ -221,11 +221,11 @@ Three buttons for the music another app plays (Spotify, for example): `Previous 
 
 Five pools: Calm, Flow, Wild, Everything (default), Liked.
 
-| Mood | `avg_motion` from triage | In the current pack of 104, without Spectrum bars |
+| Mood | `avg_motion` from triage | In the current pack of 473, without Spectrum bars |
 |---|---|---|
-| Calm | < 0.020 | 37 |
-| Flow | 0.020 to < 0.045, or unknown | 42 |
-| Wild | >= 0.045 | 25 |
+| Calm | < 0.020 | 254 |
+| Flow | 0.020 to < 0.045, or unknown | 149 |
+| Wild | >= 0.045 | 70 |
 
 - Picking a pool takes effect at once: if the current visual is not in it, change to one that is. The sheet stays open.
 - Picking an empty pool changes nothing and shows `Like a few visuals first` for Liked, or `No visuals in this mood` for a mood.
