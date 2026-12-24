@@ -1,5 +1,6 @@
 add_library(spectrae_ui STATIC
   src/icons.cpp
+  src/language.cpp
   src/ui_state.cpp
   src/draw_list.cpp
   src/layout.cpp

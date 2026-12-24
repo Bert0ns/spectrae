@@ -2,6 +2,8 @@
 
 #include "ui/layout.hpp"
 
+#include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,6 +29,14 @@ struct Frame {
   }
   [[nodiscard]] bool pointer() const {
     return result.input_mode == InputMode::Pointer;
+  }
+  // A text in the language of the UI.
+  [[nodiscard]] std::string_view tr(const Phrase& phrase) const {
+    return phrase.in(state.language);
+  }
+  [[nodiscard]] std::string tr(const Phrase& phrase,
+                               std::initializer_list<std::string_view> args) const {
+    return phrase.in(state.language, args);
   }
   [[nodiscard]] float line(TextStyle style) const {
     return line_height(style, text);
@@ -91,6 +101,10 @@ inline constexpr float kRowFocusPadDp = 8.0F;
 // keeps this much clear of the safe area at the edges of a row.
 inline constexpr float kTvFocusOutsetDp = 12.0F;
 
+// What a screen reader says for a card of the library.
+[[nodiscard]] std::string card_accessible_label(const Frame& f, const VisualItem& item,
+                                                bool current, bool show_flashes);
+
 // The TV library: the focused visual as a picture above rows of cards. Fills in the focus links
 // itself and returns the bounds of the screen.
 Rect layout_tv_library(Frame& frame);
@@ -99,7 +113,15 @@ Rect layout_tv_library(Frame& frame);
 void layout_start_hint(Frame& frame);
 
 // What floats over the screens.
-[[nodiscard]] std::string_view sound_source_name(std::string_view label);
+enum class SoundSource : std::uint8_t {
+  None,
+  Microphone,
+  DemoBeat,
+  AudioFile,
+  System,
+};
+// The capture that the host's `label` stands for.
+[[nodiscard]] SoundSource sound_source(std::string_view label);
 [[nodiscard]] std::string format_performance_line(const UiState& state);
 void layout_performance(Frame& frame);
 void layout_heart(Frame& frame, float message_bottom);

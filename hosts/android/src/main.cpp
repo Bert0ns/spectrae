@@ -29,7 +29,9 @@
 #include "hosts/desktop/gl_overlay_renderer.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
+#include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/thumbnail_capturer.hpp"
+#include "hosts/desktop/transfer_message.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_visualizer_engine.hpp"
@@ -695,7 +697,8 @@ bool build_projectm_pipeline(App& app) {
     spectrae::app::Director& director = pipeline->session->director();
     director.set_on_preset_broken([&app](const spectrae::core::PresetMetadata& preset) {
       const std::string& label = preset.name.empty() ? preset.id : preset.name;
-      app.controller.show_status_message("Could not load " + label);
+      app.controller.show_status_message(
+          spectrae::ui::words::kCouldNotLoad.in(app.controller.state().language, {label}));
     });
     // With every preset hidden or skipped the stack is fine: Spectrum bars plays then.
     // On first run, defer picking the first preset until the warning is accepted.
@@ -874,7 +877,7 @@ void handle_host_request(App& app, desktop::HostRequest request) {
     if (!SDL_OpenURL(request == desktop::HostRequest::OpenSourceCode
                          ? spectrae::ui::kSourceUrl.data()
                          : spectrae::ui::kPrivacyPolicyUrl.data())) {
-      app.controller.show_status_message(std::string(desktop::kNoBrowserMessage));
+      app.controller.show_status_message(spectrae::ui::words::kNoBrowser);
     }
     break;
   case desktop::HostRequest::None:
@@ -1161,7 +1164,7 @@ SDL_AppResult render_frame(App& app) {
           dir.set_favorite(fav_id, true);
         }
         app.controller.show_status_message(
-            spectrae::adapters::preset_manifest::format_import_message(total));
+            desktop::import_message(total, app.controller.state().language));
       }
     }
     if (pending_export >= 0) {
@@ -1174,8 +1177,11 @@ SDL_AppResult render_frame(App& app) {
       }
       const auto res = spectrae::adapters::preset_manifest::export_liked_to_fd(
           app.session().director().catalog().presets(), tex_dirs, pending_export);
+      if (!res.ok) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: export failed: %s", res.error.c_str());
+      }
       app.controller.show_status_message(
-          spectrae::adapters::preset_manifest::format_export_message(res));
+          desktop::export_message(res, app.controller.state().language));
     }
   }
   app.controller.tick(dt);
@@ -1454,6 +1460,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     with_activity([&app](JNIEnv* env, jobject activity) {
       app->controller.set_media_control(&app->media.emplace(env, activity));
     });
+    app->controller.set_language(desktop::system_language());
     load_settings(*app);
     app->controller.set_app_info(desktop::load_app_info(
         [](std::string_view name) { return read_apk_asset("licenses/" + std::string(name)); }));
@@ -1522,6 +1529,9 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.last_frame_ns = SDL_GetTicksNS();
     app.last_present_ns = app.last_frame_ns;
     app.discard_frame_cost();
+    break;
+  case SDL_EVENT_LOCALE_CHANGED:
+    app.controller.set_language(desktop::system_language());
     break;
   case SDL_EVENT_WINDOW_FOCUS_GAINED:
     // The font size can change under the app, from the quick settings or in split screen.

@@ -19,7 +19,6 @@ constexpr float kStackedMoodWidthDp = 1000.0F;
 // Wide enough to keep Previous, Stay, and Next centered with music beside a one-line mood button.
 constexpr float kStackedMoodBesideMusicWidthDp = 1440.0F;
 constexpr float kMinBarNameDp = 110.0F;
-constexpr std::string_view kStaying = "Staying";
 // Reserves room, so the layout does not move as the seconds run.
 constexpr std::string_view kLongestCountdown = "88 min";
 
@@ -34,87 +33,63 @@ Styles styles_for(const Frame&) {
   return {};
 }
 
-std::string_view pool_name(core::PlaybackPool pool) {
-  switch (pool) {
-  case core::PlaybackPool::Everything:
-    return "Everything";
-  case core::PlaybackPool::Liked:
-    return "Liked";
-  case core::PlaybackPool::Calm:
-    return "Calm";
-  case core::PlaybackPool::Flow:
-    return "Flow";
-  case core::PlaybackPool::Wild:
-    return "Wild";
-  }
-  return "Everything";
-}
-
 // What the mood button says: the pool, and when it moves on. A screen reader hears `spoken`, which
-// says what the number is.
+// leaves out the countdown: it changes every second.
 struct MoodText {
-  std::string mood;
+  std::string_view mood;
   std::string detail;
   std::string spoken;
 };
 
 MoodText mood_text(const Frame& f) {
   const UiState& state = f.state;
-  MoodText text{std::string(pool_name(state.pool)), "", ""};
+  const std::string_view pool = pool_label(state.pool, state.language);
+  MoodText text{pool, "", f.tr(words::kPlaysNext, {pool})};
   if (state.locked) {
-    text.detail = kStaying;
-    text.spoken = "staying";
+    text.detail = f.tr(words::kStaying);
+    text.spoken = f.tr(words::kPlaysNextStaying, {pool});
   } else if (state.seconds_left) {
     text.detail = countdown_text(*state.seconds_left);
-    text.spoken = "next in " + text.detail;
   }
   return text;
 }
 
-std::string mood_accessible_label(const MoodText& text) {
-  std::string label = "What plays next: " + text.mood;
-  if (!text.spoken.empty()) {
-    label += ", " + text.spoken;
-  }
-  return label;
-}
-
-void icon_button(Frame& f, std::string id, std::string label, IconId icon, Rect rect, ColorRgba fg,
-                 float icon_dp) {
-  WidgetBox box = button_box(std::move(id), std::move(label), rect, fg, rect.w * 0.5F);
+void icon_button(Frame& f, std::string id, const Phrase& label, IconId icon, Rect rect,
+                 ColorRgba fg, float icon_dp) {
+  WidgetBox box = button_box(std::move(id), std::string(f.tr(label)), rect, fg, rect.w * 0.5F);
   box.icon = icon;
   box.icon_px = f.px(icon_dp);
   f.add(std::move(box));
 }
 
 void like_button(Frame& f, Rect rect) {
-  icon_button(f, "favorite", f.state.liked ? "Remove like" : "Like",
+  icon_button(f, "favorite", f.state.liked ? words::kRemoveLike : words::kLike,
               f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, f.theme.ink, 28.0F);
   if (f.state.liked) {
     mark_on(f, f.result.widgets.back());
   }
 }
 
-constexpr std::string_view kHideLabel = "Never show this preset again";
 constexpr float kHideGapDp = 12.0F; // Beside Like, so that a tap for one does not hit the other.
 
 void hide_button(Frame& f, Rect rect) {
-  icon_button(f, "hide", std::string(kHideLabel), IconId::Hide, rect, f.theme.ink, 26.0F);
+  icon_button(f, "hide", words::kHide, IconId::Hide, rect, f.theme.ink, 26.0F);
 }
 
 void previous_button(Frame& f, Rect rect) {
-  icon_button(f, "prev", "Previous visual", IconId::ChevronLeft, rect, f.theme.ink, 32.0F);
+  icon_button(f, "prev", words::kPreviousVisual, IconId::ChevronLeft, rect, f.theme.ink, 32.0F);
 }
 
 void next_button(Frame& f, Rect rect) {
-  icon_button(f, "next", "Next visual", IconId::ChevronRight, rect, f.theme.ink, 32.0F);
+  icon_button(f, "next", words::kNextVisual, IconId::ChevronRight, rect, f.theme.ink, 32.0F);
 }
 
 // The ring fills with the time the visual has played. A held visual has a filled pin.
 void stay_button(Frame& f, Rect rect) {
   const bool held = f.state.locked;
-  WidgetBox box = button_box("play_pause_lock", held ? "Stop staying" : "Stay on this visual", rect,
-                             f.theme.ink, rect.w * 0.5F);
+  WidgetBox box = button_box("play_pause_lock",
+                             std::string(f.tr(held ? words::kStopStaying : words::kStayOnVisual)),
+                             rect, f.theme.ink, rect.w * 0.5F);
   box.icon = held ? IconId::PinFilled : IconId::Pin;
   box.icon_px = f.px(28.0F);
   box.bg_rgba = f.theme.raised;
@@ -150,8 +125,7 @@ float name_block_height(const Frame& f) {
 }
 
 void mood_target(Frame& f, const MoodText& text, Rect rect) {
-  f.add(button_box("mood", mood_accessible_label(text), rect, f.theme.ink,
-                   std::min(rect.h * 0.5F, f.px(24.0F))));
+  f.add(button_box("mood", text.spoken, rect, f.theme.ink, std::min(rect.h * 0.5F, f.px(24.0F))));
 }
 
 void add_mood_part(Frame& f, WidgetBox part) {
@@ -241,7 +215,6 @@ constexpr float kMusicButtonDp = 48.0F;
 constexpr float kMusicIconDp = 22.0F;
 constexpr float kMusicLabelGapDp = 8.0F;
 constexpr float kDividerGapDp = 8.0F; // On both sides of a vertical divider.
-constexpr std::string_view kMusicLabel = "Music";
 
 float divider_width(const Frame& f) {
   return std::max(1.0F, f.px(1.0F));
@@ -254,33 +227,33 @@ void divider(Frame& f, Rect rect) {
 }
 
 float music_label_width(const Frame& f) {
-  return std::ceil(measure_text(TextStyle::Secondary, kMusicLabel, f.text));
+  return std::ceil(measure_text(TextStyle::Secondary, f.tr(words::kMusic), f.text));
 }
 
 void music_label(Frame& f, Rect rect) {
-  f.add(text_box("music_label", kMusicLabel, rect, f.theme.ink_secondary, TextStyle::Secondary,
-                 f.text));
+  f.add(text_box("music_label", f.tr(words::kMusic), rect, f.theme.ink_secondary,
+                 TextStyle::Secondary, f.text));
 }
 
 // The three buttons, side by side from `x`.
 void music_buttons(Frame& f, float x, float mid_y, std::vector<std::string>& row) {
   const std::optional<bool> playing = f.state.music_playing;
   const float side = f.px(kMusicButtonDp);
-  const auto add = [&](std::string id, std::string label, IconId icon) {
+  const auto add = [&](std::string id, const Phrase& label, IconId icon) {
     row.push_back(id);
-    icon_button(f, std::move(id), std::move(label), icon, {x, mid_y - side * 0.5F, side, side},
+    icon_button(f, std::move(id), label, icon, {x, mid_y - side * 0.5F, side, side},
                 f.theme.ink_secondary, kMusicIconDp);
     x += side;
   };
-  add("music_prev", "Previous song", IconId::SkipPrevious);
+  add("music_prev", words::kPreviousSong, IconId::SkipPrevious);
   if (!playing) {
-    add("music_play_pause", "Play or pause music", IconId::PlayPause);
+    add("music_play_pause", words::kPlayOrPauseMusic, IconId::PlayPause);
   } else if (*playing) {
-    add("music_play_pause", "Pause music", IconId::Pause);
+    add("music_play_pause", words::kPauseMusic, IconId::Pause);
   } else {
-    add("music_play_pause", "Play music", IconId::Play);
+    add("music_play_pause", words::kPlayMusic, IconId::Play);
   }
-  add("music_next", "Next song", IconId::SkipNext);
+  add("music_next", words::kNextSong, IconId::SkipNext);
 }
 
 // What the group takes beside another one, its vertical divider included.
@@ -367,11 +340,11 @@ float layout_dock(Frame& f, FocusRows& rows) {
     bx += side + gap;
     return rect;
   };
-  icon_button(f, "presets_drawer", "Library", IconId::Grid, slot(0), f.theme.ink, 26.0F);
+  icon_button(f, "presets_drawer", words::kLibrary, IconId::Grid, slot(0), f.theme.ink, 26.0F);
   previous_button(f, slot(1));
   stay_button(f, slot(2));
   next_button(f, slot(3));
-  icon_button(f, "more", "More", IconId::More, slot(4), f.theme.ink, 26.0F);
+  icon_button(f, "more", words::kMore, IconId::More, slot(4), f.theme.ink, 26.0F);
 
   rows = {{"favorite"}, {"presets_drawer", "prev", "play_pause_lock", "next", "more"}, {"mood"}};
   if (can_hide) {
@@ -421,7 +394,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
   // The mood button keeps its width while the countdown runs and when Stay changes its text.
   const float detail_w = std::max({measure_text(styles.detail, mood.detail, f.text),
                                    measure_text(styles.detail, kLongestCountdown, f.text),
-                                   measure_text(styles.detail, kStaying, f.text)});
+                                   measure_text(styles.detail, f.tr(words::kStaying), f.text)});
   const float mood_w_text = measure_text(styles.mood, mood.mood, f.text);
   const float chevron = f.px(kMoodGapDp + kChevronDp);
   const float separator = f.px(2.0F * kMoodGapDp + kDotDp);
@@ -493,7 +466,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
     hide_button(f, centered(actions_x, small));
   }
   like_button(f, centered(like_x, small));
-  icon_button(f, "presets_drawer", "Library", IconId::Grid, centered(bx, small), f.theme.ink,
+  icon_button(f, "presets_drawer", words::kLibrary, IconId::Grid, centered(bx, small), f.theme.ink,
               26.0F);
   bx += small + skip_gap;
   previous_button(f, centered(bx, skip));
@@ -502,7 +475,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
   bx += stay + skip_gap;
   next_button(f, centered(bx, skip));
   bx += skip + skip_gap;
-  icon_button(f, "more", "More", IconId::More, centered(bx, small), f.theme.ink, 26.0F);
+  icon_button(f, "more", words::kMore, IconId::More, centered(bx, small), f.theme.ink, 26.0F);
 
   const float mood_h = std::max(small, stacked ? mood_line + detail_line : mood_line);
   const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
@@ -518,7 +491,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
   }
   if (fullscreen_button) {
     bx += f.px(4.0F);
-    icon_button(f, "fullscreen", f.state.fullscreen ? "Leave full screen" : "Full screen",
+    icon_button(f, "fullscreen", f.state.fullscreen ? words::kLeaveFullScreen : words::kFullScreen,
                 IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F);
     rows.front().push_back("fullscreen");
   }
@@ -535,7 +508,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
 // dark text while it has the focus (see `focus_fill`), and is outlined while on, like Stay.
 struct TvControl {
   std::string id;
-  std::string label; // Empty for a round button with only its icon.
+  std::string_view label; // Empty for a round button with only its icon.
   std::string accessible;
   IconId icon;
   bool on = false;
@@ -544,8 +517,10 @@ struct TvControl {
 constexpr float kTvButtonHeightDp = 68.0F;
 constexpr float kTvIconDp = 24.0F;
 constexpr float kTvIconGapDp = 10.0F;
+// The words of the row may shrink together from 26 dp to 22 dp.
+constexpr float kTvSmallestText = 22.0F / 26.0F;
 
-void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
+void tv_control(Frame& f, const TvControl& button, Rect rect, float pad, float text_density) {
   const ColorRgba fg = f.theme.ink;
   WidgetBox box = button_box(button.id, button.accessible, rect, fg, rect.h * 0.5F);
   box.bg_rgba = f.theme.raised;
@@ -567,7 +542,7 @@ void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
   icon_widget.focus_owner = button.id;
   f.add(std::move(icon_widget));
   WidgetBox label = text_box(button.id + "_label", button.label, {text_x, rect.y, text_w, rect.h},
-                             fg, TextStyle::TvButton, f.text);
+                             fg, TextStyle::TvButton, text_density);
   label.focus_owner = button.id;
   f.add(std::move(label));
 }
@@ -596,13 +571,15 @@ float layout_tv(Frame& f, FocusRows& rows) {
   const float detail_w =
       std::ceil(std::max({measure_text(TextStyle::TvAuthor, mood.detail, f.text),
                           measure_text(TextStyle::TvAuthor, kLongestCountdown, f.text),
-                          measure_text(TextStyle::TvAuthor, kStaying, f.text)}));
+                          measure_text(TextStyle::TvAuthor, f.tr(words::kStaying), f.text)}));
   const float mood_w = std::ceil(measure_text(TextStyle::TvButton, mood.mood, f.text));
   const float text_gap = f.px(10.0F);
   float right = inner_right - detail_w;
   WidgetBox detail = text_box("mood_detail", mood.detail, {right, head_y, detail_w, head_h},
                               f.theme.ink_secondary, TextStyle::TvAuthor, f.text);
-  detail.accessible_label = mood.spoken; // A screen reader leaves the running countdown out.
+  if (!f.state.locked) {
+    detail.focus_owner = "mood"; // A screen reader leaves the running countdown out.
+  }
   f.add(std::move(detail));
   if (!mood.detail.empty()) {
     right -= text_gap + f.px(kDotDp);
@@ -627,7 +604,7 @@ float layout_tv(Frame& f, FocusRows& rows) {
                  TextStyle::TvName, f.text));
   if (f.state.can_hide && f.state.focused_id == "hide") {
     // The one button without a word says here what it does. A remote has no pointer for a tooltip.
-    f.add(text_box("hide_hint", kHideLabel, {inner_left, head_y + name_h, name_w, author_h},
+    f.add(text_box("hide_hint", f.tr(words::kHide), {inner_left, head_y + name_h, name_w, author_h},
                    f.theme.ink, TextStyle::TvAuthor, f.text));
   } else if (!f.state.author.empty()) {
     f.add(text_box("preset_author", f.state.author, {inner_left, head_y + name_h, name_w, author_h},
@@ -636,34 +613,47 @@ float layout_tv(Frame& f, FocusRows& rows) {
 
   const bool held = f.state.locked;
   std::vector<TvControl> buttons{
-      {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
+      {"favorite", f.tr(words::kLike),
+       std::string(f.tr(f.state.liked ? words::kRemoveLike : words::kLike)),
        f.state.liked ? IconId::HeartFilled : IconId::Heart, f.state.liked},
-      {"presets_drawer", "Library", "Library", IconId::Grid},
-      {"prev", "Previous", "Previous visual", IconId::ChevronLeft},
-      {"play_pause_lock", "Stay", held ? "Stop staying" : "Stay on this visual",
+      {"presets_drawer", f.tr(words::kLibrary), std::string(f.tr(words::kLibrary)), IconId::Grid},
+      {"prev", f.tr(words::kPrevious), std::string(f.tr(words::kPreviousVisual)),
+       IconId::ChevronLeft},
+      {"play_pause_lock", f.tr(words::kStay),
+       std::string(f.tr(held ? words::kStopStaying : words::kStayOnVisual)),
        held ? IconId::PinFilled : IconId::Pin, held},
-      {"next", "Next", "Next visual", IconId::ChevronRight},
-      {"more", "More", "More", IconId::More},
-      {"mood", "Mood", mood_accessible_label(mood), IconId::Mood},
+      {"next", f.tr(words::kNext), std::string(f.tr(words::kNextVisual)), IconId::ChevronRight},
+      {"more", f.tr(words::kMore), std::string(f.tr(words::kMore)), IconId::More},
+      {"mood", f.tr(words::kMood), mood.spoken, IconId::Mood},
   };
   const float round_w = f.state.can_hide ? button_h : 0.0F;
   if (f.state.can_hide) {
-    buttons.insert(buttons.begin(), {"hide", "", std::string(kHideLabel), IconId::Hide});
+    buttons.insert(buttons.begin(), {"hide", "", std::string(f.tr(words::kHide)), IconId::Hide});
   }
-  // Spread over the width: the pad shrinks before the words would not fit.
+  // Spread over the width: the pad shrinks first, then the words, all by the same amount.
   const float inner_w = inner_right - inner_left;
   const float icon_block = f.px(kTvIconDp + kTvIconGapDp);
-  std::vector<float> text_widths;
-  float text_total = 0.0F;
-  for (const TvControl& button : buttons) {
-    text_widths.push_back(std::ceil(measure_text(TextStyle::TvButton, button.label, f.text)));
-    text_total += text_widths.back();
-  }
   const float count = static_cast<float>(buttons.size());
   const float labeled = f.state.can_hide ? count - 1.0F : count;
   const float min_gap = f.px(10.0F);
+  const float min_pad = f.px(8.0F);
+  float natural_text = 0.0F;
+  for (const TvControl& button : buttons) {
+    natural_text += measure_text(TextStyle::TvButton, button.label, f.text);
+  }
+  // `labeled` pixels less, for the widths rounded up below.
+  const float text_room =
+      inner_w - round_w - (count - 1.0F) * min_gap - labeled * (icon_block + 2.0F * min_pad + 1.0F);
+  const float density = f.text * std::clamp(text_room / natural_text,
+                                            std::min(1.0F, kTvSmallestText * f.dp / f.text), 1.0F);
+  std::vector<float> text_widths;
+  float text_total = 0.0F;
+  for (const TvControl& button : buttons) {
+    text_widths.push_back(std::ceil(measure_text(TextStyle::TvButton, button.label, density)));
+    text_total += text_widths.back();
+  }
   const float fixed = round_w + labeled * icon_block + text_total + (count - 1.0F) * min_gap;
-  const float pad = std::clamp((inner_w - fixed) / (2.0F * labeled), f.px(8.0F), f.px(26.0F));
+  const float pad = std::clamp((inner_w - fixed) / (2.0F * labeled), min_pad, f.px(26.0F));
   const float total = fixed + 2.0F * labeled * pad - (count - 1.0F) * min_gap;
   const float between = std::max(min_gap, (inner_w - total) / (count - 1.0F));
   const float row_y = panel.y + pad_top + head_h + gap;
@@ -672,7 +662,7 @@ float layout_tv(Frame& f, FocusRows& rows) {
   for (std::size_t i = 0; i < buttons.size(); ++i) {
     const float width =
         buttons[i].label.empty() ? round_w : 2.0F * pad + icon_block + text_widths[i];
-    tv_control(f, buttons[i], {x, row_y, width, button_h}, pad);
+    tv_control(f, buttons[i], {x, row_y, width, button_h}, pad, density);
     row.push_back(buttons[i].id);
     x += width + between;
   }

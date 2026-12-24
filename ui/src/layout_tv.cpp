@@ -47,23 +47,6 @@ Focus focused_card(const UiState& state, const std::vector<Row>& rows) {
   return {};
 }
 
-std::string card_label(const VisualItem& item, bool current, bool show_flashes) {
-  std::string label = item.title;
-  if (!item.author.empty()) {
-    label += ", " + item.author;
-  }
-  if (current) {
-    label += ", playing";
-  }
-  if (item.liked) {
-    label += ", liked";
-  }
-  if (show_flashes) {
-    label += ", flashes";
-  }
-  return label;
-}
-
 } // namespace
 
 Rect layout_tv_library(Frame& f) {
@@ -138,7 +121,7 @@ Rect layout_tv_library(Frame& f) {
 
   std::vector<FocusLink>& links = f.result.focus_links;
   if (rows.empty()) {
-    constexpr std::string_view message = "No visuals available.";
+    const std::string_view message = f.tr(words::kNoVisuals);
     const float max_w = std::max(0.0F, f.safe.w - 2.0F * f.px(64.0F));
     const std::vector<std::string> lines = wrap_lines(TextStyle::TvButton, message, max_w, f.text);
     const float line_h = f.line(TextStyle::TvButton);
@@ -186,9 +169,10 @@ Rect layout_tv_library(Frame& f) {
     scroll_out[row_index] = scroll;
 
     if (row_visible) {
-      WidgetBox title = text_box("tv_row_" + std::to_string(row_index), tv_row_label(row.row),
-                                 {content_x, row_y, f.safe.w - outset, title_h}, f.theme.ink,
-                                 TextStyle::TvRowTitle, f.text);
+      WidgetBox title =
+          text_box("tv_row_" + std::to_string(row_index), tv_row_label(row.row, state.language),
+                   {content_x, row_y, f.safe.w - outset, title_h}, f.theme.ink,
+                   TextStyle::TvRowTitle, f.text);
       title.clip_rect = rows_area;
       f.add(std::move(title));
     }
@@ -210,7 +194,7 @@ Rect layout_tv_library(Frame& f) {
 
       const Rect thumb{left, card_y, card_w, thumb_h};
       const float radius = f.px(f.theme.radius_card);
-      WidgetBox card = button_box(id, card_label(item, current, show_flashes),
+      WidgetBox card = button_box(id, card_accessible_label(f, item, current, show_flashes),
                                   {left, card_y, card_w, card_h}, f.theme.ink, radius);
       card.active = current;
       card.clip_rect = rows_area;
@@ -247,11 +231,11 @@ Rect layout_tv_library(Frame& f) {
       const float inset = f.px(8.0F);
       const float badge_h = std::max(f.px(26.0F), f.line(TextStyle::TvCardName) + f.px(6.0F));
       if (show_flashes) {
-        constexpr std::string_view kFlashes = "Flashes";
-        const float text_w = std::ceil(measure_text(TextStyle::TvCardName, kFlashes, f.text));
+        const std::string_view flashes = f.tr(words::kFlashes);
+        const float text_w = std::ceil(measure_text(TextStyle::TvCardName, flashes, f.text));
         const float pill_w = std::min(thumb.w - 2.0F * inset, text_w + 2.0F * f.px(10.0F));
         WidgetBox badge =
-            text_box(id + "_flashes", kFlashes, {thumb.x + inset, thumb.y + inset, pill_w, badge_h},
+            text_box(id + "_flashes", flashes, {thumb.x + inset, thumb.y + inset, pill_w, badge_h},
                      f.theme.ink, TextStyle::TvCardName, f.text, true);
         badge.bg_rgba = f.theme.pane;
         badge.corner_radius = badge_h * 0.5F;
@@ -321,13 +305,11 @@ Rect layout_tv_library(Frame& f) {
 
 void layout_start_hint(Frame& f) {
   const bool tv = f.form == FormFactor::Tv;
-  const bool drawing = tv || f.width_dp >= 560.0F;
   const TextStyle title_style = tv ? TextStyle::TvTitle : TextStyle::Title;
   const TextStyle body_style = tv ? TextStyle::TvAuthor : TextStyle::Paragraph;
   const TextStyle key_style = TextStyle::TvButton;
-  constexpr std::string_view kTitle = "Put some music on and sit back";
-  constexpr std::string_view kBody =
-      "Visuals change on their own. OK shows the controls, Back hides them.";
+  const std::string_view previous = f.tr(words::kPrevious);
+  const std::string_view next = f.tr(words::kNext);
 
   const float margin = tv ? 0.0F : f.px(16.0F);
   const float pad = f.px(30.0F);
@@ -336,23 +318,28 @@ void layout_start_hint(Frame& f) {
   const float circle = f.px(100.0F);
   const float key_h = f.line(key_style);
   const float stack_gap = f.px(10.0F);
-  const float previous_w = std::ceil(measure_text(key_style, "Previous", f.text));
-  const float next_w = std::ceil(measure_text(key_style, "Next", f.text));
+  const float previous_w = std::ceil(measure_text(key_style, previous, f.text));
+  const float next_w = std::ceil(measure_text(key_style, next, f.text));
   const float chevron_gap = f.px(6.0F);
   const float side_w = chevron + chevron_gap + std::max(previous_w, next_w);
-  const float diagram_w = drawing ? 2.0F * side_w + 2.0F * key_gap + circle : 0.0F;
+  const float text_gap_full = f.px(28.0F);
+  const float full_w = 2.0F * side_w + 2.0F * key_gap + circle;
+  const float card_room = std::min(f.safe.w - 2.0F * margin, f.px(758.0F));
+  // No drawing on a phone where it would squeeze the text into a column of single words.
+  const bool drawing = tv || card_room - 2.0F * pad - full_w - text_gap_full >= 180.0F * f.text;
+  const float diagram_w = drawing ? full_w : 0.0F;
   const float diagram_h = drawing ? circle + 2.0F * (chevron + key_h + stack_gap) : 0.0F;
-  const float text_gap = drawing ? f.px(28.0F) : 0.0F;
-  const float text_w = tv ? f.px(420.0F)
-                          : std::max(0.0F, std::min(f.safe.w - 2.0F * margin, f.px(758.0F)) -
-                                               2.0F * pad - diagram_w - text_gap);
+  const float text_gap = drawing ? text_gap_full : 0.0F;
+  const float text_w =
+      tv ? f.px(420.0F) : std::max(0.0F, card_room - 2.0F * pad - diagram_w - text_gap);
   const float card_w =
       std::min(f.safe.w - 2.0F * margin, 2.0F * pad + diagram_w + text_gap + text_w);
 
   const float inner_text_w = std::max(0.0F, card_w - 2.0F * pad - diagram_w - text_gap);
   const std::vector<std::string> title_lines =
-      wrap_lines(title_style, kTitle, inner_text_w, f.text);
-  const std::vector<std::string> body_lines = wrap_lines(body_style, kBody, inner_text_w, f.text);
+      wrap_lines(title_style, f.tr(words::kStartHintTitle), inner_text_w, f.text);
+  const std::vector<std::string> body_lines =
+      wrap_lines(body_style, f.tr(words::kStartHintBody), inner_text_w, f.text);
   const float title_lh = f.line(title_style);
   const float body_lh = f.line(body_style);
   const float block_gap = f.px(12.0F);
@@ -384,18 +371,18 @@ void layout_start_hint(Frame& f) {
       f.add(text_box(id, text, text_rect, f.theme.ink, key_style, f.text, centered));
     };
     const float label_w = circle + 2.0F * key_gap;
-    key("start_hint_like", "Like", IconId::ChevronUp,
+    key("start_hint_like", f.tr(words::kLike), IconId::ChevronUp,
         {cx - chevron * 0.5F, cy - circle * 0.5F - stack_gap - key_h - chevron, chevron, chevron},
         {cx - label_w * 0.5F, cy - circle * 0.5F - stack_gap - key_h, label_w, key_h}, true);
-    key("start_hint_library", "Library", IconId::ChevronDown,
+    key("start_hint_library", f.tr(words::kLibrary), IconId::ChevronDown,
         {cx - chevron * 0.5F, cy + circle * 0.5F + stack_gap + key_h, chevron, chevron},
         {cx - label_w * 0.5F, cy + circle * 0.5F + stack_gap, label_w, key_h}, true);
     const float left_edge = cx - circle * 0.5F - key_gap;
-    key("start_hint_previous", "Previous", IconId::ChevronLeft,
+    key("start_hint_previous", previous, IconId::ChevronLeft,
         {left_edge - previous_w - chevron_gap - chevron, cy - chevron * 0.5F, chevron, chevron},
         {left_edge - previous_w, cy - key_h * 0.5F, previous_w, key_h}, false);
     const float right_edge = cx + circle * 0.5F + key_gap;
-    key("start_hint_next", "Next", IconId::ChevronRight,
+    key("start_hint_next", next, IconId::ChevronRight,
         {right_edge + next_w + chevron_gap, cy - chevron * 0.5F, chevron, chevron},
         {right_edge, cy - key_h * 0.5F, next_w, key_h}, false);
   }

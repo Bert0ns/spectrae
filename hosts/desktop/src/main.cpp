@@ -10,6 +10,8 @@
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
+#include "hosts/desktop/system_language.hpp"
+#include "hosts/desktop/transfer_message.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 #include "sdl_session.hpp"
@@ -173,6 +175,23 @@ void SDLCALL on_save_dialog_done(void* userdata, const char* const* filelist, in
       std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(filelist[0])));
 }
 
+struct FileFilters {
+  std::array<SDL_DialogFileFilter, 2> open;
+  SDL_DialogFileFilter save;
+};
+
+// Static, because a file dialog reads its filters after the call that opens it returned.
+const FileFilters& file_filters(ui::Language language) {
+  static constexpr auto make = [](ui::Language l) {
+    return FileFilters{.open = {{{ui::words::kVisualFiles.in(l).data(), "milk;zip"},
+                                 {ui::words::kAllFiles.in(l).data(), "*"}}},
+                       .save = {ui::words::kZipFiles.in(l).data(), "zip"}};
+  };
+  static constexpr FileFilters kEnglish = make(ui::Language::English);
+  static constexpr FileFilters kItalian = make(ui::Language::Italian);
+  return language == ui::Language::Italian ? kItalian : kEnglish;
+}
+
 // Asks the driver for v-sync on or off, and returns what it does from then on.
 using ApplyVsync = std::function<bool(bool)>;
 
@@ -285,6 +304,9 @@ public:
           controller_.scroll_settings(-event.wheel.y * step);
         }
         break;
+      case SDL_EVENT_LOCALE_CHANGED:
+        controller_.set_language(system_language());
+        break;
       case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
         controller_.set_fullscreen(true);
         break;
@@ -317,27 +339,23 @@ public:
         }
         break;
       case HostRequest::ImportVisuals: {
-        static constexpr SDL_DialogFileFilter kImportFilters[] = {
-            {"Visuals (.milk, .zip)", "milk;zip"},
-            {"All files", "*"},
-        };
+        const FileFilters& filters = file_filters(controller_.state().language);
         SDL_ShowOpenFileDialog(&on_open_dialog_done, pending_dialogs_.get(), window_,
-                               kImportFilters, 2, nullptr, true);
+                               filters.open.data(), static_cast<int>(filters.open.size()), nullptr,
+                               true);
         break;
       }
       case HostRequest::ExportLiked: {
-        static constexpr SDL_DialogFileFilter kExportFilters[] = {
-            {"ZIP archive", "zip"},
-        };
         SDL_ShowSaveFileDialog(&on_save_dialog_done, pending_dialogs_.get(), window_,
-                               kExportFilters, 1, "spectrae-liked.zip");
+                               &file_filters(controller_.state().language).save, 1,
+                               "spectrae-liked.zip");
         break;
       }
       case HostRequest::OpenSourceCode:
       case HostRequest::OpenPrivacyPolicy:
         if (!SDL_OpenURL(request == HostRequest::OpenSourceCode ? ui::kSourceUrl.data()
                                                                 : ui::kPrivacyPolicyUrl.data())) {
-          controller_.show_status_message(std::string(kNoBrowserMessage));
+          controller_.show_status_message(ui::words::kNoBrowser);
         }
         break;
       case HostRequest::RequestAudioPermission:
@@ -567,6 +585,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     adapters::media_windows::WindowsMediaControl media;
 #endif
     DesktopController controller(options.fullscreen);
+    controller.set_language(system_language());
     controller.set_settings(keeper.settings());
     controller.set_app_info(make_app_info());
     controller.set_audio_label(audio.label);
@@ -609,7 +628,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     app::Director& director = pipeline->session->director();
     director.set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
       const std::string& label = preset.name.empty() ? preset.id : preset.name;
-      controller.show_status_message("Could not load " + label);
+      controller.show_status_message(
+          ui::words::kCouldNotLoad.in(controller.state().language, {label}));
     });
     controller.bind_director(&director);
 
@@ -629,12 +649,15 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
         for (const std::string& fav_id : res.favorite_ids) {
           director.set_favorite(fav_id, true);
         }
-        controller.show_status_message(adapters::preset_manifest::format_import_message(res));
+        controller.show_status_message(import_message(res, controller.state().language));
       }
       if (const std::optional<std::filesystem::path> export_path = loop.take_pending_export()) {
         const auto res = adapters::preset_manifest::export_liked_to_file(
             director.catalog().presets(), texture_dirs, *export_path);
-        controller.show_status_message(adapters::preset_manifest::format_export_message(res));
+        if (!res.ok) {
+          std::cerr << "spectrae_desktop: export failed: " << res.error << "\n";
+        }
+        controller.show_status_message(export_message(res, controller.state().language));
       }
       if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
@@ -760,6 +783,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
     adapters::media_windows::WindowsMediaControl media;
 #endif
     DesktopController controller(options.fullscreen);
+    controller.set_language(system_language());
     controller.set_settings(keeper.settings());
     controller.set_app_info(make_app_info());
     controller.set_audio_label(audio.label);
@@ -839,9 +863,8 @@ std::string run_cli_imports(const DesktopCliOptions& options) {
   }
   const auto result =
       adapters::preset_manifest::import_preset_paths(imported_dir, options.import_paths);
-  const std::string msg = adapters::preset_manifest::format_import_message(result);
-  std::cout << "spectrae_desktop: " << msg << "\n";
-  return msg;
+  std::cout << "spectrae_desktop: " << import_message(result, ui::Language::English) << "\n";
+  return import_message(result, system_language());
 }
 
 } // namespace
@@ -881,7 +904,7 @@ int run_window(const DesktopCliOptions& options) {
       }
       std::cerr << "spectrae_desktop: " << e.what() << "\n";
       std::cerr << "spectrae_desktop: showing the overlay without an engine\n";
-      initial_status = "OpenGL is unavailable, so there are no visuals";
+      initial_status = ui::words::kNoOpenGl.in(system_language());
     }
   }
 #endif
@@ -913,8 +936,8 @@ int main(int argc, char** argv) {
       if (!imported_dir.empty()) {
         const auto res = spectrae::adapters::preset_manifest::import_preset_paths(
             imported_dir, parsed.options->import_paths);
-        std::cout << "spectrae_desktop: "
-                  << spectrae::adapters::preset_manifest::format_import_message(res) << "\n";
+        std::cout << "spectrae_desktop: " << import_message(res, spectrae::ui::Language::English)
+                  << "\n";
       }
     }
     return run_selftest(*parsed.options);

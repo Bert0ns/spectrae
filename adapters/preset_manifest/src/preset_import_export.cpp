@@ -1021,6 +1021,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
     }
   }
   if (liked.empty()) {
+    result.failure = ExportFailure::NothingLiked;
     result.error = "No liked visuals to export";
     return result;
   }
@@ -1106,6 +1107,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
   }
 
   if (manifest_entries.empty()) {
+    result.failure = ExportFailure::Unreadable;
     result.error = "could not read liked preset files";
     return result;
   }
@@ -1130,6 +1132,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
 
   if (manifest.size() > limits.max_file_bytes ||
       manifest.size() > limits.max_total_bytes - total_uncompressed) {
+    result.failure = ExportFailure::TooLarge;
     result.error = "export exceeds archive size limit";
     return result;
   }
@@ -1204,6 +1207,7 @@ ExportResult export_liked_to_bytes(std::span<const core::PresetMetadata> presets
   }
   if (heap_size > limits.max_zip_bytes) {
     mz_free(heap_buf);
+    result.failure = ExportFailure::TooLarge;
     result.error = "export exceeds archive size limit";
     return result;
   }
@@ -1308,46 +1312,6 @@ std::vector<core::PresetMetadata> load_imported_presets(const fs::path& imported
     out.push_back(std::move(meta));
   }
   return out;
-}
-
-std::string format_import_message(const ImportResult& result) {
-  const auto plural = [](std::size_t n, std::string_view singular, std::string_view many) {
-    return std::to_string(n) + " " + std::string(n == 1U ? singular : many);
-  };
-
-  if (result.added > 0U) {
-    std::string msg = "Added " + plural(result.added, "visual", "visuals");
-    if (result.duplicates > 0U) {
-      msg += ". " + std::to_string(result.duplicates) + " already in library";
-    }
-    if (result.failed > 0U) {
-      msg += ". " + std::to_string(result.failed) + " could not be read";
-    }
-    return msg;
-  }
-  if (result.duplicates > 0U && result.failed == 0U) {
-    return "Already in library";
-  }
-  if (result.failed > 0U) {
-    if (result.duplicates > 0U) {
-      return std::to_string(result.duplicates) + " already in library. " +
-             std::to_string(result.failed) + " could not be read";
-    }
-    return "Could not read " + plural(result.failed, "file", "files");
-  }
-  return "No visuals found";
-}
-
-std::string format_export_message(const ExportResult& result) {
-  if (!result.ok) {
-    return result.error.empty() ? "Could not export visuals" : result.error;
-  }
-  std::string msg = "Exported " + std::to_string(result.presets_exported) +
-                    (result.presets_exported == 1U ? " visual" : " visuals");
-  if (result.presets_skipped > 0U) {
-    msg += ". " + std::to_string(result.presets_skipped) + " skipped";
-  }
-  return msg;
 }
 
 } // namespace spectrae::adapters::preset_manifest

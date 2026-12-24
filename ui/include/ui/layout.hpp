@@ -124,6 +124,7 @@ struct SettingsScrollInfo {
 struct LayoutResult {
   Viewport viewport{};
   InputMode input_mode = InputMode::Pointer;
+  Language language = Language::English;
   bool overlay_visible = true;
   bool visual_covered = false; // An opaque background fills the viewport.
   Surface panel = kStill;      // Of the open screen.

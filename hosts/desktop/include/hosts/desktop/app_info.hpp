@@ -10,9 +10,6 @@
 
 namespace spectrae::hosts::desktop {
 
-// Shown when the system opens no browser, as on some TVs. About has the address as text.
-inline constexpr std::string_view kNoBrowserMessage = "Could not open a browser";
-
 // The contents of a file of the app's licenses/ directory, or nullopt without that file.
 using LicenseReader = std::function<std::optional<std::string>(std::string_view name)>;
 

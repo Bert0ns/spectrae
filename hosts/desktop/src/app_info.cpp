@@ -16,12 +16,12 @@ std::shared_ptr<const ui::AppInfo> load_app_info(const LicenseReader& read) {
   }
   ui::AppInfo info{.version = std::string(build_version())};
   info.licenses = {
-      {.title = "GNU AGPL 3.0", .about = "The license of Spectrae", .text = text(agpl)},
-      {.title = "GNU LGPL 2.1",
-       .about = "The license of libprojectM",
+      {.title = ui::words::kAgpl, .about = ui::words::kAgplAbout, .text = text(agpl)},
+      {.title = ui::words::kLgpl,
+       .about = ui::words::kLgplAbout,
        .text = text(read("LGPL-2.1.txt"))},
-      {.title = "Notices",
-       .about = "Libraries, fonts, and visuals by others",
+      {.title = ui::words::kNotices,
+       .about = ui::words::kNoticesAbout,
        .text = text(read("NOTICE.txt"))},
   };
   return std::make_shared<const ui::AppInfo>(std::move(info));

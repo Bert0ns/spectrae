@@ -30,12 +30,21 @@ struct ImportResult {
   std::vector<std::string> errors;
 };
 
+// Why an export made no file, for the words the user sees.
+enum class ExportFailure : std::uint8_t {
+  Other,
+  NothingLiked,
+  Unreadable,
+  TooLarge,
+};
+
 struct ExportResult {
   bool ok = false;
+  ExportFailure failure = ExportFailure::Other; // Without meaning while `ok`.
   std::size_t presets_exported = 0;
   std::size_t presets_skipped = 0;
   std::size_t textures_exported = 0;
-  std::string error;
+  std::string error; // For logs.
 };
 
 // Lowercase 64-character SHA-256 hex digest.
@@ -103,12 +112,5 @@ bool save_imported_thumbnail(const std::filesystem::path& imported_dir, std::str
 // `imported_dir` and setting `imported = true`.
 [[nodiscard]] std::vector<core::PresetMetadata>
 load_imported_presets(const std::filesystem::path& imported_dir);
-
-// Formats a single user-facing status message for an import result.
-// Example: "Added 12 visuals. 2 could not be read"
-[[nodiscard]] std::string format_import_message(const ImportResult& result);
-
-// Formats a single user-facing status message for an export result.
-[[nodiscard]] std::string format_export_message(const ExportResult& result);
 
 } // namespace spectrae::adapters::preset_manifest

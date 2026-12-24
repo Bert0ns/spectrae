@@ -30,38 +30,33 @@ constexpr float kMinInlineChipsWidthDp = 160.0F;
 // The part of the screen's height the library covers where it is a drawer.
 constexpr float kDrawerHeight = 0.75F;
 
-std::string_view sheet_title(UiScreen screen) {
-  switch (screen) {
+std::string_view sheet_title(const UiState& state) {
+  const Language language = state.language;
+  switch (state.screen) {
   case UiScreen::None:
   case UiScreen::Controls:
     break;
   case UiScreen::Library:
-    return "Library";
+    return words::kLibrary.in(language);
   case UiScreen::Mood:
-    return "What plays next";
+    return words::kWhatPlaysNext.in(language);
   case UiScreen::Settings:
-    return "Settings";
+    return words::kSettings.in(language);
   case UiScreen::FirstRun:
     return "Spectrae";
   case UiScreen::NoSound:
-    return "No sound yet";
+    return words::kNoSoundYet.in(language);
   case UiScreen::SoundSource:
-    return "Listening to";
+    return words::kListeningTo.in(language);
   case UiScreen::About:
-    return "About";
+    return words::kAbout.in(language);
   case UiScreen::License:
-    break; // sheet_title(state)
+    return (state.app_info != nullptr && state.license < state.app_info->licenses.size()
+                ? state.app_info->licenses[state.license].title
+                : words::kLicense)
+        .in(language);
   }
   return "";
-}
-
-std::string_view sheet_title(const UiState& state) {
-  if (state.screen != UiScreen::License) {
-    return sheet_title(state.screen);
-  }
-  return state.app_info != nullptr && state.license < state.app_info->licenses.size()
-             ? state.app_info->licenses[state.license].title
-             : "License";
 }
 
 // Where a sheet may go: all of it for the tall ones, its bottom for the short ones.
@@ -212,8 +207,8 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
   const float knob_pad = (track_h - knob) * 0.5F;
   const float gap = f.px(12.0F);
   const float text_w = std::max(0.0F, width - track_w - gap);
-  const std::string_view label = "Skip flashing visuals";
-  const std::string_view desc = "Leaves out most fast, strobing ones";
+  const std::string_view label = f.tr(words::kSkipFlashing);
+  const std::string_view desc = f.tr(words::kSkipFlashingAbout);
   const bool tv = f.form == FormFactor::Tv;
   const TextStyle label_style = tv ? TextStyle::TvButton : TextStyle::Body;
   const TextStyle desc_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
@@ -226,7 +221,7 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
   const float text_top = y + (height - (label_h + desc_h)) * 0.5F;
 
   WidgetBox target =
-      button_box("skip_flashing", on ? "Skip flashing visuals, on" : "Skip flashing visuals, off",
+      button_box("skip_flashing", f.tr(on ? words::kSwitchOn : words::kSwitchOff, {label}),
                  {x, y, width, height}, f.theme.ink, f.px(f.theme.radius_card));
   target.focus_pad_dp = kRowFocusPadDp;
   f.add(std::move(target));
@@ -274,12 +269,10 @@ Rect layout_first_run(Frame& f) {
   const float safe_h_dp = f.safe.h / f.dp;
   const bool two_col = !tv && f.width_dp >= 600.0F && safe_h_dp < 520.0F;
 
-  const std::string_view title_text = "Let the visuals hear your music";
-  const std::string_view body_text =
-      "Your device will ask for microphone access. Spectrae needs it to follow what's playing. "
-      "Sound stays on this device.";
-  const std::string_view primary_text = desktop ? "Start" : "Allow and start";
-  const std::string_view secondary_text = "Try it with a demo beat";
+  const std::string_view title_text = f.tr(words::kFirstRunTitle);
+  const std::string_view body_text = f.tr(words::kFirstRunAbout);
+  const std::string_view primary_text = f.tr(desktop ? words::kStart : words::kAllowAndStart);
+  const std::string_view secondary_text = f.tr(words::kTryDemo);
 
   const float pad = f.px(f.width_dp < 380.0F ? 16.0F : 24.0F);
   const float max_card_w = two_col ? std::min(f.safe.w, f.px(820.0F))
@@ -327,7 +320,7 @@ Rect layout_first_run(Frame& f) {
         desktop ? std::vector<std::string>{} : wrap_lines(title_style, title_text, left_w, text_d);
     body_lines =
         desktop ? std::vector<std::string>{} : wrap_lines(body_style, body_text, left_w, text_d);
-    warn_lines = wrap_lines(warn_style, kFlashingWarning, left_w, text_d);
+    warn_lines = wrap_lines(warn_style, f.tr(words::kFlashingWarning), left_w, text_d);
     const float title_h = static_cast<float>(title_lines.size()) * title_lh;
     const float body_h = static_cast<float>(body_lines.size()) * body_lh;
     const float warn_h = static_cast<float>(warn_lines.size()) * warn_lh;
@@ -407,12 +400,10 @@ Rect layout_no_sound(Frame& f) {
   const bool missing = f.state.audio_permission_missing;
   const bool has_alt_button = missing || f.state.microphone_supported;
 
-  const std::string_view title_text = "No sound yet";
-  const std::string_view body_text =
-      missing ? "Spectrae needs microphone access to hear your music."
-              : "Play something in any music app. The visuals join in by themselves.";
-  const std::string_view alt_text = missing ? "Allow access" : "Use microphone";
-  const std::string_view ok_text = "Got it";
+  const std::string_view title_text = f.tr(words::kNoSoundYet);
+  const std::string_view body_text = f.tr(missing ? words::kNoAccessAbout : words::kNoSoundAbout);
+  const std::string_view alt_text = f.tr(missing ? words::kAllowAccess : words::kUseMicrophone);
+  const std::string_view ok_text = f.tr(words::kGotIt);
 
   Rect area = sheet_area(f);
   if (f.form == FormFactor::Dock) {
@@ -499,19 +490,17 @@ Rect layout_no_sound(Frame& f) {
 }
 
 // Names the way to like that the input has. The TV rows have their own empty text.
-std::string_view empty_library_text(LibraryFilter filter, bool pointer) {
-  if (filter == LibraryFilter::Liked) {
-    return pointer ? "Nothing liked yet. Click the heart while a visual plays and it shows up here."
-                   : "Nothing liked yet. Double-tap a visual while it plays and it shows up here.";
+const Phrase& empty_library_text(LibraryFilter filter, bool pointer) {
+  switch (filter) {
+  case LibraryFilter::All:
+    return words::kNoVisuals;
+  case LibraryFilter::Liked:
+    return pointer ? words::kNothingLikedPointer : words::kNothingLikedTouch;
+  case LibraryFilter::Hidden:
+    return words::kNothingHidden;
+  default:
+    return words::kNoVisualsInMood;
   }
-  if (filter == LibraryFilter::Hidden) {
-    return "Nothing hidden. \"Never show this preset again\", beside the heart, moves a visual "
-           "here.";
-  }
-  if (filter == LibraryFilter::All) {
-    return "No visuals available.";
-  }
-  return "No visuals in this mood.";
 }
 
 std::vector<std::string> wrap_text(TextStyle style, std::string_view text, float max_width,
@@ -549,23 +538,32 @@ std::vector<std::string> wrap_text(TextStyle style, std::string_view text, float
   return lines;
 }
 
-std::string card_accessible_label(const VisualItem& item, bool current, bool show_flashes) {
+} // namespace
+
+std::string card_accessible_label(const Frame& f, const VisualItem& item, bool current,
+                                  bool show_flashes) {
   // What a press does comes first where it does not play the visual.
-  std::string label = item.hidden ? "Restore, " + item.title : item.title;
+  std::string label = item.hidden ? f.tr(words::kCardRestore, {item.title}) : item.title;
+  const auto add = [&label](std::string_view part) {
+    label += ", ";
+    label += part;
+  };
   if (!item.author.empty()) {
-    label += ", " + item.author;
+    add(item.author);
   }
   if (current) {
-    label += ", playing";
+    add(f.tr(words::kCardPlaying));
   }
   if (item.liked) {
-    label += ", liked";
+    add(f.tr(words::kCardLiked));
   }
   if (show_flashes) {
-    label += ", flashes";
+    add(f.tr(words::kCardFlashes));
   }
   return label;
 }
+
+namespace {
 
 void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, float header_h,
                       float gap, TextStyle title_style, std::string_view header_id) {
@@ -585,8 +583,9 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
       text_box(std::string(header_id), words, title_rect, f.theme.ink, title_style,
                fit_density(title_style, words, title_rect.w, f.text, std::min(f.dp, f.text)));
   title.passive = false; // Cards scrolled under it must not take its click.
-  WidgetBox button = button_box("close", "Close", {close_x, sheet.y + pad_y, close, row_h},
-                                f.theme.ink, close * 0.5F);
+  WidgetBox button =
+      button_box("close", std::string(f.tr(words::kClose)),
+                 {close_x, sheet.y + pad_y, close, row_h}, f.theme.ink, close * 0.5F);
   button.bg_rgba = f.theme.raised;
   button.icon = IconId::Close;
   button.icon_px = f.px(24.0F);
@@ -679,11 +678,11 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
       {"pace_300", "5 min", 300},
   }};
   // A saved pace that no part offers lights none up, so the label says it.
-  std::string pace_prompt = "Change visual every";
+  std::string pace_prompt(f.tr(words::kChangeEvery));
   if (std::none_of(kPaces.begin(), kPaces.end(), [&state](const PaceSpec& spec) {
         return spec.seconds == state.interval_seconds;
       })) {
-    pace_prompt += ": " + pace_label(state.interval_seconds);
+    pace_prompt = f.tr(words::kChangeEveryOther, {pace_label(state.interval_seconds)});
   }
   const float pace_label_density =
       fit_density(pace_label_style, pace_prompt, inner_w, f.text, std::min(f.dp, f.text) * 0.75F);
@@ -707,13 +706,12 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     std::string_view id;
     std::string_view pill_id;
     std::string_view label_id;
-    std::string_view label;
     core::PlaybackPool pool;
   };
   constexpr std::array<MoodCardSpec, 3> kMoodCards{{
-      {"mood_calm", "mood_calm_pill", "mood_calm_label", "Calm", core::PlaybackPool::Calm},
-      {"mood_flow", "mood_flow_pill", "mood_flow_label", "Flow", core::PlaybackPool::Flow},
-      {"mood_wild", "mood_wild_pill", "mood_wild_label", "Wild", core::PlaybackPool::Wild},
+      {"mood_calm", "mood_calm_pill", "mood_calm_label", core::PlaybackPool::Calm},
+      {"mood_flow", "mood_flow_pill", "mood_flow_label", core::PlaybackPool::Flow},
+      {"mood_wild", "mood_wild_pill", "mood_wild_label", core::PlaybackPool::Wild},
   }};
 
   const float pill_inset = f.px(8.0F);
@@ -725,9 +723,10 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     const MoodCardSpec& spec = kMoodCards[i];
     const Rect card_rect{item_x + static_cast<float>(i) * (card_w + card_gap), card_y, card_w,
                          card_h};
+    const std::string_view label = pool_label(spec.pool, state.language);
     const bool selected = state.pool == spec.pool;
-    WidgetBox card = button_box(std::string(spec.id), std::string(spec.label), card_rect,
-                                f.theme.ink, radius_card);
+    WidgetBox card =
+        button_box(std::string(spec.id), std::string(label), card_rect, f.theme.ink, radius_card);
     card.image_key = state.mood_thumbnails[i];
     card.image_placeholder_rgba = f.theme.raised;
     if (card.image_key.empty()) {
@@ -741,9 +740,9 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     f.add(std::move(card));
 
     const float pill_density =
-        fit_density(pill_style, spec.label, std::max(0.0F, max_pill_w - 2.0F * pill_pad_x), f.text,
+        fit_density(pill_style, label, std::max(0.0F, max_pill_w - 2.0F * pill_pad_x), f.text,
                     std::min(f.dp, f.text) * 0.65F);
-    const float pill_text_w = std::ceil(measure_text(pill_style, spec.label, pill_density));
+    const float pill_text_w = std::ceil(measure_text(pill_style, label, pill_density));
     const float pill_w = std::min(max_pill_w, pill_text_w + 2.0F * pill_pad_x);
     const float pill_h = std::min(std::max(0.0F, card_h - 2.0F * pill_inset),
                                   line_height(pill_style, pill_density) + 2.0F * pill_pad_y);
@@ -752,7 +751,7 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     WidgetBox pill = fill_box(std::string(spec.pill_id), pill_rect, f.theme.pane, pill_h * 0.5F);
     pill.passive = true;
     f.add(std::move(pill));
-    f.add(text_box(std::string(spec.label_id), spec.label, pill_rect, f.theme.ink, pill_style,
+    f.add(text_box(std::string(spec.label_id), label, pill_rect, f.theme.ink, pill_style,
                    pill_density, true));
   }
 
@@ -760,18 +759,17 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const float pool_w = std::max(f.px(48.0F), (inner_w - card_gap) * 0.5F);
   struct PoolButtonSpec {
     std::string_view id;
-    std::string_view label;
     core::PlaybackPool pool;
   };
   constexpr std::array<PoolButtonSpec, 2> kPoolButtons{{
-      {"pool_everything", "Everything", core::PlaybackPool::Everything},
-      {"pool_liked", "Liked", core::PlaybackPool::Liked},
+      {"pool_everything", core::PlaybackPool::Everything},
+      {"pool_liked", core::PlaybackPool::Liked},
   }};
   for (std::size_t i = 0; i < kPoolButtons.size(); ++i) {
     const PoolButtonSpec& spec = kPoolButtons[i];
     const bool selected = state.pool == spec.pool;
     f.add(
-        sheet_button(f, std::string(spec.id), spec.label,
+        sheet_button(f, std::string(spec.id), pool_label(spec.pool, state.language),
                      {item_x + static_cast<float>(i) * (pool_w + card_gap), pool_y, pool_w, btn_h},
                      btn_style, f.theme.raised, f.px(8.0F), radius_card, selected));
   }
@@ -843,14 +841,14 @@ Rect layout_library(Frame& f) {
   float chips_content_w = 0.0F;
   for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
     const LibraryFilter filter = kLibraryFilters[i];
-    chip_labels[i] =
-        std::string(library_filter_label(filter)) + " " + std::to_string(counts.count_for(filter));
+    chip_labels[i] = std::string(library_filter_label(filter, state.language)) + " " +
+                     std::to_string(counts.count_for(filter));
     const float text_w = std::ceil(measure_text(chip_style, chip_labels[i], f.text));
     chip_widths[i] = std::max(f.px(48.0F), text_w + 2.0F * chip_pad_x);
     chips_content_w += chip_widths[i] + (i > 0U ? chip_gap : 0.0F);
   }
   // A short sheet shows the chips between the title and Close, when enough of them fits there.
-  const float title_w = std::ceil(measure_text(title_style, sheet_title(state.screen), f.text));
+  const float title_w = std::ceil(measure_text(title_style, sheet_title(state), f.text));
   const float inline_x = content_x + title_w + header_gap;
   const float inline_w = content_x + inner_w - f.px(48.0F) - header_gap - inline_x;
   const bool inline_chips = compact && inline_w >= f.px(kMinInlineChipsWidthDp);
@@ -932,10 +930,11 @@ Rect layout_library(Frame& f) {
       const bool selected = filter == state.library_filter;
       std::string id = library_chip_id(filter);
       const float cw = chip_widths[i];
-      WidgetBox chip = button_box(id,
-                                  std::string(library_filter_label(filter)) + ", " +
-                                      std::to_string(counts.count_for(filter)) + " visuals",
-                                  {cx, chips_y, cw, chip_h}, f.theme.ink, chip_h * 0.5F);
+      WidgetBox chip =
+          button_box(id,
+                     words::kChipCount.in(state.language, counts.count_for(filter),
+                                          library_filter_label(filter, state.language)),
+                     {cx, chips_y, cw, chip_h}, f.theme.ink, chip_h * 0.5F);
       chip.bg_rgba = f.theme.raised;
       if (selected) {
         mark_on(f, chip);
@@ -958,8 +957,8 @@ Rect layout_library(Frame& f) {
 
   const std::string restore_id = restore_all ? "library_restore_all" : "";
   if (restore_all) {
-    f.add(sheet_button(f, restore_id, "Restore all", restore_rect, TextStyle::Label, f.theme.raised,
-                       chip_pad_x, chip_h * 0.5F, false));
+    f.add(sheet_button(f, restore_id, f.tr(words::kRestoreAll), restore_rect, TextStyle::Label,
+                       f.theme.raised, chip_pad_x, chip_h * 0.5F, false));
   }
 
   // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
@@ -997,7 +996,7 @@ Rect layout_library(Frame& f) {
       std::string id = library_card_id(filtered_idx);
 
       // Interactive card target (covers thumbnail + title + author).
-      WidgetBox card = button_box(id, card_accessible_label(item, current, show_flashes),
+      WidgetBox card = button_box(id, card_accessible_label(f, item, current, show_flashes),
                                   {card_x, card_y, card_w, card_h}, f.theme.ink, radius_card);
       card.focus_fill = false;
       card.active = current;
@@ -1029,17 +1028,17 @@ Rect layout_library(Frame& f) {
 
       // Optional Flashes badge (top-left, on `pane`).
       if (show_flashes) {
-        constexpr std::string_view kFlashes = "Flashes";
+        const std::string_view flashes = f.tr(words::kFlashes);
         const float max_pill_w = std::max(0.0F, thumb_rect.w - 2.0F * badge_inset -
                                                     (item.liked ? heart_side + f.px(4.0F) : 0.0F));
         const float max_text_w = std::max(0.0F, max_pill_w - 2.0F * flash_pad_x);
         const float flash_density =
-            fit_density(TextStyle::Caption, kFlashes, max_text_w, f.text, std::min(f.dp, f.text));
-        const float text_w = std::ceil(measure_text(TextStyle::Caption, kFlashes, flash_density));
+            fit_density(TextStyle::Caption, flashes, max_text_w, f.text, std::min(f.dp, f.text));
+        const float text_w = std::ceil(measure_text(TextStyle::Caption, flashes, flash_density));
         const float pill_w = std::min(max_pill_w, text_w + 2.0F * flash_pad_x);
         if (pill_w > 0.0F) {
           WidgetBox badge =
-              text_box("library_flashes_" + std::to_string(filtered_idx), kFlashes,
+              text_box("library_flashes_" + std::to_string(filtered_idx), flashes,
                        {thumb_rect.x + badge_inset, thumb_rect.y + badge_inset, pill_w, flash_h},
                        f.theme.ink, TextStyle::Caption, flash_density, true);
           badge.available_text_width_px =
@@ -1065,11 +1064,11 @@ Rect layout_library(Frame& f) {
 
       // What a press on a hidden visual does (bottom left, on `pane`).
       if (item.hidden) {
-        constexpr std::string_view kRestore = "Restore";
-        const float text_w = std::ceil(measure_text(TextStyle::Caption, kRestore, f.text));
+        const std::string_view restore = f.tr(words::kRestore);
+        const float text_w = std::ceil(measure_text(TextStyle::Caption, restore, f.text));
         const float pill_w = text_w + 2.0F * flash_pad_x;
         WidgetBox badge =
-            text_box("library_restore_" + std::to_string(filtered_idx), kRestore,
+            text_box("library_restore_" + std::to_string(filtered_idx), restore,
                      {thumb_rect.x + badge_inset,
                       thumb_rect.y + thumb_rect.h - badge_inset - flash_h, pill_w, flash_h},
                      f.theme.ink, TextStyle::Caption, f.text, true);
@@ -1122,7 +1121,7 @@ Rect layout_library(Frame& f) {
       visible_row_offset = visible_idx - first_idx;
     }
   } else if (filtered_count == 0U && grid_h > 0.0F) {
-    const std::string_view message = empty_library_text(state.library_filter, f.pointer());
+    const std::string_view message = f.tr(empty_library_text(state.library_filter, f.pointer()));
     const float max_text_w = std::max(0.0F, inner_w - 2.0F * pad);
     const std::vector<std::string> lines = wrap_text(TextStyle::Body, message, max_text_w, f.text);
     const float line_h = f.line(TextStyle::Body);
@@ -1269,61 +1268,39 @@ Rect layout_library(Frame& f) {
   return sheet;
 }
 
-std::string_view pool_label(core::PlaybackPool pool) {
-  switch (pool) {
-  case core::PlaybackPool::Everything:
-    return "Everything";
-  case core::PlaybackPool::Liked:
-    return "Liked";
-  case core::PlaybackPool::Calm:
-    return "Calm";
-  case core::PlaybackPool::Flow:
-    return "Flow";
-  case core::PlaybackPool::Wild:
-    return "Wild";
-  }
-  return "Everything";
-}
-
 // Names the capture the host reports, not an earlier choice: a launcher shortcut or a failed
 // microphone changes the capture without one.
-std::string listening_to_subtitle(const UiState& state, bool pointer) {
+std::string listening_to_subtitle(const Frame& f) {
+  const UiState& state = f.state;
   if (state.audio_permission_missing) {
-    return "No microphone access";
+    return std::string(f.tr(words::kNoMicrophoneAccess));
   }
   if (state.demo_mode) {
-    return "Demo beat";
+    return std::string(f.tr(words::kDemoBeat));
   }
-  const std::string_view active = sound_source_name(state.audio_source_label);
-  if (active == "microphone") {
-    return "Microphone";
+  const SoundSource active = sound_source(state.audio_source_label);
+  if (active == SoundSource::Microphone) {
+    return std::string(f.tr(words::kMicrophone));
   }
-  std::string device = "This device";
-  if (pointer) {
-    device = "System default";
-    if (!state.output_device.empty()) {
-      for (const AudioDeviceOption& opt : state.audio_output_devices) {
-        if (opt.id == state.output_device) {
-          device = opt.label;
-          break;
-        }
+  std::string_view device = f.tr(f.pointer() ? words::kSystemDefault : words::kThisDevice);
+  if (f.pointer() && !state.output_device.empty()) {
+    for (const AudioDeviceOption& opt : state.audio_output_devices) {
+      if (opt.id == state.output_device) {
+        device = opt.label;
+        break;
       }
     }
   }
-  if (active == "demo beat" || active == "audio file") {
-    return device + " (using " + std::string(active) + ")";
+  if (active == SoundSource::DemoBeat) {
+    return f.tr(words::kDeviceUsingDemo, {device});
   }
-  if (active != "no sound" && !state.audio_status_banner.empty()) {
-    return device + " (" + state.audio_status_banner + ")";
+  if (active == SoundSource::AudioFile) {
+    return f.tr(words::kDeviceUsingFile, {device});
   }
-  return device;
-}
-
-std::string hidden_visuals_subtitle(std::size_t count) {
-  if (count == 0U) {
-    return "None hidden";
+  if (active == SoundSource::System && !state.audio_status_banner.empty()) {
+    return f.tr(words::kDeviceVisualizer, {device}); // The one fallback a host has words for.
   }
-  return std::to_string(count) + " hidden";
+  return std::string(device);
 }
 
 // Settings, and About, which has the same kind of rows.
@@ -1367,11 +1344,14 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const float slider_knob_d = f.px(20.0F);
   const float slider_hit_h = f.px(48.0F);
 
-  const std::string listening_sub = listening_to_subtitle(state, f.pointer());
-  const std::string listening_btn = state.audio_permission_missing ? "Allow" : "Change";
-  const std::string mood_sub =
-      std::string(pool_label(state.pool)) + ", every " + pace_label(state.interval_seconds);
-  const std::string hidden_sub = hidden_visuals_subtitle(state.hidden_count);
+  const std::string listening_sub = listening_to_subtitle(f);
+  const std::string_view listening_btn =
+      f.tr(state.audio_permission_missing ? words::kAllow : words::kChange);
+  const std::string mood_sub = f.tr(words::kPoolEvery, {pool_label(state.pool, state.language),
+                                                        pace_label(state.interval_seconds)});
+  const std::string hidden_sub = state.hidden_count == 0U
+                                     ? std::string(f.tr(words::kNoneHidden))
+                                     : words::kHiddenCount.in(state.language, state.hidden_count);
   const std::string perf_sub = format_performance_line(state);
   const int bass_pct = std::clamp(state.bass_reaction_percent, core::kMinBassReactionPercent,
                                   core::kMaxBassReactionPercent);
@@ -1502,7 +1482,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const auto push_bass_slider = [&]() {
     Item item{.kind = ItemKind::BassSlider,
               .id = "settings_bass_slider",
-              .title = "Reaction to bass",
+              .title = f.tr(words::kBass),
               .subtitle = bass_value};
     const float val_w = std::ceil(measure_text(row_sub_style, bass_value, f.text));
     const float title_w = std::max(0.0F, inner_w - val_w - control_gap);
@@ -1513,10 +1493,12 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   };
 
   const auto push_frame_limit = [&]() {
-    Item item{.kind = ItemKind::FrameLimit, .id = "settings_frame_limit", .title = "Frame limit"};
+    Item item{.kind = ItemKind::FrameLimit,
+              .id = "settings_frame_limit",
+              .title = f.tr(words::kFrameLimit)};
     item.label_density = fit_density(row_title_style, item.title, inner_w, f.text, min_d);
     item.sub_density = f.text;
-    item.sub_lines = wrap_subtitle("Fewer frames mean less heat and power use", inner_w);
+    item.sub_lines = wrap_subtitle(f.tr(words::kFrameLimitAbout), inner_w);
     item.height = row_pad_y + line_height(row_title_style, item.label_density) +
                   static_cast<float>(item.sub_lines.size()) * row_sub_lh + f.px(8.0F) + btn_h +
                   row_pad_y;
@@ -1524,8 +1506,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   };
 
   const std::string version = state.app_info != nullptr && !state.app_info->version.empty()
-                                  ? state.app_info->version
-                                  : "unknown";
+                                  ? f.tr(words::kVersion, {state.app_info->version})
+                                  : std::string(f.tr(words::kVersionUnknown));
   const float logo_size = f.px(56.0F);
   const TextStyle app_name_style = tv ? TextStyle::TvRowTitle : TextStyle::Name;
   const float logo_inset = logo_size * 0.22F; // The logo has a clear margin around it.
@@ -1541,91 +1523,86 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   };
 
   if (state.screen == UiScreen::About) {
-    Item app{.kind = ItemKind::AppName, .subtitle = "Version " + version};
+    Item app{.kind = ItemKind::AppName, .subtitle = version};
     app.sub_lines = wrap_lines(row_sub_style, app.subtitle, inner_w - app_text_x, f.text);
     app.height = std::max(logo_size, f.line(app_name_style) +
                                          static_cast<float>(app.sub_lines.size()) * row_sub_lh) +
                  2.0F * row_pad_y;
     items.push_back(std::move(app));
-    push_paragraph(
-        "about_copyright",
-        "Copyright \xC2\xA9 2026 Davide Bertoni. Free software under the GNU Affero General "
-        "Public License, version 3 only (AGPL-3.0-only). It comes with no warranty.",
-        paragraph_style);
+    push_paragraph("about_copyright", f.tr(words::kCopyright), paragraph_style);
     push_divider();
-    push_button_row("about_source", "Source code", std::string(kSourceUrl.substr(8)), "Open", false,
-                    true);
+    push_button_row("about_source", f.tr(words::kSourceCode), std::string(kSourceUrl.substr(8)),
+                    f.tr(words::kOpen), false, true);
     push_divider();
-    push_button_row("about_privacy", "Privacy policy", std::string(kPrivacyPolicyUrl.substr(8)),
-                    "Open", false, true);
+    push_button_row("about_privacy", f.tr(words::kPrivacyPolicy),
+                    std::string(kPrivacyPolicyUrl.substr(8)), f.tr(words::kOpen), false, true);
 
-    push_section("about_section_flashing", "Flashing images");
-    push_paragraph("about_warning", kFlashingWarning, warning_style);
+    push_section("about_section_flashing", f.tr(words::kFlashingImages));
+    push_paragraph("about_warning", f.tr(words::kFlashingWarning), warning_style);
 
     if (state.app_info != nullptr && !state.app_info->licenses.empty()) {
-      push_section("about_section_licenses", "Licenses");
+      push_section("about_section_licenses", f.tr(words::kLicenses));
       for (std::size_t i = 0; i < state.app_info->licenses.size(); ++i) {
         const AppInfo::License& license = state.app_info->licenses[i];
         if (i > 0U) {
           push_divider();
         }
         const bool found = license.text != nullptr;
-        push_button_row(license_ids.emplace_back(license_row_id(i)), license.title,
-                        found ? std::string(license.about)
-                              : "Not in this copy of the app, see the source code",
-                        found ? "Read" : "");
+        push_button_row(license_ids.emplace_back(license_row_id(i)), f.tr(license.title),
+                        std::string(f.tr(found ? license.about : words::kLicenseMissing)),
+                        found ? f.tr(words::kRead) : "");
       }
     }
   } else {
-    push_section("settings_section_sound", "Sound");
-    push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
+    push_section("settings_section_sound", f.tr(words::kSound));
+    push_button_row("settings_listening", f.tr(words::kListeningTo), listening_sub, listening_btn,
                     state.audio_permission_missing);
     push_divider();
     push_bass_slider();
 
-    push_section("settings_section_playback", "Playback");
-    push_button_row("settings_mood", "What plays next", mood_sub, "Change");
+    push_section("settings_section_playback", f.tr(words::kPlayback));
+    push_button_row("settings_mood", f.tr(words::kWhatPlaysNext), mood_sub, f.tr(words::kChange));
     push_divider();
-    push_switch_row("settings_skip_flashing", "Skip flashing visuals",
-                    "Leaves out most fast, strobing ones", state.skip_flashing);
+    push_switch_row("settings_skip_flashing", f.tr(words::kSkipFlashing),
+                    std::string(f.tr(words::kSkipFlashingAbout)), state.skip_flashing);
     push_divider();
-    push_switch_row("settings_keep_clean", "Keep the screen clean",
-                    "No messages while controls are hidden", state.keep_screen_clean);
+    push_switch_row("settings_keep_clean", f.tr(words::kKeepClean),
+                    std::string(f.tr(words::kKeepCleanAbout)), state.keep_screen_clean);
 
-    push_section("settings_section_visuals", "Your visuals");
-    push_button_row("settings_add_visuals", "Add visuals", ".milk files or a .zip", "Add");
+    push_section("settings_section_visuals", f.tr(words::kYourVisuals));
+    push_button_row("settings_add_visuals", f.tr(words::kAddVisuals),
+                    std::string(f.tr(words::kAddVisualsAbout)), f.tr(words::kAdd));
     push_divider();
     const bool can_export = state.exportable_count > 0U;
-    push_button_row("settings_export_liked", "Export liked",
-                    can_export                ? "One .zip"
-                    : state.liked_count == 0U ? "Nothing liked yet"
-                                              : "Built-in visuals have no file",
-                    can_export ? "Export" : "");
+    push_button_row("settings_export_liked", f.tr(words::kExportLiked),
+                    std::string(f.tr(can_export                ? words::kExportLikedAbout
+                                     : state.liked_count == 0U ? words::kNothingLiked
+                                                               : words::kBuiltInNoFile)),
+                    can_export ? f.tr(words::kExport) : "");
     if (tv) { // Elsewhere the library lists them.
       push_divider();
-      push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
-                      state.hidden_count > 0U ? "Restore all" : "");
+      push_button_row("settings_restore_hidden", f.tr(words::kHiddenVisuals), hidden_sub,
+                      state.hidden_count > 0U ? f.tr(words::kRestoreAll) : "");
     }
 
-    push_section("settings_section_advanced", "Advanced");
-    push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
-                    true);
+    push_section("settings_section_advanced", f.tr(words::kAdvanced));
+    push_switch_row("settings_performance", f.tr(words::kPerformance), perf_sub,
+                    state.show_performance, true);
     push_divider();
     if (state.vsync) {
       if (state.vsync_refused) {
-        push_button_row("settings_vsync", "V-sync",
-                        *state.vsync ? "On. The graphics driver does not turn it off"
-                                     : "Off. The graphics driver does not turn it on",
-                        "");
+        push_button_row(
+            "settings_vsync", f.tr(words::kVsync),
+            std::string(f.tr(*state.vsync ? words::kVsyncStuckOn : words::kVsyncStuckOff)), "");
       } else {
-        push_switch_row("settings_vsync", "V-sync", "Waits for the display, so nothing tears",
-                        *state.vsync);
+        push_switch_row("settings_vsync", f.tr(words::kVsync),
+                        std::string(f.tr(words::kVsyncAbout)), *state.vsync);
       }
       push_divider();
     }
     push_frame_limit();
     push_divider();
-    push_button_row("settings_about", "About", "Version " + version, "Open");
+    push_button_row("settings_about", f.tr(words::kAbout), version, f.tr(words::kOpen));
   }
 
   float total_h = pad;
@@ -1744,9 +1721,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       const float sub_h = line_height(row_sub_style, item.sub_density);
       const float text_h = title_h + static_cast<float>(item.sub_lines.size()) * sub_h;
       const float text_y = y + (item.height - text_h) * 0.5F;
-      WidgetBox target = button_box(
-          std::string(item.id), std::string(item.title) + (item.toggled ? ", on" : ", off"),
-          {content_x, y, inner_w, item.height}, f.theme.ink, f.px(f.theme.radius_card));
+      WidgetBox target =
+          button_box(std::string(item.id),
+                     f.tr(item.toggled ? words::kSwitchOn : words::kSwitchOff, {item.title}),
+                     {content_x, y, inner_w, item.height}, f.theme.ink, f.px(f.theme.radius_card));
       if (!item.subtitle.empty()) {
         target.accessible_label += ", " + std::string(item.subtitle);
       }
@@ -1804,9 +1782,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       f.add(std::move(val));
 
       bass_slider_rect = {content_x, y + row_pad_y + top_h, inner_w, slider_hit_h};
-      WidgetBox slider = button_box("settings_bass_slider",
-                                    "Reaction to bass, " + std::to_string(bass_pct) + " percent",
-                                    bass_slider_rect, f.theme.ink, f.px(f.theme.radius_card));
+      WidgetBox slider =
+          button_box("settings_bass_slider", f.tr(words::kBassPercent, {std::to_string(bass_pct)}),
+                     bass_slider_rect, f.theme.ink, f.px(f.theme.radius_card));
       slider.focus_pad_dp = kRowFocusPadDp;
       // The title sits right above: the fill and its outline stay inside the slider to clear it.
       const float inset = f.px(f.theme.focus_ring_gap + f.theme.focus_ring_width);
@@ -1875,7 +1853,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       const float count = static_cast<float>(kFrameLimitChoices.size());
       float labels_w = 0.0F;
       for (const FrameLimitChoice& spec : kFrameLimitChoices) {
-        labels_w += measure_text(btn_style, spec.label, f.text);
+        labels_w += measure_text(btn_style, f.tr(spec.label), f.text);
       }
       const float room = std::max(0.0F, inner_w - 2.0F * choice_pad * count);
       const float shrink = std::min(1.0F, room / labels_w);
@@ -1884,13 +1862,13 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       std::vector<std::string> focus_row;
       for (const FrameLimitChoice& spec : kFrameLimitChoices) {
         const float choice_w =
-            measure_text(btn_style, spec.label, f.text) * shrink + 2.0F * choice_pad + spare;
-        WidgetBox button = sheet_button(f, std::string(spec.id), spec.label,
+            measure_text(btn_style, f.tr(spec.label), f.text) * shrink + 2.0F * choice_pad + spare;
+        WidgetBox button = sheet_button(f, std::string(spec.id), f.tr(spec.label),
                                         {choice_x, track_rect.y, choice_w, btn_h}, btn_style,
                                         ColorRgba{0, 0, 0, 0}, choice_pad, radius,
                                         state.frame_limit_fps == spec.fps);
         choice_x += choice_w;
-        button.accessible_label = "Frame limit, " + std::string(spec.label);
+        button.accessible_label = f.tr(words::kFrameLimitChoice, {f.tr(spec.label)});
         button.clip_rect = content_rect;
         f.add(std::move(button));
         focus_row.emplace_back(spec.id);
@@ -1941,14 +1919,14 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     bool selected = false;
   };
   const bool microphone =
-      !state.demo_mode && sound_source_name(state.audio_source_label) == "microphone";
+      !state.demo_mode && sound_source(state.audio_source_label) == SoundSource::Microphone;
   const bool device = !state.demo_mode && !microphone;
   std::vector<Option> options;
   if (pointer) {
     options.push_back({
         .id = "sound_device_0",
-        .title = "System default",
-        .subtitle = "Current output device",
+        .title = std::string(f.tr(words::kSystemDefault)),
+        .subtitle = std::string(f.tr(words::kSystemDefaultAbout)),
         .selected = device && state.output_device.empty(),
     });
     for (std::size_t i = 0; i < state.audio_output_devices.size(); ++i) {
@@ -1956,30 +1934,30 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
       options.push_back({
           .id = "sound_device_" + std::to_string(i + 1U),
           .title = dev.label,
-          .subtitle = "Output device",
+          .subtitle = std::string(f.tr(words::kOutputDevice)),
           .selected = device && state.output_device == dev.id,
       });
     }
   } else {
     options.push_back({
         .id = "sound_device_0",
-        .title = "This device",
-        .subtitle = "Whatever is playing on this device",
+        .title = std::string(f.tr(words::kThisDevice)),
+        .subtitle = std::string(f.tr(words::kThisDeviceAbout)),
         .selected = device,
     });
   }
   if (state.microphone_supported) {
     options.push_back({
         .id = "sound_microphone",
-        .title = "Microphone",
-        .subtitle = "Listens through the mic",
+        .title = std::string(f.tr(words::kMicrophone)),
+        .subtitle = std::string(f.tr(words::kMicrophoneAbout)),
         .selected = microphone,
     });
   }
   options.push_back({
       .id = "sound_demo_beat",
-      .title = "Demo beat",
-      .subtitle = "Built-in 120 BPM test beat",
+      .title = std::string(f.tr(words::kDemoBeat)),
+      .subtitle = std::string(f.tr(words::kDemoBeatAbout)),
       .selected = state.demo_mode,
   });
 

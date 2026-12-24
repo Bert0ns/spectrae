@@ -21,16 +21,26 @@ The mockups in [`mockups/`](mockups/) show the intended look. Where a mockup and
 
 Use these words in the UI. Do not use the internal names on screen.
 
-| On screen | In code today | Meaning |
-|---|---|---|
-| Visual | preset | One MilkDrop preset or native scene |
-| Stay / Stay on this visual | lock | Stop changing by itself |
-| Like, Liked | favorite | Saved; also picked more often (`SchedulerConfig::favorite_weight`) |
-| Never show this preset again, Hidden | ban | Excluded until restored. The one text that says preset, as the maintainer chose |
-| Library | preset drawer | All visuals |
-| Mood: Calm, Flow, Wild | `Mood` | Group by measured motion |
-| What plays next | `PlaybackPool` | The pool automatic changes pick from |
-| Music, song | `IMediaControl` | What another app is playing, never a visual |
+| On screen | In Italian | In code today | Meaning |
+|---|---|---|---|
+| Visual | Visual (masculine, the same in the plural) | preset | One MilkDrop preset or native scene |
+| Stay / Stay on this visual, Staying | Resta / Resta su questo visual, Fermo | lock | Stop changing by itself |
+| Like, Liked | Mi piace | favorite | Saved; also picked more often (`SchedulerConfig::favorite_weight`) |
+| Never show this preset again, Hidden | Non mostrare più questo visual, Nascosti | ban | Excluded until restored. The one English text that says preset, as the maintainer chose |
+| Library | Libreria | preset drawer | All visuals |
+| Mood: Calm, Flow, Wild | Ritmo: Calmi, Fluidi, Scatenati | `Mood` | Group by measured motion |
+| What plays next | Prossimi visual | `PlaybackPool` | The pool automatic changes pick from |
+| Music, song | Musica, brano | `IMediaControl` | What another app is playing, never a visual |
+
+### Languages
+
+The app is in Italian when the system's first language is Italian, of any region, and in English otherwise. It has no setting for it. A new system language applies at once on Android and Windows, except to a message already on screen, and at the next start on Linux.
+
+This document quotes the English texts. All texts are in [`ui/include/ui/words.hpp`](../../ui/include/ui/words.hpp), both languages side by side ([ADR-0010](../adr/0010-ui-language-in-the-source.md)). Rules for a new one:
+
+- Write the whole sentence in both languages, with placeholders for names and numbers, and a singular and a plural where a number is shown.
+- Italian is informal (tu), short, and has no English word where a common Italian one exists. It is about a quarter longer: shorten the words before the layout cuts them.
+- Names of visuals and authors, license texts, logs, and command-line output are not translated.
 
 ## Units
 
@@ -367,6 +377,7 @@ Same as the bar layout, plus: hover lightens a button to `rgba(255, 255, 255, 0.
 ## Quality gates
 
 - `./x gallery` covers phone portrait (360 and 320 wide), phone landscape, foldable, desktop, and TV, plus phone portrait at text scale 1.3, with zero violations: no text overflow, contrast, touch targets of at least 48 dp, focus reachability, TV safe area.
+- The gallery repeats the screens with the most words in Italian. A unit test lays out every scene in Italian at every size, and at text scale 1.3 also on the 320 wide phone and in landscape: nothing overflows or overlaps, and no text of the app is cut.
 - Every control has an accessible label in the widget model, even when it shows only an icon. The app draws its own UI; on Android the screen reader bridge exposes these labels to TalkBack (see [`docs/design.md`](../design.md)).
 - Showing or updating the overlay never drops a frame on the reference phone (Samsung SM-F966B).
 

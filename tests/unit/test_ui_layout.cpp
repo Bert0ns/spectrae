@@ -97,7 +97,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 56);
+  REQUIRE(scenes.size() == 68);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -584,7 +584,8 @@ TEST_CASE("every message fits on every screen, and Hidden and Restored offer Und
       CHECK(layout.widgets[1].label == ui::message_text(state, mode));
     }
   }
-  CHECK(ui::message_text(UiMessage::FirstRunHint, InputMode::Pointer) == "Click for controls");
+  CHECK(ui::message_text(UiMessage::FirstRunHint, InputMode::Pointer, ui::Language::English) ==
+        "Click for controls");
 }
 
 TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme][raster]") {
@@ -1608,7 +1609,7 @@ TEST_CASE("the mood button keeps its two parts apart", "[ui][layout][mood]") {
       CHECK(dot.x + dot.w <= detail.x);
       CHECK(widget(layout, "mood_separator")->label.empty());
     }
-    CHECK(widget(layout, "mood")->accessible_label == "What plays next: Everything, next in 13 s");
+    CHECK(widget(layout, "mood")->accessible_label == "What plays next: Everything");
   }
 }
 
@@ -2301,8 +2302,9 @@ TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][la
       CHECK(choice.fps == core::kFrameLimits[i]);
       const auto button = widget(top, choice.id);
       REQUIRE(button.has_value());
-      CHECK(button->label == choice.label); // Not cut short.
-      CHECK(button->accessible_label == "Frame limit, " + std::string(choice.label));
+      CHECK(button->label == choice.label.in(ui::Language::English)); // Not cut short.
+      CHECK(button->accessible_label ==
+            "Frame limit, " + std::string(choice.label.in(ui::Language::English)));
       CHECK(button->rect.x >= right_edge - 0.5F);
       // One text size for all, also where they shrink.
       CHECK(button->text_density ==

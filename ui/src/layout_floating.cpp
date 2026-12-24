@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -10,10 +11,10 @@
 namespace spectrae::ui::detail {
 namespace {
 
-std::string tooltip_text(const WidgetBox& widget) {
+std::string tooltip_text(const Frame& f, const WidgetBox& widget) {
   const std::string_view id = widget.id;
-  const std::string_view key = id == "prev"              ? "Left"
-                               : id == "next"            ? "Right"
+  const std::string_view key = id == "prev"              ? f.tr(words::kKeyLeft)
+                               : id == "next"            ? f.tr(words::kKeyRight)
                                : id == "play_pause_lock" ? "L"
                                : id == "favorite"        ? "V"
                                : id == "presets_drawer"  ? "D"
@@ -24,43 +25,60 @@ std::string tooltip_text(const WidgetBox& widget) {
                                : id == "hide"            ? "B"
                                : id == "undo"            ? "Z"
                                                          : "";
-  std::string text = id == "mood"           ? "What plays next"
-                     : widget.label.empty() ? widget.accessible_label
-                                            : widget.label;
-  if (!text.empty() && !key.empty()) {
-    text += " (" + std::string(key) + ")";
+  const std::string_view text = id == "mood"           ? f.tr(words::kWhatPlaysNext)
+                                : widget.label.empty() ? std::string_view(widget.accessible_label)
+                                                       : std::string_view(widget.label);
+  return text.empty() || key.empty() ? std::string(text) : f.tr(words::kTooltipKey, {text, key});
+}
+
+const Phrase& sound_source_name(SoundSource source) {
+  switch (source) {
+  case SoundSource::Microphone:
+    return words::kSourceMicrophone;
+  case SoundSource::DemoBeat:
+    return words::kSourceDemo;
+  case SoundSource::AudioFile:
+    return words::kSourceFile;
+  case SoundSource::System:
+    return words::kSourceSystem;
+  case SoundSource::None:
+    break;
   }
-  return text;
+  return words::kSourceNone;
 }
 
 } // namespace
 
-// The words for the host's name of the capture in use.
-std::string_view sound_source_name(std::string_view label) {
+SoundSource sound_source(std::string_view label) {
   const auto has = [label](std::string_view word) {
     return label.find(word) != std::string_view::npos;
   };
   if (has("MICROPHONE")) {
-    return "microphone";
+    return SoundSource::Microphone;
   }
   if (has("SYNTHETIC")) {
-    return "demo beat";
+    return SoundSource::DemoBeat;
   }
   if (has(".WAV")) {
-    return "audio file";
+    return SoundSource::AudioFile;
   }
   if (has("PULSE") || has("WASAPI") || has("VISUALIZER")) {
-    return "system sound";
+    return SoundSource::System;
   }
-  return "no sound";
+  return SoundSource::None;
 }
 
 std::string format_performance_line(const UiState& state) {
-  char numbers[48];
-  std::snprintf(numbers, sizeof(numbers), "%d fps, scale %.2f, ",
-                static_cast<int>(std::lround(state.fps)),
-                static_cast<double>(state.internal_scale));
-  return numbers + std::string(sound_source_name(state.audio_source_label));
+  char number[16];
+  std::snprintf(number, sizeof(number), "%.2f", static_cast<double>(state.internal_scale));
+  std::string scale = number;
+  if (const std::size_t point = scale.find('.'); point != std::string::npos) {
+    scale.replace(point, 1U, words::kDecimalPoint.in(state.language));
+  }
+  return words::kPerformanceLine.in(
+      state.language,
+      {std::to_string(std::lround(state.fps)), scale,
+       sound_source_name(sound_source(state.audio_source_label)).in(state.language)});
 }
 
 void layout_performance(Frame& f) {
@@ -123,7 +141,8 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   const float height = message_height(f);
   const float room = std::max(0.0F, area.w - f.px(16.0F));
   const float undo_w =
-      undo ? std::max(f.px(64.0F), std::ceil(measure_text(style, "Undo", f.text)) + 2.0F * pad)
+      undo ? std::max(f.px(64.0F),
+                      std::ceil(measure_text(style, f.tr(words::kUndo), f.text)) + 2.0F * pad)
            : 0.0F;
   // The focus outline around Undo, always shown on TV, stands clear of the words.
   const float undo_gap = undo && f.form == FormFactor::Tv ? f.px(12.0F) : 0.0F;
@@ -148,8 +167,9 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
   f.add(text_box("message_text", text, {pane.x + pad, pane.y, text_w, height}, f.theme.ink, style,
                  density));
   if (undo) {
-    WidgetBox button = text_box("undo", "Undo", {pane.x + pane.w - undo_w, pane.y, undo_w, height},
-                                f.theme.accent_text, style, f.text, true);
+    WidgetBox button =
+        text_box("undo", f.tr(words::kUndo), {pane.x + pane.w - undo_w, pane.y, undo_w, height},
+                 f.theme.accent_text, style, f.text, true);
     button.passive = false;
     button.focusable = true;
     button.touch_target = true;
@@ -202,7 +222,7 @@ void layout_tooltip(Frame& f) {
   if (it == widgets.end()) {
     return;
   }
-  const std::string text = tooltip_text(*it);
+  const std::string text = tooltip_text(f, *it);
   if (text.empty()) {
     return;
   }
