@@ -121,3 +121,16 @@ if(SPECTRAE_ENABLE_PROJECTM)
     )
   endif()
 endif()
+
+# The pictures of the README, the website, the Play listing, and the UI spec (./x screenshots).
+if(SPECTRAE_ENABLE_HEADLESS_EGL AND SPECTRAE_ENABLE_PROJECTM)
+  add_executable(spectrae_screenshots
+    src/runtime.cpp
+    src/screenshots.cpp
+  )
+  get_target_property(_definitions spectrae_desktop COMPILE_DEFINITIONS)
+  target_compile_definitions(spectrae_screenshots PRIVATE ${_definitions})
+  target_include_directories(spectrae_screenshots SYSTEM PRIVATE "${stb_image_write_SOURCE_DIR}")
+  get_target_property(_libraries spectrae_desktop LINK_LIBRARIES)
+  target_link_libraries(spectrae_screenshots PRIVATE ${_libraries})
+endif()

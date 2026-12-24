@@ -147,7 +147,7 @@ main, footer { max-width: 1200px; margin: 0 auto; padding-inline: var(--gutter);
 section { padding-top: clamp(4rem, 8vw, 7rem); }
 .intro { max-width: 42rem; margin-bottom: 2rem; }
 
-.shots img, .library img { width: 100%; border: 1px solid var(--line); border-radius: 16px; }
+.shots img { width: 100%; border: 1px solid var(--line); border-radius: 16px; }
 .shots { display: grid; gap: 1.5rem; }
 .shot-tall { width: min(100%, 300px); justify-self: center; }
 
