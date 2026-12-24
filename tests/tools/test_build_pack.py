@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -354,6 +355,20 @@ class PackThumbnailTest(unittest.TestCase):
         )
         self.assertTrue((self.out_dir / own["thumbnail"]).is_file())
 
+    def test_a_flash_override_only_raises_the_measured_value(self) -> None:
+        self.owned = ["Spectrae - Mine"]
+        self.build(self.fake_render)
+        before = self.read_manifest()
+        own = next(p for p in before if p["name"] == "Spectrae - Mine")
+        self.assertEqual(own["flashes_per_second"], 2)
+        for override, expected in ((4, 4), (1, 2)):
+            with mock.patch.dict(PACK.MIN_FLASHES_PER_SECOND, {own["id"]: override}):
+                self.build(self.fake_render)
+            changed = own | {"flashes_per_second": expected}
+            self.assertEqual(
+                self.read_manifest(), [changed if p["id"] == own["id"] else p for p in before]
+            )
+
     def test_exclude_reuses_the_committed_pack(self) -> None:
         self.owned = ["Spectrae - Mine"]
         self.build(self.fake_render)
@@ -435,6 +450,15 @@ class CommittedPackTest(unittest.TestCase):
         version = (pack / "pack_version.txt").read_text(encoding="utf-8").strip()
         files = {rel: (pack / rel).read_bytes() for rel in listed}
         self.assertEqual(version, PACK.compute_pack_version(files))
+
+    def test_flash_overrides_are_applied(self) -> None:
+        pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"
+        presets = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))["presets"]
+        flashes = {p["id"]: p["flashes_per_second"] for p in presets}
+        for preset_id, least in PACK.MIN_FLASHES_PER_SECOND.items():
+            # A missing id means the preset changed or left the pack: update or drop its override.
+            self.assertIn(preset_id, flashes)
+            self.assertGreaterEqual(flashes[preset_id], least)
 
     def test_every_own_preset_ships(self) -> None:
         pack = REPO_ROOT / "hosts" / "android" / "app" / "src" / "main" / "assets" / "presets"

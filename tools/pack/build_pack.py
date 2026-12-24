@@ -160,6 +160,15 @@ NAMED_AUTHORS = {
 }
 
 
+# Flash counts, by preset id, for presets whose flashes triage undercounts. Triage plays one random
+# seed at 60 fps; list a preset here when another seed or frame rate gave more, with the highest
+# count seen. This only ever raises the measured value.
+MIN_FLASHES_PER_SECOND = {
+    # Triage counts 1, `./x framerate` counted 4 at 120 fps, and it varies a lot between seeds.
+    "presets/EVET_Esotic_Krash_-_Rolly_Poly_6f5e40d5": 4,
+}
+
+
 def preset_author(display_name: str) -> str:
     """The part before the first " - ", else the one in NAMED_AUTHORS, else ""."""
     author, separator, _title = display_name.removeprefix("$$$ ").partition(" - ")
@@ -444,7 +453,9 @@ def build_pack(
         if src_path in owned:
             item["license"] = OWNED_LICENSE
         if entry.get("flashes_per_second") is not None:
-            item["flashes_per_second"] = int(entry["flashes_per_second"])
+            item["flashes_per_second"] = max(
+                int(entry["flashes_per_second"]), MIN_FLASHES_PER_SECOND.get(item["id"], 0)
+            )
         manifest_presets.append(item)
     manifest_presets.sort(key=lambda item: item["id"])
 
