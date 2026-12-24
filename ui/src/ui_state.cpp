@@ -17,13 +17,19 @@ float text_density(const Viewport& viewport) noexcept {
 
 namespace {
 
-// Narrower viewports use the dock layout, whose library and settings fill the screen.
+// Narrower viewports use the dock layout, whose settings fill the screen.
 constexpr float kWideDockMinWidthDp = 600.0F;
+// Shorter ones keep the full-screen library: a quarter of them would show little of the visual.
+constexpr float kDrawerMinHeightDp = 480.0F;
 constexpr int kMaxCountdownSeconds = 90;
 
-} // namespace
-
-namespace {
+// Whether the width inside the insets is that of the dock layout.
+bool narrow(const Viewport& viewport) {
+  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
+  const float width =
+      static_cast<float>(viewport.width) - viewport.insets.left - viewport.insets.right;
+  return width / density < kWideDockMinWidthDp;
+}
 
 // The number that makes up the rest of `id` after `prefix`.
 std::optional<std::size_t> index_after(std::string_view id, std::string_view prefix) noexcept {
@@ -41,6 +47,13 @@ std::optional<std::size_t> index_after(std::string_view id, std::string_view pre
 
 } // namespace
 
+bool library_is_drawer(const Viewport& viewport) {
+  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
+  const float height =
+      static_cast<float>(viewport.height) - viewport.insets.top - viewport.insets.bottom;
+  return !viewport.is_tv && narrow(viewport) && height / density >= kDrawerMinHeightDp;
+}
+
 bool covers_visual(UiScreen screen, const Viewport& viewport) {
   if (screen == UiScreen::FirstRun) {
     return true;
@@ -48,12 +61,12 @@ bool covers_visual(UiScreen screen, const Viewport& viewport) {
   if (viewport.is_tv) {
     return screen == UiScreen::Library;
   }
-  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
-  const float width =
-      static_cast<float>(viewport.width) - viewport.insets.left - viewport.insets.right;
-  const bool tall = screen == UiScreen::Library || screen == UiScreen::Settings ||
-                    screen == UiScreen::About || screen == UiScreen::License;
-  return tall && width / density < kWideDockMinWidthDp;
+  if (screen == UiScreen::Library) {
+    return narrow(viewport) && !library_is_drawer(viewport);
+  }
+  return (screen == UiScreen::Settings || screen == UiScreen::About ||
+          screen == UiScreen::License) &&
+         narrow(viewport);
 }
 
 Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,

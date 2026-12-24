@@ -46,6 +46,9 @@ inline constexpr float kShortHeightDp = 480.0F;
 // A fill behind other widgets.
 [[nodiscard]] WidgetBox fill_box(std::string id, Rect rect, ColorRgba color, float radius);
 
+// The upper edge of the library where it is a drawer (library_is_drawer()).
+[[nodiscard]] float drawer_top(const Viewport& viewport);
+
 // A focusable touch target, `label` said but not drawn. It turns white while it shows the focus.
 [[nodiscard]] WidgetBox button_box(std::string id, std::string label, Rect rect, ColorRgba fg,
                                    float radius);

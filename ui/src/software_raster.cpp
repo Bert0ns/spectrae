@@ -514,9 +514,8 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
                command);
   };
   for (const DrawCmd& command : draw_list.commands) {
-    const Reveal reveal =
-        reveal_of(surface_of(command), inputs.animation.reveals, draw_list.slide_distance);
-    if (reveal.opacity < 1.0F) {
+    const Reveal reveal = reveal_of(surface_of(command), inputs.animation.reveals, draw_list);
+    if (reveal.opacity < 1.0F || reveal.offset != 0.0F) {
       draw_any(apply_reveal(command, reveal));
     } else {
       draw_any(command);

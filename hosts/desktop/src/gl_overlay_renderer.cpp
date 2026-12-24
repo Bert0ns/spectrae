@@ -866,7 +866,7 @@ void GlOverlayRenderer::draw(const ui::AnimationValues& animation) {
     std::array<GLfloat, 2U * ui::kSurfaceCount> reveals{};
     for (std::size_t i = 0; i < ui::kSurfaceCount; ++i) {
       const ui::Reveal reveal =
-          ui::reveal_of(static_cast<ui::Surface>(i), animation.reveals, r.list.slide_distance);
+          ui::reveal_of(static_cast<ui::Surface>(i), animation.reveals, r.list);
       reveals[2U * i] = reveal.opacity;
       reveals[2U * i + 1U] = reveal.offset;
     }

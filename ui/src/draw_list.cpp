@@ -35,13 +35,17 @@ Surface surface_of(const DrawCmd& command) noexcept {
   return std::visit([](const auto& cmd) { return cmd.surface; }, command);
 }
 
-Reveal reveal_of(Surface surface, const Reveals& reveals, float slide_distance) noexcept {
+Reveal reveal_of(Surface surface, const Reveals& reveals, const DrawList& list) noexcept {
   if (surface == kStill || surface >= kSurfaceCount) {
     return {};
   }
   const float value = held(reveals[surface]);
+  if (surface == list.drawer) {
+    return {.opacity = 1.0F, .offset = std::round((1.0F - value) * list.drawer_distance)};
+  }
   const bool slides = surface < kUiScreenCount;
-  return {.opacity = value, .offset = slides ? std::round((1.0F - value) * slide_distance) : 0.0F};
+  return {.opacity = value,
+          .offset = slides ? std::round((1.0F - value) * list.slide_distance) : 0.0F};
 }
 
 DrawCmd apply_reveal(DrawCmd command, const Reveal& reveal) {
