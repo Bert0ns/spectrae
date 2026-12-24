@@ -155,9 +155,12 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
       }
       const float cx = widget.rect.x + widget.rect.w * 0.5F;
       const float cy = widget.rect.y + widget.rect.h * 0.5F;
-      const auto target = std::find_if(targets.rbegin(), targets.rend(), [cx, cy](const auto* w) {
-        return contains(w->rect, cx, cy);
-      });
+      // A row or card scrolled away under the header is not what the title is drawn on.
+      const bool fixed = !widget.clip_rect.has_value();
+      const auto target =
+          std::find_if(targets.rbegin(), targets.rend(), [cx, cy, fixed](const auto* w) {
+            return !(fixed && w->clip_rect.has_value()) && contains(w->rect, cx, cy);
+          });
       if (target != targets.rend()) {
         continue; // The target's own label already names what is drawn on it.
       }

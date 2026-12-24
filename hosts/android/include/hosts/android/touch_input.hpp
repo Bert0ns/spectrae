@@ -100,8 +100,8 @@ struct GestureThresholds {
 class TouchTracker {
 public:
   // A stroke from a system edge is never a swipe: Android's Home and Back gestures start there.
-  // With `pulls_drawer`, a stroke in the library that sets out downwards moves the drawer instead
-  // of the grid, until the finger lifts.
+  // With `pulls_drawer`, a stroke in a sheet that sets out downwards moves the drawer instead
+  // of its content, until the finger lifts.
   void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns, TouchTarget target,
             float density, bool from_system_edge = false, bool pulls_drawer = false,
             const GestureThresholds& thresholds = {});

@@ -154,14 +154,15 @@ RgbaImage picture(std::uint32_t width, std::uint32_t height) {
 
 // One test per viewport: together they take minutes on a software GPU, so CTest runs them in
 // parallel and its time limit applies to each.
-constexpr std::size_t kViewportCount = 7;
+constexpr std::size_t kViewportCount = 9;
 
 TEST_CASE("The gallery scenes are compared in every viewport", "[render][overlay]") {
   CHECK(ui::default_viewports().size() == kViewportCount);
 }
 
 TEMPLATE_TEST_CASE_SIG("GlOverlayRenderer draws the gallery scenes like the software renderer",
-                       "[render][overlay]", ((std::size_t Index), Index), 0, 1, 2, 3, 4, 5, 6) {
+                       "[render][overlay]", ((std::size_t Index), Index), 0, 1, 2, 3, 4, 5, 6, 7,
+                       8) {
   // Rounding to 8 bits happens once on the GPU and in several steps in software.
   constexpr int kTolerance = 3;
   static_assert(Index < kViewportCount);
@@ -242,8 +243,7 @@ TEST_CASE("GlOverlayRenderer draws every kind of command like the software rende
   images.images["small"] = picture(20, 30);
   DrawList list = every_command();
   list.slide_distance = 18.0F;
-  list.drawer = ui::panel_surface(ui::UiScreen::Library);
-  list.drawer_distance = 0.75F * static_cast<float>(list.height);
+  list.drawers[ui::panel_surface(ui::UiScreen::Library)] = 0.75F * static_cast<float>(list.height);
   const ui::Surface surface = GENERATE(
       ui::kStill, ui::panel_surface(ui::UiScreen::About), ui::panel_surface(ui::UiScreen::Library),
       ui::message_surface(ui::UiScreen::Controls), ui::message_surface(ui::UiScreen::About));

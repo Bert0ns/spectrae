@@ -20,15 +20,24 @@ constexpr std::array<LibraryFilter, 6> kLibraryFilters{
     LibraryFilter::Flow, LibraryFilter::Wild,  LibraryFilter::Hidden,
 };
 
-constexpr std::size_t kGridColumns = 2;
+// A side panel shows two columns of cards, a drawer as many of at least this width as fit.
+constexpr std::size_t kMinGridColumns = 2;
+constexpr float kMinCardWidthDp = 190.0F;
 // Tallest side panel in the wide dock, so that its header stays within reach of the controls.
 constexpr float kWideDockPanelMaxHeightDp = 600.0F;
 // Side panel on TV, wide enough for a Settings row in the TV type sizes.
 constexpr float kTvPanelWidthDp = 520.0F;
 // Narrowest chip strip that may share the header row of a short library.
 constexpr float kMinInlineChipsWidthDp = 160.0F;
-// The part of the screen's height the library covers where it is a drawer.
+// A drawer covers at most this part of the screen's height. On a low screen it covers more, to have
+// kDrawerRoomDp for its content, but leaves kDrawerStripDp of the visual, where a message fits, as
+// long as it is not lower than kDrawerMinHeightDp itself.
 constexpr float kDrawerHeight = 0.75F;
+constexpr float kDrawerRoomDp = 480.0F;
+constexpr float kDrawerStripDp = 64.0F;
+constexpr float kDrawerMinHeightDp = 280.0F;
+// Rows and texts stay this wide, padding included, in the middle of a wider drawer.
+constexpr float kDrawerColumnDp = 560.0F;
 
 std::string_view sheet_title(const UiState& state) {
   const Language language = state.language;
@@ -59,6 +68,18 @@ std::string_view sheet_title(const UiState& state) {
   return "";
 }
 
+bool is_drawer(const Frame& f) {
+  return ui::is_drawer(f.state.screen, f.result.viewport, f.result.input_mode);
+}
+
+// The upper edge of the tallest drawer.
+float drawer_top(const Frame& f) {
+  const float roomy = f.safe.h - f.px(kDrawerRoomDp);
+  const float strip = std::clamp(f.safe.h - f.px(kDrawerMinHeightDp), 0.0F, f.px(kDrawerStripDp));
+  const float share = static_cast<float>(f.result.viewport.height) * (1.0F - kDrawerHeight);
+  return std::round(std::max(f.safe.y, std::min(share, f.safe.y + std::max(roomy, strip))));
+}
+
 // Where a sheet may go: all of it for the tall ones, its bottom for the short ones.
 Rect sheet_area(const Frame& f) {
   const UiScreen screen = f.state.screen;
@@ -69,11 +90,11 @@ Rect sheet_area(const Frame& f) {
     const float width = std::min(f.px(kTvPanelWidthDp), f.safe.w);
     return {f.safe.x + f.safe.w - width, f.safe.y, width, f.safe.h};
   }
+  if (is_drawer(f)) {
+    const float top = drawer_top(f);
+    return {f.safe.x, top, f.safe.w, std::max(0.0F, f.safe.y + f.safe.h - top)};
+  }
   if (f.form == FormFactor::Dock) {
-    if (screen == UiScreen::Library && library_is_drawer(f.result.viewport)) {
-      const float top = drawer_top(f.result.viewport);
-      return {f.safe.x, top, f.safe.w, std::max(0.0F, f.safe.y + f.safe.h - top)};
-    }
     return f.safe;
   }
   // A panel on the right, with the visual running beside it.
@@ -89,6 +110,24 @@ Rect sheet_area(const Frame& f) {
           height};
 }
 
+// The part of a sheet its rows and texts take.
+Rect sheet_column(const Frame& f, Rect sheet) {
+  if (is_drawer(f)) {
+    const float width = std::min(sheet.w, f.px(kDrawerColumnDp));
+    sheet.x += (sheet.w - width) * 0.5F;
+    sheet.w = width;
+  }
+  return sheet;
+}
+
+// The gap above a sheet's header, in a drawer with room for the handle.
+float header_pad(const Frame& f, float pad) {
+  if (is_drawer(f)) {
+    return f.px(is_short(f) ? 14.0F : 20.0F);
+  }
+  return is_short(f) ? f.px(8.0F) : pad;
+}
+
 TextStyle header_style(const Frame& f) {
   if (f.form == FormFactor::Tv) {
     return TextStyle::TvRowTitle;
@@ -100,11 +139,6 @@ TextStyle header_style(const Frame& f) {
 }
 
 } // namespace
-
-float drawer_top(const Viewport& viewport) {
-  return std::max(std::round(static_cast<float>(viewport.height) * (1.0F - kDrawerHeight)),
-                  viewport.insets.top);
-}
 
 // Greedily wraps `text` on spaces into lines fitting `max_width` pixels.
 std::vector<std::string> wrap_lines(TextStyle style, std::string_view text, float max_width,
@@ -599,27 +633,37 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
 
 // The fill behind a sheet. Returns the part of the screen it covers.
 Rect add_sheet_panel(Frame& f, std::string id, const Rect& sheet) {
-  const bool full_screen = covers_visual(f.state.screen, f.result.viewport);
-  const float radius = full_screen ? 0.0F : f.px(f.theme.radius_panel);
-  if (f.form == FormFactor::Dock && !full_screen) {
-    // A bottom sheet runs into the screen's edge, below the insets too: its rounded lower corners
-    // are past it, so no visual shows around them.
+  const float radius = f.px(f.theme.radius_panel);
+  if (is_drawer(f)) {
+    // A drawer runs into the screen's edge, below the insets too: its rounded lower corners are
+    // past it, so no visual shows around them.
     const float width = static_cast<float>(f.result.viewport.width);
     const float height = static_cast<float>(f.result.viewport.height);
     WidgetBox panel = fill_box(std::move(id), {0.0F, sheet.y, width, height - sheet.y + radius},
                                f.theme.solid, radius);
     panel.clip_rect = Rect{0.0F, 0.0F, width, height};
     f.add(std::move(panel));
-    return {0.0F, sheet.y, width, height - sheet.y};
+    const float handle_w = f.px(36.0F);
+    const float handle_h = f.px(4.0F);
+    WidgetBox handle = fill_box("drawer_handle",
+                                {sheet.x + (sheet.w - handle_w) * 0.5F,
+                                 sheet.y + f.px(is_short(f) ? 5.0F : 8.0F), handle_w, handle_h},
+                                f.theme.ink_secondary, handle_h * 0.5F);
+    handle.passive = true;
+    f.add(std::move(handle));
+    f.result.drawer_rect = {0.0F, sheet.y, width, height - sheet.y};
+    return f.result.drawer_rect;
   }
   f.add(fill_box(std::move(id), sheet, f.theme.solid, radius));
   return sheet;
 }
 
-void add_sheet_chrome(Frame& f, const Rect& sheet, float pad, float header_h, float gap,
-                      TextStyle title_style) {
-  add_sheet_panel(f, "sheet_panel", sheet);
-  add_sheet_header(f, sheet, pad, pad, header_h, gap, title_style, "sheet_header");
+Rect add_sheet_chrome(Frame& f, std::string id, const Rect& sheet, float pad, float pad_top,
+                      float header_h, float gap, TextStyle title_style) {
+  const Rect panel = add_sheet_panel(f, std::move(id), sheet);
+  add_sheet_header(f, sheet_column(f, sheet), pad, pad_top, header_h, gap, title_style,
+                   "sheet_header");
+  return panel;
 }
 
 // A full-width button centered on one line of text.
@@ -657,6 +701,7 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const Rect area = sheet_area(f);
   const bool compact_y = area.h < f.px(390.0F);
   const float pad = f.px(compact_y ? 14.0F : 16.0F);
+  const float pad_top = is_drawer(f) ? header_pad(f, pad) : pad;
   const float gap = f.px(compact_y ? 10.0F : 12.0F);
   const float card_gap = f.px(10.0F);
   const TextStyle title_style = header_style(f);
@@ -665,7 +710,8 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const TextStyle pace_label_style = tv ? TextStyle::TvCardName : TextStyle::Label;
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float btn_h = std::max(f.px(48.0F), f.line(btn_style) + f.px(16.0F));
-  const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
+  const Rect column = sheet_column(f, area);
+  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
   struct PaceSpec {
     std::string_view id;
     std::string_view label;
@@ -690,16 +736,16 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   const float pace_label_gap = f.px(8.0F);
   const float card_w = std::max(f.px(48.0F), (inner_w - 2.0F * card_gap) / 3.0F);
   const float fixed_h =
-      2.0F * pad + header_h + gap + gap + btn_h + gap + pace_label_h + pace_label_gap + btn_h;
+      pad_top + pad + header_h + gap + gap + btn_h + gap + pace_label_h + pace_label_gap + btn_h;
   const float max_card_h = std::max(f.px(56.0F), area.h - fixed_h);
   const float card_h = std::clamp(card_w, f.px(56.0F), max_card_h);
   const float height = std::min(area.h, fixed_h + card_h);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
 
-  add_sheet_chrome(f, sheet, pad, header_h, card_gap, title_style);
+  add_sheet_chrome(f, "sheet_panel", sheet, pad, pad_top, header_h, card_gap, title_style);
 
-  const float item_x = sheet.x + pad;
-  const float card_y = sheet.y + pad + header_h + gap;
+  const float item_x = column.x + pad;
+  const float card_y = sheet.y + pad_top + header_h + gap;
   const float radius_card = f.px(f.theme.radius_card);
 
   struct MoodCardSpec {
@@ -807,7 +853,6 @@ Rect layout_library(Frame& f) {
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
   const Rect sheet = sheet_area(f);
-  const bool drawer = library_is_drawer(f.result.viewport);
 
   const TextStyle title_style = header_style(f);
   const TextStyle name_style = tv ? TextStyle::TvCardName : TextStyle::Label;
@@ -815,7 +860,7 @@ Rect layout_library(Frame& f) {
   const TextStyle chip_style = TextStyle::Label;
   const bool compact = is_short(f);
   const float pad = f.px(16.0F);
-  const float pad_top = compact ? f.px(8.0F) : drawer ? f.px(20.0F) : pad; // Below the handle.
+  const float pad_top = header_pad(f, pad);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float header_gap = f.px(10.0F);
   const float section_gap = f.px(compact ? 8.0F : 12.0F);
@@ -865,10 +910,14 @@ Rect layout_library(Frame& f) {
       std::isfinite(state.library_chip_scroll_offset) ? state.library_chip_scroll_offset : 0.0F;
   const float chip_scroll = std::clamp(raw_chip_scroll, 0.0F, chips_max_scroll);
 
-  // 2-column 16:9 card metrics.
+  // 16:9 card metrics.
   const float col_gap = f.px(12.0F);
+  const auto fitting =
+      static_cast<std::size_t>((inner_w + col_gap) / (f.px(kMinCardWidthDp) + col_gap));
+  const std::size_t columns = is_drawer(f) ? std::max(kMinGridColumns, fitting) : kMinGridColumns;
   const float row_gap = f.px(compact ? 10.0F : 16.0F);
-  const float card_w = std::max(0.0F, (inner_w - col_gap) / static_cast<float>(kGridColumns));
+  const float card_w = std::max(0.0F, inner_w - static_cast<float>(columns - 1U) * col_gap) /
+                       static_cast<float>(columns);
   const float thumb_h = card_w * 9.0F / 16.0F;
   const float text_gap = f.px(6.0F);
   const float name_h = f.line(name_style);
@@ -886,7 +935,7 @@ Rect layout_library(Frame& f) {
   const float grid_h = std::max(0.0F, sheet.y + sheet.h - grid_y);
   const Rect grid_rect{content_x, grid_y, inner_w, grid_h};
 
-  const std::size_t row_count = (filtered_count + kGridColumns - 1U) / kGridColumns;
+  const std::size_t row_count = (filtered_count + columns - 1U) / columns;
   const float content_h =
       row_count > 0U ? static_cast<float>(row_count) * row_stride - row_gap + pad : 0.0F;
   const float max_scroll = std::max(0.0F, content_h - grid_h);
@@ -898,16 +947,6 @@ Rect layout_library(Frame& f) {
   Rect panel_rect = sheet;
   if (sheet.h > 0.0F) {
     panel_rect = add_sheet_panel(f, "library_panel", sheet);
-    if (drawer) {
-      const float handle_w = f.px(36.0F);
-      const float handle_h = f.px(4.0F);
-      WidgetBox handle = fill_box(
-          "library_handle",
-          {sheet.x + (sheet.w - handle_w) * 0.5F, sheet.y + f.px(8.0F), handle_w, handle_h},
-          f.theme.ink_secondary, handle_h * 0.5F);
-      handle.passive = true;
-      f.add(std::move(handle));
-    }
     add_sheet_header(f, sheet, pad, pad_top, row_h, header_gap, title_style, "library_header");
   }
   // With the chips between them, the title ends at its text and Close is read after the chips.
@@ -961,7 +1000,7 @@ Rect layout_library(Frame& f) {
                        f.theme.raised, chip_pad_x, chip_h * 0.5F, false));
   }
 
-  // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
+  // Virtualized grid: lay out only visible rows plus one row above and below.
   std::vector<std::pair<std::size_t, std::string>> laid_out_cards;
   std::string first_visible_card;
   std::size_t visible_row_offset = 0;
@@ -972,9 +1011,9 @@ Rect layout_library(Frame& f) {
         static_cast<std::size_t>(std::max(0.0F, std::floor((scroll + grid_h) / row_stride)));
     const std::size_t first_row = first_visible_row > 0U ? first_visible_row - 1U : 0U;
     const std::size_t end_row = std::min(row_count, last_visible_row + 2U);
-    const std::size_t first_idx = first_row * kGridColumns;
-    const std::size_t end_idx = std::min(filtered_count, end_row * kGridColumns);
-    const std::size_t visible_idx = first_visible_row * kGridColumns;
+    const std::size_t first_idx = first_row * columns;
+    const std::size_t end_idx = std::min(filtered_count, end_row * columns);
+    const std::size_t visible_idx = first_visible_row * columns;
     if (visible_idx < filtered_count) {
       first_visible_card = library_card_id(visible_idx);
     }
@@ -987,8 +1026,8 @@ Rect layout_library(Frame& f) {
     const float flash_pad_x = f.px(8.0F);
 
     const auto emit_card = [&](std::size_t filtered_idx, const VisualItem& item) {
-      const std::size_t row = filtered_idx / kGridColumns;
-      const std::size_t col = filtered_idx % kGridColumns;
+      const std::size_t row = filtered_idx / columns;
+      const std::size_t col = filtered_idx % columns;
       const float card_x = content_x + static_cast<float>(col) * (card_w + col_gap);
       const float card_y = grid_y + static_cast<float>(row) * row_stride - scroll;
       const bool current = !state.visual_id.empty() && item.id == state.visual_id;
@@ -1158,6 +1197,7 @@ Rect layout_library(Frame& f) {
       .max_scroll = max_scroll,
       .row_height = card_h,
       .row_stride = row_stride,
+      .columns = columns,
       .chips_content_width = chips_content_w,
       .chips_scroll_offset = chip_scroll,
       .chips_max_scroll = chips_max_scroll,
@@ -1165,7 +1205,7 @@ Rect layout_library(Frame& f) {
       .laid_out_cards = laid_out_cards.size(),
   };
 
-  // Focus links: close -> chips -> Restore all, if there -> first visible 2-column row of cards.
+  // Focus links: close -> chips -> Restore all, if there -> first visible row of cards.
   std::vector<FocusLink>& links = f.result.focus_links;
   const std::string first_chip = chip_ids.empty() ? "" : library_chip_id(state.library_filter);
   const std::string first_card = laid_out_cards.empty() ? "" : laid_out_cards.front().second;
@@ -1218,13 +1258,17 @@ Rect layout_library(Frame& f) {
     std::string down = chip_down_fallback;
     if (restore_all) {
       // Every chip leads to it.
-    } else if (visible_row_offset + 1U < laid_out_cards.size()) {
+    } else {
       const float cx = chip_center_x(i);
-      down = std::abs(card_center_x(0) - cx) <= std::abs(card_center_x(1) - cx)
-                 ? laid_out_cards[visible_row_offset].second
-                 : laid_out_cards[visible_row_offset + 1U].second;
-    } else if (visible_row_offset < laid_out_cards.size()) {
-      down = laid_out_cards[visible_row_offset].second;
+      float nearest = 0.0F;
+      for (std::size_t col = 0; col < columns && visible_row_offset + col < laid_out_cards.size();
+           ++col) {
+        const float away = std::abs(card_center_x(col) - cx);
+        if (col == 0U || away < nearest) {
+          nearest = away;
+          down = laid_out_cards[visible_row_offset + col].second;
+        }
+      }
     }
     links.push_back(FocusLink{
         .from = chip_ids[i],
@@ -1241,21 +1285,22 @@ Rect layout_library(Frame& f) {
 
   for (std::size_t i = 0; i < laid_out_cards.size(); ++i) {
     const std::size_t idx = laid_out_cards[i].first;
-    const std::size_t col = idx % kGridColumns;
+    const std::size_t col = idx % columns;
     FocusLink link{.from = laid_out_cards[i].second};
-    if (i < kGridColumns) {
+    if (i < columns) {
       link.up = restore_all ? restore_id : nearest_chip(card_center_x(col));
     } else {
-      link.up = laid_out_cards[i - kGridColumns].second;
+      link.up = laid_out_cards[i - columns].second;
     }
-    if (i + kGridColumns < laid_out_cards.size()) {
-      link.down = laid_out_cards[i + kGridColumns].second;
-    } else if (col == 1U && i + 1U < laid_out_cards.size()) {
-      link.down = laid_out_cards[i + 1U].second;
+    if (i + columns < laid_out_cards.size()) {
+      link.down = laid_out_cards[i + columns].second;
+    } else if (idx / columns < laid_out_cards.back().first / columns) {
+      link.down = laid_out_cards.back().second; // The last row is shorter.
     }
-    if (col == 0U && i + 1U < laid_out_cards.size() && laid_out_cards[i + 1U].first == idx + 1U) {
+    if (col + 1U < columns && i + 1U < laid_out_cards.size()) {
       link.right = laid_out_cards[i + 1U].second;
-    } else if (col == 1U && i > 0U && laid_out_cards[i - 1U].first + 1U == idx) {
+    }
+    if (col > 0U) {
       link.left = laid_out_cards[i - 1U].second;
     }
     links.push_back(std::move(link));
@@ -1308,7 +1353,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const UiState& state = f.state;
   const bool tv = f.form == FormFactor::Tv;
   const Rect sheet = sheet_area(f);
-  const bool full_screen = covers_visual(state.screen, f.result.viewport);
+  const Rect column = sheet_column(f, sheet);
   const TextStyle title_style = header_style(f);
   const TextStyle section_style = tv ? TextStyle::TvRowTitle : TextStyle::Section;
   const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
@@ -1317,11 +1362,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
 
   const bool compact = is_short(f);
   const float pad = f.px(f.width_dp < 380.0F ? 14.0F : 16.0F);
-  const float pad_top = compact ? f.px(8.0F) : pad;
+  const float pad_top = header_pad(f, pad);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float header_gap = f.px(compact ? 4.0F : 8.0F);
-  const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
-  const float content_x = sheet.x + pad;
+  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
+  const float content_x = column.x + pad;
   const float content_y = sheet.y + pad_top + header_h + header_gap;
   const float content_h = std::max(0.0F, sheet.y + sheet.h - content_y);
   const Rect content_rect{sheet.x, content_y, sheet.w, content_h};
@@ -1615,10 +1660,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const float raw_scroll = std::isfinite(wanted) ? wanted : 0.0F;
   const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
 
+  Rect panel_rect = sheet;
   if (sheet.h > 0.0F) {
-    f.add(fill_box("settings_panel", sheet, f.theme.solid,
-                   full_screen ? 0.0F : f.px(f.theme.radius_panel)));
-    add_sheet_header(f, sheet, pad, pad_top, header_h, f.px(10.0F), title_style, "sheet_header");
+    panel_rect = add_sheet_chrome(f, "settings_panel", sheet, pad, pad_top, header_h, f.px(10.0F),
+                                  title_style);
   }
 
   rows.push_back({"close"});
@@ -1881,7 +1926,7 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
       .title = sheet_title(state),
-      .panel_rect = sheet,
+      .panel_rect = panel_rect,
       .content_rect = content_rect,
       .bass_slider_rect = bass_slider_rect,
       .content_height = total_h,
@@ -1901,12 +1946,14 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   const bool pointer = f.pointer();
   const Rect area = sheet_area(f);
   const float pad = f.px(16.0F);
+  const float pad_top = is_drawer(f) ? header_pad(f, pad) : pad;
   const float row_gap = f.px(10.0F);
   const TextStyle title_style = header_style(f);
   const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
   const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const float inner_w = std::max(0.0F, area.w - 2.0F * pad);
+  const Rect column = sheet_column(f, area);
+  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
   const float row_pad_x = f.px(16.0F);
   const float row_pad_y = f.px(10.0F);
   const float text_w = std::max(0.0F, inner_w - 2.0F * row_pad_x);
@@ -1980,10 +2027,10 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     rows_h += m.height + (i > 0U ? row_gap : 0.0F);
   }
 
-  const float height = std::min(area.h, 2.0F * pad + header_h + row_gap + rows_h);
+  const float height = std::min(area.h, pad_top + pad + header_h + row_gap + rows_h);
   const Rect sheet{area.x, area.y + area.h - height, area.w, height};
   // The list runs to the sheet's lower edge, so a row cut there shows that more follow.
-  const float list_y = sheet.y + pad + header_h + row_gap;
+  const float list_y = sheet.y + pad_top + header_h + row_gap;
   const Rect list_clip{sheet.x, list_y, sheet.w, std::max(0.0F, sheet.y + sheet.h - list_y)};
   const float content_h = rows_h + pad;
   // Sub-pixel rounding of a list that fits is not worth scrolling.
@@ -1992,9 +2039,10 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   const float raw_scroll =
       std::isfinite(state.sound_source_scroll_offset) ? state.sound_source_scroll_offset : 0.0F;
   const float scroll = std::clamp(raw_scroll, 0.0F, max_scroll);
-  add_sheet_chrome(f, sheet, pad, header_h, row_gap, title_style);
+  const Rect panel_rect =
+      add_sheet_chrome(f, "sheet_panel", sheet, pad, pad_top, header_h, row_gap, title_style);
 
-  const float item_x = sheet.x + pad;
+  const float item_x = column.x + pad;
   const float text_x = item_x + row_pad_x;
   const float radius_card = f.px(f.theme.radius_card);
   float y = list_y - scroll;
@@ -2029,7 +2077,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
       .title = sheet_title(state),
-      .panel_rect = sheet,
+      .panel_rect = panel_rect,
       .content_rect = list_clip,
       .content_height = content_h,
       .scroll_offset = scroll,
@@ -2046,18 +2094,21 @@ Rect layout_license(Frame& f, FocusRows& rows) {
   const Rect sheet = sheet_area(f);
   const bool compact = is_short(f);
   const float pad = f.px(16.0F);
-  const float pad_top = compact ? f.px(8.0F) : pad;
+  const float pad_top = header_pad(f, pad);
   const TextStyle title_style = header_style(f);
   const TextStyle style = f.form == FormFactor::Tv ? TextStyle::TvCardName : TextStyle::Secondary;
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float text_y = sheet.y + pad_top + header_h + f.px(compact ? 4.0F : 8.0F);
   const Rect content{sheet.x, text_y, sheet.w, std::max(0.0F, sheet.y + sheet.h - text_y)};
-  const float inner_w = std::max(0.0F, sheet.w - 2.0F * pad);
+  const Rect column = sheet_column(f, sheet);
+  const float text_x = column.x + pad;
+  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
   const float line_h = f.line(style);
 
+  Rect panel_rect = sheet;
   if (sheet.h > 0.0F) {
-    add_sheet_panel(f, "license_panel", sheet);
-    add_sheet_header(f, sheet, pad, pad_top, header_h, f.px(10.0F), title_style, "sheet_header");
+    panel_rect = add_sheet_chrome(f, "license_panel", sheet, pad, pad_top, header_h, f.px(10.0F),
+                                  title_style);
   }
   rows.push_back({"close"});
   f.result.initial_focus_id = "close";
@@ -2091,16 +2142,15 @@ Rect layout_license(Frame& f, FocusRows& rows) {
       // A screen reader gets the whole paragraph, also when it is partly out of view.
       const std::string id = "license_paragraph_" + std::to_string(paragraph);
       WidgetBox whole =
-          fill_box(id, {sheet.x + pad, top_of(i), inner_w, static_cast<float>(last - i) * line_h},
+          fill_box(id, {text_x, top_of(i), inner_w, static_cast<float>(last - i) * line_h},
                    {0, 0, 0, 0}, 0.0F);
       whole.accessible_label = text->paragraphs()[paragraph];
       whole.passive = true;
       whole.clip_rect = content;
       f.add(std::move(whole));
       for (std::size_t n = i; n < last; ++n) {
-        WidgetBox line =
-            text_box("license_line_" + std::to_string(n), lines[n].text,
-                     {sheet.x + pad, top_of(n), inner_w, line_h}, f.theme.ink, style, f.text);
+        WidgetBox line = text_box("license_line_" + std::to_string(n), lines[n].text,
+                                  {text_x, top_of(n), inner_w, line_h}, f.theme.ink, style, f.text);
         line.clip_rect = content;
         line.focus_owner = id;
         f.add(std::move(line));
@@ -2112,7 +2162,7 @@ Rect layout_license(Frame& f, FocusRows& rows) {
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
       .title = sheet_title(state),
-      .panel_rect = sheet,
+      .panel_rect = panel_rect,
       .content_rect = content,
       .content_height = content_h,
       .scroll_offset = scroll,

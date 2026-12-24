@@ -368,6 +368,45 @@ TEST_CASE("Listening to is a list that scrolls while its rows do not fit", "[and
   CHECK(find(rig.nodes(), "a11y_settings")->actions == kAccessibilityScrollBackward);
 }
 
+TEST_CASE("every drawer reads its title, then Close, scrolls, and closes without a drag",
+          "[android][a11y][drawer]") {
+  for (const ui::Viewport& vp : {ui::mobile_viewport(), ui::landscape_phone_viewport(),
+                                 ui::foldable_viewport(), ui::tablet_viewport()}) {
+    for (const auto& [screen, title] : {std::pair{ui::UiScreen::Library, "Library"},
+                                        std::pair{ui::UiScreen::Mood, "What plays next"},
+                                        std::pair{ui::UiScreen::Settings, "Settings"},
+                                        std::pair{ui::UiScreen::SoundSource, "Listening to"},
+                                        std::pair{ui::UiScreen::About, "About"}}) {
+      INFO(vp.name << " " << title);
+      Rig rig(40);
+      rig.controller.set_viewport(vp);
+      rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = screen});
+      std::vector<AccessibilityNode> nodes = rig.nodes();
+      std::vector<std::string> labels;
+      for (const AccessibilityNode& node : nodes) {
+        CHECK(node.widget_id != "drawer_handle"); // Nothing to press, so nothing to read.
+        if (node.role != AccessibilityRole::List) {
+          labels.push_back(node.label);
+        }
+      }
+      REQUIRE(labels.size() > 2U);
+      CHECK(labels[0] == title);
+      const bool chips_first = screen == ui::UiScreen::Library && vp.name == "phone_landscape";
+      if (!chips_first) { // There they lie between the two.
+        CHECK(labels[1] == "Close");
+      }
+      const ui::LayoutResult layout = rig.controller.layout();
+      if (layout.settings_scroll.max_scroll > 0.0F) {
+        perform_accessibility_action(rig.controller, "a11y_settings",
+                                     AccessibilityAction::ScrollForward);
+        CHECK(rig.controller.layout().settings_scroll.scroll_offset > 0.0F);
+      }
+      perform_accessibility_action(rig.controller, "close", AccessibilityAction::Click);
+      CHECK(rig.controller.state().screen == ui::UiScreen::Controls);
+    }
+  }
+}
+
 TEST_CASE("an inactive bridge costs nothing and changes nothing", "[android][a11y]") {
   Rig rig;
   AccessibilityBridge bridge;

@@ -895,18 +895,20 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
   open(controller, UiScreen::Library);
   controller.tick(0.3);
   CHECK_FALSE(controller.visual_covered());
-  const ui::Rect handle = widget_rect(controller, "library_handle");
+  const ui::Rect handle = widget_rect(controller, "drawer_handle");
   controller.handle_pointer_click(handle.x + 1.0F, handle.y + 1.0F);
   CHECK(state.screen == UiScreen::Library);
   controller.handle_pointer_click(540.0F, 300.0F);
   CHECK(state.screen == UiScreen::Controls);
 
-  // Where Settings cover everything, there is no visual to click on.
-  open(controller, UiScreen::Settings);
+  // The TV library covers everything: there is no visual to click on.
+  controller.set_viewport(ui::tv_viewport());
+  controller.set_input_mode(ui::InputMode::DPad);
+  open(controller, UiScreen::Library);
   controller.tick(0.3);
   CHECK(controller.visual_covered());
   controller.handle_pointer_click(2.0F, 2.0F);
-  CHECK(state.screen == UiScreen::Settings);
+  CHECK(state.screen == UiScreen::Library);
 }
 
 TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desktop][focus]") {
@@ -1291,9 +1293,11 @@ TEST_CASE("the library scrolls within its range, opens at current, and filters w
   CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
   CHECK(controller.revision() > top);
 
-  // Changing viewport shape preserves the scroll position (clamped to new bounds).
+  // Changing viewport shape stays at the same visuals.
   controller.set_viewport(ui::foldable_viewport());
-  CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
+  const ui::LibraryScrollInfo unfolded = controller.layout().library_scroll;
+  CHECK(unfolded.scroll_offset / unfolded.row_stride ==
+        Catch::Approx(420.0F / opened_scroll.row_stride));
   controller.set_viewport(ui::desktop_viewport());
   CHECK(state.library_scroll_offset == Catch::Approx(420.0F));
 
@@ -1750,11 +1754,140 @@ TEST_CASE("a new screen takes input, focus and the visual's cover from its first
 
   open(controller, UiScreen::Settings);
   controller.tick(0.01);
-  CHECK_FALSE(controller.visual_covered()); // Still seen through Settings.
+  controller.tick(0.3);
+  CHECK_FALSE(controller.visual_covered()); // The visual goes on above every drawer.
+
+  // The TV library covers it once it is in, and no longer from the first frame of the way out.
+  controller.set_viewport(ui::tv_viewport());
+  controller.set_input_mode(ui::InputMode::DPad);
+  open(controller, UiScreen::Library);
+  controller.tick(0.01);
+  CHECK_FALSE(controller.visual_covered());
   controller.tick(0.3);
   CHECK(controller.visual_covered());
   controller.handle_key(Key::Escape);
-  CHECK_FALSE(controller.visual_covered()); // Drawn again from the first frame of the way out.
+  CHECK_FALSE(controller.visual_covered());
+}
+
+TEST_CASE("one drawer takes the place of another at the same upper edge", "[desktop][motion]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  const auto edge = [&] { // Of the open drawer, as it is drawn.
+    const ui::LayoutResult layout = controller.layout();
+    return layout.drawer_rect.y +
+           ui::reveal_of(layout.panel, state.reveals, layout.draw_list).offset;
+  };
+  const auto fades = [&](UiScreen screen) { // On top of the open drawer, without a slide.
+    const ui::Surface surface = ui::panel_surface(screen);
+    const ui::DrawList list = controller.layout().draw_list;
+    return state.leaving[surface] != nullptr && list.drawers[surface] == 0.0F &&
+           ui::surface_of(list.commands.back()) == surface;
+  };
+  open(controller, UiScreen::Settings);
+  controller.tick(0.3);
+  const float tall = edge();
+  CHECK(tall == 600.0F);
+
+  // Same height: the drawer stays, and what is in it changes.
+  open(controller, UiScreen::About);
+  CHECK(edge() == tall);
+  CHECK(fades(UiScreen::Settings));
+  controller.tick(0.05);
+  CHECK(edge() == tall);
+  ui::RgbaImage midway = ui::make_solid_image(1080, 2400, {0, 0, 0, 0});
+  ui::rasterize_draw_list(midway, controller.layout().draw_list, 1.0F, 1.0F,
+                          {.animation = ui::animation_values(state)});
+  bool opaque = true; // Below the round corners, no visual shines through.
+  for (std::size_t i = (std::size_t{700} * 1080U) * 4U + 3U; i < midway.rgba.size(); i += 4U) {
+    opaque = opaque && midway.rgba[i] == 255U;
+  }
+  CHECK(opaque);
+  for (std::size_t i = 3U; i < (std::size_t{600} * 1080U) * 4U; i += 4U) {
+    opaque = opaque && midway.rgba[i] == 0U; // And nothing is above the edge.
+  }
+  CHECK(opaque);
+  controller.handle_key(Key::Escape); // Back at once, midway.
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK(edge() == tall);
+  CHECK(fades(UiScreen::About));
+  controller.tick(0.3);
+  CHECK_FALSE(state.has_leaving());
+
+  // To a lower one: it is there at once, below the fading tall one. Back up it grows from there.
+  open(controller, UiScreen::Mood);
+  const float low = edge();
+  CHECK(low > tall);
+  CHECK(fades(UiScreen::Settings));
+  controller.tick(0.3);
+  controller.handle_key(Key::Escape);
+  CHECK(edge() == Catch::Approx(low).margin(1.0F));
+  controller.tick(0.05);
+  CHECK(edge() < low);
+  CHECK(edge() > tall);
+  controller.tick(0.3);
+  CHECK(edge() == tall);
+
+  // Pulled halfway down and let go, About gives way to Settings from where it is.
+  open(controller, UiScreen::About);
+  controller.tick(0.3);
+  controller.grab_drawer();
+  controller.pull_drawer(900.0F);
+  CHECK(edge() == 1500.0F);
+  controller.release_drawer(true);
+  CHECK(state.screen == UiScreen::Settings);
+  CHECK(edge() == Catch::Approx(1500.0F).margin(1.0F));
+  CHECK(fades(UiScreen::About));
+  controller.tick(0.3);
+  CHECK(edge() == tall);
+
+  // Closed midway: only the open drawer slides down.
+  open(controller, UiScreen::About);
+  controller.tick(0.05);
+  controller.handle_key(Key::Escape);
+  controller.tick(0.05);
+  controller.handle_key(Key::Escape);
+  CHECK(state.screen == UiScreen::Controls);
+  CHECK(state.leaving[ui::panel_surface(UiScreen::About)] == nullptr);
+  CHECK(controller.layout().draw_list.drawers[ui::panel_surface(UiScreen::Settings)] == 1800.0F);
+
+  // Another one opened while it still slides starts at its edge.
+  controller.tick(0.02);
+  const ui::DrawList sliding = controller.layout().draw_list;
+  const float left =
+      600.0F + ui::reveal_of(ui::panel_surface(UiScreen::Settings), state.reveals, sliding).offset;
+  REQUIRE(left > tall);
+  open(controller, UiScreen::Library);
+  CHECK(edge() == Catch::Approx(left).margin(1.0F));
+
+  // Without motion the next one is just there.
+  ui::Viewport still = ui::mobile_viewport();
+  still.reduced_motion = true;
+  controller.set_viewport(still);
+  open(controller, UiScreen::Settings);
+  CHECK(edge() == tall);
+  CHECK_FALSE(state.has_leaving());
+}
+
+TEST_CASE("unfolding keeps the visuals in view although the columns change", "[desktop][library]") {
+  Rig rig(numbered_presets(200));
+  DesktopController& controller = rig.controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Library);
+  controller.scroll_library(-100000.0F);
+  const float stride = controller.layout().library_scroll.row_stride;
+  controller.scroll_library(30.0F * stride); // Visual 60 is the first.
+  controller.set_viewport(ui::foldable_viewport());
+  const ui::LibraryScrollInfo open_scroll = controller.layout().library_scroll;
+  REQUIRE(open_scroll.columns == 3U);
+  CHECK(open_scroll.scroll_offset == Catch::Approx(20.0F * open_scroll.row_stride).margin(1.0F));
+  controller.set_viewport(ui::landscape_phone_viewport());
+  controller.set_viewport(ui::mobile_viewport());
+  CHECK(controller.layout().library_scroll.scroll_offset ==
+        Catch::Approx(30.0F * stride).margin(1.0F));
 }
 
 TEST_CASE("the visual goes on behind the library's drawer, which Back slides down",
@@ -1778,8 +1911,7 @@ TEST_CASE("the visual goes on behind the library's drawer, which Back slides dow
   controller.set_viewport(ui::landscape_phone_viewport());
   CHECK(state.screen == UiScreen::Library);
   controller.set_viewport(ui::mobile_viewport());
-  CHECK(state.library_scroll_offset == 900.0F);
-  CHECK(controller.layout().library_scroll.scroll_offset == 900.0F);
+  CHECK(state.library_scroll_offset == Catch::Approx(900.0F).margin(0.5F));
 
   controller.handle_key(Key::Escape);
   CHECK(state.screen == UiScreen::Controls);
@@ -3953,9 +4085,8 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     controller.set_input_mode(ui::InputMode::Touch);
     controller.bind_director(&director);
     const ui::UiState& state = controller.state();
-    // A phone's Settings cover the visual: the host steps the session without drawing it.
     const auto frame = [&] {
-      controller.visual_covered() ? session.tick_covered() : session.tick({0, 640, 360});
+      session.tick({0, 640, 360});
       controller.tick(0.016);
     };
     for (int i = 0; i < 4; ++i) {
@@ -3964,8 +4095,6 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     REQUIRE(director.hidden_count() == 4U);
     REQUIRE((director.current_preset() != nullptr) == with_last_resort);
     open(controller, UiScreen::Settings);
-    controller.tick(0.3);
-    REQUIRE(controller.visual_covered());
     frame();
 
     controller.dispatch(UiAction::UnhideAll);

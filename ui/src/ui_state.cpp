@@ -17,19 +17,7 @@ float text_density(const Viewport& viewport) noexcept {
 
 namespace {
 
-// Narrower viewports use the dock layout, whose settings fill the screen.
-constexpr float kWideDockMinWidthDp = 600.0F;
-// Shorter ones keep the full-screen library: a quarter of them would show little of the visual.
-constexpr float kDrawerMinHeightDp = 480.0F;
 constexpr int kMaxCountdownSeconds = 90;
-
-// Whether the width inside the insets is that of the dock layout.
-bool narrow(const Viewport& viewport) {
-  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
-  const float width =
-      static_cast<float>(viewport.width) - viewport.insets.left - viewport.insets.right;
-  return width / density < kWideDockMinWidthDp;
-}
 
 // The number that makes up the rest of `id` after `prefix`.
 std::optional<std::size_t> index_after(std::string_view id, std::string_view prefix) noexcept {
@@ -47,26 +35,8 @@ std::optional<std::size_t> index_after(std::string_view id, std::string_view pre
 
 } // namespace
 
-bool library_is_drawer(const Viewport& viewport) {
-  const float density = viewport.density_scale > 0.0F ? viewport.density_scale : 1.0F;
-  const float height =
-      static_cast<float>(viewport.height) - viewport.insets.top - viewport.insets.bottom;
-  return !viewport.is_tv && narrow(viewport) && height / density >= kDrawerMinHeightDp;
-}
-
 bool covers_visual(UiScreen screen, const Viewport& viewport) {
-  if (screen == UiScreen::FirstRun) {
-    return true;
-  }
-  if (viewport.is_tv) {
-    return screen == UiScreen::Library;
-  }
-  if (screen == UiScreen::Library) {
-    return narrow(viewport) && !library_is_drawer(viewport);
-  }
-  return (screen == UiScreen::Settings || screen == UiScreen::About ||
-          screen == UiScreen::License) &&
-         narrow(viewport);
+  return screen == UiScreen::FirstRun || (viewport.is_tv && screen == UiScreen::Library);
 }
 
 Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,
@@ -508,10 +478,18 @@ Viewport foldable_viewport() {
   return Viewport{.name = "foldable", .width = 1968, .height = 2184, .density_scale = 2.625F};
 }
 
+Viewport tablet_viewport() {
+  return Viewport{.name = "tablet", .width = 1640, .height = 2360, .density_scale = 2.0F};
+}
+
+Viewport landscape_tablet_viewport() {
+  return Viewport{.name = "tablet_landscape", .width = 2360, .height = 1640, .density_scale = 2.0F};
+}
+
 std::vector<Viewport> default_viewports() {
   return {desktop_viewport(),      mobile_viewport(),           tv_viewport(),
           narrow_phone_viewport(), large_text_phone_viewport(), landscape_phone_viewport(),
-          foldable_viewport()};
+          foldable_viewport(),     tablet_viewport(),           landscape_tablet_viewport()};
 }
 
 InputMode default_input_mode(const Viewport& viewport) {
@@ -519,7 +497,8 @@ InputMode default_input_mode(const Viewport& viewport) {
     return InputMode::DPad;
   }
   const std::string_view name = viewport.name;
-  if (name == "mobile" || name.starts_with("phone") || viewport.width < viewport.height) {
+  if (name == "mobile" || name.starts_with("phone") || name.starts_with("tablet") ||
+      viewport.width < viewport.height) {
     return InputMode::Touch;
   }
   return InputMode::Pointer;

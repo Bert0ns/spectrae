@@ -153,14 +153,13 @@ TEST_CASE("every scene fits in Italian in every viewport", "[ui][language][lint]
     ui::SceneSpec italian = english;
     italian.state.language = Language::Italian;
     std::vector<ui::Viewport> viewports = ui::default_viewports();
-    ui::Viewport large = ui::narrow_phone_viewport(); // The tightest: 320 dp at the largest text.
-    large.name = "phone_narrow_large_text";
-    large.text_scale = 1.3F;
-    viewports.push_back(large);
-    ui::Viewport large_landscape = ui::landscape_phone_viewport();
-    large_landscape.name = "phone_landscape_large_text";
-    large_landscape.text_scale = 1.3F;
-    viewports.push_back(large_landscape);
+    for (ui::Viewport large : ui::default_viewports()) { // Again at the largest text.
+      if (!large.is_tv && large.text_scale == 1.0F) {
+        large.name += "_large_text";
+        large.text_scale = 1.3F;
+        viewports.push_back(large);
+      }
+    }
     for (const ui::Viewport& viewport : viewports) {
       INFO(english.id << " on " << viewport.name);
       const ui::SceneEvaluation before = ui::evaluate_scene(english, viewport);

@@ -292,6 +292,14 @@ FormFactor form_factor(const Viewport& viewport, InputMode input_mode) noexcept 
   return width >= kWideDockMinWidthDp ? FormFactor::WideDock : FormFactor::Dock;
 }
 
+bool is_drawer(UiScreen screen, const Viewport& viewport, InputMode input_mode) noexcept {
+  if (!is_sheet(screen) || screen == UiScreen::FirstRun || screen == UiScreen::NoSound ||
+      viewport.is_tv) {
+    return false;
+  }
+  return input_mode == InputMode::Touch || form_factor(viewport, input_mode) == FormFactor::Dock;
+}
+
 DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
   DrawList dl;
   dl.width = layout.viewport.width;
@@ -300,10 +308,6 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
     return dl;
   }
   dl.slide_distance = kPanelSlideDp * density_of(layout.viewport);
-  if (library_is_drawer(layout.viewport)) {
-    dl.drawer = panel_surface(UiScreen::Library);
-    dl.drawer_distance = static_cast<float>(dl.height) - detail::drawer_top(layout.viewport);
-  }
   if (layout.visual_covered) {
     // Reaches above the top edge, so no strip of the visual shows there while it slides up.
     dl.commands.push_back(DrawRectCmd{
@@ -461,12 +465,14 @@ DrawList build_draw_list(const LayoutResult& layout, const UiTheme& theme) {
 
 namespace {
 
-// Draws what is on its way out around the panel of the open screen, below what floats over it.
-void add_leaving(DrawList& list, const UiState& state) {
+// Draws what is on its way out around the panel of the open screen, below what floats over it. An
+// open `drawer` is below every other one, which fade on it, and so never let the visual through.
+void add_leaving(DrawList& list, const UiState& state, bool drawer) {
   if (!state.has_leaving()) {
     return;
   }
   const std::size_t open = panel_surface(state.screen);
+  const std::size_t above = drawer ? panel_surface(UiScreen::Controls) + 1U : open;
   std::vector<DrawCmd> commands;
   const auto add = [&](std::size_t from, std::size_t to) {
     for (std::size_t surface = from; surface < to; ++surface) {
@@ -480,11 +486,29 @@ void add_leaving(DrawList& list, const UiState& state) {
     rest = std::find_if(rest, list.commands.end(),
                         [open](const DrawCmd& command) { return surface_of(command) != open; });
   }
-  add(0, open);
+  add(0, above);
   std::move(list.commands.begin(), rest, std::back_inserter(commands));
-  add(open, kSurfaceCount);
+  add(above, kSurfaceCount);
   std::move(rest, list.commands.end(), std::back_inserter(commands));
   list.commands = std::move(commands);
+}
+
+// How far every drawer in the list slides: all that shows of it. Its panel is its first command.
+void measure_drawers(DrawList& list, const UiState& state, const Viewport& viewport,
+                     InputMode input_mode) {
+  const bool drawer_open = is_drawer(state.screen, viewport, input_mode);
+  for (const DrawCmd& command : list.commands) {
+    const Surface surface = surface_of(command);
+    if (surface >= kUiScreenCount || list.drawers[surface] > 0.0F) {
+      continue;
+    }
+    const auto screen = static_cast<UiScreen>(surface);
+    const bool replaced = drawer_open && screen != state.screen;
+    if (const auto* panel = std::get_if<DrawRectCmd>(&command);
+        panel != nullptr && !replaced && is_drawer(screen, viewport, input_mode)) {
+      list.drawers[surface] = std::max(0.0F, static_cast<float>(list.height) - panel->rect.y);
+    }
+  }
 }
 
 } // namespace
@@ -508,6 +532,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   detail::FocusRows rows;
   Rect message_area = frame.safe;
   float message_bottom = frame.safe.y + frame.safe.h - frame.px(viewport.is_tv ? 8.0F : 20.0F);
+  bool message_on_sheet = false;
   if (state.screen == UiScreen::Controls) {
     message_bottom = detail::layout_controls(frame, rows) - frame.px(12.0F);
     result.initial_focus_id = "next";
@@ -516,8 +541,11 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
     if (sheet.x > frame.safe.x + frame.px(1.0F)) {
       message_area = {frame.safe.x, frame.safe.y,
                       std::max(0.0F, sheet.x - frame.px(12.0F) - frame.safe.x), frame.safe.h};
-    } else if (!result.visual_covered) { // Else over the bottom of the screen.
-      message_bottom = sheet.y - frame.px(12.0F);
+    } else if (const float bottom = sheet.y - frame.px(12.0F);
+               bottom - detail::message_height(frame) >= frame.safe.y) {
+      message_bottom = bottom;
+    } else { // No room above: over the bottom of the sheet.
+      message_on_sheet = true;
     }
   } else if (state.start_hint) {
     detail::layout_start_hint(frame);
@@ -530,7 +558,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   detail::layout_heart(frame, message_bottom);
   if (state.message != UiMessage::None) {
     const std::size_t first = result.widgets.size();
-    detail::layout_message(frame, message_area, message_bottom, rows);
+    detail::layout_message(frame, message_area, message_bottom, message_on_sheet, rows);
     for (std::size_t i = first; i < result.widgets.size(); ++i) {
       result.widgets[i].surface = message_surface(state.screen);
     }
@@ -556,7 +584,8 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   }
 
   result.draw_list = build_draw_list(result, theme);
-  add_leaving(result.draw_list, state);
+  add_leaving(result.draw_list, state, is_drawer(state.screen, viewport, input_mode));
+  measure_drawers(result.draw_list, state, viewport, input_mode);
   return result;
 }
 

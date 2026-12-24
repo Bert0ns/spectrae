@@ -56,9 +56,6 @@ inline constexpr float kShortHeightDp = 480.0F;
 // A fill behind other widgets.
 [[nodiscard]] WidgetBox fill_box(std::string id, Rect rect, ColorRgba color, float radius);
 
-// The upper edge of the library where it is a drawer (library_is_drawer()).
-[[nodiscard]] float drawer_top(const Viewport& viewport);
-
 // A focusable touch target, `label` said but not drawn. It turns white while it shows the focus.
 [[nodiscard]] WidgetBox button_box(std::string id, std::string label, Rect rect, ColorRgba fg,
                                    float radius);
@@ -125,8 +122,10 @@ enum class SoundSource : std::uint8_t {
 [[nodiscard]] std::string format_performance_line(const UiState& state);
 void layout_performance(Frame& frame);
 void layout_heart(Frame& frame, float message_bottom);
-// One message centered in `area` above `bottom`, with its Undo button.
-void layout_message(Frame& frame, Rect area, float bottom, FocusRows& rows);
+// One message centered in `area` above `bottom`, with its Undo button. `on_sheet` when it lies over
+// the rows of a sheet and not over the visual.
+[[nodiscard]] float message_height(const Frame& frame);
+void layout_message(Frame& frame, Rect area, float bottom, bool on_sheet, FocusRows& rows);
 // The tooltip of the hovered button.
 void layout_tooltip(Frame& frame);
 

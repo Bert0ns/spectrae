@@ -155,10 +155,10 @@ struct DrawList {
   std::uint32_t height = 0;
   std::vector<DrawCmd> commands;
   float slide_distance = 0.0F; // How far below their place panels start.
-  // The panel that comes all the way up from below the screen instead, without a fade, and how far
-  // that is. Set wherever the viewport has one, also while another screen is open and it leaves.
-  Surface drawer = kStill;
-  float drawer_distance = 0.0F;
+  // By UiScreen: how far below their place drawers start, which come all the way up from below the
+  // screen without a fade. 0 for every other panel, and for a drawer another one takes the place
+  // of, which leaves like a panel.
+  std::array<float, kUiScreenCount> drawers{};
 };
 
 [[nodiscard]] Surface surface_of(const DrawCmd& command) noexcept;
@@ -167,7 +167,7 @@ struct DrawList {
 struct Reveal {
   float opacity = 1.0F;
   // How much lower: whole pixels, so text stays sharp while it moves. Messages only fade, and the
-  // drawer only moves.
+  // drawers only move.
   float offset = 0.0F;
 };
 [[nodiscard]] Reveal reveal_of(Surface surface, const Reveals& reveals,
