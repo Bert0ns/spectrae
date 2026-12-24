@@ -50,7 +50,7 @@ constexpr std::uint32_t kWidth = 400;
 constexpr std::uint32_t kHeight = 225;
 constexpr std::uint32_t kFrames = 600; // 10 seconds at 60 FPS.
 constexpr std::uint32_t kSampleEvery = 30;
-constexpr std::size_t kMaxBytes = 40 * 1024;
+constexpr std::size_t kMaxBytes = 24 * 1024;
 constexpr std::uint32_t kSampleRate = 48000;
 constexpr std::uint32_t kChannels = 2;
 constexpr std::size_t kSamplesPerFrame = (kSampleRate / 60) * kChannels;
@@ -93,7 +93,7 @@ Thumbnail render_best_frame(spectrae::ports::IVisualizerEngine& engine, const st
 
 // The best quality that fits kMaxBytes.
 std::string encode_jpeg(const ImageBuffer& image) {
-  for (int quality = 90; quality >= 30; quality -= 5) {
+  for (int quality = 75; quality >= 30; quality -= 5) {
     std::string bytes;
     const auto append = [](void* context, void* data, int size) {
       static_cast<std::string*>(context)->append(static_cast<const char*>(data),

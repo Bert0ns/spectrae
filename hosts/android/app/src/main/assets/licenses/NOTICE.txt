@@ -413,8 +413,8 @@ Copyright JetBrains s.r.o. and Kotlin contributors. Full license text below.
 Community MilkDrop presets and textures
 ---------------------------------------
 
-100 MilkDrop (.milk) presets and 3 texture files
-(PEcubesBW.jpg, cells.jpg, clouds.jpg) in assets/presets/, made by the community and taken from the
+469 MilkDrop (.milk) presets and 7 texture files
+(PEcubesBW.jpg, cells.jpg, clouds.jpg, lichen.jpg, seaweed.jpg, sky.jpg, sunrise.jpg) in assets/presets/, made by the community and taken from the
 projectM collections presets-cream-of-the-crop and presets-milkdrop-texture-pack:
 https://github.com/projectM-visualizer
 
@@ -430,106 +430,475 @@ https://github.com/Bert0ns/spectrae/issues
 Preset credits, as author: title, taken from the preset names ("unknown" if the name
 credits nobody). The authors of the textures are unknown.
 
+- 3Dragons & Rovastar: 3Dragons&rovastar-mineexploded
 - AdamFX 2 Geiss: Crystal Run 2
 - AdamFX 2 Geiss: Mash-Up Sphere Xibit Graffiti Warp me Oval Interprise
 - Aderrasi: Aderrasi-spirits
+- Aderrasi: Airhandler (Last Breath - Angel Evolution) - mash0000 - your mints have arrived, sir
+- amandio c: embrace 03
 - amandio c: fume
 - amandio c: future engines
+- amandio c: magnetosphere
+- Amandio C: Paperflame
+- amandio c: secret garden 3
+- amandio c: secret garden 5
+- amandio c: secret garden 6
 - amandio c: secret garden 7
 - amandio c: Sierpinsky's triangle
 - amandio c, flexi, martin: Planet escher - cubesBWa
 - An AdamFX n Martin Infusion 2 flexi: Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Ins2
 - bdrv + al EoS: more waveforms 5 mx
+- bdrv + al Rovastar: Explosive Minds Bug Mix wait a moment rmx
+- Bdrv Aderrasi: Armada (Battleship) bdrv etAL
+- BDRV Aderrasi: Potion of Resurrection BDRV et AL rmx2 [flexis quasi-psychose mix]
 - Bdrv EoS: blueberry jam
+- bdrv etAL Aderrasi: zoodle2
+- bdrv etAL Nighthawk: dark Crystal
+- Bdrv shifter: pinwheel bdrv etAL
+- Beat it Adam FX 2 suksma + Future light show: Ft Che Hexocollie AdamFXRemixed Again ft Flexi n Fishbrain + Flexi Again Ugh 5
+- beta106i: Airhandler (Looking Into You - Beholder)
+- beta106i: Brilliance (Mind Consuming Substance)
+- beta106i: Negative Sun (Haze Star)
 - beta106i: Potion of Ink
+- beta106i: Potion of Life
 - beta106i: Songflower (Ice Flower)
+- beta106i: Trickshot (No Man's Land)
+- beta106i: Zap (Jelly Mix)
 - beta106S: Phat - randombox - mantra 4
+- BlastOffTek: Fluorescence painter
 - bmelgren: Liqurido
+- Bmelgren: Shimmer N Shine
+- Bmelgren: Tonic
+- Bmelgren & Krash: Rainbow Orb Peacock (Lonely Signal Gone Mad Mix)
+- Bmelgren & Unchained: Bmelgren&unchained(spacetimeblipknot)
 - By Adam FX EoS + Zylot: skylight (Stained Glass Majesty mix)Insideout2
+- CantStop AdamFX 2 Stahlregen & Bmelgren + EoS + Geiss + Krash + Rocke + Rovastar: Glowstick Heart (MashUp 7) + PieturP
+- Che: Barcode Infidelity (Deep Pricelist Mix)
+- Chemlock: Lily Hallucinogen (Geiss - Feedback)
 - Chemlock: Metal Mud
+- cope: drove through ghosts to get here
+- cope: drove through ghosts to get here2
+- cope: ferrofluid [Flexis minor remix]
 - cope: specimen 184
+- Cope: The Neverending Explosion of Red Liquid Fire
+- Cope: The Sunspot
+- Dark One: Enni Cened Silmarilli
+- Dark One: Happy Sad Daisy
 - Dbleja: Hovering Over Mars
 - Dbleja: Inside The Tree (White Mix)
+- EoS: 7th galaxy c ethereum
+- EoS: angels of decay 02 + Phat - soulmate
+- EoS: Apocalypse D
+- EoS: Apocalypse E
+- EoS: Apocalypse F
+- EoS: cubetrace demon
+- EoS: cubetrace demon B
+- EoS: cubetrace demon_Phat_edit_2
+- EoS: dark side of the moon
+- EoS: dark side of the moon-clean mix
 - EoS: ddg_phat_mix
+- EoS: ddg_phat_mix - Bitcore Tweak
 - EoS: multisphere 01 B_Phat_Ra_mix (geiss flicker fix)
+- EoS: multisphere 01 B_Phat_Ra_mix nexus intelligence
+- EoS: Phat - randombox - mantra 5 response
+- EoS: pointfield 04 arcs demon
+- EoS: pointfield 06 changing arcform
+- EoS: pointfield 09 the gases beyond 85b 3d
+- EoS: sarc c
+- EoS: sarc c_Phats Zoom Mix
+- EoS: sarc_phat_remix
+- EoS: sectors 3
+- EoS: skylight
+- EoS: skylight a00 [bass response]
+- EoS: skylight a1 [music warp switch]
+- EoS: skylight a3 [trip colors flux2]_phat_Multi_shaped2_zoe_colours
+- EoS: skylight a3 [trip colors flux2]_phat_Multi_shaped2_zoe_colours4
 - EoS: skylight a4 [budding flower]
+- EoS: starburst 02 charging
 - EoS: starburst 05 phasing
 - EoS: subtraction fade
+- EoS + Phat: chasers 14 sentinel 616_Update_Beta6_Checker_Board_Keyboard_Command
 - EoS + Phat: chasers 14 sentinel 617_beta5_v2_Flowering --- Isosceles edit
+- EoS + Phat: cubetrace - v2_Reenen_edit
+- EoS + phat: trinary 02 - afterlife
+- EoS + Phat: vacuum deification
+- EoS + Phat: zen prophetmind
+- EoS+ Phat: magnetosphere 13 - pulsar B
+- EoS+Phat: EoS+Phat Cool Bug v2 + (Krash's beat detection)
+- EoS+Phat: EoS+Phat Cool Bug_arm_Weird_Conjoined_Update_b
+- EoS+Phat: EoS+Phat Fractical_dancer_v2d
+- EoS+Phat: EoS+Phat last of it's kind_Just_for_when_computers_are_faster_v2
+- EoS+Phat: EoS+Phat trail_of_darkness
+- EoS+Phat: EoS_Phat technicolor E breather B
+- EoS+Phat: I_v2 gradients
+- EoS+Phat: I_v2 monks brain leach_v4
+- EoS+Phat: I_v2 monks medicine
+- EoS+Phat: I_v2 monks string box
+- EoS+Phat: spectrum bubble Green Pointer
+- EoS+Phat: spectrum bubble new colors WF2 in water dark
+- EoS+Phat Emergent factors: Bitcore Tweak
 - EoS+Phat Warping vidio echo: Bitcore Tweak
+- Esotic & Rozzer: Hippie Hypnotizer
+- Esotic & Rozzer: Now And Later
 - Esotic & Rozzer: Pixie Party Light (With Liquid Refreshment) (Bonus Round Mix)
 - Esotic vs Rozzor: Pixie Party Light (No Wave Invasion) Mandala
+- EVET: Approaching Singularity
+- EVET: Bracer Vortex
+- EVET: Desmond Axis 2
+- EVET: Dreamy Days
+- EVET: Fractopia Kaleidoscope rot2
+- EVET: Hexcollie - Prismashells
+- EVET: Roach Wormhole
+- EVET: Superstrings 2
 - EVET: Swirlie 4
+- EVET: Tempest-death bunny thing
 - EVET: The Id Machine 2
+- EVET: Tri-Eye
+- EVET + Esotic & Krash: Rolly Poly
+- EVET + Flexi: EVET + Flexi -Hue Burster
+- fed: slowfast 1-1 (geiss composite remix)
+- fed + Rovastar + Unchained: Voodoo Chess Magnet (mashup Mix)
+- fiShbRaiN: betelguese
+- fiShbRaiN: evolution (3d)_phat_edit_v2
 - fiShbRaiN: gandalf does it best (pipeweed remix v2)_phat_rose_mix
 - fiShbRaiN: plasma temptation
 - fiShbRaiN: submarine
+- fiShbRaiN: swarming glory (angry remix)
+- fiShbRaiN: swarming glory (geomancy remix)
+- fiShbRaiN: swarming glory (spiral remix)
 - fiShbRaiN: toffee cream and icing sugar
+- fiShbRaiN: when robots take over the world
+- fiShbRaiN: witchcraft (necromancer remix)
+- flexi: a julia fractal for hexcollie
 - Flexi: color drops [julia layer]
+- Flexi: color drops [random geiss finish]
+- Flexi: explosion (Jelly)
+- Flexi: ianus portal
 - Flexi: space voyage [organic aftermath 1]
+- Flexi: space voyage [shifter's esc shader]
+- Flexi: splatter effects 10 agility
+- Flexi + Geiss: I dont know how to call this mashup
+- Flexi + Geiss: milky cascade [silver distortion]#
+- Fvese: The Tunnel (Final Stage Mix)
+- Fvese: Zoom Effects (Remix 3)
+- Geiss: All-Spark Polar
+- Geiss: Bipolar 3
+- Geiss: Bipolar 4
+- Geiss: Calligraphy (Jelly)
+- Geiss: Cepia Dither
+- Geiss: Color Pox (Van Gogh Mix) (color saturation remix)
+- Geiss: Confetti (Kaleidoscope Mix) (color saturation boosted)
 - Geiss: Cosmic Dust 2 - Laplacian Mix maalol mix
+- Geiss: Cycloid 1 - painterly vortex
+- Geiss: Flower (Jelly)
+- Geiss: Luz
+- Geiss: Mega Swirl 3
+- Geiss: Mosaic Octopus
 - Geiss: Reaction Diffusion 2
+- Geiss: Reaction Diffusion 4 - Petri Mix
+- Geiss: Rose 3
+- Geiss: Skin Dots 10c
+- Geiss: Skin Dots 6
+- Geiss: Skin Dots 9
+- Geiss and Zylot: Reaction Diffusion 3 (Overload Mix 2)
+- Goody: Unstable Sonic Reactor - Final
+- goody + geiss: dead cold
+- goody(2), stahlregen (3), fed (1): 2nd collaboration(ps2-0) (liquid metal)
+- Hakan + Cope + Flexi: Dark Tiles (rise clouds of dust) b
+- Halfbreak: Alternative - dissolution series
+- Halfbreak: Atomic Pulsagons
+- Halfbreak: Noise-volume Negative
+- Halfbreak + martin: crystal city
 - HDFX New Creation Sensation: AdamFx,Flexi,AmandioC Martin - Hexocollie Shadow Harlequin - Ft Rozzor n Exotic FX by AdamFX
+- hexcollie: Alex2
+- Hexcollie: Beautiful
 - hexcollie: Blooming Squid
+- Hexcollie: Cell division
 - Hexcollie: Curly Que
+- Hexcollie: hairy colors
+- Hexcollie: Personal Mashup5
+- Hexcollie n EoS: sunburst baboon
+- Hexcollie, Aderassi, Telek, vovon n 3dRaGoNs: Fibbo-who
 - Hexcollie, Krash, Inventive software n Pithlit: That is pretty intense
+- Hexcollie, Rova n EOS: Flatliner
+- idiot: Great Tulip Majesty
 - Idiot24-7: Idiot24-7-gohtsthirdeye
+- InCUbuS: Our Destiny
 - Krash & Rovastar: Cerebral Demons - Phat + EoS Killer Death Bunny Remix
+- Krash & yin: Electric universe (nuclear secrets) (Phat_Carbon_mix)
+- Krash & yin: Electric universe (uncertainty principle)
+- Krash & yin + Phat: Electric universe (uncertainty principle)_unknown_mix
+- LuX: Digital LifeWheel I Remix3d
+- LuX: Heavy Texture Trip 1_a
 - LuxXx: Freak i
+- LuxXx: gaseous disconuggets
+- LuxXx: Geiss - Game of Life 4
+- LuxXx: Heavy Vortex Tech i
+- LuxXx: Hollowed Out Godwheel I
+- LuxXx: Lightningbug Bottle i
+- LuxXx: ShakeGen I
+- LuxXx: WIP
 - MackTuesday: Tokamak Derivative 1 nz2
+- martin: ghost city
+- martin: lightning
+- martin: lightning [Goody tunnel artifact tweak]
+- martin: pendulum in brass ps2
 - martin: pendulum in brass ps3
 - Martin: QBikal - Surface Turbulence IIe3 (by hakanh mash-up)
+- martin: unholy amulet
+- Mig: Mig_010
+- Mig: Mig_082_version2
+- Mig: Mig_Oscilloscope003_v2
 - Mig: Mig_Oscilloscope008
+- Mig 304: geiss remix 2
 - Milk King to the ExtreemFX flexi: divine struggle - Ft AdamFX n Martin - Picasso in Milk Molten Meltdown I
+- Mr Zoolook: Hypnodisc
+- Mstress: Color Rain
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss a104
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss an18
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss an24 --- Isosceles edit
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss an25
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss an36
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss an39
+- NeW Adam Master Mashup FX 2 Geiss: Reaction Diffusion 34 + Swelling Spiral + Liquid Fire + Geiss and3
+- NeW Adam Master Mashup FX 2 Geiss and Zylot: Reaction Diffusion 3 (Overload Mix 2)
+- NeW Adam Master Mashup FX 2 Geiss and Zylot: Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP
+- NeW Adam Master Mashup FX 2 Geiss and Zylot: Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP Various Workwithlines 6
+- NeW Adam Master Mashup FX 2 Geiss and Zylot: Reaction Diffusion 3 (Overload Mix 2) AMAZING MASUP Various Workwithlines 8
+- NiGHtHawK: Eye of Gawd_Phat_Spiral_edit_v2
+- Ondras: Eruptions
+- Ondras: Matrix Blockout (Total Lolipop Remixx)
+- ORB: Acid Cycle
+- ORB: Acid Sunrise
+- ORB: Blowtorch chill
 - ORB: Dark Omen
+- ORB: Depth Charge
 - ORB: Going nowhere
 - ORB: Gravity Well
+- ORB: Quicksand Lab
+- ORB: Saturns Rings
+- ORB: Solar Radiation
+- ORB: Split Atom
+- ORB: Starflower blazing sun
+- Phat: Phat_TanSpiral
+- phat + EoS: Bass_responce_Red_Movements_Disorienting nebula
 - phat + EoS: Bass_responce_Red_Movements_Disorienting nebula3_fire_works_uninverted seizure85b
+- Phat + EoS: blah_Smooth_Colors_Shadow_Dancer
+- Phat + EoS: blah_Smooth_Colors_Shadow_Dancer_V2
+- phat + EoS: phat_CloseIncouneters_update EoS tweak nz+
+- phat + EoS: single cel angel birth
 - Phat Aderrasi: Chromatic Abyss (the other side)_PhatColours6
+- Phat Rovastar: What_does_your_soul_look_like
+- Phat shifter: Angel
+- Phat shifter: sinkhole web_remix
 - Phat+fiShbRaiN: Phat+fiShbRaiN_Mandala_Bare_No_Border_mix
+- Phat+Rovastar+EoS: Phat_Rovastar_EoS square_faces_v2
+- Phat+Zylot+EoS: Phat_Zylot_EoS square_faces_v2_alt_colours
 - Phmall: Mayan Sunrize (y)
+- PieturP: caleidos_sick
+- PieturP: caleidos_sick2
+- PieturP: HSL-here-we-go-circles
+- PieturP: HSL-tunnelvisions
+- PieturP: triptrap_(crazed-perspective-mix)
+- Pithlit: Colourfall (Jelly) --- Isosceles Edit
+- Pithlit: Golden Rays
 - Pithlit: Whirlpool --- Isosceles edit
+- pyrotica: pyrotica-warpcircle [finishing touches] --- Isosceles edit
+- rarian rakista: Cheap Angels
+- rarian rakista: Cheap Angels 23
+- Rarian Rakista: Queen of Phoenicians
+- Rarian Rakista: technocolor forest
+- raron: simple frequency spectrum, clouds vertical scroll - 777
+- rce-ordinary: melt spinner (particle only)
+- rce-ordinary: thrill
+- rce-ordinary: want (envy mix)
+- Redi Jedi: bob told me that the universe is all connected, kind of like points on a computer screen with pretty colors swirling
+- Redi Jedi: your radar may have a few kinks in it
+- Reenen & Telek: Slow Shift Matrix (bb4-5 (Dynamic Beat) Mix [Flexi Nonlinear Moebius Spiral Kaleidoscope]
+- Reenen & Telek: Slow Shift Matrix (bb4-5 (Dynamic Beat) Mix)
 - Roosta: Bursting Flood meds ye olde rotgasm nz
 - Roosta: Shine, Spiral, Shine! - High Gamma
+- Rovastar: Cosmic Tornado - mash0000 - stargate, ministry of silly gates
+- Rovastar: Explosive Minds
+- Rovastar: Explosive Minds - mash0000 - her thoughts felt like peanut butter up my nose
+- Rovastar: Explosive Minds [no fnord, good buy]
+- Rovastar: Fractopia (Galaxy Swirl Mix) (Jelly)
 - Rovastar: Halcyon Dreams 3 (Jelly)
 - Rovastar: Parallel Universe
+- Rovastar: Rovastar-naturalfrequency --- Isosceles edit
+- Rovastar: Sensual Enjoyment --- Isosceles edit
+- Rovastar: Snapshot Of Space
+- Rovastar: Snapshot Of Space (Neon Jelly)
+- Rovastar: Touchdown on Mars (Detailed Pictures Mix) (Jelly)
 - Rovastar: Touchdown on Mars (FU reflecto)
 - Rovastar & Rocke: Sugar Spun Sister
+- Rovastar & Unchained: Further Tastes Of Ambrosia
+- Rovastar + Loadus: FractalDrop (Active Sparks Mix) Steady
+- Rovastar + Loadus + Geiss: FractalDrop (Spinning Mix)
+- Rovastar + Loadus + Geiss: FractalDrop (Triple Mix)
+- Rovastar and Krash: Seas Of Tron
+- Royal: Mashup (102)
+- Royal: Mashup (104)
+- Royal: Mashup (129)
 - Royal: Mashup (13)
+- Royal: Mashup (137)
+- Royal: Mashup (155)
+- Royal: Mashup (160)
+- Royal: Mashup (176)
+- Royal: Mashup (238)
+- Royal: Mashup (325)
+- Royal: Mashup (328)
+- Royal: Mashup (340)
+- Royal: Mashup (354)
+- Royal: Mashup (355)
 - Royal: Mashup (41)
+- Rozzor & Esotic: PPL (NWI) Mandala Chill Color Reactive
 - Serge + martin: crystal palace001
+- shifter: brain coral primaries
 - shifter: comets
+- shifter: crosshatch neopsy
+- shifter: fractal grinder
 - shifter: lattice (eclipse)
+- shifter: lazerspecs
+- shifter: liquidity --- Isosceles edit
+- shifter: phasm
 - shifter: pinwheel
+- Shifter: Shifter-yak(yetanotherkaleidoscope)01
+- shifter: simple spasm
+- shifter: spincycle b
+- shifter: tumbling cubes (ripples) Phat_parallel_planes_mix
+- Shifter & EoS+Phat: Fractical dancer (inside the neural net)
 - Shifter & EoS+Phat: Fractical dancer (shattered mind)
+- Shifter & EoS+Phat: Fractical dancer [liquid silver]
+- shifter & fiShbRaiN: witchcraft (i'm melting)
+- shifter + flexi: american pie 3 nz wear like chane
 - shifter + Geiss: molten glass wrap
+- Shiroijin: Unicorn Hell, Warp 9 Mr Crusher!!! spoonfed gutcake
+- Stahlregen: Bass Pulsing (Geometry Mix)
+- Stahlregen: Bass Pulsing (layered)
+- Stahlregen: Bass Pulsing x Solar Flare (PS2)
+- Stahlregen: Bass Static (tweak)
+- Stahlregen: digitally frosted
+- Stahlregen: Do the Wave (V2 minimal - PS2 blur)
 - Stahlregen: Do the Wave (V2 minimal - W)
 - Stahlregen: Dots (Pixels - more blur)
+- Stahlregen: Dots (Pixels - reactive blur)
+- Stahlregen: Eckshack's Eyeball (Geometry Mix B3 spiral)
+- Stahlregen: Eckshack's Eyeball (popped eyeball mix) (Plastic)
+- Stahlregen: funky Blur (Tunnel)
+- stahlregen: hypnotron v 0-5
+- Stahlregen: Pulse (Dark)
+- Stahlregen: Spiral (Fugly)
+- Stahlregen: Spiral (Hey! Thats not a spiral!)
+- Stahlregen: Spiral (Hundertwasser of the Future)
 - Stahlregen: Spiral (Oh god my eyes, it burns! - rainbow edition)
+- stahlregen: spiral (oh god my eyes, it burns! 2)
+- Stahlregen: Spiral Beats_1
+- stahlregen: splash! (Quasi-Crystallization)
+- stahlregen: splash! (spiral)
+- stahlregen: splash! mexupa
+- stahlregen: splash! mexupa yay
+- Stahlregen: tiling gone wrong
 - Stahlregen & Aderrasi + EoS + Geiss + Rovastar + Unchained + Zylot: Slowflowers (MashUp 8 - Oozing Resistance RMX)
 - Stahlregen & Aderrasi + Geiss + Loadus + Rovastar: Tripmaker Dahlia (MashUp 31 RMX) --- Isosceles edit
 - Stahlregen & baked + Geiss + Tschoey + Rovastar: Dual Helix (Plasma RMX)
+- Stahlregen & Bmelgren + Geiss + Krash + PieturP + TEcHno + Zylot: MashUp 4
+- Stahlregen & Boz: Machine Code (Reaction Diffusion)_1 - Isosceles Tweak 08
+- Stahlregen & Boz: Machine Code (Reaction Diffusion)_1 - Isosceles Tweak 10
+- Stahlregen & EoS + Geiss + Rovastar + Illusion + Krash + Rozzor: Cyclopean Shift_2
 - stahlregen & fishbrain + flexi + geiss + shifter: starcraft (mashup 19 remix)
+- Stahlregen & flexi + Geiss + martin + Rovastar: Tides (martin's metallics)
+- Stahlregen & Flexi + Geiss + Martin + Rovastar + Telek: DiskWasher (Gentle RMX 2)_3
+- Stahlregen & Flexi + Geiss + ORB: Spotted Blob_1 nz+ haras spotted and short
+- Stahlregen & flexi + Geiss + Rovastar: Tides (Blur-Spark Motion RMX)_1
 - Stahlregen & Geiss + Idiot24-7 + Illusion + Zylot: Twist (Hue Shaded Mirror)_2
+- Stahlregen & Geiss + ORB: Etheral Waves (3 layers of Rayleigh RMX) nz+ wishes to
+- Stahlregen & Geiss + Pithlit + PieturP: Dark Ritual
+- Stahlregen & Geiss + Pithlit + PieturP: Dark Ritual (Etheral)_1
+- Stahlregen & Geiss + Rovastar: Fields of Flowers (Poisoned Flowers)
+- stahlregen + flexi: spiral beats [rabbit hole]_4
 - stahlregen + geiss + martin: the origin of galaxies
+- stahlregen + shifter: hypnotron v 0-75
+- suksma: amodal shadowbox monovag dialogue
+- suksma: ancientient visitarz anachronsolipsist goa
+- suksma: awareness implodes disappears
+- suksma: bathory kollect kallz
+- suksma: biotoxins on strings - walk away + flx per vtx equ(1)
 - suksma: Chemlock - Spot (Zylot & Aderrasi equations) martin stahlregen - croxley basket
+- suksma: dimensional drift into sagittal monkey typist
+- suksma: diploautomatic autoimmunity vs passivematic aggpressive
+- suksma: dotty whowho plumage
+- suksma: exploit, with me, the fishies - payst
 - suksma: Fvese - MV Fun 3 - completely juiced by presses - life is the epitomy of a dysfunctional multiversal culmination
 - suksma: Geiss - Cosmic Dust 2 - cloud journey - mash0000 - monochrome-addict millipede visions
 - suksma: last thing i remember was reading tombstones
 - suksma: movement within the trout - i love you, i thank you, it meant everything, don't forget
+- suksma: mundane side of eden
+- suksma: neuma stratum
+- suksma: never churchmouth
+- suksma: Phat_TanSpiral + random shaders
+- suksma: pick up the binder
+- suksma: put items adjacent to relatives
 - suksma: this pain was saved for you - maggot filigree --- Isosceles edit
+- suksma: truth, rarity --- Isosceles edit05
 - suksma: willing you sick of every shader
+- suksma + rovastar goody geiss rism: 1982 gremlin pinto hybrid 440 block 2000 watts obscura blaster dasd
+- suksma + rovaster eos phat gastly geiss stahlgren: copper mine shaft fall
+- TobiasWolfBoi: Cataract
+- TonyMilkdrop: Haunted [MashUp]
+- TonyMilkdrop: Magellan's Nebula [Flexi - blue wonder power milk + techstyle] --- Isosceles edit
+- TonyMilkdrop: Magellan's Nebula [Flexi - blue wonder power milk] --- Isosceles edit
+- TonyMilkdrop: Magellan's Nebula [Flexi - fancy] --- Isosceles edit
+- TonyMilkdrop: Magellan's Nebula [Flexi - push notification] --- Isosceles edit
 - TonyMilkdrop: Tricolors [Flexi - feedback accomplishment + techstyle] --- Isosceles edit
+- TonyMilkdrop: Tricolors [Flexi - the psyched out about loop] --- Isosceles edit
+- TonyMilkdrop: Vroom!!! [MashUp]
+- TonyMilkdrop + MonGatac: Vertigo --- Isosceles edit2
+- Tripgnosis: Chaotica Strobes
+- Tripgnosis: Chaotica Strobes 2 xfr+
+- Tripgnosis: Depth --- Isosceles edit
+- Tripgnosis: Flare 2
+- Tripgnosis: Kaleidestrobe
+- Unchained: Unchained-liquardoblitz [shifter's esc shader] --- Isosceles edit2
+- Unchained vs Rovastar: Tripmaker (Floral Overload 2)
 - va ultramix: 244 --- Isosceles edit
+- various: whirygig42
 - Vovan: Bass With Flover remix a
+- Waltra: Galactic Super Perspective
 - Waltra: Time Travel
+- yin: 100 - Through the ether - Bitcore Tweak
 - yin: 190 - Temporal fluctuations
+- Yin: 250 - Artificial Poles Of The Continuum 3
+- yin: 251 - Artificial poles of the continuum (remix #1)
+- yin: 350 - Chromatron
 - yin: 352 - Chromatron (warped)
+- Zylot: Crystal Ball
 - Zylot: Hollow Shell
+- Zylot: In death there is life
+- Zylot: In death there is life (Portal mix)
+- Zylot: In death there is life (surface reflection mix)
+- Zylot: In death there is life (Wrong Portal mix)
+- Zylot: new work
+- Zylot: Sinical
+- Zylot: Sound Blossom
 - Zylot: Spiral (Hypnotic Crisis)
+- Zylot: Spiral (Hypnotic)_Phat_Double_Spiral_Mix_1 i am no good
+- Zylot: Will'o Wisp (Home)
+- Zylot & Rovastar: Crystal Ball (Cerimonial Decor Mix)
 - Zylot & Shifter: Tartan (Silent Heaven Mix)
+- Zylot and Geiss: Enlightenment
+- unknown: 172
+- unknown: Awakening
+- unknown: Border-magic
+- unknown: Brownian Bass
+- unknown: channelizing emotions you're not able to show your family and nearest friends
+- unknown: Cosmic Eclipse
+- unknown: mbud tongu
+- unknown: Microcosm
+- unknown: Mind of Zigrot
 - unknown: Northern Lights Bud
 - unknown: shut down all survival paradigms
+- unknown: volume zoom --- Isosceles edit
 
 
 Apache License, Version 2.0

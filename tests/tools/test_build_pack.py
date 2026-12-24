@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -290,6 +291,36 @@ class PackThumbnailTest(unittest.TestCase):
     def read_manifest(self) -> list[dict]:
         return json.loads((self.out_dir / "manifest.json").read_text(encoding="utf-8"))["presets"]
 
+    def test_work_is_split_without_loss(self) -> None:
+        files = {f"{i}.milk": b"%d" % i for i in range(7)}
+        parts = PACK.split_work(files, 3)
+        self.assertEqual([len(part) for part in parts], [3, 2, 2])
+        self.assertEqual({k: v for part in parts for k, v in part.items()}, files)
+        self.assertEqual(len(PACK.split_work(files, 99)), 7)
+
+    @unittest.skipIf(os.name == "nt", "the fake tool is a script with a shebang")
+    def test_parallel_triage_merges_every_part(self) -> None:
+        tool = self.root / "triage.py"
+        tool.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, pathlib, sys\n"
+            "arg = lambda name: pathlib.Path(sys.argv[sys.argv.index(name) + 1])\n"
+            "root = arg('--presets-dir')\n"
+            "paths = sorted(p.relative_to(root).as_posix() for p in root.rglob('*.milk'))\n"
+            "if 'bad.milk' in paths: sys.exit('broken')\n"
+            "arg('--out').write_text(json.dumps({'presets': [{'path': p} for p in paths]}))\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o755)
+        out = self.root / "merged.json"
+        sources = {f"cat/{i}.milk": b"x" for i in range(5)}
+        PACK.triage_presets(tool, sources, None, out, jobs=2)
+        merged = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(merged["version"], 1)
+        self.assertEqual({p["path"] for p in merged["presets"]}, set(sources))
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            PACK.triage_presets(tool, sources | {"bad.milk": b"x"}, None, out, jobs=2)
+
     def test_every_preset_gets_a_listed_thumbnail(self) -> None:
         summary = self.build(self.fake_render)
         self.assertEqual(summary["thumbnail_count"], 3)
@@ -372,7 +403,7 @@ class PackThumbnailTest(unittest.TestCase):
                 lambda d: {k: v for k, v in self.fake_render(d).items() if k != "spectrum_bars"}
             )
         with self.assertRaisesRegex(RuntimeError, "thumbnails over"):
-            self.build(lambda d: dict.fromkeys(self.fake_render(d), b"x" * (40 * 1024 + 1)))
+            self.build(lambda d: dict.fromkeys(self.fake_render(d), b"x" * (PACK.MAX_THUMBNAIL_BYTES + 1)))
         self.assertEqual((self.out_dir / "pack_version.txt").read_bytes(), before)
 
 

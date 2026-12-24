@@ -7,7 +7,7 @@
 
 Most of Spectrae's visuals come from community work:
 
-- Every package ships the preset pack: 100 community `.milk` presets with 3 textures, and 4 presets written for Spectrae ([below](#spectraes-own-presets)). This ADR's risk is about the community files only. The releases v0.1.0 and v0.2.0 hold an earlier pack of 32 presets.
+- Every package ships the preset pack: 469 community `.milk` presets with 7 textures, and 4 presets written for Spectrae ([below](#spectraes-own-presets)). This ADR's risk is about the community files only. The releases v0.1.0 and v0.2.0 hold an earlier pack of 32 presets.
 - The repository carries the full collections: `assets/presets.zip` (9,795 presets from [presets-cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) at commit `0180df21f5e0bd39b9060cc5de420ed2f1f9e509`) and `assets/textures.zip` (66 textures from [presets-milkdrop-texture-pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack)).
 
 Neither has a confirmed license. Checked on 2026-12-22:
