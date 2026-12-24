@@ -26,7 +26,7 @@ Use these words in the UI. Do not use the internal names on screen.
 | Visual | preset | One MilkDrop preset or native scene |
 | Stay / Stay on this visual | lock | Stop changing by itself |
 | Like, Liked | favorite | Saved; also picked more often (`SchedulerConfig::favorite_weight`) |
-| Never show this again, Hidden | ban | Excluded until restored |
+| Never show this preset again, Hidden | ban | Excluded until restored. The one text that says preset, as the maintainer chose |
 | Library | preset drawer | All visuals |
 | Mood: Calm, Flow, Wild | `Mood` | Group by measured motion |
 | What plays next | `PlaybackPool` | The pool automatic changes pick from |
@@ -106,7 +106,7 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 | Wide dock | Width >= 600 | Stacked panel, 452 wide, centered | Right panel | Right panel | Right panel, bottom aligned |
 | Dock | Otherwise | Stacked panel, full width minus 16 each side | [Drawer](#library), full screen below 480 high | Full screen | Bottom sheet |
 
-- Every layout has its buttons in one order: Like, Library, Previous, Stay, Next, More, mood, [music](#music), and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
+- Every layout has its buttons in one order: [Never show this preset again](#never-show-this-preset-again), Like, Library, Previous, Stay, Next, More, mood, [music](#music), and on desktop Full screen. Previous, Stay, and Next are always in the center. Focus and TalkBack follow the same order.
 - Right panel: width `min(440, width / 2)` (400 in the wide dock), 16 from the edges (12 in phone landscape), radius 26. In the wide dock it sits at the bottom, near the controls, and is at most 600 high.
 - Below 480 high (not on TV), Library, Settings, and About give their height to the content: the title uses `sheet_title`, the gaps shrink, the library chips move into the header row between the title and Close (when at least 160 wide is left for them; Left and Right then walk the chips and Close as one row), and Settings and About replace their section headers with dividers.
 - A bottom sheet touches the bottom edge of the screen: only its top corners are round, and it fills the inset below its content.
@@ -122,7 +122,7 @@ Pick the first rule that matches. Sizes are in dp after removing display cutouts
 
 Radius 30, `pane` fill, 20 from the bottom (28 in the wide dock), padding 18 top, 16 sides, 6 bottom.
 
-1. Name and author on the left, Like (52) on the right.
+1. Name and author on the left; [Never show this preset again](#never-show-this-preset-again) (52) and Like (52) on the right, 12 apart.
 2. Library (52), Previous (56), Stay (76), Next (56), More (52), spread evenly.
 3. A 48 high full-width button: mood in bold, a dot, then `13 s` (`Everything · 13 s`), then a chevron. It opens the mood sheet.
 4. A `line` divider and the 48 high [music](#music) row: `Music` on the left, its three buttons on the right.
@@ -135,10 +135,11 @@ Below 380 wide the row above does not fit. There the panel sits 8 from the sides
 
 ![Landscape](mockups/phone-landscape.jpg)
 
-Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Like (48); Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, a vertical divider, `Music` with its three buttons, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
+Radius 26, 14 from the edges (28 on desktop). Three groups: name, author, Never show this preset again (48) and Like (48), 12 apart; Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, a vertical divider, `Music` with its three buttons, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
 
 - Below 1000 wide, or 1440 with the music beside it, the mood button stacks its two texts.
-- Below 1000 wide the music leaves out the word `Music`. Where it would leave the name less than 110 (about 830 wide), it moves to a second row, below the name, with the word.
+- Below 1000 wide the music leaves out the word `Music`. Where it would leave the name less than 110 (below about 900 wide, so on many phones), it moves to a second row, below the name, with the word.
+- Where the buttons alone leave the name less than 110 (below about 845 wide), the name moves to the left of that second row and the music to its right.
 
 ### TV
 
@@ -146,10 +147,10 @@ Radius 26, 14 from the edges (28 on desktop). Three groups: name, author and Lik
 
 - The panel has radius 36.
 - Text, buttons, and the focused item stay inside the 5% safe area: 64 left and right, 36 top and bottom, focus outline and scale included. The preview picture and cards that are scrolled partly out of view may reach the screen edge.
-- Controls: name (40) and author on the left, ring and `14 s · Calm` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. First focus is Next. Never label a button `Back`: that is a key on the remote.
+- Controls: name (40) and author on the left, ring and `14 s · Calm` on the right, then one row of 68 high labeled buttons: Like, Library, Previous, Stay, Next, More, Mood. Before them is a round one with only the crossed-out eye, because its words are too long for the row: while it has the focus, `Never show this preset again` stands in place of the author. First focus is Next. Never label a button `Back`: that is a key on the remote.
 - More opens Settings, as on the phone. The panels on the right are 520 wide.
 - Focus is a white fill with dark text, in the controls and in every sheet. On a mood card it is a 5 dp white outline, on a library card also a 1.06 scale. See [Selected, on, and focused](#selected-on-and-focused).
-- Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll.
+- Library: the focused visual fills the top 300 dp with its name on a `pane` label. Below, one row per group in this order: Liked (if any), Calm, Flow, Wild. Cards are 226x127, 20 apart. Left and Right move in a row, Up and Down move between rows and scroll. Hidden visuals are in no row; `Hidden visuals` in Settings brings them back.
 
 ![TV library](mockups/tv-library.jpg)
 
@@ -185,6 +186,16 @@ With the controls shown, arrows on a remote move the focus instead. On a keyboar
 On a remote, a held key repeats only where the arrows move the focus or scroll: it never runs through visuals, and OK and Back act once. Menu opens Settings from the visual or the controls and closes it again; over another sheet it does nothing. The remote's music keys (play, pause, previous, next, rewind, fast forward) have no action in Spectrae and go on to the app that plays.
 
 Touch thresholds keep the current values (tap slop 24 dp, swipe at least 64 dp and 1.5 times the other axis). A second tap within 260 ms and 48 dp is a double tap, so a single tap on the visual acts after 260 ms, whether the controls are shown or not. Buttons, and the area beside an open panel, react at once. A tap followed by a swipe does both; a button pressed within that time replaces the waiting tap. Swipes start on the visual: a drag that starts on a panel or button, inside the library, or on a full screen is never one (one down in the Library may [close it](#library)). Swipes that start in Android's system gesture area, and at least 24 dp from every edge, are ignored.
+
+### Never show this preset again
+
+A crossed-out eye beside the heart, as large as the heart. `Never show this preset again` is its name for screen readers, its tooltip, and the text TV shows while it has the focus.
+
+- It hides the visual that is playing, moves to the next one, and shows `Hidden: <name>` with `Undo`. The controls stay open.
+- It is on the far side of the heart, 12 away from it, and the heart never moves into its place. A second press within 0.4 s does nothing, so a double tap does not hide two visuals.
+- When a hidden visual plays because nothing else is left, the button is not there.
+- `B` does the same from the visual, the controls, or a sheet, which it closes.
+- The [Library](#library) lists what is hidden and brings it back. On TV that is a row of [Settings](#settings).
 
 ### Music
 
@@ -233,8 +244,8 @@ Off by default. It is on the first-run screen, next to the warning, and in Setti
 
 One visual among the others: a card in the library with a picture, a name, and no author, after the visuals of the pack. The app draws it itself, so it is there even when no preset works.
 
-- It is in All, in Everything, in Calm (its measured motion), and in Liked when liked. Next, Previous, Stay, Like, Never show this again, Undo, and Restore all treat it like any visual.
-- When the user hid or skips every other visual, it plays, even if it is hidden itself. `Never show this again` is then left out, and a like also brings it back.
+- It is in All, in Everything, in Calm (its measured motion), and in Liked when liked. Next, Previous, Stay, Like, Never show this preset again, Undo, and Restore all treat it like any visual.
+- When the user hid or skips every other visual, it plays, even if it is hidden itself. `Never show this preset again` is then left out, and a like also brings it back.
 - It has no file, so Export liked leaves it out.
 - An update from a version with the `Style` setting on Spectrum bars opens once on this visual with Stay on. After that it starts like everyone else.
 
@@ -242,7 +253,7 @@ One visual among the others: a card in the library with a picture, a name, and n
 
 ![Library](mockups/phone-library.jpg)
 
-- Chips: All, Liked, Calm, Flow, Wild, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that.
+- Chips: All, Liked, Calm, Flow, Wild, Hidden, each with its count. They filter the grid and do not change the pool. The library opens with the chip of the current pool selected and in view (All for Everything, and also when the pool lists nothing). TV has rows instead of chips and always shows them all. The chips scroll sideways when they do not fit, with the last one cut to show that. Choosing one also brings the edge of the next into view, so a mouse without a wheel gets to all of them.
 - In the dock (phone in portrait) it is a drawer: a bottom sheet over the lower 75% of the screen, with rounded top corners (radius 26) and a handle (36x4, `ink_secondary`, 8 below the edge). The visual keeps moving above it, a tap there closes it, and messages show there. Below 480 high (half of a split screen) it fills the screen. In phone landscape and on desktop it stays the right panel, which already leaves the visual in view beside it and has the full height for cards. The mockup is older and shows it full screen.
 - Dragging down closes the drawer. It follows the finger, down and back up, and goes on from there when the finger lifts: it closes when a third of its height is gone or after a downward fling (at least 400 dp/s), and otherwise springs back. An upward fling always brings it back.
   - From the cards this works only when the drag begins with the list at the top and sets out downwards. A drag that begins lower only scrolls, also once it reaches the top, and so does its momentum.
@@ -251,14 +262,16 @@ One visual among the others: a card in the library with a picture, a name, and n
   - Only the drawer has this. The side panel and the full-screen Library do not come up from the bottom edge, so there a drag only scrolls, and Back, `Close`, or a tap beside the panel closes them. TV has no touch, and the mouse no such drag.
 - Two columns of 16:9 cards (radius 14): thumbnail, name, author, and a heart badge when liked. The visual that is playing has a 3 dp orange outline.
 - A tap plays the visual, closes the library, and shows the controls.
-- Hidden visuals are not listed. A visual without a thumbnail has a plain `raised` picture, with its name below as usual.
+- Hidden visuals are only under `Hidden`, and counted only there. A press on one of these cards restores it and never plays it: a `Restore` label on the picture says so, and a screen reader starts with that word. The card leaves the list, the list stays open, and `Restored: <name>` offers `Undo`. The whole card is the button, so touch, mouse, keyboard, and TalkBack all have one target per visual. A second press within 0.4 s does nothing, because the next card is already in that place.
+  - `Restore all`, a 48 high `raised` button across the panel, is between the chips and the cards and stays there while they scroll. It is there only when something is hidden.
+  - With a keyboard, the focus stays in the list after a card is restored, on the card that took its place. Left from the first column goes to `Undo`.
+  - Empty: the icon of the button above `Nothing hidden. "Never show this preset again", beside the heart, moves a visual here.`
+- A visual without a thumbnail has a plain `raised` picture, with its name below as usual.
 - Empty Liked names the gesture of the input. Phone: `Nothing liked yet. Double-tap a visual while it plays and it shows up here.` Desktop: `Nothing liked yet. Click the heart while a visual plays and it shows up here.` TV has no chips to reach an empty Liked view, so it has no such text.
 
 ### More
 
 Opens [Settings](#settings). There is no menu in between. Back returns to the controls, with the focus on More.
-
-The first row of Settings, above the sections, is `Never show this again` (`You can bring it back below`, button `Hide`). It has the first focus, so on a remote it is one press away. It closes Settings, moves to the next visual, and shows the controls with `Hidden: <name>` and `Undo`.
 
 ### Messages
 
@@ -268,14 +281,15 @@ One at a time, centered above the controls, `pane` fill, radius 26, 52 high.
 |---|---|---|
 | `Liked. It will come up more often` | Like added; also a large heart for 700 ms, centered or just above the message when space is short | 2.2 s |
 | `Removed from Liked` | Like removed | 2.2 s |
-| `Hidden: <name>` + `Undo` | After Never show this again. A long name ends in an ellipsis and never pushes Undo out | 6 s |
-| `Restored 12 visuals` + `Undo` | After Restore all in Settings | 6 s |
+| `Hidden: <name>` + `Undo` | After Never show this preset again. A long name ends in an ellipsis and never pushes Undo out | 6 s |
+| `Restored: <name>` + `Undo` | After a press on a hidden visual in the Library | 6 s |
+| `Restored 12 visuals` + `Undo` | After Restore all in the Library, on TV in Settings | 6 s |
 | `Like a few visuals first` | Liked picked while empty | 2.2 s |
 | `No visuals in this mood` | Empty mood picked | 2.2 s |
 | `Could not open a browser` | `Source code` or `Privacy policy` in About found no browser, as on many TVs. The row shows the address | 2.2 s |
 | `Tap for controls, swipe to change` | Once, after first run. Desktop: `Click for controls`. Not on TV | 2.2 s |
 
-Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and Left and Right move between it and the list. When it goes while Settings is open, the focus returns to the `Hidden visuals` row, or to `Performance readout` while nothing is hidden. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
+Opening a sheet clears the message. A newer message replaces the current one, except that only another message with Undo replaces one with Undo, so Undo is never lost early (a like during that time still shows the heart, and the result of an import or export shows after it). Undo of `Hidden` restores the visual and goes back to it. Undo of `Restored` hides exactly the visuals that were hidden before, and moves on if one of them is playing; the Library or Settings stays open. Undo works with a tap, with `Z`, and on TV with OK: the focus moves to it when it appears, and Left and Right move between it and the list. When it goes while Settings is open, the focus returns to the `Hidden visuals` row, or to `Performance readout` while nothing is hidden. Over a full-screen Settings the message sits at the bottom on an opaque background and takes the taps on it. The message stays for its full 6 seconds even if the controls are hidden meanwhile. With **Keep the screen clean** on, no message or heart appears while the controls are hidden, except those with `Undo`, and "No sound yet" does not open by itself.
 
 ### No sound
 
@@ -319,7 +333,7 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | | Keep the screen clean | Switch | Off |
 | Your visuals | Add visuals | `.milk` files or a `.zip` | |
 | | Export liked | One `.zip`. No button while there is nothing to export: `Nothing liked yet`, or `Built-in visuals have no file` | |
-| | Hidden visuals | Restore all, with a count; offers Undo. No button at `None hidden` | |
+| | Hidden visuals | TV only, where the Library has no chips. Restore all, with a count; offers Undo. No button at `None hidden` | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |
 | | V-sync | Switch, desktop only; `Waits for the display, so nothing tears`. No switch when the graphics driver refuses the change: `On. The graphics driver does not turn it off`, or `Off. The graphics driver does not turn it on` | On |
 | | Frame limit | A five-part switch below the text, `No limit`, `180 fps`, `120 fps`, `60 fps`, `30 fps`; `Fewer frames mean less heat and power use` | No limit |

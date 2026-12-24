@@ -18,7 +18,7 @@ constexpr float kWideDockWidthDp = 452.0F;
 constexpr float kStackedMoodWidthDp = 1000.0F;
 // Wide enough to keep Previous, Stay, and Next centered with music beside a one-line mood button.
 constexpr float kStackedMoodBesideMusicWidthDp = 1440.0F;
-constexpr float kMinNameBesideMusicDp = 110.0F;
+constexpr float kMinBarNameDp = 110.0F;
 constexpr std::string_view kStaying = "Staying";
 // Reserves room, so the layout does not move as the seconds run.
 constexpr std::string_view kLongestCountdown = "88 min";
@@ -93,6 +93,13 @@ void like_button(Frame& f, Rect rect) {
   if (f.state.liked) {
     mark_on(f, f.result.widgets.back());
   }
+}
+
+constexpr std::string_view kHideLabel = "Never show this preset again";
+constexpr float kHideGapDp = 12.0F; // Beside Like, so that a tap for one does not hit the other.
+
+void hide_button(Frame& f, Rect rect) {
+  icon_button(f, "hide", std::string(kHideLabel), IconId::Hide, rect, f.theme.ink, 26.0F);
 }
 
 void previous_button(Frame& f, Rect rect) {
@@ -297,10 +304,11 @@ void music_inline(Frame& f, float x, float y, float height, bool labelled,
   music_buttons(f, x, y + height * 0.5F, row);
 }
 
-// Every layout shows, focuses, and reads its buttons in one order: Like, Library, Previous, Stay,
-// Next, More, mood, the music controls, and on desktop Full screen.
+// Every layout shows, focuses, and reads its buttons in one order: Hide, Like, Library, Previous,
+// Stay, Next, More, mood, the music controls, and on desktop Full screen. Hide is on the far side
+// of Like, which stays in place when there is nothing to hide.
 
-// Name and Like, the row of buttons, and the mood button.
+// Name, Hide, and Like, the row of buttons, and the mood button.
 float layout_dock(Frame& f, FocusRows& rows) {
   const bool wide = f.form == FormFactor::WideDock;
   const bool compact = !wide && f.width_dp < kCompactDockWidthDp;
@@ -334,7 +342,12 @@ float layout_dock(Frame& f, FocusRows& rows) {
   const float name_y = y + pad_top;
   const float like_x = x + panel_w - pad_x - like;
   const float name_x = x + pad_x + f.px(8.0F);
-  name_block(f, {name_x, name_y, like_x - f.px(12.0F) - name_x, name_row});
+  const bool can_hide = f.state.can_hide;
+  const float actions_x = can_hide ? like_x - f.px(kHideGapDp) - like : like_x;
+  name_block(f, {name_x, name_y, actions_x - f.px(12.0F) - name_x, name_row});
+  if (can_hide) {
+    hide_button(f, {actions_x, name_y + (name_row - like) * 0.5F, like, like});
+  }
   like_button(f, {like_x, name_y + (name_row - like) * 0.5F, like, like});
 
   // Library, Previous, Stay, Next, More, spread evenly.
@@ -361,6 +374,9 @@ float layout_dock(Frame& f, FocusRows& rows) {
   icon_button(f, "more", "More", IconId::More, slot(4), f.theme.ink, 26.0F);
 
   rows = {{"favorite"}, {"presets_drawer", "prev", "play_pause_lock", "next", "more"}, {"mood"}};
+  if (can_hide) {
+    rows.front().insert(rows.front().begin(), "hide");
+  }
   const float mood_y = row_y + button_row;
   if (music_beside) {
     const float music_w = music_inline_width(f, false);
@@ -381,7 +397,9 @@ float layout_dock(Frame& f, FocusRows& rows) {
   return y;
 }
 
-// One row: name and Like, the dock's row of five, then mood, music, and on desktop Full screen.
+// One row: name, Hide, and Like, the dock's row of five, then mood, music, and on desktop Full
+// screen. What leaves the name too little room, first the music and then the name itself, goes into
+// a second row.
 float layout_bar(Frame& f, FocusRows& rows) {
   const float margin = f.px(f.pointer() ? 28.0F : 14.0F);
   const float x = f.safe.x + margin;
@@ -407,7 +425,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float mood_w_text = measure_text(styles.mood, mood.mood, f.text);
   const float chevron = f.px(kMoodGapDp + kChevronDp);
   const float separator = f.px(2.0F * kMoodGapDp + kDotDp);
-  const float mood_w =
+  const float natural_mood_w =
       std::ceil((stacked ? std::max(mood_w_text, detail_w) : mood_w_text + separator + detail_w) +
                 chevron + f.px(24.0F));
 
@@ -416,18 +434,33 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float stay = f.px(68.0F);
   const float skip_gap = f.px(narrow ? 4.0F : 12.0F);
   const float transport_w = 2.0F * (small + skip) + stay + 4.0F * skip_gap;
-  const float mood_part = mood_w + (fullscreen_button ? f.px(4.0F) + small : 0.0F);
   // Music goes beside the mood while that leaves the name some room, else below in its own row.
   const float music_w =
       music ? music_inline_width(f, !narrow) + (fullscreen_button ? f.px(kDividerGapDp) : 0.0F)
             : 0.0F;
-  const float name_room =
-      panel_w - pad_left - pad_right - transport_w - small - f.px(32.0F) - mood_part - music_w;
-  const bool music_beside = music && name_room >= f.px(kMinNameBesideMusicDp);
+  const bool can_hide = f.state.can_hide;
+  const float hide_part = can_hide ? small + f.px(kHideGapDp) : 0.0F;
+  const float fullscreen_part = fullscreen_button ? f.px(4.0F) + small : 0.0F;
+  const float name_room = panel_w - pad_left - pad_right - transport_w - small - hide_part -
+                          f.px(32.0F) - natural_mood_w - fullscreen_part;
+  // With Previous, Stay, and Next in the center the name ends sooner than the right group needs.
+  const float centered_room =
+      (panel_w - transport_w) * 0.5F - pad_left - f.px(24.0F) - small - hide_part;
+  const bool name_below = std::min(name_room, centered_room) < f.px(kMinBarNameDp);
+  const bool music_beside = music && !name_below && name_room - music_w >= f.px(kMinBarNameDp);
+  // Without the name the buttons fill the row, and the mood shrinks if even that is not enough.
+  const float mood_w =
+      name_below ? std::min(natural_mood_w, panel_w - 2.0F * pad_right - fullscreen_part -
+                                                f.px(20.0F) - transport_w - small - hide_part)
+                 : natural_mood_w;
+  const float mood_part = mood_w + fullscreen_part;
   const bool music_below = music && !music_beside;
   const float right_w = mood_part + (music_beside ? music_w : 0.0F);
 
-  const float height = 2.0F * pad_y + row + (music_below ? small : 0.0F);
+  const float second_row = name_below    ? std::max(small, name_block_height(f))
+                           : music_below ? small
+                                         : 0.0F;
+  const float height = 2.0F * pad_y + row + second_row;
   const float y = f.safe.y + f.safe.h - margin - height;
   f.add(
       fill_box("transport_dock", {x, y, panel_w, height}, f.theme.pane, f.px(f.theme.radius_bar)));
@@ -442,7 +475,23 @@ float layout_bar(Frame& f, FocusRows& rows) {
   };
   const float like_x = bx - f.px(12.0F) - small;
   const float name_x = x + pad_left;
-  name_block(f, {name_x, row_y, std::max(0.0F, like_x - f.px(12.0F) - name_x), row});
+  const float actions_x = like_x - hide_part;
+  const float second_y = row_y + row + f.px(4.0F);
+  const float music_label_w = music_label_width(f);
+  const float music_buttons_w = f.px(3.0F * kMusicButtonDp);
+  // Below the name, or at the other end of the second row when the name is there too.
+  const float music_x = name_below ? x + panel_w - pad_right - music_buttons_w -
+                                         f.px(kMusicLabelGapDp) - music_label_w
+                                   : name_x;
+  if (name_below) {
+    const float right = music_below ? music_x : x + panel_w - pad_left;
+    name_block(f, {name_x, second_y, right - f.px(12.0F) - name_x, second_row});
+  } else {
+    name_block(f, {name_x, row_y, std::max(0.0F, actions_x - f.px(12.0F) - name_x), row});
+  }
+  if (can_hide) {
+    hide_button(f, centered(actions_x, small));
+  }
   like_button(f, centered(like_x, small));
   icon_button(f, "presets_drawer", "Library", IconId::Grid, centered(bx, small), f.theme.ink,
               26.0F);
@@ -459,6 +508,9 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
   stacked ? mood_stacked(f, mood, mood_rect) : mood_inline(f, mood, mood_rect);
   rows = {{"favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"}};
+  if (can_hide) {
+    rows.front().insert(rows.front().begin(), "hide");
+  }
   bx = right_x + mood_w;
   if (music_beside) {
     music_inline(f, bx, row_y, row, !narrow, rows.front());
@@ -471,11 +523,9 @@ float layout_bar(Frame& f, FocusRows& rows) {
     rows.front().push_back("fullscreen");
   }
   if (music_below) {
-    const float label_w = music_label_width(f);
-    const float music_y = row_y + row + f.px(4.0F);
-    music_label(f, {name_x, music_y, label_w, small});
+    music_label(f, {music_x, second_y, music_label_w, second_row});
     rows.emplace_back();
-    music_buttons(f, name_x + label_w + f.px(kMusicLabelGapDp), music_y + small * 0.5F,
+    music_buttons(f, music_x + music_label_w + f.px(kMusicLabelGapDp), second_y + second_row * 0.5F,
                   rows.back());
   }
   return y;
@@ -485,7 +535,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
 // dark text while it has the focus (see `focus_fill`), and is outlined while on, like Stay.
 struct TvControl {
   std::string id;
-  std::string label;
+  std::string label; // Empty for a round button with only its icon.
   std::string accessible;
   IconId icon;
   bool on = false;
@@ -501,6 +551,12 @@ void tv_control(Frame& f, const TvControl& button, Rect rect, float pad) {
   box.bg_rgba = f.theme.raised;
   if (button.on) {
     mark_on(f, box);
+  }
+  if (button.label.empty()) {
+    box.icon = button.icon;
+    box.icon_px = f.px(30.0F);
+    f.add(std::move(box));
+    return;
   }
   f.add(std::move(box));
   const float icon = f.px(kTvIconDp);
@@ -569,13 +625,17 @@ float layout_tv(Frame& f, FocusRows& rows) {
   const float name_w = std::max(0.0F, right - f.px(28.0F) - inner_left);
   f.add(text_box("preset_title", f.state.title, {inner_left, head_y, name_w, name_h}, f.theme.ink,
                  TextStyle::TvName, f.text));
-  if (!f.state.author.empty()) {
+  if (f.state.can_hide && f.state.focused_id == "hide") {
+    // The one button without a word says here what it does. A remote has no pointer for a tooltip.
+    f.add(text_box("hide_hint", kHideLabel, {inner_left, head_y + name_h, name_w, author_h},
+                   f.theme.ink, TextStyle::TvAuthor, f.text));
+  } else if (!f.state.author.empty()) {
     f.add(text_box("preset_author", f.state.author, {inner_left, head_y + name_h, name_w, author_h},
                    f.theme.ink_secondary, TextStyle::TvAuthor, f.text));
   }
 
   const bool held = f.state.locked;
-  const std::vector<TvControl> buttons{
+  std::vector<TvControl> buttons{
       {"favorite", "Like", f.state.liked ? "Remove like" : "Like",
        f.state.liked ? IconId::HeartFilled : IconId::Heart, f.state.liked},
       {"presets_drawer", "Library", "Library", IconId::Grid},
@@ -586,6 +646,10 @@ float layout_tv(Frame& f, FocusRows& rows) {
       {"more", "More", "More", IconId::More},
       {"mood", "Mood", mood_accessible_label(mood), IconId::Mood},
   };
+  const float round_w = f.state.can_hide ? button_h : 0.0F;
+  if (f.state.can_hide) {
+    buttons.insert(buttons.begin(), {"hide", "", std::string(kHideLabel), IconId::Hide});
+  }
   // Spread over the width: the pad shrinks before the words would not fit.
   const float inner_w = inner_right - inner_left;
   const float icon_block = f.px(kTvIconDp + kTvIconGapDp);
@@ -596,16 +660,18 @@ float layout_tv(Frame& f, FocusRows& rows) {
     text_total += text_widths.back();
   }
   const float count = static_cast<float>(buttons.size());
+  const float labeled = f.state.can_hide ? count - 1.0F : count;
   const float min_gap = f.px(10.0F);
-  const float fixed = count * icon_block + text_total + (count - 1.0F) * min_gap;
-  const float pad = std::clamp((inner_w - fixed) / (2.0F * count), f.px(8.0F), f.px(26.0F));
-  const float total = fixed + 2.0F * count * pad - (count - 1.0F) * min_gap;
+  const float fixed = round_w + labeled * icon_block + text_total + (count - 1.0F) * min_gap;
+  const float pad = std::clamp((inner_w - fixed) / (2.0F * labeled), f.px(8.0F), f.px(26.0F));
+  const float total = fixed + 2.0F * labeled * pad - (count - 1.0F) * min_gap;
   const float between = std::max(min_gap, (inner_w - total) / (count - 1.0F));
   const float row_y = panel.y + pad_top + head_h + gap;
   float x = inner_left;
   std::vector<std::string> row;
   for (std::size_t i = 0; i < buttons.size(); ++i) {
-    const float width = 2.0F * pad + icon_block + text_widths[i];
+    const float width =
+        buttons[i].label.empty() ? round_w : 2.0F * pad + icon_block + text_widths[i];
     tv_control(f, buttons[i], {x, row_y, width, button_h}, pad);
     row.push_back(buttons[i].id);
     x += width + between;

@@ -21,7 +21,7 @@ std::string tooltip_text(const WidgetBox& widget) {
                                : id == "fullscreen"      ? "F"
                                : id == "close"           ? "Esc"
                                : id == "more"            ? "S"
-                               : id == "settings_hide"   ? "B"
+                               : id == "hide"            ? "B"
                                : id == "undo"            ? "Z"
                                                          : "";
   std::string text = id == "mood"           ? "What plays next"
@@ -156,6 +156,20 @@ void layout_message(Frame& f, Rect area, float bottom, FocusRows& rows) {
     button.focus_fill = true;
     button.corner_radius = f.px(f.theme.radius_panel);
     f.add(std::move(button));
+    if (f.state.screen == UiScreen::Library) {
+      // The library links its widgets itself: Undo is left of the cards and above Close.
+      std::vector<FocusLink>& links = f.result.focus_links;
+      for (FocusLink& link : links) {
+        if (link.from == "close") {
+          link.up = "undo";
+        } else if (link.left.empty()) {
+          link.left = "undo";
+        }
+      }
+      links.push_back(
+          {.from = "undo", .down = "close", .right = std::string(f.result.initial_focus_id)});
+      return;
+    }
     // Beside the row it came from, so a remote keeps its place in Settings, or beside the next one
     // while that has no button; else above all.
     const auto row_of = [&rows](std::string_view id) {

@@ -758,6 +758,53 @@ TEST_CASE("Close and the chips keep their taps, and the chips their scroll", "[a
   CHECK(f.screen() == ui::UiScreen::Controls);
 }
 
+TEST_CASE("the drawer closes from the Hidden list whether it is long, short, or empty",
+          "[android][library][hidden]") {
+  for (const std::size_t hidden : {std::size_t{0}, std::size_t{1}, std::size_t{20}}) {
+    INFO("hidden=" << hidden);
+    DrawerFingers f;
+    std::vector<std::string> ids;
+    for (const ui::VisualItem& visual : f.controller.state().visuals) {
+      if (ids.size() < hidden && visual.id != f.playing) {
+        ids.push_back(visual.id);
+      }
+    }
+    REQUIRE(ids.size() == hidden);
+    f.rig.session.director().hide(ids);
+    f.controller.dispatch(ui::UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Hidden});
+    f.controller.tick(0.3);
+    const bool scrolls = f.controller.layout().library_scroll.max_scroll > 0.0F;
+    CHECK(scrolls == (hidden == 20U));
+
+    // A drag that begins on Restore all or on a card is no tap on it.
+    std::vector<TouchPoint> starts{kGrid};
+    if (hidden > 0U) {
+      starts.push_back(widget_center(f.controller, "library_restore_all"));
+    }
+    for (const TouchPoint from : starts) {
+      TouchPoint at = from;
+      f.down(at);
+      f.drag_to(at, from.y + kSlop + 300.0F);
+      CHECK(f.offset() == 300.0F);
+      f.up(at);
+      f.controller.tick(0.3);
+      REQUIRE(f.screen() == ui::UiScreen::Library);
+      CHECK(f.rig.session.director().hidden_count() == hidden);
+    }
+    if (scrolls) {
+      f.controller.scroll_library(200.0F);
+      CHECK_FALSE(f.controller.can_pull_drawer(kGrid.x, kGrid.y));
+      f.controller.scroll_library(-200.0F);
+    }
+    TouchPoint at = kGrid;
+    f.down(at);
+    f.drag_to(at, kGrid.y + kSlop + 700.0F);
+    f.up(at);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK(f.rig.session.director().hidden_count() == hidden);
+  }
+}
+
 TEST_CASE("a pull of the drawer that is cut short leaves the library open", "[android][library]") {
   DrawerFingers f;
   TouchPoint at = kGrid;
