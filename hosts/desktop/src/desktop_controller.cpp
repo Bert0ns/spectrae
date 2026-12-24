@@ -26,6 +26,9 @@ constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
 constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
+constexpr double kDoublePressSeconds = 0.4;
+// How much of the strip past a chip comes into view with it.
+constexpr float kChipPeekDp = 36.0F;
 // How much of the visible text of a license an arrow key moves.
 constexpr float kLicenseKeyScroll = 0.5F;
 // Also the time a player gets to follow a press before the button shows its new state.
@@ -52,8 +55,9 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
   if (a.screen == UiScreen::Controls) {
     return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
            a.liked == b.liked && a.locked == b.locked && a.pool == b.pool &&
-           a.seconds_left == b.seconds_left && a.fullscreen == b.fullscreen &&
-           a.music_controls == b.music_controls && a.music_playing == b.music_playing;
+           a.can_hide == b.can_hide && a.seconds_left == b.seconds_left &&
+           a.fullscreen == b.fullscreen && a.music_controls == b.music_controls &&
+           a.music_playing == b.music_playing;
   }
   switch (a.screen) {
   case UiScreen::None:
@@ -76,8 +80,7 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.app_info == b.app_info && a.pool == b.pool &&
            a.interval_seconds == b.interval_seconds && a.hidden_count == b.hidden_count &&
            a.liked_count == b.liked_count && a.exportable_count == b.exportable_count &&
-           a.can_hide == b.can_hide && a.skip_flashing == b.skip_flashing &&
-           a.keep_screen_clean == b.keep_screen_clean &&
+           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
            a.bass_reaction_percent == b.bass_reaction_percent && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices &&
            a.audio_permission_missing == b.audio_permission_missing &&
@@ -148,6 +151,9 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "favorite") {
     return ui_action(UiAction::ToggleFavorite);
   }
+  if (id == "hide") {
+    return ui_action(UiAction::HideVisual);
+  }
   if (id == "presets_drawer") {
     return open_action(UiScreen::Library);
   }
@@ -193,9 +199,6 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "pace_300") {
     return ui_action(UiAction::SetPace, {.seconds = 300});
   }
-  if (id == "settings_hide") {
-    return ui_action(UiAction::HideVisual);
-  }
   if (id == "settings_mood") {
     return open_action(UiScreen::Mood);
   }
@@ -211,7 +214,7 @@ std::optional<KeyBinding> action_for_widget(std::string_view id) {
   if (id == "settings_export_liked") {
     return ui_action(UiAction::ExportLiked);
   }
-  if (id == "settings_restore_hidden") {
+  if (id == "settings_restore_hidden" || id == "library_restore_all") {
     return ui_action(UiAction::UnhideAll);
   }
   if (id == "settings_performance") {
@@ -597,6 +600,15 @@ HostRequest DesktopController::go_back() {
 }
 
 HostRequest DesktopController::press(std::string_view widget_id) {
+  // The next visual is under the finger at once, and Undo brings back only the last one: a double
+  // tap must not hide or restore two.
+  const auto pressed_twice = [this](UiMessage message) {
+    return message_ == message &&
+           message_left_ > ui::message_seconds(message) - kDoublePressSeconds;
+  };
+  if (widget_id == "hide" && pressed_twice(UiMessage::Hidden)) {
+    return HostRequest::None;
+  }
   if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(widget_id)) {
     const std::vector<ui::TvRowItems> rows = ui::tv_rows(state_.visuals, state_.library_filter);
     if (const std::optional<std::size_t> index = ui::tv_card_visual(rows, *card)) {
@@ -606,13 +618,18 @@ HostRequest DesktopController::press(std::string_view widget_id) {
   }
   if (const std::optional<std::size_t> filtered = ui::library_card_index(widget_id)) {
     const std::optional<std::size_t> actual =
-        (state_.library_filter != ui::LibraryFilter::All && state_.library_cache != nullptr &&
-         state_.library_cache->counts.all == state_.visuals.size() &&
+        (state_.library_cache != nullptr &&
+         state_.library_cache->counts.total() == state_.visuals.size() &&
          state_.library_cache->filter == state_.library_filter &&
          *filtered < state_.library_cache->filtered_indices.size())
             ? std::optional<std::size_t>(state_.library_cache->filtered_indices[*filtered])
             : ui::find_filtered_visual_index(state_.visuals, state_.library_filter, *filtered);
     if (actual && *actual < state_.visuals.size()) {
+      if (state_.visuals[*actual].hidden) {
+        return pressed_twice(UiMessage::Restored)
+                   ? HostRequest::None
+                   : dispatch(UiAction::RestoreVisual, {.visual_id = state_.visuals[*actual].id});
+      }
       return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*actual].id});
     }
     return dispatch(UiAction::ShowOverlay);
@@ -1111,8 +1128,33 @@ void DesktopController::restore_hidden() {
   show_message(UiMessage::Restored);
   custom_message_ = "Restored " + std::to_string(restored_ids_.size()) +
                     (restored_ids_.size() == 1U ? " visual" : " visuals");
+  ++message_serial_; // News, also right after a single visual was restored.
   if (state_.focus_visible) {
     state_.focused_id = "undo"; // The button a keyboard just pressed is gone.
+  }
+  focus_undo();
+}
+
+void DesktopController::restore_visual(const std::string& id) {
+  const core::PresetMetadata* const preset =
+      director_ != nullptr ? director_->catalog().find(id) : nullptr;
+  if (preset == nullptr || !preset->banned) {
+    return;
+  }
+  restored_ids_ = {preset->id};
+  director_->unhide(preset->id);
+  show_message(UiMessage::Restored);
+  custom_message_ = "Restored: " + title_of(*preset);
+  ++message_serial_;
+  if (state_.screen == UiScreen::Library) {
+    // The focus stays where it is, on the next hidden visual, or on the last one.
+    refresh_visuals();
+    const std::size_t left = state_.library_cache->counts.count_for(state_.library_filter);
+    if (const std::optional<std::size_t> card = ui::library_card_index(state_.focused_id);
+        card && *card >= left) {
+      state_.focused_id = left > 0U ? ui::library_card_id(left - 1U) : std::string();
+      reveal_library_focus(layout().library_scroll);
+    }
   }
   focus_undo();
 }
@@ -1179,8 +1221,11 @@ void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
     if (w.id != target_id) {
       continue;
     }
-    const float left = scroll.chips_rect.x;
-    const float right = scroll.chips_rect.x + scroll.chips_rect.w;
+    // The next chip shows beside it, so that a mouse without a wheel gets to all of them.
+    const float peek = std::clamp((scroll.chips_rect.w - w.rect.w) * 0.5F, 0.0F,
+                                  kChipPeekDp * viewport_.density_scale);
+    const float left = scroll.chips_rect.x + peek;
+    const float right = scroll.chips_rect.x + scroll.chips_rect.w - peek;
     float next = scroll.chips_scroll_offset;
     if (w.rect.x < left) {
       next -= left - w.rect.x;
@@ -1398,6 +1443,9 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
       }
       clear_message();
     }
+    break;
+  case UiAction::RestoreVisual:
+    restore_visual(args.visual_id);
     break;
   case UiAction::UnhideAll:
     restore_hidden();
@@ -1731,8 +1779,8 @@ void DesktopController::forget_visuals() {
 }
 
 void DesktopController::refresh_visuals() {
-  // All playable visuals in stable catalog order, so switching between them never reorders rows or
-  // resets the user's scroll position.
+  // All playable visuals and the hidden ones in stable catalog order, so switching between them
+  // never reorders rows or resets the user's scroll position.
   const app::Director* const source = director_;
   if (source == nullptr) {
     return;
@@ -1746,15 +1794,19 @@ void DesktopController::refresh_visuals() {
   visuals_catalog_revision_ = catalog.revision();
   visuals_dirty_ = false;
   state_.visuals.clear();
-  for (const core::PresetMetadata* preset :
-       catalog.eligible_for_tier(core::PresetTier::DesktopOnly)) {
-    state_.visuals.push_back({.id = preset->id,
-                              .title = title_of(*preset),
-                              .author = preset->author,
-                              .mood = core::mood_of(*preset),
-                              .liked = preset->favorite,
-                              .flashing = core::is_flashing(*preset),
-                              .thumbnail = preset->thumbnail});
+  for (const core::PresetMetadata& preset : catalog.presets()) {
+    // Every hidden one, as Director::hidden_count() counts them and Restore all restores them.
+    if (!preset.banned && !core::is_eligible(preset, core::PresetTier::DesktopOnly)) {
+      continue;
+    }
+    state_.visuals.push_back({.id = preset.id,
+                              .title = title_of(preset),
+                              .author = preset.author,
+                              .mood = core::mood_of(preset),
+                              .liked = preset.favorite,
+                              .flashing = core::is_flashing(preset),
+                              .hidden = preset.banned,
+                              .thumbnail = preset.thumbnail});
   }
   ++visuals_revision_;
   rebuild_library_cache();

@@ -97,7 +97,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 50);
+  REQUIRE(scenes.size() == 56);
   REQUIRE(viewports.size() == 7);
 
   for (const SceneSpec& scene : scenes) {
@@ -316,7 +316,7 @@ TEST_CASE("Scripted D-pad sequence moves focus across controls and library cards
 
   // Wrapping left from the first button lands on the last one.
   const std::array<DPadKey, 1> left_key{DPadKey::Left};
-  CHECK(ui::apply_dpad_sequence(eval.layout, "favorite", left_key) == "mood");
+  CHECK(ui::apply_dpad_sequence(eval.layout, "hide", left_key) == "mood");
 
   // On a phone with a remote, Down walks from close -> chip -> cards, Right moves across columns,
   // and Back returns to close.
@@ -1348,8 +1348,8 @@ TEST_CASE("the bar is one row, with Full screen only on desktop", "[ui][layout]"
 }
 
 TEST_CASE("every layout shows, focuses, and reads the buttons in one order", "[ui][layout][dpad]") {
-  std::vector<std::string> order{"favorite", "presets_drawer", "prev", "play_pause_lock",
-                                 "next",     "more",           "mood"};
+  std::vector<std::string> order{
+      "hide", "favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"};
   const std::vector<std::string> tv_order = order;
   order.insert(order.end(), {"music_prev", "music_play_pause", "music_next"});
   const std::array<std::string_view, 5> transport{"presets_drawer", "prev", "play_pause_lock",
@@ -1454,14 +1454,16 @@ TEST_CASE("music has a labelled row, and shares one where height is short", "[ui
     CHECK(below_mood(layout));
     CHECK(widget(layout, "music_label")->label == "Music");
   }
-  // Half of a split screen, and a phone in landscape.
+  // Half of a split screen, and a wide phone in landscape. A narrower one keeps room for the name.
   CHECK_FALSE(below_mood(controls_on({"phone_split", 390, 420, 1.0F, false})));
-  const LayoutResult landscape = controls_on(ui::landscape_phone_viewport());
+  CHECK(below_mood(controls_on(ui::landscape_phone_viewport())));
+  const Viewport wide{.name = "phone_landscape_wide", .width = 915, .height = 412};
+  const LayoutResult landscape = controls_on(wide);
   CHECK_FALSE(below_mood(landscape));
   UiState state = ui::default_scenes().front().state;
   state.music_controls = false;
   CHECK(widget(landscape, "transport_dock")->rect.h ==
-        widget(controls_on(ui::landscape_phone_viewport(), state), "transport_dock")->rect.h);
+        widget(controls_on(wide, state), "transport_dock")->rect.h);
   // The desktop keeps Stay in the center beside it.
   const LayoutResult desktop = controls_on(ui::desktop_viewport());
   const ui::Rect stay = widget(desktop, "play_pause_lock")->rect;
@@ -1534,10 +1536,10 @@ TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]")
     const std::array<DPadKey, 1> left{DPadKey::Left};
     const std::array<DPadKey, 1> right{DPadKey::Right};
     const std::array<DPadKey, 1> down{DPadKey::Down};
-    CHECK(ui::apply_dpad_sequence(lib, "close", left) == "library_chip_wild");
-    CHECK(ui::apply_dpad_sequence(lib, "library_chip_wild", right) == "close");
+    CHECK(ui::apply_dpad_sequence(lib, "close", left) == "library_chip_hidden");
+    CHECK(ui::apply_dpad_sequence(lib, "library_chip_hidden", right) == "close");
     CHECK(ui::apply_dpad_sequence(lib, "close", down) == "library_card_0");
-    CHECK(find_widget_ptr(lib, "library_chip_wild") < find_widget_ptr(lib, "close"));
+    CHECK(find_widget_ptr(lib, "library_chip_hidden") < find_widget_ptr(lib, "close"));
     CHECK(chips.x + chips.w <= close.x);
     CHECK(chips.y < close.y + close.h);
     CHECK(lib.library_scroll.grid_rect.y >= chips.y + chips.h);
@@ -2051,25 +2053,154 @@ TEST_CASE("empty pool messages stay clear of What plays next", "[ui][layout][moo
   }
 }
 
-TEST_CASE("Never show this again is the first row of Settings while there is a visual to hide",
-          "[ui][layout][settings]") {
-  for (const Viewport& vp : ui::default_viewports()) {
-    INFO("viewport=" << vp.name);
-    const LayoutResult layout = controls_on(vp, UiState{.screen = UiScreen::Settings});
-    CHECK(widget(layout, "settings_hide_title")->label == "Never show this again");
-    CHECK(widget(layout, "settings_hide")->rect.y < widget(layout, "settings_listening")->rect.y);
-    CHECK(layout.initial_focus_id == "settings_hide");
+TEST_CASE("Never show this preset again is a button beside the heart in every size",
+          "[ui][layout][lint][hidden]") {
+  std::vector<Viewport> viewports = ui::default_viewports();
+  for (const std::uint32_t w : {320U, 360U, 390U, 599U, 640U, 680U, 740U, 851U, 915U, 1280U}) {
+    for (const std::uint32_t h : {320U, 360U, 420U, 800U}) {
+      for (const float text : {1.0F, 1.3F}) {
+        viewports.push_back({.name = "phone_" + std::to_string(w) + "x" + std::to_string(h),
+                             .width = w,
+                             .height = h,
+                             .text_scale = text});
+      }
+    }
+  }
+  UiState state = ui::default_scenes().front().state;
+  for (const Viewport& vp : viewports) {
+    INFO(vp.name << " text " << vp.text_scale);
+    state.can_hide = true;
+    const LayoutResult layout = controls_on(vp, state);
+    CHECK(ui::lint_layout(layout).passed());
+    const WidgetBox hide = *widget(layout, "hide");
+    const ui::Rect like = widget(layout, "favorite")->rect;
+    CHECK(hide.accessible_label == "Never show this preset again");
+    CHECK(hide.icon == ui::IconId::Hide);
+    CHECK(hide.rect.h == like.h);
+    CHECK(hide.rect.w >= 48.0F * vp.density_scale);
+    const float gap = like.x - hide.rect.x - hide.rect.w;
+    CHECK(gap >= (vp.is_tv ? 9.9F : 11.9F) * vp.density_scale);
+    if (!vp.is_tv) {
+      const ui::Rect name = widget(layout, "preset_title")->rect;
+      CHECK((name.x + name.w <= hide.rect.x || name.y >= hide.rect.y + hide.rect.h));
+      CHECK(name.w >= 100.0F * vp.density_scale);
+      CHECK(hide.rect.x >= widget(layout, "transport_dock")->rect.x);
+    }
 
-    // Left out otherwise, not dimmed.
-    const LayoutResult without =
-        controls_on(vp, UiState{.screen = UiScreen::Settings, .can_hide = false});
-    CHECK_FALSE(widget(without, "settings_hide").has_value());
-    CHECK_FALSE(widget(without, "settings_hide_title").has_value());
-    CHECK(without.initial_focus_id == "settings_listening");
+    // Left out when there is nothing to hide, not dimmed.
+    state.can_hide = false;
+    const LayoutResult without = controls_on(vp, state);
+    CHECK_FALSE(widget(without, "hide").has_value());
     CHECK(ui::lint_layout(without).passed());
+  }
+  // The heart does not move into the place of the button that is gone.
+  for (const Viewport& vp : {ui::mobile_viewport(), ui::narrow_phone_viewport(),
+                             ui::foldable_viewport(), ui::desktop_viewport()}) {
+    state.can_hide = true;
+    const ui::Rect with = widget(controls_on(vp, state), "favorite")->rect;
+    state.can_hide = false;
+    CHECK(widget(controls_on(vp, state), "favorite")->rect.x == with.x);
   }
 }
 
+TEST_CASE("on TV the button without a word is spelled out while it has the focus", "[ui][tv]") {
+  UiState state = ui::default_scenes().front().state;
+  const auto layout = [&state] {
+    return ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad);
+  };
+  CHECK(widget(layout(), "preset_author").has_value());
+  CHECK_FALSE(widget(layout(), "hide_hint").has_value());
+  state.focused_id = "hide";
+  CHECK(widget(layout(), "hide_hint")->label == "Never show this preset again");
+  CHECK_FALSE(widget(layout(), "preset_author").has_value());
+}
+
+TEST_CASE("the Hidden chip lists the hidden visuals and the other chips do not",
+          "[ui][layout][library][hidden]") {
+  UiState state = library_state(numbered_visuals(500, "V"));
+  for (std::size_t i = 0; i < 40; ++i) {
+    state.visuals[i * 3].hidden = true;
+    state.visuals[i * 3].liked = true;
+  }
+  const ui::LibraryCounts counts = ui::count_library_visuals(state.visuals);
+  CHECK(counts.all == 460U);
+  CHECK(counts.liked == 0U);
+  CHECK(counts.flow == 460U);
+  CHECK(counts.hidden == 40U);
+  for (const Viewport& vp : ui::default_viewports()) {
+    if (vp.is_tv) {
+      continue;
+    }
+    for (const bool cached : {false, true}) {
+      INFO(vp.name << " cached " << cached);
+      const auto list = [&](ui::LibraryFilter filter) {
+        state.library_filter = filter;
+        state.library_cache = cached ? ui::build_library_cache(state.visuals, filter) : nullptr;
+        return controls_on(vp, state);
+      };
+      const LayoutResult all = list(ui::LibraryFilter::All);
+      CHECK(widget(all, "library_chip_all")->label == "All 460");
+      CHECK(widget(all, "library_chip_hidden")->label == "Hidden 40");
+      CHECK(widget(all, "library_name_0")->label == "V1");
+      CHECK_FALSE(widget(all, "library_restore_all").has_value());
+      CHECK_FALSE(widget(all, "library_restore_0").has_value());
+
+      state.focused_id = "library_card_0";
+      const LayoutResult hidden = list(ui::LibraryFilter::Hidden);
+      CHECK(ui::lint_layout(hidden).passed());
+      CHECK(hidden.library_scroll.filtered_count == 40U);
+      CHECK(hidden.library_scroll.max_scroll > 0.0F);
+      CHECK(widget(hidden, "library_name_0")->label == "V0");
+      CHECK(widget(hidden, "library_name_1")->label == "V3");
+      CHECK(widget(hidden, "library_restore_0")->label == "Restore");
+      CHECK(widget(hidden, "library_card_1")->accessible_label == "Restore, V3, liked");
+      const ui::Rect restore = widget(hidden, "library_restore_all")->rect;
+      CHECK(restore.y + restore.h <= hidden.library_scroll.grid_rect.y);
+      CHECK(restore.y >= hidden.library_scroll.chips_rect.y + hidden.library_scroll.chips_rect.h);
+
+      // Chips, Restore all, and cards are one press apart.
+      const auto go = [&hidden](std::string from, DPadKey key) {
+        const std::array<DPadKey, 1> keys{key};
+        return ui::apply_dpad_sequence(hidden, std::move(from), keys);
+      };
+      CHECK(go("library_chip_hidden", DPadKey::Down) == "library_restore_all");
+      CHECK(go("library_restore_all", DPadKey::Up) == "library_chip_hidden");
+      CHECK(go("library_restore_all", DPadKey::Down) == "library_card_0");
+      CHECK(go("library_card_1", DPadKey::Up) == "library_restore_all");
+      CHECK(go("library_restore_all", DPadKey::Back) == "close");
+    }
+  }
+  // No row of the TV library has them.
+  for (const ui::TvRowItems& row : ui::tv_rows(state.visuals, ui::LibraryFilter::All)) {
+    for (const std::size_t i : row.items) {
+      CHECK_FALSE(state.visuals[i].hidden);
+    }
+  }
+}
+
+TEST_CASE("an empty Hidden list names the button that fills it", "[ui][layout][library][hidden]") {
+  UiState state = library_state(numbered_visuals(4, "V"));
+  state.library_filter = ui::LibraryFilter::Hidden;
+  for (const Viewport& vp : ui::default_viewports()) {
+    if (vp.is_tv) {
+      continue;
+    }
+    INFO(vp.name);
+    const LayoutResult layout = controls_on(vp, state);
+    CHECK(ui::lint_layout(layout).passed());
+    std::string text;
+    for (const WidgetBox& w : layout.widgets) {
+      if (w.id.starts_with("library_empty") && !w.label.empty()) {
+        text += (text.empty() ? "" : " ") + w.label;
+      }
+    }
+    CHECK(text.find("\"Never show this preset again\"") != std::string::npos);
+    CHECK(widget(layout, "library_empty_icon")->icon == ui::IconId::Hide);
+    CHECK_FALSE(widget(layout, "library_restore_all").has_value());
+  }
+}
+
+// Only TV has the row Hidden visuals: elsewhere the library lists them.
 TEST_CASE("Settings rows with nothing to act on say why and have no button",
           "[ui][layout][settings]") {
   // Restored: its Undo is over Settings while nothing is hidden.
@@ -2084,7 +2215,9 @@ TEST_CASE("Settings rows with nothing to act on say why and have no button",
       CHECK_FALSE(widget(nothing, "settings_export_liked").has_value());
       CHECK_FALSE(widget(nothing, "settings_restore_hidden").has_value());
       CHECK(widget(nothing, "settings_export_liked_subtitle")->label == "Nothing liked yet");
-      CHECK(widget(nothing, "settings_restore_hidden_subtitle")->label == "None hidden");
+      const auto none_hidden = widget(nothing, "settings_restore_hidden_subtitle");
+      CHECK(none_hidden.has_value() == vp.is_tv);
+      CHECK((!vp.is_tv || none_hidden->label == "None hidden"));
       CHECK(ui::lint_layout(nothing).passed());
 
       state.liked_count = 1; // Only Spectrum bars.
@@ -2099,7 +2232,7 @@ TEST_CASE("Settings rows with nothing to act on say why and have no button",
       state.hidden_count = 1;
       const LayoutResult active = controls_on(vp, state);
       CHECK(widget(active, "settings_export_liked").has_value());
-      CHECK(widget(active, "settings_restore_hidden").has_value());
+      CHECK(widget(active, "settings_restore_hidden").has_value() == vp.is_tv);
     }
   }
 }
@@ -2149,8 +2282,10 @@ TEST_CASE("Settings screen shows every row and lints across viewports", "[ui][la
     CHECK_FALSE(widget(top, "settings_style_title").has_value());
     CHECK(widget(top, "settings_add_visuals_title")->label == "Add visuals");
     CHECK(widget(top, "settings_export_liked_title")->label == "Export liked");
-    CHECK(widget(top, "settings_restore_hidden_title")->label == "Hidden visuals");
-    CHECK(widget(top, "settings_restore_hidden_subtitle")->label == "3 hidden");
+    if (vp.is_tv) {
+      CHECK(widget(top, "settings_restore_hidden_title")->label == "Hidden visuals");
+      CHECK(widget(top, "settings_restore_hidden_subtitle")->label == "3 hidden");
+    }
     CHECK(widget(top, "settings_performance_title")->label == "Performance readout");
     CHECK(widget(top, "settings_performance_subtitle")->label ==
           "120 fps, scale 0.75, system sound");
@@ -2237,11 +2372,6 @@ TEST_CASE("Settings Listening to row reflects permission loss and fallback sourc
   const LayoutResult d_fb =
       ui::compute_layout(desktop_fallback, ui::desktop_viewport(), InputMode::Pointer);
   CHECK(widget(d_fb, "settings_listening_subtitle")->label == "System default (using demo beat)");
-
-  // Zero hidden visuals shows "None hidden".
-  UiState none_hidden{.screen = UiScreen::Settings, .hidden_count = 0};
-  const LayoutResult zero_layout = controls_on(ui::mobile_viewport(), none_hidden);
-  CHECK(widget(zero_layout, "settings_restore_hidden_subtitle")->label == "None hidden");
 }
 
 TEST_CASE("SoundSource sheet lists Android or desktop options and passes lint",
@@ -2494,7 +2624,7 @@ TEST_CASE("the focused TV button is white with dark text and the others are not"
   const Viewport vp = ui::tv_viewport();
   const ui::UiTheme theme = ui::default_dark_theme();
   for (const std::string_view focused :
-       {"prev", "next", "play_pause_lock", "favorite", "presets_drawer", "mood", "more"}) {
+       {"prev", "next", "play_pause_lock", "favorite", "hide", "presets_drawer", "mood", "more"}) {
     UiState state{.screen = UiScreen::Controls, .title = "T", .focused_id = std::string(focused)};
     const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
     INFO("focused=" << focused);
@@ -2503,7 +2633,8 @@ TEST_CASE("the focused TV button is white with dark text and the others are not"
       if (!w.focusable || w.id == "undo") {
         continue;
       }
-      const WidgetBox* label = find_widget_ptr(layout, w.id + "_label");
+      // Hiding has no word, so its icon is on the button itself.
+      const WidgetBox* label = w.id == "hide" ? &w : find_widget_ptr(layout, w.id + "_label");
       REQUIRE(label != nullptr);
       const bool is_focused = w.id == focused;
       CHECK((w.bg_rgba.r == theme.ink.r && w.bg_rgba.a == 255U) == is_focused);
@@ -2541,11 +2672,11 @@ TEST_CASE("only the focus turns a button white", "[ui][theme][focus]") {
   }
 }
 
-TEST_CASE("Never show this again and the Undo over Settings take the white focus",
+TEST_CASE("a Settings button and the Undo over Settings take the white focus",
           "[ui][theme][focus]") {
   const ui::UiTheme theme = ui::default_dark_theme();
   for (const Viewport& vp : ui::default_viewports()) {
-    for (const std::string_view focused : {"settings_hide", "undo"}) {
+    for (const std::string_view focused : {"settings_listening", "undo"}) {
       INFO("viewport=" << vp.name << " focused=" << focused);
       const UiState state{.screen = UiScreen::Settings,
                           .message = ui::UiMessage::Restored,
@@ -2720,8 +2851,8 @@ TEST_CASE("a focused picture card keeps its picture and gets an outline", "[ui][
 TEST_CASE("the TV controls move the focus along the row and wrap", "[ui][tv][dpad]") {
   const LayoutResult layout = ui::compute_layout(
       UiState{.screen = UiScreen::Controls, .title = "T"}, ui::tv_viewport(), InputMode::DPad);
-  const std::array<std::string_view, 7> order{
-      "favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"};
+  const std::array<std::string_view, 8> order{
+      "hide", "favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"};
   for (std::size_t i = 0; i < order.size(); ++i) {
     const std::array<DPadKey, 1> right{DPadKey::Right};
     const std::array<DPadKey, 1> left{DPadKey::Left};

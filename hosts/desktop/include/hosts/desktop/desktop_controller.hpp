@@ -233,6 +233,7 @@ private:
   void clear_message();
   void hide_visual();
   void restore_hidden();
+  void restore_visual(const std::string& id);
   void focus_undo();
   void set_status_message(std::string text);
   void apply_skip_flashing();

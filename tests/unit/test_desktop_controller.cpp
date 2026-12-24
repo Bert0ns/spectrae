@@ -117,6 +117,16 @@ HostRequest click(DesktopController& controller, std::string_view id) {
   return controller.handle_pointer_click(rect.x + rect.w / 2.0F, rect.y + rect.h / 2.0F);
 }
 
+// Clicks the part of a library chip that is in view.
+HostRequest click_chip(DesktopController& controller, std::string_view id) {
+  const ui::Rect chip = widget_rect(controller, id);
+  const ui::Rect strip = controller.layout().library_scroll.chips_rect;
+  const float left = std::max(chip.x, strip.x);
+  const float right = std::min(chip.x + chip.w, strip.x + strip.w);
+  REQUIRE(right - left > 16.0F * controller.viewport().density_scale);
+  return controller.handle_pointer_click((left + right) / 2.0F, chip.y + chip.h / 2.0F);
+}
+
 void open(DesktopController& controller, UiScreen screen) {
   controller.dispatch(UiAction::OpenScreen, {.screen = screen});
   REQUIRE(controller.state().screen == screen);
@@ -423,7 +433,7 @@ TEST_CASE("messages show one at a time, for their own time", "[desktop][messages
   CHECK_FALSE(state.heart);
 }
 
-TEST_CASE("Never show this again leaves Settings and offers Undo", "[desktop][messages]") {
+TEST_CASE("hiding a visual leaves Settings and offers Undo", "[desktop][messages]") {
   Rig rig;
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
@@ -662,8 +672,7 @@ TEST_CASE("Spectrum bars can be liked and plays in the Liked pool and its mood",
   CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::ExportLiked);
 }
 
-TEST_CASE("Never show this again, Undo, and Restore all work on Spectrum bars",
-          "[desktop][spectrum]") {
+TEST_CASE("hiding, Undo, and Restore all work on Spectrum bars", "[desktop][spectrum]") {
   Rig rig(presets_and_bars());
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
@@ -682,7 +691,8 @@ TEST_CASE("Never show this again, Undo, and Restore all work on Spectrum bars",
 
   controller.handle_key(Key::B);
   open(controller, UiScreen::Library);
-  CHECK(card(state, kBars) == nullptr);
+  REQUIRE(card(state, kBars) != nullptr);
+  CHECK(card(state, kBars)->hidden);
   controller.dispatch(UiAction::UnhideAll);
   CHECK(state.custom_message == "Restored 1 visual");
   CHECK(rig.director().hidden_count() == 0U);
@@ -825,14 +835,19 @@ TEST_CASE("the library lists the playable visuals in stable catalog order", "[de
   CHECK(state.visuals[0].id == "a");
   CHECK(controller.revision() > opened);
 
-  // A hidden visual leaves the list.
+  // A hidden visual keeps its place, for the Hidden chip, and is not counted with the others.
   const std::string hidden = rig.current_id();
   controller.handle_key(Key::B);
   CHECK(state.screen == UiScreen::Controls);
   controller.handle_key(Key::D);
-  REQUIRE(state.visuals.size() == 2U);
-  CHECK(std::none_of(state.visuals.begin(), state.visuals.end(),
-                     [&](const ui::VisualItem& v) { return v.id == hidden; }));
+  REQUIRE(state.visuals.size() == 3U);
+  REQUIRE(state.library_cache != nullptr);
+  CHECK(state.library_cache->counts.all == 2U);
+  CHECK(state.library_cache->counts.hidden == 1U);
+  CHECK(state.library_cache->filtered_indices.size() == 2U);
+  for (const std::size_t i : state.library_cache->filtered_indices) {
+    CHECK(state.visuals[i].id != hidden);
+  }
 }
 
 TEST_CASE("clicks show the controls, press buttons, and hide or close beside them", "[desktop]") {
@@ -912,10 +927,10 @@ TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desk
     controller.handle_key(Key::Tab);
     REQUIRE(state.focus_visible);
     order.push_back(state.focused_id);
-  } while (order.size() < 9U && (order.size() == 1U || order.back() != order.front()));
-  CHECK(order == std::vector<std::string>{"next", "more", "mood", "fullscreen", "favorite",
+  } while (order.size() < 10U && (order.size() == 1U || order.back() != order.front()));
+  CHECK(order == std::vector<std::string>{"next", "more", "mood", "fullscreen", "hide", "favorite",
                                           "presets_drawer", "prev", "play_pause_lock", "next"});
-  for (int i = 0; i < 7; ++i) {
+  for (int i = 0; i < 8; ++i) {
     controller.handle_key(Key::Tab);
   }
   CHECK(state.focused_id == "play_pause_lock");
@@ -2498,10 +2513,10 @@ TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
   controller.handle_pointer_click(10.0F, 10.0F);
   CHECK(state.screen == UiScreen::Settings);
 
-  // Never show this again closes Settings, advances, shows Controls with Hidden + Undo, and Undo
-  // restores the visual.
+  // Never show this preset again advances and offers Undo, which restores the visual.
+  click(controller, "close");
   const std::string hidden = rig.current_id();
-  click(controller, "settings_hide");
+  click(controller, "hide");
   CHECK(state.screen == UiScreen::Controls);
   CHECK(rig.current_id() != hidden);
   CHECK(state.message == UiMessage::Hidden);
@@ -2545,7 +2560,7 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   open(controller, UiScreen::Settings);
   controller.scroll_settings(10000.0F);
 
-  click(controller, "settings_restore_hidden");
+  controller.dispatch(UiAction::UnhideAll);
   CHECK(hidden_ids(rig.director()).empty());
   CHECK(state.screen == UiScreen::Settings);
   CHECK(state.message == UiMessage::Restored);
@@ -2592,7 +2607,7 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   controller.handle_key(Key::Z);
   CHECK(hidden_ids(rig.director()).empty());
 
-  // Never show this again right after Restore all: the newer Undo wins.
+  // Hiding right after Restore all: the newer Undo wins.
   controller.handle_key(Key::B);
   controller.dispatch(UiAction::UnhideAll);
   CHECK(state.custom_message == "Restored 1 visual");
@@ -2601,6 +2616,102 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
   CHECK(state.custom_message.starts_with("Hidden: Preset "));
   controller.handle_key(Key::Z);
   CHECK(hidden_ids(rig.director()).empty());
+}
+
+TEST_CASE("a press on a hidden visual restores it without playing it, with Undo",
+          "[desktop][library][hidden]") {
+  Rig rig(three_of_eight_hidden());
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const std::string playing = rig.current_id();
+  open(controller, UiScreen::Library);
+  // The chip is past the end of the strip. Each click on the last one in view brings the next.
+  for (const char* const chip : {"library_chip_flow", "library_chip_wild", "library_chip_hidden"}) {
+    click_chip(controller, chip);
+  }
+  REQUIRE(state.library_filter == ui::LibraryFilter::Hidden);
+  click(controller, "library_card_1"); // p4
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p1", "p6"});
+  CHECK(state.screen == UiScreen::Library);
+  CHECK(state.library_filter == ui::LibraryFilter::Hidden);
+  CHECK(rig.current_id() == playing);
+  CHECK(state.message == UiMessage::Restored);
+  CHECK(state.custom_message == "Restored: Preset 4");
+  CHECK(state.library_cache->counts.all == 6U);
+
+  // The second tap of a double tap lands on the visual that moved up, and does nothing.
+  controller.tick(0.1);
+  click(controller, "library_card_1");
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p1", "p6"});
+
+  // Undo hides that one again. The list stays.
+  click(controller, "undo");
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p1", "p4", "p6"});
+  CHECK(state.screen == UiScreen::Library);
+  CHECK(state.message == UiMessage::None);
+
+  // One after the other: Undo is for the last.
+  click(controller, "library_card_0");
+  controller.tick(1.0);
+  click(controller, "library_card_0");
+  CHECK(state.custom_message == "Restored: Preset 4");
+  controller.handle_key(Key::Z);
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p4", "p6"});
+
+  click(controller, "library_restore_all");
+  CHECK(hidden_ids(rig.director()).empty());
+  CHECK(state.screen == UiScreen::Library);
+  CHECK(state.custom_message == "Restored 2 visuals");
+  controller.handle_key(Key::Z);
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p4", "p6"});
+}
+
+TEST_CASE("the keyboard restores hidden visuals one after the other", "[desktop][focus][hidden]") {
+  Rig rig(three_of_eight_hidden());
+  DesktopController& controller = rig.controller;
+  const ui::UiState& state = controller.state();
+  const auto focus = [&controller] { return controller.layout().focused_id; };
+  open(controller, UiScreen::Library);
+  controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Hidden});
+  controller.focus_widget("library_card_2"); // The last one.
+  controller.handle_key(Key::Up);
+  controller.handle_key(Key::Down);
+  REQUIRE(state.focus_visible);
+  controller.focus_widget("library_card_2");
+  controller.handle_key(Key::Enter);
+  CHECK(hidden_ids(rig.director()) == std::set<std::string>{"p1", "p4"});
+  CHECK(focus() == "library_card_1"); // The last one now.
+
+  // Undo is one press left of the cards, and Right goes back to them.
+  controller.handle_key(Key::Left);
+  CHECK(focus() == "library_card_0");
+  controller.handle_key(Key::Left);
+  CHECK(focus() == "undo");
+  controller.handle_key(Key::Right);
+  CHECK(focus() == "library_card_0");
+
+  controller.tick(1.0);
+  controller.handle_key(Key::Enter);
+  controller.tick(1.0);
+  CHECK(focus() == "library_card_0");
+  controller.handle_key(Key::Enter);
+  CHECK(hidden_ids(rig.director()).empty());
+  CHECK(focus() == "library_chip_hidden"); // Nothing left below it.
+  CHECK(state.screen == UiScreen::Library);
+}
+
+TEST_CASE("a double tap on Never show this preset again hides one visual",
+          "[desktop][messages][hidden]") {
+  Rig rig(numbered_presets(8));
+  DesktopController& controller = rig.controller;
+  controller.dispatch(UiAction::ShowOverlay);
+  click(controller, "hide");
+  controller.tick(0.1);
+  click(controller, "hide");
+  CHECK(rig.director().hidden_count() == 1U);
+  controller.tick(0.5); // A second press on purpose.
+  click(controller, "hide");
+  CHECK(rig.director().hidden_count() == 2U);
 }
 
 TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
@@ -2991,7 +3102,6 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
     CHECK(rig.director().bass_reaction_percent() == 0);
 
     // Arrow keys step the focused slider by 10 without leaving it.
-    rig.controller.handle_key(Key::Down); // focus settings_hide
     rig.controller.handle_key(Key::Down); // focus settings_listening
     rig.controller.handle_key(Key::Down); // focus settings_bass_slider
     rig.controller.handle_key(Key::Right);
@@ -3257,8 +3367,8 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
   REQUIRE(rig.focus() == "next");
 
   // Right walks the row; every control is one press away from the last.
-  const std::array<std::string_view, 7> row{"favorite", "presets_drawer", "prev", "play_pause_lock",
-                                            "next",     "more",           "mood"};
+  const std::array<std::string_view, 8> row{
+      "hide", "favorite", "presets_drawer", "prev", "play_pause_lock", "next", "more", "mood"};
   while (rig.focus() != row.front()) {
     rig.press_key(Key::Left);
   }
@@ -3268,7 +3378,7 @@ TEST_CASE("the remote reaches every TV control and the focus returns after a she
     rig.press_key(Key::Right);
   }
   CHECK(seen == std::vector<std::string>(row.begin(), row.end()));
-  CHECK(rig.focus() == "favorite"); // Wrapped.
+  CHECK(rig.focus() == "hide"); // Wrapped.
   rig.check_lint();
 
   // OK on Library, Mood, and More opens them. Back closes them with the focus where it was.
@@ -3451,7 +3561,7 @@ TEST_CASE("the bass slider does not react under a message", "[desktop][settings]
   Rig rig(three_of_eight_hidden());
   DesktopController& controller = rig.controller;
   ui::Viewport split = ui::mobile_viewport();
-  split.height = 750; // Split screen: the slider starts below the message.
+  split.height = 600; // Split screen: the slider starts below the message.
   controller.set_viewport(split);
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Settings);
@@ -3513,13 +3623,10 @@ TEST_CASE("on a TV the focus moves to Undo when it appears and OK presses it",
   TvRig rig;
   const std::string playing = rig.current_id();
   rig.press_key(Key::Enter);
-  while (rig.focus() != "more") {
+  while (rig.focus() != "hide") {
     rig.press_key(Key::Right);
   }
-  rig.press_key(Key::Enter);
-  REQUIRE(rig.controller.state().screen == UiScreen::Settings);
-  CHECK(rig.focus() == "settings_hide");
-  rig.press_key(Key::Enter); // Never show this again.
+  rig.press_key(Key::Enter); // Never show this preset again.
   CHECK(rig.current_id() != playing);
   CHECK(rig.controller.state().screen == UiScreen::Controls);
   CHECK(rig.controller.state().message == UiMessage::Hidden);
@@ -3561,7 +3668,7 @@ bool chip_selected(const DesktopController& controller, ui::LibraryFilter filter
 void check_only_selected(const DesktopController& controller, ui::LibraryFilter filter) {
   for (const ui::LibraryFilter other :
        {ui::LibraryFilter::All, ui::LibraryFilter::Liked, ui::LibraryFilter::Calm,
-        ui::LibraryFilter::Flow, ui::LibraryFilter::Wild}) {
+        ui::LibraryFilter::Flow, ui::LibraryFilter::Wild, ui::LibraryFilter::Hidden}) {
     INFO(ui::library_filter_label(other));
     CHECK(chip_selected(controller, other) == (other == filter));
   }
@@ -3806,9 +3913,12 @@ TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]")
 
   for (const ui::LibraryFilter filter :
        {ui::LibraryFilter::Wild, ui::LibraryFilter::Liked, ui::LibraryFilter::All,
-        ui::LibraryFilter::Flow, ui::LibraryFilter::Calm}) {
+        ui::LibraryFilter::Flow, ui::LibraryFilter::Hidden, ui::LibraryFilter::Calm}) {
     INFO(ui::library_filter_label(filter));
-    click(controller, ui::library_chip_id(filter));
+    const ui::Rect strip = controller.layout().library_scroll.chips_rect;
+    controller.scroll_library_chips(widget_rect(controller, ui::library_chip_id(filter)).x -
+                                    strip.x);
+    click_chip(controller, ui::library_chip_id(filter));
     CHECK(state.library_filter == filter);
     check_only_selected(controller, filter);
     CHECK(rig.director().pool() == core::PlaybackPool::Calm);
@@ -3823,7 +3933,7 @@ TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]")
   CHECK(state.library_filter == ui::LibraryFilter::Calm);
 }
 
-TEST_CASE("after Restore all on a phone, Never show this again works with Settings still open",
+TEST_CASE("after Restore all on a phone, hiding works again at once",
           "[desktop][settings][spectrum]") {
   for (const bool with_last_resort : {true, false}) {
     CAPTURE(with_last_resort);
@@ -3864,7 +3974,8 @@ TEST_CASE("after Restore all on a phone, Never show this again works with Settin
     REQUIRE(director.current_preset() != nullptr);
     REQUIRE(state.can_hide);
     const std::string playing = director.current_preset()->id;
-    click(controller, "settings_hide");
+    controller.handle_key(Key::Escape);
+    click(controller, "hide");
     CHECK(director.hidden_count() == 1U);
     CHECK(state.screen == UiScreen::Controls);
     CHECK(state.message == UiMessage::Hidden);

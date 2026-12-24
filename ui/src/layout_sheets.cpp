@@ -15,9 +15,9 @@
 namespace spectrae::ui::detail {
 namespace {
 
-constexpr std::array<LibraryFilter, 5> kLibraryFilters{
+constexpr std::array<LibraryFilter, 6> kLibraryFilters{
     LibraryFilter::All,  LibraryFilter::Liked, LibraryFilter::Calm,
-    LibraryFilter::Flow, LibraryFilter::Wild,
+    LibraryFilter::Flow, LibraryFilter::Wild,  LibraryFilter::Hidden,
 };
 
 constexpr std::size_t kGridColumns = 2;
@@ -504,6 +504,10 @@ std::string_view empty_library_text(LibraryFilter filter, bool pointer) {
     return pointer ? "Nothing liked yet. Click the heart while a visual plays and it shows up here."
                    : "Nothing liked yet. Double-tap a visual while it plays and it shows up here.";
   }
+  if (filter == LibraryFilter::Hidden) {
+    return "Nothing hidden. \"Never show this preset again\", beside the heart, moves a visual "
+           "here.";
+  }
   if (filter == LibraryFilter::All) {
     return "No visuals available.";
   }
@@ -546,7 +550,8 @@ std::vector<std::string> wrap_text(TextStyle style, std::string_view text, float
 }
 
 std::string card_accessible_label(const VisualItem& item, bool current, bool show_flashes) {
-  std::string label = item.title;
+  // What a press does comes first where it does not play the visual.
+  std::string label = item.hidden ? "Restore, " + item.title : item.title;
   if (!item.author.empty()) {
     label += ", " + item.author;
   }
@@ -821,11 +826,10 @@ Rect layout_library(Frame& f) {
   const float content_x = sheet.x + pad;
 
   const bool cache_valid = state.library_cache != nullptr &&
-                           state.library_cache->counts.all == state.visuals.size() &&
+                           state.library_cache->counts.total() == state.visuals.size() &&
                            state.library_cache->filter == state.library_filter &&
-                           (state.library_filter == LibraryFilter::All ||
-                            state.library_cache->filtered_indices.size() ==
-                                state.library_cache->counts.count_for(state.library_filter));
+                           state.library_cache->filtered_indices.size() ==
+                               state.library_cache->counts.count_for(state.library_filter);
   const LibraryCounts counts =
       cache_valid ? state.library_cache->counts : count_library_visuals(state.visuals);
   const std::size_t filtered_count = counts.count_for(state.library_filter);
@@ -834,8 +838,8 @@ Rect layout_library(Frame& f) {
   const float chip_h = std::max(f.px(48.0F), f.line(chip_style) + f.px(12.0F));
   const float chip_pad_x = f.px(14.0F);
   const float chip_gap = f.px(8.0F);
-  std::array<std::string, 5> chip_labels;
-  std::array<float, 5> chip_widths{};
+  std::array<std::string, kLibraryFilters.size()> chip_labels;
+  std::array<float, kLibraryFilters.size()> chip_widths{};
   float chips_content_w = 0.0F;
   for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
     const LibraryFilter filter = kLibraryFilters[i];
@@ -874,8 +878,13 @@ Rect layout_library(Frame& f) {
   const float card_h = thumb_h + text_gap + name_h + author_h;
   const float row_stride = card_h + row_gap;
 
-  const float grid_y =
+  const float below_chips =
       show_chips && !inline_chips ? chips_y + chip_h + grid_top_gap : header_bottom + section_gap;
+  // Restore all stays above the hidden visuals while they scroll.
+  const Rect restore_rect{content_x, below_chips, inner_w, chip_h};
+  const bool restore_all = state.library_filter == LibraryFilter::Hidden && filtered_count > 0U &&
+                           sheet.y + sheet.h >= below_chips + chip_h;
+  const float grid_y = restore_all ? below_chips + chip_h + section_gap : below_chips;
   const float grid_h = std::max(0.0F, sheet.y + sheet.h - grid_y);
   const Rect grid_rect{content_x, grid_y, inner_w, grid_h};
 
@@ -945,6 +954,12 @@ Rect layout_library(Frame& f) {
   }
   if (inline_close) {
     f.add(std::move(*inline_close));
+  }
+
+  const std::string restore_id = restore_all ? "library_restore_all" : "";
+  if (restore_all) {
+    f.add(sheet_button(f, restore_id, "Restore all", restore_rect, TextStyle::Label, f.theme.raised,
+                       chip_pad_x, chip_h * 0.5F, false));
   }
 
   // Virtualized 2-column grid: lay out only visible rows plus one row above and below.
@@ -1048,6 +1063,22 @@ Rect layout_library(Frame& f) {
         f.add(std::move(badge));
       }
 
+      // What a press on a hidden visual does (bottom left, on `pane`).
+      if (item.hidden) {
+        constexpr std::string_view kRestore = "Restore";
+        const float text_w = std::ceil(measure_text(TextStyle::Caption, kRestore, f.text));
+        const float pill_w = text_w + 2.0F * flash_pad_x;
+        WidgetBox badge =
+            text_box("library_restore_" + std::to_string(filtered_idx), kRestore,
+                     {thumb_rect.x + badge_inset,
+                      thumb_rect.y + thumb_rect.h - badge_inset - flash_h, pill_w, flash_h},
+                     f.theme.ink, TextStyle::Caption, f.text, true);
+        badge.bg_rgba = f.theme.pane;
+        badge.corner_radius = std::min(flash_h * 0.5F, f.px(10.0F));
+        badge.clip_rect = grid_rect;
+        f.add(std::move(badge));
+      }
+
       // Name and author below the thumbnail.
       const float name_y = thumb_rect.y + thumb_rect.h + text_gap;
       WidgetBox name = text_box("library_name_" + std::to_string(filtered_idx), item.title,
@@ -1067,11 +1098,7 @@ Rect layout_library(Frame& f) {
     };
 
     laid_out_cards.reserve(end_idx - first_idx);
-    if (state.library_filter == LibraryFilter::All) {
-      for (std::size_t i = first_idx; i < end_idx; ++i) {
-        emit_card(i, state.visuals[i]);
-      }
-    } else if (cache_valid) {
+    if (cache_valid) {
       const std::vector<std::size_t>& indices = state.library_cache->filtered_indices;
       for (std::size_t i = first_idx; i < end_idx; ++i) {
         emit_card(i, state.visuals[indices[i]]);
@@ -1100,7 +1127,18 @@ Rect layout_library(Frame& f) {
     const std::vector<std::string> lines = wrap_text(TextStyle::Body, message, max_text_w, f.text);
     const float line_h = f.line(TextStyle::Body);
     const float total_h = static_cast<float>(lines.size()) * line_h;
-    float ly = grid_y + std::max(0.0F, (grid_h - total_h) * 0.5F);
+    // The hidden list shows the icon of the button that fills it.
+    const float icon_size = f.px(32.0F);
+    const float icon_h = icon_size + f.px(12.0F);
+    const bool show_icon =
+        state.library_filter == LibraryFilter::Hidden && grid_h >= total_h + icon_h;
+    float ly = grid_y + std::max(0.0F, (grid_h - total_h - (show_icon ? icon_h : 0.0F)) * 0.5F);
+    if (show_icon) {
+      f.add(icon_box("library_empty_icon", IconId::Hide,
+                     {content_x + pad, ly, max_text_w, icon_size}, f.theme.ink_secondary,
+                     icon_size));
+      ly += icon_h;
+    }
     for (std::size_t i = 0; i < lines.size(); ++i) {
       WidgetBox line = text_box(i == 0U ? "library_empty" : "library_empty_" + std::to_string(i),
                                 lines[i], {content_x + pad, ly, max_text_w, line_h},
@@ -1128,12 +1166,16 @@ Rect layout_library(Frame& f) {
       .laid_out_cards = laid_out_cards.size(),
   };
 
-  // Focus links: close -> chips -> first visible 2-column row of cards.
+  // Focus links: close -> chips -> Restore all, if there -> first visible 2-column row of cards.
   std::vector<FocusLink>& links = f.result.focus_links;
   const std::string first_chip = chip_ids.empty() ? "" : library_chip_id(state.library_filter);
   const std::string first_card = laid_out_cards.empty() ? "" : laid_out_cards.front().second;
-  const std::string chip_down_fallback =
-      !first_visible_card.empty() ? first_visible_card : first_card;
+  const std::string top_card = !first_visible_card.empty() ? first_visible_card : first_card;
+  const std::string chip_down_fallback = restore_all ? restore_id : top_card;
+  if (restore_all) {
+    links.push_back(FocusLink{
+        .from = restore_id, .up = first_chip.empty() ? "close" : first_chip, .down = top_card});
+  }
 
   // Chips in the header row form one ring with Close.
   const bool chips_beside_close = inline_close.has_value();
@@ -1175,7 +1217,9 @@ Rect layout_library(Frame& f) {
 
   for (std::size_t i = 0; i < chip_ids.size(); ++i) {
     std::string down = chip_down_fallback;
-    if (visible_row_offset + 1U < laid_out_cards.size()) {
+    if (restore_all) {
+      // Every chip leads to it.
+    } else if (visible_row_offset + 1U < laid_out_cards.size()) {
       const float cx = chip_center_x(i);
       down = std::abs(card_center_x(0) - cx) <= std::abs(card_center_x(1) - cx)
                  ? laid_out_cards[visible_row_offset].second
@@ -1201,7 +1245,7 @@ Rect layout_library(Frame& f) {
     const std::size_t col = idx % kGridColumns;
     FocusLink link{.from = laid_out_cards[i].second};
     if (i < kGridColumns) {
-      link.up = nearest_chip(card_center_x(col));
+      link.up = restore_all ? restore_id : nearest_chip(card_center_x(col));
     } else {
       link.up = laid_out_cards[i - kGridColumns].second;
     }
@@ -1533,12 +1577,6 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       }
     }
   } else {
-    // What More is opened for most, so it comes first.
-    if (state.can_hide) {
-      push_button_row("settings_hide", "Never show this again", "You can bring it back below",
-                      "Hide");
-    }
-
     push_section("settings_section_sound", "Sound");
     push_button_row("settings_listening", "Listening to", listening_sub, listening_btn,
                     state.audio_permission_missing);
@@ -1563,9 +1601,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
                     : state.liked_count == 0U ? "Nothing liked yet"
                                               : "Built-in visuals have no file",
                     can_export ? "Export" : "");
-    push_divider();
-    push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
-                    state.hidden_count > 0U ? "Restore all" : "");
+    if (tv) { // Elsewhere the library lists them.
+      push_divider();
+      push_button_row("settings_restore_hidden", "Hidden visuals", hidden_sub,
+                      state.hidden_count > 0U ? "Restore all" : "");
+    }
 
     push_section("settings_section_advanced", "Advanced");
     push_switch_row("settings_performance", "Performance readout", perf_sub, state.show_performance,
@@ -1871,9 +1911,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       .max_scroll = max_scroll,
       .item_stride = row_title_lh + row_sub_lh + 2.0F * row_pad_y,
   };
-  f.result.initial_focus_id = state.screen == UiScreen::About ? "about_source"
-                              : state.can_hide                ? "settings_hide"
-                                                              : "settings_listening";
+  f.result.initial_focus_id =
+      state.screen == UiScreen::About ? "about_source" : "settings_listening";
   (void)section_lh;
   return sheet;
 }

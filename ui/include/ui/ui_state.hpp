@@ -111,6 +111,7 @@ enum class LibraryFilter : std::uint8_t {
   Calm,
   Flow,
   Wild,
+  Hidden, // The only one that lists hidden visuals.
 };
 
 // User intents a host maps its input events to. Some take a value from UiActionArgs.
@@ -127,9 +128,10 @@ enum class UiAction : std::uint8_t {
   ToggleLock,
   ToggleFavorite,
   LikeOnly,   // Adds a like, never removes one.
-  HideVisual, // Never show this again. Offers Undo.
+  HideVisual, // Never show this preset again. Offers Undo.
   Undo,
-  UnhideAll, // Restores every hidden visual. Offers Undo.
+  RestoreVisual, // One hidden visual: UiActionArgs::visual_id. Offers Undo.
+  UnhideAll,     // Restores every hidden visual. Offers Undo.
   ImportVisuals,
   ExportLiked,
   SetPool,          // UiActionArgs::pool
@@ -193,7 +195,7 @@ enum class UiMessage : std::uint8_t {
   Liked,
   Unliked,
   Hidden,   // Comes with Undo. Uses UiState::custom_message, which names the visual.
-  Restored, // Comes with Undo. Uses UiState::custom_message.
+  Restored, // One visual or all. Comes with Undo. Uses UiState::custom_message.
   LikedPoolEmpty,
   MoodPoolEmpty,
   FirstRunHint,
@@ -249,25 +251,31 @@ struct VisualItem {
   core::Mood mood = core::Mood::Flow;
   bool liked = false;
   bool flashing = false;
+  bool hidden = false;     // Listed under LibraryFilter::Hidden and nowhere else.
   std::string thumbnail{}; // Image key, empty if there is none.
 
   bool operator==(const VisualItem&) const = default;
 };
 
 struct LibraryCounts {
-  std::size_t all = 0;
+  std::size_t all = 0; // Without the hidden ones, like the liked and the moods.
   std::size_t liked = 0;
   std::size_t calm = 0;
   std::size_t flow = 0;
   std::size_t wild = 0;
+  std::size_t hidden = 0;
 
+  // How many visuals were counted.
+  [[nodiscard]] std::size_t total() const noexcept {
+    return all + hidden;
+  }
   [[nodiscard]] std::size_t count_for(LibraryFilter filter) const noexcept;
 };
 
 struct LibraryFilterCache {
   LibraryCounts counts{};
   LibraryFilter filter = LibraryFilter::All;
-  // Indices into UiState::visuals matching `filter` when `filter != LibraryFilter::All`.
+  // Indices into UiState::visuals matching `filter`.
   std::vector<std::size_t> filtered_indices{};
 };
 
@@ -301,7 +309,8 @@ enum class TvRow : std::uint8_t {
 inline constexpr std::size_t kTvRowCount = 4;
 
 [[nodiscard]] std::string_view tv_row_label(TvRow row) noexcept;
-// Whether `item` is listed in `row`. A liked visual is in Liked and in its mood's row.
+// Whether `item` is listed in `row`. A liked visual is in Liked and in its mood's row, a hidden one
+// in none.
 [[nodiscard]] bool tv_row_has(TvRow row, const VisualItem& item) noexcept;
 // A card of the TV library: `column` counts from the left of its row.
 [[nodiscard]] std::string tv_card_id(TvRow row, std::size_t column);

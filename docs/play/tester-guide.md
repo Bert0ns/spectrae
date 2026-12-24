@@ -25,11 +25,11 @@ The closed test is not open yet. These links are filled in when it is.
 
 1. First start: `Allow and start`, allow the microphone permission (Android's name for hearing sound), then play music in any player.
 2. Watch a few songs. Do the visuals move with the music?
-3. Tap for the controls. Like a visual, stay on it, go to the previous and next ones.
+3. Tap for the controls. Like a visual, stay on it, go to the previous and next ones. Hide one with the crossed-out eye beside the heart (`Never show this preset again`), then `Undo`; hide another and restore it from the `Hidden` tab of the library.
 4. Swipe left and right, swipe up for the library, double tap to like.
 5. Use the music buttons: previous, play or pause, next.
 6. Tap the mood name with the countdown (`Everything`) and pick a mood and a pace.
-7. In `Settings`: `Listening to` → `Microphone` and `Demo beat`, then back to `This device`; `Reaction to bass`; `Skip flashing visuals`; `Never show this again` and `Undo`.
+7. In `Settings`: `Listening to` → `Microphone` and `Demo beat`, then back to `This device`; `Reaction to bass`; `Skip flashing visuals`.
 8. Add a `.milk` file or a `.zip` of them, and export your liked visuals.
 9. Rotate the phone, fold or unfold it, leave the app and come back.
 10. If you use TalkBack or a larger font size, try the controls and Settings with it.

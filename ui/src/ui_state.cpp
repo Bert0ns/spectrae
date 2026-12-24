@@ -151,13 +151,19 @@ std::size_t LibraryCounts::count_for(LibraryFilter filter) const noexcept {
     return flow;
   case LibraryFilter::Wild:
     return wild;
+  case LibraryFilter::Hidden:
+    return hidden;
   }
   return all;
 }
 
 bool matches_library_filter(const VisualItem& item, LibraryFilter filter) noexcept {
+  if (item.hidden != (filter == LibraryFilter::Hidden)) {
+    return false;
+  }
   switch (filter) {
   case LibraryFilter::All:
+  case LibraryFilter::Hidden:
     return true;
   case LibraryFilter::Liked:
     return item.liked;
@@ -173,8 +179,12 @@ bool matches_library_filter(const VisualItem& item, LibraryFilter filter) noexce
 
 LibraryCounts count_library_visuals(std::span<const VisualItem> visuals) noexcept {
   LibraryCounts counts;
-  counts.all = visuals.size();
   for (const VisualItem& item : visuals) {
+    if (item.hidden) {
+      ++counts.hidden;
+      continue;
+    }
+    ++counts.all;
     if (item.liked) {
       ++counts.liked;
     }
@@ -198,37 +208,12 @@ build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
                     std::optional<LibraryCounts> known_counts) {
   auto cache = std::make_shared<LibraryFilterCache>();
   cache->filter = filter;
-  if (known_counts.has_value() && known_counts->all == visuals.size()) {
-    cache->counts = *known_counts;
-    if (filter != LibraryFilter::All) {
-      cache->filtered_indices.reserve(cache->counts.count_for(filter));
-      for (std::size_t i = 0; i < visuals.size(); ++i) {
-        if (matches_library_filter(visuals[i], filter)) {
-          cache->filtered_indices.push_back(i);
-        }
-      }
-    }
-    return cache;
-  }
-
-  cache->counts.all = visuals.size();
+  cache->counts = known_counts.has_value() && known_counts->total() == visuals.size()
+                      ? *known_counts
+                      : count_library_visuals(visuals);
+  cache->filtered_indices.reserve(cache->counts.count_for(filter));
   for (std::size_t i = 0; i < visuals.size(); ++i) {
-    const VisualItem& item = visuals[i];
-    if (item.liked) {
-      ++cache->counts.liked;
-    }
-    switch (item.mood) {
-    case core::Mood::Calm:
-      ++cache->counts.calm;
-      break;
-    case core::Mood::Flow:
-      ++cache->counts.flow;
-      break;
-    case core::Mood::Wild:
-      ++cache->counts.wild;
-      break;
-    }
-    if (filter != LibraryFilter::All && matches_library_filter(item, filter)) {
+    if (matches_library_filter(visuals[i], filter)) {
       cache->filtered_indices.push_back(i);
     }
   }
@@ -238,10 +223,6 @@ build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
 std::optional<std::size_t> find_filtered_visual_index(std::span<const VisualItem> visuals,
                                                       LibraryFilter filter,
                                                       std::size_t filtered_index) noexcept {
-  if (filter == LibraryFilter::All) {
-    return filtered_index < visuals.size() ? std::optional<std::size_t>(filtered_index)
-                                           : std::nullopt;
-  }
   std::size_t match = 0;
   for (std::size_t i = 0; i < visuals.size(); ++i) {
     if (matches_library_filter(visuals[i], filter)) {
@@ -285,6 +266,8 @@ std::string_view library_filter_label(LibraryFilter filter) noexcept {
     return "Flow";
   case LibraryFilter::Wild:
     return "Wild";
+  case LibraryFilter::Hidden:
+    return "Hidden";
   }
   return "All";
 }
@@ -301,6 +284,8 @@ std::string library_chip_id(LibraryFilter filter) {
     return "library_chip_flow";
   case LibraryFilter::Wild:
     return "library_chip_wild";
+  case LibraryFilter::Hidden:
+    return "library_chip_hidden";
   }
   return "library_chip_all";
 }
@@ -320,6 +305,9 @@ std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexce
   }
   if (id == "library_chip_wild") {
     return LibraryFilter::Wild;
+  }
+  if (id == "library_chip_hidden") {
+    return LibraryFilter::Hidden;
   }
   return std::nullopt;
 }
@@ -371,6 +359,9 @@ std::string_view tv_row_label(TvRow row) noexcept {
 }
 
 bool tv_row_has(TvRow row, const VisualItem& item) noexcept {
+  if (item.hidden) {
+    return false;
+  }
   switch (row) {
   case TvRow::Liked:
     return item.liked;

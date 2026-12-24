@@ -597,7 +597,8 @@ std::string apply_dpad_sequence(const LayoutResult& layout, std::string initial_
       next_id = {};
       break;
     case DPadKey::Back:
-      if (library_card_index(current).has_value() || library_filter_for_chip(current).has_value()) {
+      if (library_card_index(current).has_value() || library_filter_for_chip(current).has_value() ||
+          current == "library_restore_all") {
         next_id = "close";
       }
       break;

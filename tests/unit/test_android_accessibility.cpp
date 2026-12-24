@@ -128,8 +128,8 @@ TEST_CASE("the screen reader reads the controls in the same order in every shape
         order.push_back(node.widget_id);
       }
     }
-    CHECK(order == std::vector<std::string>{"favorite", "presets_drawer", "prev", "play_pause_lock",
-                                            "next", "more", "mood"});
+    CHECK(order == std::vector<std::string>{"hide", "favorite", "presets_drawer", "prev",
+                                            "play_pause_lock", "next", "more", "mood"});
   }
 }
 
@@ -160,7 +160,7 @@ TEST_CASE("controls map to labeled buttons with bounds and actions", "[android][
   const std::vector<AccessibilityNode> nodes = accessibility_nodes(layout);
 
   for (const std::string_view id :
-       {"favorite", "prev", "next", "play_pause_lock", "more", "presets_drawer", "mood"}) {
+       {"hide", "favorite", "prev", "next", "play_pause_lock", "more", "presets_drawer", "mood"}) {
     INFO(id);
     const AccessibilityNode* node = find(nodes, id);
     REQUIRE(node != nullptr);
@@ -548,14 +548,41 @@ TEST_CASE("Restore all is announced, and its Undo is a button", "[android][a11y]
   CHECK(rig.controller.state().screen == ui::UiScreen::Settings);
 }
 
+TEST_CASE("the screen reader hides a visual and restores it from the Hidden list",
+          "[android][a11y][hidden]") {
+  Rig rig;
+  AccessibilityBridge bridge;
+  bridge.set_active(true);
+  (void)bridge.update(rig.controller);
+  const std::string visual = rig.controller.state().visual_id;
+  const std::string title = rig.controller.state().title;
+  CHECK(find(rig.nodes(), "hide")->label == "Never show this preset again");
+  perform_accessibility_action(rig.controller, "hide", AccessibilityAction::Click);
+  CHECK(bridge.update(rig.controller).announcement == "Hidden: " + title);
+
+  rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  perform_accessibility_action(rig.controller, "library_chip_hidden", AccessibilityAction::Click);
+  const std::string playing = rig.controller.state().visual_id;
+  std::vector<AccessibilityNode> nodes = rig.nodes();
+  CHECK(find(nodes, "library_chip_hidden")->label == "Hidden, 1 visuals");
+  CHECK(find(nodes, "library_restore_all")->label == "Restore all");
+  CHECK(find(nodes, "library_card_0")->label.starts_with("Restore, " + title));
+  perform_accessibility_action(rig.controller, "library_card_0", AccessibilityAction::Click);
+  CHECK(bridge.update(rig.controller).announcement == "Restored: " + title);
+  CHECK(rig.controller.state().screen == ui::UiScreen::Library);
+  CHECK(rig.controller.state().visual_id == playing); // It did not start to play.
+  nodes = rig.nodes();
+  CHECK(find(nodes, "library_card_0") == nullptr);
+  REQUIRE(find(nodes, "undo") != nullptr);
+  perform_accessibility_action(rig.controller, "undo", AccessibilityAction::Click);
+  CHECK(find(rig.nodes(), "library_card_0") != nullptr);
+}
+
 TEST_CASE("settings buttons and switches carry their row", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
   const std::vector<AccessibilityNode> nodes = rig.nodes();
 
-  const AccessibilityNode* hide = find(nodes, "settings_hide");
-  REQUIRE(hide != nullptr);
-  CHECK(hide->label == "Never show this again, You can bring it back below, Hide");
   const AccessibilityNode* mood = find(nodes, "settings_mood");
   REQUIRE(mood != nullptr);
   CHECK(mood->label == "What plays next, Everything, every 20 s, Change");

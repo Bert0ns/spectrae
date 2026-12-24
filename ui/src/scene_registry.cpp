@@ -80,6 +80,10 @@ std::vector<SceneSpec> default_scenes() {
   for (VisualItem& item : unliked_visuals) {
     item.liked = false;
   }
+  std::vector<VisualItem> some_hidden = many_visuals;
+  for (std::size_t i = 0; i < some_hidden.size(); ++i) {
+    some_hidden[i].hidden = i % 3U == 0U;
+  }
   std::vector<VisualItem> missing_thumb_visuals = many_visuals;
   for (std::size_t i = 0; i < missing_thumb_visuals.size(); ++i) {
     missing_thumb_visuals[i].thumbnail = (i % 2U == 0U) ? "" : "missing_thumb_" + std::to_string(i);
@@ -163,6 +167,22 @@ std::vector<SceneSpec> default_scenes() {
               s.title = "Spectrum bars";
               s.author.clear();
               s.liked = true;
+            }),
+      scene("last_resort", "Everything is hidden: Spectrum bars play and cannot be hidden",
+            [](UiState& s) {
+              s.title = "Spectrum bars";
+              s.author.clear();
+              s.can_hide = false;
+            }),
+      scene("hide_focused", "The focus on Never show this preset again; TV spells it out",
+            [](UiState& s) {
+              s.focused_id = "hide";
+              s.focus_visible = true;
+            }),
+      scene("hide_tooltip", "The pointer resting on Never show this preset again",
+            [](UiState& s) {
+              s.hovered_id = "hide";
+              s.tooltip = true;
             }),
       scene("performance", "The performance readout at the top left",
             [](UiState& s) {
@@ -252,6 +272,55 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "library_hidden",
+          .description = "Hidden visuals: a press restores one, Restore all is above them",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "1",
+                  .title = some_hidden[1].title,
+                  .visuals = some_hidden,
+                  .skip_flashing = true,
+                  .library_filter = LibraryFilter::Hidden,
+                  .library_chip_scroll_offset = 100000.0F,
+                  .focused_id = "library_chip_hidden",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "library_hidden_restored",
+          .description = "One hidden visual just restored, with Undo; the focus on Restore all",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "1",
+                  .title = some_hidden[1].title,
+                  .visuals = {some_hidden[0], some_hidden[1], some_hidden[2], some_hidden[3]},
+                  .library_filter = LibraryFilter::Hidden,
+                  .message = UiMessage::Restored,
+                  .custom_message = "Restored: Cerebral Demons",
+                  .library_chip_scroll_offset = 100000.0F,
+                  .focused_id = "library_restore_all",
+                  .focus_visible = true,
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
+          .id = "library_empty_hidden",
+          .description = "Nothing hidden: the text names the button that hides, with its icon",
+          .state =
+              UiState{
+                  .screen = UiScreen::Library,
+                  .visual_id = "0",
+                  .title = many_visuals[0].title,
+                  .visuals = many_visuals,
+                  .library_filter = LibraryFilter::Hidden,
+                  .library_chip_scroll_offset = 100000.0F,
+                  .focused_id = "library_chip_hidden",
+              },
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "library_missing_thumbnails",
           .description = "Thumbnail library with missing thumbnails showing name placeholders",
           .state =
@@ -323,7 +392,7 @@ std::vector<SceneSpec> default_scenes() {
       },
       SceneSpec{
           .id = "settings_top",
-          .description = "Settings from More: Never show this again first, then Sound and Playback",
+          .description = "Settings from More: Sound, then Playback",
           .state =
               UiState{
                   .screen = UiScreen::Settings,
@@ -332,7 +401,7 @@ std::vector<SceneSpec> default_scenes() {
                   .fps = 120.0F,
                   .internal_scale = 1.0F,
                   .audio_source_label = "AUDIO: VISUALIZER(0)",
-                  .focused_id = "settings_hide",
+                  .focused_id = "settings_listening",
               },
           .dpad_sequence = {},
       },
@@ -359,7 +428,7 @@ std::vector<SceneSpec> default_scenes() {
       },
       SceneSpec{
           .id = "settings_restored",
-          .description = "Restore all just pressed: its message with Undo over Settings",
+          .description = "Restore all just pressed on TV: its message with Undo over Settings",
           .state =
               UiState{
                   .screen = UiScreen::Settings,

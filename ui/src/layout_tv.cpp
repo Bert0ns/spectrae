@@ -311,7 +311,7 @@ Rect layout_tv_library(Frame& f) {
       .scroll_offset = top_shift,
       .row_height = card_h,
       .row_stride = stride,
-      .filtered_count = state.visuals.size(),
+      .filtered_count = count_library_visuals(state.visuals).all,
       .laid_out_cards = drawn,
       .tv_row_scroll = scroll_out,
       .tv_row_present = present,
