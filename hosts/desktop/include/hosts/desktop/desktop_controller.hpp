@@ -157,6 +157,16 @@ public:
   [[nodiscard]] bool is_point_in_library(float x, float y) const;
   // True when the library is open and `(x, y)` lies inside its filter chip strip.
   [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
+  // True when a drag down from `(x, y)` pulls the library's drawer: from its header at any time,
+  // and from the grid while the list is at its top. Never where the library is not a drawer.
+  [[nodiscard]] bool can_pull_drawer(float x, float y) const;
+  // A finger moves the library's drawer. grab_drawer() takes it where it is now, pull_drawer() puts
+  // it `distance` viewport pixels below that place (above it when negative, up to its full height),
+  // and release_drawer() closes the library or lets the drawer go back up, from where it is. A new
+  // screen or viewport takes it out of the finger's hold, and then the last two do nothing.
+  void grab_drawer();
+  void pull_drawer(float distance);
+  void release_drawer(bool close);
   // True when nothing of the overlay is under `(x, y)`: no widget, and no opaque screen.
   [[nodiscard]] bool is_point_on_visual(float x, float y) const;
   // Screen reader entry points (Android TalkBack). press_widget() triggers a widget by id, the same
@@ -253,6 +263,7 @@ private:
   // Keeps drawing `surface`, which is about to go, from the current state until it has faded.
   void leave_behind(ui::Surface surface);
   void drop_motion();
+  void let_go_of_drawer();
   void advance_motion(double dt_seconds);
   void sync();
   void control_music(ports::MediaCommand command);
@@ -278,10 +289,17 @@ private:
   // The slide and fade of one surface.
   struct Motion {
     bool shown = false;
-    double value = 0.0; // How far it has come in, 0 to 1.
-    double from = 0.0;  // `value` when the running motion began.
-    double time = 1.0;  // How much of that motion has passed, 0 to 1.
+    double value = 0.0;   // How far it has come in, 0 to 1.
+    double from = 0.0;    // `value` when the running motion began.
+    double time = 1.0;    // How much of that motion has passed, 0 to 1.
+    bool by_hand = false; // A finger set `from`, so `value` is drawn as it is.
   };
+  // The drawer while a finger holds it.
+  struct DrawerPull {
+    double from = 0.0;     // Its reveal when the finger took it.
+    double distance = 0.0; // How many pixels a reveal of 1 is.
+  };
+  std::optional<DrawerPull> drawer_pull_;
   std::array<Motion, ui::kSurfaceCount> motions_{}; // By ui::Surface.
   double hover_seconds_ = 0.0;
   bool no_sound_enabled_ = false;

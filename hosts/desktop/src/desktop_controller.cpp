@@ -832,6 +832,61 @@ bool DesktopController::is_point_in_library_chips(float x, float y) const {
   return state_.screen == UiScreen::Library && contains(layout().library_scroll.chips_rect, x, y);
 }
 
+bool DesktopController::can_pull_drawer(float x, float y) const {
+  if (state_.screen != UiScreen::Library || !ui::library_is_drawer(viewport_)) {
+    return false;
+  }
+  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  return contains(scroll.panel_rect, x, y) &&
+         (y < scroll.grid_rect.y || scroll.scroll_offset <= 0.0F);
+}
+
+void DesktopController::grab_drawer() {
+  if (state_.screen != UiScreen::Library || !ui::library_is_drawer(viewport_)) {
+    return;
+  }
+  const ui::Surface drawer = ui::panel_surface(UiScreen::Library);
+  drawer_pull_ = {.from = static_cast<double>(state_.reveals[drawer]),
+                  .distance = static_cast<double>(layout().draw_list.drawer_distance)};
+  pull_drawer(0.0F);
+}
+
+void DesktopController::pull_drawer(float distance) {
+  if (!drawer_pull_ || !(drawer_pull_->distance > 0.0) || !std::isfinite(distance)) {
+    return;
+  }
+  const double value = std::clamp(
+      drawer_pull_->from - static_cast<double>(distance) / drawer_pull_->distance, 0.0, 1.0);
+  motions_[ui::panel_surface(UiScreen::Library)] = {
+      .shown = true, .value = value, .from = value, .by_hand = true};
+  sync();
+}
+
+void DesktopController::release_drawer(bool close) {
+  if (!drawer_pull_) {
+    return;
+  }
+  if (close) {
+    dispatch(UiAction::CloseScreen);
+  } else {
+    let_go_of_drawer();
+    sync();
+  }
+}
+
+// From here on the drawer moves by itself again.
+void DesktopController::let_go_of_drawer() {
+  if (!std::exchange(drawer_pull_, std::nullopt)) {
+    return;
+  }
+  Motion& motion = motions_[ui::panel_surface(UiScreen::Library)];
+  if (viewport_.reduced_motion) {
+    motion.value = motion.from = 1.0;
+  } else {
+    motion.time = 0.0;
+  }
+}
+
 bool DesktopController::is_point_on_visual(float x, float y) const {
   const ui::LayoutResult current = layout();
   return !ui::covers_visual(state_.screen, viewport_) &&
@@ -926,6 +981,7 @@ void DesktopController::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
+  let_go_of_drawer();
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
   const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
@@ -1491,6 +1547,7 @@ void DesktopController::leave_behind(ui::Surface surface) {
 
 // What is leaving was drawn for another viewport: everything is at its end at once.
 void DesktopController::drop_motion() {
+  drawer_pull_.reset();
   state_.leaving = {};
   for (Motion& motion : motions_) {
     motion.value = motion.from = motion.shown ? 1.0 : 0.0;
@@ -1784,9 +1841,9 @@ void DesktopController::sync() {
                        (surface == message_surface && message != UiMessage::None);
     const double value = motions_[surface].value;
     state_.reveals[surface] =
-        static_cast<float>(!shown                     ? value
-                           : viewport_.reduced_motion ? 1.0
-                                                      : std::max(value, kRevealFloor));
+        static_cast<float>(!shown || motions_[surface].by_hand ? value
+                           : viewport_.reduced_motion          ? 1.0
+                                                               : std::max(value, kRevealFloor));
   }
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));

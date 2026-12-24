@@ -35,6 +35,7 @@ struct ScrollDelta {
   float dx = 0.0F; // Positive scrolls right to later chips.
   float dy = 0.0F; // Positive scrolls down to later cards/rows.
   std::optional<float> slider_x{};
+  std::optional<float> drawer_y{}; // How far below where it took the drawer the finger is.
 };
 
 struct TouchPoint {
@@ -77,6 +78,12 @@ struct GestureThresholds {
   float fling_max_velocity_dp = 4000.0F;
   float fling_stop_velocity_dp = 10.0F;
   float fling_friction = 4.0F;
+  // A drawer let go at least this fast goes the way of the finger. Slower, it closes once this part
+  // of it is below the screen.
+  float drawer_fling_velocity_dp = 400.0F;
+  float drawer_close_part = 1.0F / 3.0F;
+  // A finger on the drawer that did not move for longer than this was at rest.
+  double drawer_rest_seconds = 0.04;
 };
 
 // Classifies one stroke on its own: never DoubleTap.
@@ -93,8 +100,11 @@ struct GestureThresholds {
 class TouchTracker {
 public:
   // A stroke from a system edge is never a swipe: Android's Home and Back gestures start there.
+  // With `pulls_drawer`, a stroke in the library that sets out downwards moves the drawer instead
+  // of the grid, until the finger lifts.
   void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns, TouchTarget target,
-            float density, bool from_system_edge = false, const GestureThresholds& thresholds = {});
+            float density, bool from_system_edge = false, bool pulls_drawer = false,
+            const GestureThresholds& thresholds = {});
   // Tracks finger movement. Inside the library grid, vertical motion past
   // `library_drag_slop_dp * density` enters grid scrolling; inside the chip strip, horizontal
   // motion scrolls chips (and vertical falls back to scrolling the grid). Returns scroll deltas in
@@ -127,6 +137,13 @@ public:
   [[nodiscard]] bool is_dragging_slider() const {
     return drag_mode_ == DragMode::Slider;
   }
+  [[nodiscard]] bool is_pulling_drawer() const {
+    return drag_mode_ == DragMode::Drawer;
+  }
+  // Pixels per second, positive down, of the last stroke that pulled the drawer as it ended.
+  [[nodiscard]] float drawer_velocity() const {
+    return drawer_velocity_;
+  }
   [[nodiscard]] bool has_momentum() const {
     return momentum_vx_ != 0.0F || momentum_vy_ != 0.0F;
   }
@@ -138,6 +155,7 @@ private:
     Chips,
     Settings,
     Slider,
+    Drawer,
   };
   struct HeldTap {
     TouchPoint at;
@@ -154,6 +172,8 @@ private:
   void release_held_tap();
   void reset_samples();
   void record_sample(std::uint64_t to_ns, float delta_px);
+  void record_drawer_sample(std::uint64_t to_ns, float delta_px,
+                            const GestureThresholds& thresholds);
   [[nodiscard]] float compute_velocity(std::uint64_t up_ns, float density,
                                        const GestureThresholds& thresholds) const;
 
@@ -162,10 +182,14 @@ private:
   TouchPoint start_{};
   TouchPoint last_{};
   std::uint64_t start_ns_ = 0;
+  std::uint64_t last_ns_ = 0; // When the finger was at `last_`, until the drag begins.
   std::uint64_t last_sample_ns_ = 0;
   TouchTarget target_ = TouchTarget::Visual;
   bool cancelled_ = false;
   bool from_system_edge_ = false;
+  bool pulls_drawer_ = false;
+  float drawer_anchor_y_ = 0.0F; // Where the finger was when it took the drawer.
+  float drawer_velocity_ = 0.0F;
   bool second_tap_ = false; // This stroke may complete a double tap.
   DragMode drag_mode_ = DragMode::None;
   int fingers_down_ = 0;
@@ -190,9 +214,13 @@ desktop::HostRequest apply_gesture(desktop::DesktopController& controller, Gestu
 // The host passes its finger events and frame times through these: they hit test, track, and apply.
 void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t finger,
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge);
+void touch_motion(desktop::DesktopController& controller, TouchTracker& tracker,
+                  std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns, float density);
 desktop::HostRequest touch_up(desktop::DesktopController& controller, TouchTracker& tracker,
                               std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
                               float density);
+// Android took the touch away, or the app leaves the screen: whatever was dragged goes back.
+void touch_cancel(desktop::DesktopController& controller, TouchTracker& tracker);
 void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t now_ns,
                 float density = 1.0F);
 

@@ -22,6 +22,21 @@ void toggle_controls(desktop::DesktopController& controller) {
   }
 }
 
+bool scroll_list(desktop::DesktopController& controller, float dy) {
+  return controller.state().screen == ui::UiScreen::Library ? controller.scroll_library(dy)
+                                                            : controller.scroll_settings(dy);
+}
+
+// Whether the drawer, let go where it is now, closes.
+bool closes_drawer(const desktop::DesktopController& controller, float velocity, float density,
+                   const GestureThresholds& thresholds = {}) {
+  if (std::abs(velocity) >= thresholds.drawer_fling_velocity_dp * density_or_one(density)) {
+    return velocity > 0.0F;
+  }
+  const float reveal = controller.state().reveals[ui::panel_surface(ui::UiScreen::Library)];
+  return 1.0F - reveal >= thresholds.drawer_close_part;
+}
+
 } // namespace
 
 Gesture classify_stroke(TouchPoint down, TouchPoint up, double duration_seconds, float density,
@@ -68,7 +83,7 @@ bool in_system_gesture_area(TouchPoint at, std::uint32_t width, std::uint32_t he
 }
 
 void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns,
-                        TouchTarget target, float density, bool from_system_edge,
+                        TouchTarget target, float density, bool from_system_edge, bool pulls_drawer,
                         const GestureThresholds& thresholds) {
   ++fingers_down_;
   if (fingers_down_ != 1) {
@@ -82,8 +97,10 @@ void TouchTracker::down(std::uint64_t finger, TouchPoint point, std::uint64_t ti
   start_ = point;
   last_ = point;
   start_ns_ = timestamp_ns;
+  last_ns_ = timestamp_ns;
   last_sample_ns_ = timestamp_ns;
   target_ = target;
+  pulls_drawer_ = pulls_drawer;
   cancelled_ = false;
   from_system_edge_ = from_system_edge;
   second_tap_ = false;
@@ -126,6 +143,16 @@ void TouchTracker::record_sample(std::uint64_t to_ns, float delta_px) {
   if (to_ns >= last_sample_ns_) {
     last_sample_ns_ = to_ns;
   }
+}
+
+// The first movement after a rest says nothing of its speed, and must not slow a fling down.
+void TouchTracker::record_drawer_sample(std::uint64_t to_ns, float delta_px,
+                                        const GestureThresholds& thresholds) {
+  if (seconds_between(last_sample_ns_, to_ns) > thresholds.drawer_rest_seconds) {
+    last_sample_ns_ = to_ns;
+    return;
+  }
+  record_sample(to_ns, delta_px);
 }
 
 float TouchTracker::compute_velocity(std::uint64_t up_ns, float density,
@@ -194,6 +221,19 @@ ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::ui
     const float total_dx = point.x - start_.x;
     const float total_dy = point.y - start_.y;
     const float slop_px = thresholds.library_drag_slop_dp * scale;
+    if (pulls_drawer_) {
+      if (total_dy >= slop_px && total_dy >= std::abs(total_dx)) {
+        drag_mode_ = DragMode::Drawer;
+        // Not from where the finger came down, or the drawer would jump by the way so far.
+        drawer_anchor_y_ = std::max(start_.y + slop_px, last_.y);
+        last_sample_ns_ = last_ns_;
+        record_drawer_sample(timestamp_ns, point.y - last_.y, thresholds);
+        last_ = point;
+        return {.drawer_y = point.y - drawer_anchor_y_};
+      }
+      last_ = point;
+      last_ns_ = timestamp_ns;
+    }
     if (target_ == TouchTarget::LibraryChips) {
       if (std::abs(total_dx) >= slop_px && std::abs(total_dx) > std::abs(total_dy)) {
         drag_mode_ = DragMode::Chips;
@@ -220,6 +260,12 @@ ScrollDelta TouchTracker::motion(std::uint64_t finger, TouchPoint point, std::ui
   const float dx = point.x - last_.x;
   const float dy = point.y - last_.y;
   last_ = point;
+  if (drag_mode_ == DragMode::Drawer) {
+    if (dy != 0.0F) {
+      record_drawer_sample(timestamp_ns, dy, thresholds);
+    }
+    return {.drawer_y = point.y - drawer_anchor_y_};
+  }
   if (drag_mode_ == DragMode::Chips) {
     if (dx != 0.0F) {
       record_sample(timestamp_ns, -dx);
@@ -243,7 +289,9 @@ std::optional<Gesture> TouchTracker::up(std::uint64_t finger, TouchPoint point,
   const bool scrolled_or_cancelled = cancelled_ || finished_drag != DragMode::None;
   finger_.reset();
   drag_mode_ = DragMode::None;
-  if (!cancelled_ && finished_drag != DragMode::None && finished_drag != DragMode::Slider) {
+  if (finished_drag == DragMode::Drawer) {
+    drawer_velocity_ = compute_velocity(timestamp_ns, density, thresholds);
+  } else if (!cancelled_ && finished_drag != DragMode::None && finished_drag != DragMode::Slider) {
     const float v = compute_velocity(timestamp_ns, density, thresholds);
     if (v != 0.0F) {
       if (finished_drag == DragMode::Chips) {
@@ -403,17 +451,52 @@ TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoin
 void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t finger,
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge) {
   controller.handle_pointer_motion(at.x, at.y); // Controls do not hide under a finger.
-  tracker.down(finger, at, timestamp_ns, touch_target(controller, at), density, from_system_edge);
+  const bool pulls_drawer = !from_system_edge && controller.can_pull_drawer(at.x, at.y);
+  tracker.down(finger, at, timestamp_ns, touch_target(controller, at), density, from_system_edge,
+               pulls_drawer);
+  if (!tracker.is_pulling_drawer()) {
+    controller.release_drawer(false); // A second finger ended the pull.
+  }
   touch_tick(controller, tracker, timestamp_ns, density);
+}
+
+void touch_motion(desktop::DesktopController& controller, TouchTracker& tracker,
+                  std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns, float density) {
+  const bool was_pulling = tracker.is_pulling_drawer();
+  const ScrollDelta delta = tracker.motion(finger, at, timestamp_ns, density);
+  if (delta.drawer_y) {
+    if (!was_pulling) {
+      controller.grab_drawer();
+    }
+    controller.pull_drawer(*delta.drawer_y);
+  }
+  if (delta.slider_x) {
+    controller.set_bass_slider_at(*delta.slider_x);
+  }
+  if (delta.dx != 0.0F) {
+    controller.scroll_library_chips(delta.dx);
+  }
+  if (delta.dy != 0.0F) {
+    scroll_list(controller, delta.dy);
+  }
 }
 
 desktop::HostRequest touch_up(desktop::DesktopController& controller, TouchTracker& tracker,
                               std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
                               float density) {
+  const bool was_pulling = tracker.is_pulling_drawer();
   const std::optional<Gesture> gesture = tracker.up(finger, at, timestamp_ns, density);
+  if (was_pulling && !tracker.is_pulling_drawer()) {
+    controller.release_drawer(closes_drawer(controller, tracker.drawer_velocity(), density));
+  }
   touch_tick(controller, tracker, timestamp_ns,
              density); // An earlier tap comes before this stroke.
   return gesture ? apply_gesture(controller, *gesture, at) : desktop::HostRequest::None;
+}
+
+void touch_cancel(desktop::DesktopController& controller, TouchTracker& tracker) {
+  tracker.cancel();
+  controller.release_drawer(false);
 }
 
 void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t now_ns,
@@ -425,13 +508,8 @@ void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, s
   if (momentum.dx != 0.0F && !controller.scroll_library_chips(momentum.dx)) {
     tracker.stop_momentum_x();
   }
-  if (momentum.dy != 0.0F) {
-    const bool moved = controller.state().screen == ui::UiScreen::Library
-                           ? controller.scroll_library(momentum.dy)
-                           : controller.scroll_settings(momentum.dy);
-    if (!moved) {
-      tracker.stop_momentum_y();
-    }
+  if (momentum.dy != 0.0F && !scroll_list(controller, momentum.dy)) {
+    tracker.stop_momentum_y();
   }
 }
 

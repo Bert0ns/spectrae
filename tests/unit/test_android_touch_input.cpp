@@ -7,6 +7,7 @@
 
 #include "contract/null_visualizer_engine.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace spectrae;
@@ -26,7 +28,9 @@ using hosts::android::Gesture;
 using hosts::android::in_system_gesture_area;
 using hosts::android::layout_insets;
 using hosts::android::ScrollDelta;
+using hosts::android::touch_cancel;
 using hosts::android::touch_down;
+using hosts::android::touch_motion;
 using hosts::android::touch_target;
 using hosts::android::touch_tick;
 using hosts::android::touch_up;
@@ -51,11 +55,12 @@ std::vector<core::PresetMetadata> test_presets() {
 struct Rig {
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository{test_presets()};
+  hosts::desktop::BuiltinPresetRepository repository;
   app::Session session{clock, nullptr, &engine, &repository};
   DesktopController controller;
 
-  Rig() {
+  explicit Rig(std::vector<core::PresetMetadata> presets = test_presets())
+      : repository(std::move(presets)) {
     session.start();
     session.tick({0, 1080, 2400});
     controller.set_viewport(ui::mobile_viewport());
@@ -92,6 +97,9 @@ struct Fingers {
   }
   hosts::desktop::HostRequest up(TouchPoint at, std::uint64_t finger = 1) {
     return touch_up(rig.controller, tracker, finger, at, now_ms * kMs, kDensity);
+  }
+  void move(TouchPoint at, std::uint64_t finger = 1) {
+    touch_motion(rig.controller, tracker, finger, at, now_ms * kMs, kDensity);
   }
   void stroke(TouchPoint from, TouchPoint to, bool from_system_edge = false) {
     down(from, from_system_edge);
@@ -492,6 +500,375 @@ TEST_CASE("a tap above the library's drawer closes it at once", "[android][libra
   CHECK(f.screen() == ui::UiScreen::Library);
   f.tap(above);
   CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+namespace {
+
+constexpr float kSlop = 30.0F; // 10 dp.
+
+std::vector<core::PresetMetadata> many_presets() {
+  std::vector<core::PresetMetadata> presets;
+  for (int i = 0; i < 40; ++i) {
+    const std::string id = "m" + std::to_string(i);
+    presets.push_back({.id = id, .name = id, .path = id, .tier = core::PresetTier::TvSafe});
+  }
+  return presets;
+}
+
+// The library's drawer on a phone, open and at rest, with more visuals than fit. 1800 px high.
+struct DrawerFingers : Fingers {
+  DesktopController& controller = rig.controller;
+  std::string playing;
+
+  explicit DrawerFingers(const ui::Viewport& viewport = ui::mobile_viewport())
+      : Fingers{.rig = Rig(many_presets())} {
+    controller.set_viewport(viewport);
+    open();
+    playing = rig.current_id();
+  }
+  void open() {
+    controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+    controller.scroll_library(-100000.0F);
+    controller.tick(0.3);
+  }
+  // Moves the finger there in steps of 10 ms, too slowly at the end to fling.
+  void drag_to(TouchPoint& at, float y) {
+    const float step = (y - at.y) / 10.0F;
+    for (int i = 0; i < 10; ++i) {
+      at.y += step;
+      now_ms += 10;
+      move(at);
+    }
+    now_ms += 200;
+  }
+  // How far the drawer is drawn below its place.
+  [[nodiscard]] float offset() const {
+    const ui::UiState& state = rig.controller.state();
+    return ui::reveal_of(ui::panel_surface(ui::UiScreen::Library), state.reveals,
+                         rig.controller.layout().draw_list)
+        .offset;
+  }
+  [[nodiscard]] float scrolled() const {
+    return rig.controller.state().library_scroll_offset;
+  }
+};
+
+constexpr TouchPoint kGrid{300.0F, 1300.0F}; // On a card.
+
+} // namespace
+
+TEST_CASE("the library's drawer follows a finger from the top of the list", "[android][library]") {
+  DrawerFingers f;
+  const std::uint64_t revision = f.controller.revision();
+  TouchPoint at = kGrid;
+  f.down(at);
+  at.y += kSlop - 1.0F; // Still a tap that slips.
+  f.move(at);
+  CHECK(f.offset() == 0.0F);
+  at.y += 2.0F; // Past the slop it starts to move from where it is.
+  f.move(at);
+  CHECK(f.offset() == 1.0F);
+  at.y += 500.0F;
+  f.move(at);
+  CHECK(f.offset() == 501.0F);
+  f.controller.tick(0.1); // It waits for the finger.
+  CHECK(f.offset() == 501.0F);
+  at.y -= 300.0F; // Back up with the finger, to its place and no further.
+  f.move(at);
+  CHECK(f.offset() == 201.0F);
+  at.y -= 400.0F;
+  f.move(at);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.scrolled() == 0.0F);
+  at.y = kGrid.y + kSlop + 1750.0F; // Nearly out of sight it still follows.
+  f.move(at);
+  CHECK(f.offset() == 1750.0F);
+  CHECK(f.controller.revision() == revision); // No new layout.
+  CHECK(f.screen() == ui::UiScreen::Library);
+}
+
+TEST_CASE("a drawer let go goes on from where the finger left it", "[android][library]") {
+  DrawerFingers f;
+  TouchPoint at = kGrid;
+  f.down(at);
+  SECTION("past a third of its height it closes") {
+    f.drag_to(at, kGrid.y + kSlop + 610.0F);
+    f.up(at);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK(f.offset() == 610.0F);
+    f.controller.tick(0.02);
+    CHECK(f.offset() > 610.0F);
+    CHECK(f.offset() < 1800.0F);
+    CHECK(f.controller.state().has_leaving());
+    f.controller.tick(0.3);
+    CHECK_FALSE(f.controller.state().has_leaving());
+  }
+  SECTION("before that it springs back") {
+    f.drag_to(at, kGrid.y + kSlop + 590.0F);
+    f.up(at);
+    CHECK(f.offset() == 590.0F);
+    f.controller.tick(0.02);
+    CHECK(f.offset() < 590.0F);
+    CHECK(f.offset() > 0.0F);
+    f.controller.tick(0.3);
+    CHECK(f.offset() == 0.0F);
+    CHECK(f.screen() == ui::UiScreen::Library);
+  }
+  SECTION("a short fling down closes it, also after the finger rested") {
+    f.now_ms += 700;
+    for (int i = 0; i < 6; ++i) { // 1500 px/s, 500 dp/s.
+      f.now_ms += 10;
+      at.y += 15.0F;
+      f.move(at);
+    }
+    f.up(at);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+  }
+  SECTION("a fling up opens it again, from the very bottom without a jump") {
+    f.drag_to(at, kGrid.y + kSlop + 1790.0F);
+    for (int i = 0; i < 2; ++i) {
+      f.now_ms += 10;
+      at.y -= 20.0F;
+      f.move(at);
+    }
+    f.up(at);
+    CHECK(f.screen() == ui::UiScreen::Library);
+    CHECK(f.offset() == 1750.0F);
+    f.controller.tick(0.3);
+    CHECK(f.offset() == 0.0F);
+  }
+  CHECK_FALSE(f.tracker.has_momentum());
+  CHECK(f.rig.current_id() == f.playing); // No drag chose a card.
+}
+
+TEST_CASE("a finger takes the drawer on its way without a jump", "[android][library]") {
+  DrawerFingers f;
+  TouchPoint at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 500.0F);
+  f.up(at);
+  f.controller.tick(0.02);
+  const float moving = f.offset();
+  REQUIRE(moving > 100.0F);
+  at = kGrid;
+  f.down(at);
+  at.y += kSlop;
+  f.move(at);
+  CHECK(f.offset() == moving);
+  at.y += 40.0F;
+  f.move(at);
+  CHECK(f.offset() == moving + 40.0F);
+
+  // Sideways first, then down: it starts where the finger turns.
+  f.tracker.cancel();
+  f.controller.release_drawer(false);
+  f.controller.tick(0.3);
+  f.down(kGrid);
+  f.move({kGrid.x + 200.0F, kGrid.y + 150.0F});
+  f.move({kGrid.x + 200.0F, kGrid.y + 201.0F});
+  CHECK(f.offset() == 51.0F);
+}
+
+TEST_CASE("a drag that begins lower in the list only scrolls", "[android][library]") {
+  DrawerFingers f;
+  f.controller.scroll_library(300.0F);
+  TouchPoint at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + 900.0F); // Far past the top.
+  CHECK(f.scrolled() == 0.0F);
+  CHECK(f.offset() == 0.0F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::Library);
+
+  // Momentum that reaches the top stops there.
+  f.controller.scroll_library(300.0F);
+  at = kGrid;
+  f.down(at);
+  for (int i = 0; i < 5; ++i) {
+    f.now_ms += 10;
+    at.y += 50.0F;
+    f.move(at);
+  }
+  f.up(at);
+  REQUIRE(f.tracker.has_momentum());
+  for (int i = 0; i < 60; ++i) {
+    f.wait(16);
+    f.controller.tick(0.016);
+    CHECK(f.offset() == 0.0F);
+  }
+  CHECK(f.scrolled() == 0.0F);
+  CHECK(f.screen() == ui::UiScreen::Library);
+
+  // From the top, a drag that sets out upwards scrolls, also on its way back.
+  at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y - 200.0F);
+  CHECK(f.scrolled() == Catch::Approx(200.0F));
+  f.drag_to(at, kGrid.y + 700.0F);
+  CHECK(f.scrolled() == 0.0F);
+  CHECK(f.offset() == 0.0F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::Library);
+  CHECK(f.rig.current_id() == f.playing);
+}
+
+TEST_CASE("the drawer's header pulls it at any scroll position", "[android][library]") {
+  for (const char* const id : {"library_handle", "library_header", "close", "library_chip_calm"}) {
+    INFO(id);
+    DrawerFingers f;
+    f.controller.scroll_library(500.0F);
+    const TouchPoint from = widget_center(f.controller, id);
+    TouchPoint at = from;
+    f.down(at);
+    f.drag_to(at, from.y + kSlop + 300.0F);
+    CHECK(f.offset() == 300.0F);
+    CHECK(f.scrolled() == 500.0F);
+    f.up(at); // Not a tap on what is there.
+    f.controller.tick(0.3);
+    CHECK(f.screen() == ui::UiScreen::Library);
+    CHECK(f.controller.state().library_filter == ui::LibraryFilter::All);
+
+    at = from;
+    f.down(at);
+    f.drag_to(at, from.y + kSlop + 700.0F);
+    f.up(at);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+  }
+}
+
+TEST_CASE("Close and the chips keep their taps, and the chips their scroll", "[android][library]") {
+  DrawerFingers f(ui::large_text_phone_viewport());
+  const ui::LibraryScrollInfo scroll = f.controller.layout().library_scroll;
+  REQUIRE(scroll.chips_max_scroll > 100.0F);
+  TouchPoint at{scroll.chips_rect.x + 400.0F, scroll.chips_rect.y + 20.0F};
+  f.down(at);
+  at.x -= 100.0F;
+  at.y += 40.0F;
+  f.move(at);
+  at.y += 300.0F; // Once sideways, it stays sideways.
+  f.move(at);
+  CHECK(f.controller.state().library_chip_scroll_offset == 100.0F);
+  CHECK(f.offset() == 0.0F);
+  f.now_ms += 200;
+  f.up(at);
+
+  f.tap(widget_center(f.controller, "library_chip_liked"));
+  CHECK(f.controller.state().library_filter == ui::LibraryFilter::Liked);
+  f.tap(widget_center(f.controller, "close"));
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("a pull of the drawer that is cut short leaves the library open", "[android][library]") {
+  DrawerFingers f;
+  TouchPoint at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 900.0F);
+  REQUIRE(f.offset() == 900.0F);
+  SECTION("by a second finger") {
+    f.down({800.0F, 1500.0F}, false, 2);
+    CHECK(f.offset() == 900.0F);
+    f.move({at.x, at.y + 100.0F});
+    f.controller.tick(0.3);
+    CHECK(f.offset() == 0.0F);
+    f.up(at);
+    f.up({800.0F, 1500.0F}, 2);
+  }
+  SECTION("by Android, or because the app leaves the screen") {
+    touch_cancel(f.controller, f.tracker);
+    CHECK(f.offset() == 900.0F);
+    f.up(at); // Arrives late, if at all.
+  }
+  SECTION("by a rotation") {
+    f.controller.set_viewport(ui::landscape_phone_viewport());
+    CHECK(f.controller.state().reveals[ui::panel_surface(ui::UiScreen::Library)] == 1.0F);
+    f.move({at.x, at.y + 100.0F});
+    f.controller.set_viewport(ui::mobile_viewport());
+    f.move({at.x, at.y + 200.0F}); // The rest of the stroke does nothing.
+    CHECK(f.offset() == 0.0F);
+    f.up(at);
+  }
+  CHECK(f.screen() == ui::UiScreen::Library);
+  f.controller.tick(0.3);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.rig.current_id() == f.playing);
+
+  // The next one works again.
+  at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 900.0F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("Back while a finger holds the drawer closes it from there", "[android][library]") {
+  DrawerFingers f;
+  TouchPoint at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 400.0F);
+  f.controller.handle_key(hosts::desktop::Key::Escape);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK(f.offset() == 400.0F);
+  // Opened again at once, it comes up from there and the old stroke has no say.
+  f.controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
+  f.move({at.x, at.y + 300.0F});
+  CHECK(f.offset() == 400.0F);
+  f.up(at);
+  f.controller.tick(0.3);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.screen() == ui::UiScreen::Library);
+}
+
+TEST_CASE("a pull from Android's gesture area does not move the drawer", "[android][library]") {
+  DrawerFingers f;
+  for (const TouchPoint from : {TouchPoint{10.0F, 1000.0F}, TouchPoint{540.0F, 2390.0F}}) {
+    f.down(from, true);
+    f.now_ms += 20;
+    f.move({from.x, from.y + 700.0F});
+    CHECK(f.offset() == 0.0F);
+    f.up({from.x, from.y + 700.0F});
+    CHECK(f.screen() == ui::UiScreen::Library);
+  }
+}
+
+TEST_CASE("with reduced motion the drawer follows the finger and settles at once",
+          "[android][library]") {
+  ui::Viewport viewport = ui::mobile_viewport();
+  viewport.reduced_motion = true;
+  DrawerFingers f(viewport);
+  TouchPoint at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 300.0F);
+  f.controller.tick(0.016);
+  CHECK(f.offset() == 300.0F);
+  f.up(at);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.screen() == ui::UiScreen::Library);
+
+  at = kGrid;
+  f.down(at);
+  f.drag_to(at, kGrid.y + kSlop + 900.0F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK_FALSE(f.controller.state().has_leaving());
+}
+
+TEST_CASE("only the drawer is pulled: other shapes of the library just scroll",
+          "[android][library]") {
+  for (const ui::Viewport& viewport : {ui::landscape_phone_viewport(), ui::foldable_viewport(),
+                                       ui::Viewport{"half", 1080, 1200, 3.0F, false}}) {
+    INFO(viewport.name);
+    DrawerFingers f(viewport);
+    const ui::LibraryScrollInfo scroll = f.controller.layout().library_scroll;
+    for (const float y : {scroll.panel_rect.y + 90.0F, scroll.grid_rect.y + 90.0F}) {
+      TouchPoint at{scroll.grid_rect.x + 100.0F, y};
+      CHECK_FALSE(f.controller.can_pull_drawer(at.x, at.y));
+      f.down(at);
+      f.drag_to(at, y + 600.0F);
+      CHECK(f.controller.state().reveals[ui::panel_surface(ui::UiScreen::Library)] == 1.0F);
+      f.up(at);
+      CHECK(f.screen() == ui::UiScreen::Library);
+    }
+  }
 }
 
 TEST_CASE("gaps between the buttons belong to the panel, the visual around it keeps its gestures",
