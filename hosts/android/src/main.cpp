@@ -1512,7 +1512,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     return SDL_APP_SUCCESS;
   case SDL_EVENT_WILL_ENTER_BACKGROUND:
     app.paused = true;
-    app.touch.cancel();
+    android::touch_cancel(app.controller, app.touch);
     flush_settings(app);
     break;
   case SDL_EVENT_DID_ENTER_FOREGROUND:
@@ -1546,21 +1546,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   case SDL_EVENT_FINGER_MOTION: {
     const android::TouchPoint at{event->tfinger.x * static_cast<float>(app.width),
                                  event->tfinger.y * static_cast<float>(app.height)};
-    const android::ScrollDelta delta =
-        app.touch.motion(event->tfinger.fingerID, at, event->tfinger.timestamp, app.density);
-    if (delta.slider_x.has_value()) {
-      app.controller.set_bass_slider_at(*delta.slider_x);
-    }
-    if (delta.dx != 0.0F) {
-      app.controller.scroll_library_chips(delta.dx);
-    }
-    if (delta.dy != 0.0F) {
-      if (app.controller.state().screen == spectrae::ui::UiScreen::Library) {
-        app.controller.scroll_library(delta.dy);
-      } else {
-        app.controller.scroll_settings(delta.dy);
-      }
-    }
+    android::touch_motion(app.controller, app.touch, event->tfinger.fingerID, at,
+                          event->tfinger.timestamp, app.density);
     break;
   }
   case SDL_EVENT_FINGER_UP: {
@@ -1571,7 +1558,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     break;
   }
   case SDL_EVENT_FINGER_CANCELED:
-    app.touch.cancel();
+    android::touch_cancel(app.controller, app.touch);
     break;
   case SDL_EVENT_KEY_DOWN:
     if (app.television) {
