@@ -179,7 +179,7 @@ TEST_CASE("Source code asks the host for the browser and shows the address", "[d
     About about(viewport);
     CHECK(about.controller.press_widget("about_source") == HostRequest::OpenSourceCode);
     CHECK(about.controller.state().screen == UiScreen::About);
-    about.controller.show_status_message(std::string(hosts::desktop::kNoBrowserMessage));
+    about.controller.show_status_message(ui::words::kNoBrowser);
     const ui::LayoutResult layout = about.controller.layout();
     CHECK(find(layout, "message") != nullptr);
     CHECK(ui::lint_layout(layout).passed());
@@ -290,7 +290,8 @@ TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[androi
     return found;
   };
   const std::vector<std::string> texts = labels(AccessibilityRole::Text);
-  CHECK(std::count(texts.begin(), texts.end(), ui::kFlashingWarning) == 1);
+  CHECK(std::count(texts.begin(), texts.end(),
+                   ui::words::kFlashingWarning.in(ui::Language::English)) == 1);
   CHECK(std::any_of(texts.begin(), texts.end(), [](const std::string& text) {
     return text.starts_with("Copyright \xC2\xA9 2026 "); // UTF-8 with every compiler.
   }));

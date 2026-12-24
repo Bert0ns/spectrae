@@ -80,20 +80,20 @@ Insets safe_area_insets(int window_w, int window_h, int x, int y, int w, int h,
   return {inset(x), inset(y), inset(window_w - x - w), inset(window_h - y - h)};
 }
 
-std::string_view message_text(UiMessage message, InputMode mode) {
+std::string_view message_text(UiMessage message, InputMode mode, Language language) {
   switch (message) {
   case UiMessage::None:
     return {};
   case UiMessage::Liked:
-    return "Liked. It will come up more often";
+    return words::kLikedMessage.in(language);
   case UiMessage::Unliked:
-    return "Removed from Liked";
+    return words::kUnlikedMessage.in(language);
   case UiMessage::LikedPoolEmpty:
-    return "Like a few visuals first";
+    return words::kLikeFirst.in(language);
   case UiMessage::MoodPoolEmpty:
-    return "No visuals in this mood";
+    return words::kMoodEmpty.in(language);
   case UiMessage::FirstRunHint:
-    return mode == InputMode::Pointer ? "Click for controls" : "Tap for controls, swipe to change";
+    return (mode == InputMode::Pointer ? words::kHintPointer : words::kHintTouch).in(language);
   case UiMessage::Hidden:
   case UiMessage::Restored:
   case UiMessage::Custom:
@@ -105,7 +105,7 @@ std::string_view message_text(UiMessage message, InputMode mode) {
 std::string_view message_text(const UiState& state, InputMode mode) {
   return state.message == UiMessage::Custom || offers_undo(state.message)
              ? std::string_view(state.custom_message)
-             : message_text(state.message, mode);
+             : message_text(state.message, mode, state.language);
 }
 
 double message_seconds(UiMessage message) {
@@ -254,22 +254,28 @@ std::optional<std::size_t> find_filtered_position(std::span<const VisualItem> vi
   return std::nullopt;
 }
 
-std::string_view library_filter_label(LibraryFilter filter) noexcept {
+std::string_view library_filter_label(LibraryFilter filter, Language language) noexcept {
   switch (filter) {
   case LibraryFilter::All:
-    return "All";
+    return words::kAll.in(language);
   case LibraryFilter::Liked:
-    return "Liked";
+    return words::kLiked.in(language);
   case LibraryFilter::Calm:
-    return "Calm";
+    return words::kCalm.in(language);
   case LibraryFilter::Flow:
-    return "Flow";
+    return words::kFlow.in(language);
   case LibraryFilter::Wild:
-    return "Wild";
+    return words::kWild.in(language);
   case LibraryFilter::Hidden:
-    return "Hidden";
+    return words::kHidden.in(language);
   }
-  return "All";
+  return words::kAll.in(language);
+}
+
+std::string_view pool_label(core::PlaybackPool pool, Language language) noexcept {
+  return pool == core::PlaybackPool::Everything
+             ? words::kEverything.in(language)
+             : library_filter_label(library_filter_for_pool(pool), language);
 }
 
 std::string library_chip_id(LibraryFilter filter) {
@@ -344,18 +350,18 @@ std::optional<std::size_t> license_row_index(std::string_view id) noexcept {
   return index_after(id, "about_license_");
 }
 
-std::string_view tv_row_label(TvRow row) noexcept {
+std::string_view tv_row_label(TvRow row, Language language) noexcept {
   switch (row) {
   case TvRow::Liked:
-    return "Liked";
+    return words::kLiked.in(language);
   case TvRow::Calm:
-    return "Calm";
+    return words::kCalm.in(language);
   case TvRow::Flow:
-    return "Flow";
+    return words::kFlow.in(language);
   case TvRow::Wild:
-    return "Wild";
+    return words::kWild.in(language);
   }
-  return "";
+  return {};
 }
 
 bool tv_row_has(TvRow row, const VisualItem& item) noexcept {

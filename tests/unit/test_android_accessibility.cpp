@@ -193,16 +193,15 @@ TEST_CASE("labels leave the countdown out", "[android][a11y]") {
   Rig rig;
   rig.controller.dispatch(ui::UiAction::ShowOverlay);
   const ui::LayoutResult layout = rig.controller.layout();
-  REQUIRE(widget(layout, "mood").accessible_label.find("next in") != std::string::npos);
   const std::vector<AccessibilityNode> first = accessibility_nodes(layout);
   const AccessibilityNode* mood = find(first, "mood");
   REQUIRE(mood != nullptr);
   CHECK(mood->label == "What plays next: Everything");
 
   // A second later the countdown moved, but the nodes are the same, so TalkBack hears nothing new.
-  const std::string before = widget(layout, "mood").accessible_label;
+  const std::string before = widget(layout, "mood_detail").label;
   rig.advance_second();
-  REQUIRE(widget(rig.controller.layout(), "mood").accessible_label != before);
+  REQUIRE(widget(rig.controller.layout(), "mood_detail").label != before);
   CHECK(rig.nodes() == first);
 }
 
@@ -219,8 +218,20 @@ TEST_CASE("the TV panel reads its mood without the dot or the running countdown"
 
   rig.controller.dispatch(ui::UiAction::ToggleLock);
   nodes = rig.nodes();
-  CHECK(find(nodes, "mood_detail")->label == "staying");
+  CHECK(find(nodes, "mood_detail")->label == "Staying");
   CHECK(find(nodes, "mood")->label == "What plays next: Everything, staying");
+}
+
+TEST_CASE("the screen reader speaks Italian with the UI", "[android][a11y][language]") {
+  Rig rig;
+  rig.controller.set_language(ui::Language::Italian);
+  CHECK(rig.nodes().at(0).label == "Mostra i comandi");
+  rig.controller.dispatch(ui::UiAction::ShowOverlay);
+  CHECK(find(rig.nodes(), "mood")->label == "Prossimi visual: Tutti");
+  CHECK(find(rig.nodes(), "play_pause_lock")->label == "Resta su questo visual");
+  rig.controller.dispatch(ui::UiAction::ToggleLock);
+  CHECK(find(rig.nodes(), "mood")->label == "Prossimi visual: Tutti, fermo");
+  CHECK(find(rig.nodes(), "play_pause_lock")->label == "Riprendi a cambiare visual");
 }
 
 TEST_CASE("states follow the widgets", "[android][a11y]") {
@@ -564,7 +575,7 @@ TEST_CASE("the screen reader hides a visual and restores it from the Hidden list
   perform_accessibility_action(rig.controller, "library_chip_hidden", AccessibilityAction::Click);
   const std::string playing = rig.controller.state().visual_id;
   std::vector<AccessibilityNode> nodes = rig.nodes();
-  CHECK(find(nodes, "library_chip_hidden")->label == "Hidden, 1 visuals");
+  CHECK(find(nodes, "library_chip_hidden")->label == "Hidden, 1 visual");
   CHECK(find(nodes, "library_restore_all")->label == "Restore all");
   CHECK(find(nodes, "library_card_0")->label.starts_with("Restore, " + title));
   perform_accessibility_action(rig.controller, "library_card_0", AccessibilityAction::Click);

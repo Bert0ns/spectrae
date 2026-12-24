@@ -40,10 +40,10 @@ constexpr double kRevealFloor = 0.05;
 // out: renderers read them when they draw. `visuals_same` tracks changes to `state_.visuals`
 // without deep-comparing or copying the vector.
 bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
-  if (a.screen != b.screen || a.message != b.message || a.custom_message != b.custom_message ||
-      a.heart != b.heart || a.start_hint != b.start_hint || a.focused_id != b.focused_id ||
-      a.focus_visible != b.focus_visible || a.hovered_id != b.hovered_id ||
-      a.tooltip != b.tooltip || a.leaving != b.leaving ||
+  if (a.language != b.language || a.screen != b.screen || a.message != b.message ||
+      a.custom_message != b.custom_message || a.heart != b.heart || a.start_hint != b.start_hint ||
+      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible ||
+      a.hovered_id != b.hovered_id || a.tooltip != b.tooltip || a.leaving != b.leaving ||
       a.show_performance != b.show_performance) {
     return false;
   }
@@ -480,6 +480,11 @@ void DesktopController::set_vsync_in_use(bool in_use) {
   if (in_use != settings_.vsync && state_.focused_id == "settings_vsync") {
     state_.focused_id = "frame_limit_none"; // The switch goes: the next row takes the focus.
   }
+  sync();
+}
+
+void DesktopController::set_language(ui::Language language) {
+  state_.language = language;
   sync();
 }
 
@@ -1084,6 +1089,10 @@ void DesktopController::show_status_message(std::string text) {
   sync();
 }
 
+void DesktopController::show_status_message(const ui::Phrase& text) {
+  show_status_message(std::string(text.in(state_.language)));
+}
+
 void DesktopController::set_status_message(std::string text) {
   custom_message_ = std::move(text);
   ++message_serial_;
@@ -1105,7 +1114,7 @@ void DesktopController::hide_visual() {
     restore_focus();
   }
   show_message(UiMessage::Hidden);
-  custom_message_ = "Hidden: " + name;
+  custom_message_ = ui::words::kHiddenMessage.in(state_.language, {name});
   ++message_serial_; // Hiding the next visual is news although the message stays the same kind.
   focus_undo();
 }
@@ -1126,8 +1135,7 @@ void DesktopController::restore_hidden() {
   restored_ids_ = std::move(hidden);
   director_->unhide_all();
   show_message(UiMessage::Restored);
-  custom_message_ = "Restored " + std::to_string(restored_ids_.size()) +
-                    (restored_ids_.size() == 1U ? " visual" : " visuals");
+  custom_message_ = ui::words::kRestoredCount.in(state_.language, restored_ids_.size());
   ++message_serial_; // News, also right after a single visual was restored.
   if (state_.focus_visible) {
     state_.focused_id = "undo"; // The button a keyboard just pressed is gone.
@@ -1144,7 +1152,7 @@ void DesktopController::restore_visual(const std::string& id) {
   restored_ids_ = {preset->id};
   director_->unhide(preset->id);
   show_message(UiMessage::Restored);
-  custom_message_ = "Restored: " + title_of(*preset);
+  custom_message_ = ui::words::kRestoredMessage.in(state_.language, {title_of(*preset)});
   ++message_serial_;
   if (state_.screen == UiScreen::Library) {
     // The focus stays where it is, on the next hidden visual, or on the last one.

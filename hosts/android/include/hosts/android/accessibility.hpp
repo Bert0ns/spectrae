@@ -69,8 +69,8 @@ struct AccessibilityNode {
 //   box it names, which holds the whole paragraph;
 // - the scrollable areas that can scroll;
 // - with no screen open, first, so below the others, one node over the visual that shows the
-// controls. Countdowns ("next in 12 s") are left out of every label, so they never change what is
-// read.
+//   controls.
+// The running countdown is in no label, so it never changes what is read.
 [[nodiscard]] std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layout);
 
 // Applies a screen reader action to the node `widget_id` through the controller, the same UiAction

@@ -15,25 +15,12 @@ constexpr std::string_view kLibraryGridId = "a11y_library_grid";
 constexpr std::string_view kLibraryChipsId = "a11y_library_chips";
 constexpr std::string_view kSettingsId = "a11y_settings";
 constexpr std::string_view kBassSliderId = "settings_bass_slider";
-constexpr std::string_view kCountdown = "next in ";
 // How much of a scrollable area one scroll action moves.
 constexpr float kScrollPage = 0.8F;
 constexpr int kBassStep = 10;
 
 bool actionable(const ui::WidgetBox& widget) {
   return widget.visible && !widget.passive && (widget.focusable || widget.touch_target);
-}
-
-// The label without its countdown, which changes every second.
-std::string without_countdown(std::string label) {
-  const std::size_t at = label.find(kCountdown);
-  if (at == 0U) {
-    return {};
-  }
-  if (at != std::string::npos && at >= 2U && label.compare(at - 2U, 2U, ", ") == 0) {
-    label.erase(at - 2U);
-  }
-  return label;
 }
 
 bool contains(const ui::Rect& rect, float x, float y) {
@@ -114,7 +101,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     nodes.push_back(
         {.virtual_id = accessibility_virtual_id(kVisualId),
          .widget_id = std::string(kVisualId),
-         .label = "Show controls",
+         .label = std::string(ui::words::kShowControls.in(layout.language)),
          .role = AccessibilityRole::Button,
          .bounds = {0, 0, static_cast<int>(viewport.width), static_cast<int>(viewport.height)},
          .actions = kAccessibilityClick});
@@ -126,10 +113,10 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
   }
   if (layout.library_scroll.open && !viewport.is_tv) {
     const ui::LibraryScrollInfo& s = layout.library_scroll;
-    add_area(nodes, kLibraryChipsId, "Filters", s.chips_rect, viewport, s.chips_scroll_offset,
-             s.chips_max_scroll);
-    add_area(nodes, kLibraryGridId, "Visuals", s.grid_rect, viewport, s.scroll_offset,
-             s.max_scroll);
+    add_area(nodes, kLibraryChipsId, std::string(ui::words::kFilters.in(layout.language)),
+             s.chips_rect, viewport, s.chips_scroll_offset, s.chips_max_scroll);
+    add_area(nodes, kLibraryGridId, std::string(ui::words::kVisuals.in(layout.language)),
+             s.grid_rect, viewport, s.scroll_offset, s.max_scroll);
   }
 
   std::vector<const ui::WidgetBox*> targets;
@@ -150,8 +137,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
     node.focused = layout.focus_visible && widget.id == layout.focused_id;
     if (actionable(widget)) {
       // The accessible label names the row a short button such as "Change" belongs to.
-      node.label = without_countdown(widget.accessible_label.empty() ? widget.label
-                                                                     : widget.accessible_label);
+      node.label = widget.accessible_label.empty() ? widget.label : widget.accessible_label;
       if (widget.id == kBassSliderId) {
         node.role = AccessibilityRole::Slider;
         node.actions = kAccessibilityScrollForward | kAccessibilityScrollBackward;
@@ -175,8 +161,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
       if (target != targets.rend()) {
         continue; // The target's own label already names what is drawn on it.
       }
-      node.label = without_countdown(widget.accessible_label.empty() ? widget.label
-                                                                     : widget.accessible_label);
+      node.label = widget.accessible_label.empty() ? widget.label : widget.accessible_label;
       node.role = AccessibilityRole::Text;
     }
     if (node.label.empty()) {

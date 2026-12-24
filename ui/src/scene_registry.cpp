@@ -1,7 +1,10 @@
 #include "ui/scene_registry.hpp"
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace spectrae::ui {
@@ -27,11 +30,9 @@ std::shared_ptr<const AppInfo> sample_app_info(bool with_texts) {
   const auto text = with_texts ? std::make_shared<const LongText>(file) : nullptr;
   return std::make_shared<const AppInfo>(AppInfo{
       .version = with_texts ? "0.2.0" : "0.2.0-dev (abc1234, modified)",
-      .licenses = {{.title = "GNU AGPL 3.0", .about = "The license of Spectrae", .text = text},
-                   {.title = "GNU LGPL 2.1", .about = "The license of libprojectM", .text = text},
-                   {.title = "Notices",
-                    .about = "Libraries, fonts, and visuals by others",
-                    .text = text}},
+      .licenses = {{.title = words::kAgpl, .about = words::kAgplAbout, .text = text},
+                   {.title = words::kLgpl, .about = words::kLgplAbout, .text = text},
+                   {.title = words::kNotices, .about = words::kNoticesAbout, .text = text}},
   });
 }
 
@@ -654,6 +655,29 @@ std::vector<SceneSpec> default_scenes() {
       spec.dpad_sequence = {DPadKey::Left, DPadKey::Right, DPadKey::Ok};
     }
   }
+  // The screens with the most words again in Italian, whose texts are about a quarter longer.
+  constexpr std::array<std::string_view, 12> kItalian{
+      "controls",
+      "hide_focused",
+      "library_first_page",
+      "library_empty_hidden",
+      "mood_calm_custom_pace",
+      "settings_top",
+      "settings_scrolled",
+      "about",
+      "sound_source",
+      "first_run",
+      "no_sound_permission",
+      "start_hint",
+  };
+  for (const std::string_view id : kItalian) {
+    SceneSpec italian = *std::find_if(scenes.begin(), scenes.end(),
+                                      [id](const SceneSpec& scene) { return scene.id == id; });
+    italian.id += "_it";
+    italian.description += " (Italian)";
+    italian.state.language = Language::Italian;
+    scenes.push_back(std::move(italian));
+  }
   return scenes;
 }
 
@@ -670,7 +694,8 @@ SceneEvaluation evaluate_scene(const SceneSpec& scene, const Viewport& viewport)
     effective_state.library_scroll_offset =
         std::min(layout.library_scroll.max_scroll, layout.library_scroll.row_stride * 3.0F);
     layout = compute_layout(effective_state, viewport, mode);
-  } else if (scene.id == "settings_scrolled" && layout.settings_scroll.max_scroll > 0.0F) {
+  } else if (scene.id.starts_with("settings_scrolled") &&
+             layout.settings_scroll.max_scroll > 0.0F) {
     effective_state.settings_scroll_offset = layout.settings_scroll.max_scroll;
     layout = compute_layout(effective_state, viewport, mode);
   }

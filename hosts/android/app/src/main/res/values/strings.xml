@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Spectrae</string>
+    <string name="app_name" translatable="false">Spectrae</string>
     <string name="shortcut_visualizer_short">Default capture</string>
     <string name="shortcut_visualizer_long">Default Visualizer capture</string>
     <string name="shortcut_microphone_short">Microphone</string>
     <string name="shortcut_microphone_long">Microphone capture</string>
+    <string name="no_file_picker">This device has no file picker</string>
 </resources>

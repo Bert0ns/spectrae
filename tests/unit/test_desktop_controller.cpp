@@ -2439,7 +2439,8 @@ TEST_CASE("What plays next chooses thumbnails with fallback and applies every cl
   CHECK(state.screen == UiScreen::Mood);
   CHECK(rig.director().pool() == core::PlaybackPool::Everything);
   CHECK(state.message == UiMessage::LikedPoolEmpty);
-  CHECK(ui::message_text(state.message, controller.input_mode()) == "Like a few visuals first");
+  CHECK(ui::message_text(state.message, controller.input_mode(), ui::Language::English) ==
+        "Like a few visuals first");
 
   // Picking a non-empty pool clears the empty-pool message.
   click(controller, "mood_calm");
@@ -2491,8 +2492,7 @@ TEST_CASE("What plays next empty mood changes nothing and shows No visuals in th
   CHECK(rig.director().pool() == core::PlaybackPool::Everything);
   CHECK(controller.settings().pool == core::PlaybackPool::Everything);
   CHECK(controller.state().message == UiMessage::MoodPoolEmpty);
-  CHECK(ui::message_text(controller.state().message, controller.input_mode()) ==
-        "No visuals in this mood");
+  CHECK(ui::message_text(controller.state(), controller.input_mode()) == "No visuals in this mood");
 }
 
 TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
@@ -3669,7 +3669,7 @@ void check_only_selected(const DesktopController& controller, ui::LibraryFilter 
   for (const ui::LibraryFilter other :
        {ui::LibraryFilter::All, ui::LibraryFilter::Liked, ui::LibraryFilter::Calm,
         ui::LibraryFilter::Flow, ui::LibraryFilter::Wild, ui::LibraryFilter::Hidden}) {
-    INFO(ui::library_filter_label(other));
+    INFO(ui::library_filter_label(other, ui::Language::English));
     CHECK(chip_selected(controller, other) == (other == filter));
   }
 }
@@ -3770,7 +3770,7 @@ TEST_CASE("opening the library selects the chip of the pool that plays", "[deskt
   for (const ui::Viewport& viewport :
        {ui::desktop_viewport(), ui::narrow_phone_viewport(), ui::mobile_viewport()}) {
     for (const Case& c : cases) {
-      INFO(viewport.name << " " << ui::library_filter_label(c.filter));
+      INFO(viewport.name << " " << ui::library_filter_label(c.filter, ui::Language::English));
       Rig rig(mooded_presets(36));
       DesktopController& controller = rig.controller;
       const ui::UiState& state = controller.state();
@@ -3914,7 +3914,7 @@ TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]")
   for (const ui::LibraryFilter filter :
        {ui::LibraryFilter::Wild, ui::LibraryFilter::Liked, ui::LibraryFilter::All,
         ui::LibraryFilter::Flow, ui::LibraryFilter::Hidden, ui::LibraryFilter::Calm}) {
-    INFO(ui::library_filter_label(filter));
+    INFO(ui::library_filter_label(filter, ui::Language::English));
     const ui::Rect strip = controller.layout().library_scroll.chips_rect;
     controller.scroll_library_chips(widget_rect(controller, ui::library_chip_id(filter)).x -
                                     strip.x);

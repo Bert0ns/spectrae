@@ -6,6 +6,7 @@
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/transfer_message.hpp"
 #include "ports/i_visualizer_engine.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -181,7 +182,7 @@ TEST_CASE("preset import: valid .milk file, Flow mood, empty thumbnail, duplicat
   CHECK(first.added == 1U);
   CHECK(first.duplicates == 0U);
   CHECK(first.failed == 0U);
-  CHECK(format_import_message(first) == "Added 1 visual");
+  CHECK(hosts::desktop::import_message(first, ui::Language::English) == "Added 1 visual");
 
   const std::vector<core::PresetMetadata> loaded = load_imported_presets(imported_dir);
   REQUIRE(loaded.size() == 1U);
@@ -201,7 +202,7 @@ TEST_CASE("preset import: valid .milk file, Flow mood, empty thumbnail, duplicat
   CHECK(second.added == 0U);
   CHECK(second.duplicates == 1U);
   CHECK(second.failed == 0U);
-  CHECK(format_import_message(second) == "Already in library");
+  CHECK(hosts::desktop::import_message(second, ui::Language::English) == "Already in library");
   CHECK(load_imported_presets(imported_dir).size() == 1U);
 }
 
@@ -222,7 +223,7 @@ TEST_CASE("preset import: valid .zip with presets and projectM textures", "[impo
   CHECK(res.added == 2U);
   CHECK(res.textures_added == 1U);
   CHECK(res.failed == 0U);
-  CHECK(format_import_message(res) == "Added 2 visuals");
+  CHECK(hosts::desktop::import_message(res, ui::Language::English) == "Added 2 visuals");
   CHECK(fs::is_regular_file(imported_dir / "textures" / "clouds.jpg"));
 }
 
@@ -301,7 +302,8 @@ TEST_CASE("preset import: rejects hostile zip bomb, path traversal, symlink, and
     const ImportResult res = import_preset_bytes(imported_dir, "mixed.zip", zip_bytes);
     CHECK(res.added == 1U);
     CHECK(res.failed == 4U);
-    CHECK(format_import_message(res) == "Added 1 visual. 4 could not be read");
+    CHECK(hosts::desktop::import_message(res, ui::Language::English) ==
+          "Added 1 visual. 4 could not be read");
   }
 
   SECTION("entry count limit") {
@@ -354,7 +356,7 @@ TEST_CASE("preset export liked then re-import without loss", "[import][export]")
   REQUIRE(exp.ok);
   CHECK(exp.presets_exported == 1U);
   CHECK(exp.textures_exported == 1U);
-  CHECK(format_export_message(exp) == "Exported 1 visual");
+  CHECK(hosts::desktop::export_message(exp, ui::Language::English) == "Exported 1 visual");
 
   // Re-import into a fresh imported directory and verify lossless metadata + texture.
   const fs::path dest_imported = tmp.path / "dest_imported";
@@ -421,7 +423,8 @@ TEST_CASE("preset export enforces ImportLimits and reports skipped presets", "[i
   REQUIRE(exp.ok);
   CHECK(exp.presets_exported == 1U);
   CHECK(exp.presets_skipped == 2U);
-  CHECK(format_export_message(exp) == "Exported 1 visual. 2 skipped");
+  CHECK(hosts::desktop::export_message(exp, ui::Language::English) ==
+        "Exported 1 visual. 2 skipped");
 
   // The exported archive must re-import cleanly under the same limits.
   const fs::path reimport_dir = tmp.path / "reimport";

@@ -3,7 +3,9 @@
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
 #include "ui/draw_list.hpp"
+#include "ui/language.hpp"
 #include "ui/long_text.hpp"
+#include "ui/words.hpp"
 
 #include <algorithm>
 #include <array>
@@ -172,14 +174,14 @@ struct UiActionArgs {
 struct FrameLimitChoice {
   int fps = 0;
   std::string_view id;
-  std::string_view label;
+  Phrase label;
 };
 inline constexpr std::array<FrameLimitChoice, core::kFrameLimits.size()> kFrameLimitChoices{{
-    {0, "frame_limit_none", "No limit"},
-    {180, "frame_limit_180", "180 fps"},
-    {120, "frame_limit_120", "120 fps"},
-    {60, "frame_limit_60", "60 fps"},
-    {30, "frame_limit_30", "30 fps"},
+    {0, "frame_limit_none", words::kNoLimit},
+    {180, "frame_limit_180", words::kFps180},
+    {120, "frame_limit_120", words::kFps120},
+    {60, "frame_limit_60", words::kFps60},
+    {30, "frame_limit_30", words::kFps30},
 }};
 
 struct AudioDeviceOption {
@@ -208,11 +210,12 @@ enum class UiMessage : std::uint8_t {
 }
 
 // The fixed words of a message; empty for those that use UiState::custom_message.
-[[nodiscard]] std::string_view message_text(UiMessage message, InputMode mode);
+[[nodiscard]] std::string_view message_text(UiMessage message, InputMode mode, Language language);
 [[nodiscard]] double message_seconds(UiMessage message);
 
 // Time left as the countdown shows it: whole seconds, or whole minutes above 90 s, rounded up.
-// `countdown_seconds` returns the same number for as long as the text stays the same.
+// `countdown_seconds` returns the same number for as long as the text stays the same. The unit
+// symbols are the same in every language.
 [[nodiscard]] int countdown_seconds(double seconds_left);
 [[nodiscard]] std::string countdown_text(int seconds);
 
@@ -290,7 +293,9 @@ find_filtered_visual_index(std::span<const VisualItem> visuals, LibraryFilter fi
 [[nodiscard]] std::optional<std::size_t>
 find_filtered_position(std::span<const VisualItem> visuals, LibraryFilter filter,
                        std::string_view visual_id) noexcept;
-[[nodiscard]] std::string_view library_filter_label(LibraryFilter filter) noexcept;
+[[nodiscard]] std::string_view library_filter_label(LibraryFilter filter,
+                                                    Language language) noexcept;
+[[nodiscard]] std::string_view pool_label(core::PlaybackPool pool, Language language) noexcept;
 [[nodiscard]] std::string library_chip_id(LibraryFilter filter);
 [[nodiscard]] std::optional<LibraryFilter> library_filter_for_chip(std::string_view id) noexcept;
 // The chip that lists what `pool` plays: Everything is All, the others their own chip.
@@ -308,7 +313,7 @@ enum class TvRow : std::uint8_t {
 };
 inline constexpr std::size_t kTvRowCount = 4;
 
-[[nodiscard]] std::string_view tv_row_label(TvRow row) noexcept;
+[[nodiscard]] std::string_view tv_row_label(TvRow row, Language language) noexcept;
 // Whether `item` is listed in `row`. A liked visual is in Liked and in its mood's row, a hidden one
 // in none.
 [[nodiscard]] bool tv_row_has(TvRow row, const VisualItem& item) noexcept;
@@ -342,15 +347,11 @@ inline constexpr std::string_view kSourceUrl = "https://github.com/Bert0ns/spect
 // The page in site/privacy/. Store listings and released apps point to it: never move it.
 inline constexpr std::string_view kPrivacyPolicyUrl = "https://bert0ns.github.io/spectrae/privacy/";
 
-// The warning of the first run, repeated in About.
-inline constexpr std::string_view kFlashingWarning =
-    "Some visuals flash quickly and may trigger seizures in people with photosensitive epilepsy.";
-
 // What the build and its files say about the app. The host loads it once, at the start.
 struct AppInfo {
   struct License {
-    std::string_view title; // A literal, for the row in About and the title of the text.
-    std::string_view about;
+    Phrase title; // For the row in About and the title of the text.
+    Phrase about;
     std::shared_ptr<const LongText> text{}; // Null when this copy of the app has no such file.
   };
   std::string version{}; // "0.2.0", or "0.2.0-dev (abc1234)" for a build between releases.
@@ -364,6 +365,7 @@ struct AppInfo {
 // What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
 // full screen with nothing on top.
 struct UiState {
+  Language language = Language::English; // The system's. Widget ids do not depend on it.
   UiScreen screen = UiScreen::None;
   bool fullscreen = true; // Window mode for the host; layout does not depend on it.
 

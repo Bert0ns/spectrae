@@ -1,4 +1,4 @@
-"""Only Spectrae itself may start it on the microphone (#178): checks on the Android sources."""
+"""Checks on the Android sources: only Spectrae may start it on the microphone (#178), and its strings are translated."""
 
 from __future__ import annotations
 
@@ -34,6 +34,13 @@ class AndroidManifestTest(unittest.TestCase):
         self.assertIn(f'MICROPHONE_ALIAS = "{PACKAGE}{ALIAS}"', kotlin)
         # The extra is read in one place, which refuses the microphone from it.
         self.assertEqual(kotlin.count("getStringExtra(EXTRA_AUDIO)"), 1)
+
+    def test_every_string_is_also_in_italian(self) -> None:
+        def names(folder: str) -> set[str | None]:
+            strings = ET.parse(MAIN / "res" / folder / "strings.xml").getroot().findall("string")
+            return {s.get("name") for s in strings if s.get("translatable") != "false"}
+
+        self.assertEqual(names("values"), names("values-it"))
 
 
 if __name__ == "__main__":

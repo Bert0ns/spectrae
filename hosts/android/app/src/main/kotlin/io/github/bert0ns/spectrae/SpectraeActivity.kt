@@ -295,8 +295,8 @@ class SpectraeActivity : SDLActivity() {
             startActivityForResult(intent, requestCode)
         } catch (e: ActivityNotFoundException) {
             Log.w(TAG, "no file picker: ${e.message}")
-            val text = "This device has no file picker"
-            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, R.string.no_file_picker, android.widget.Toast.LENGTH_LONG)
+                .show()
         }
     }
 

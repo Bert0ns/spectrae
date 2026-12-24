@@ -10,12 +10,13 @@ add_library(spectrae_desktop_lib STATIC
   src/host_support.cpp
   src/overlay_layer.cpp
   src/settings_keeper.cpp
+  src/transfer_message.cpp
 )
 target_include_directories(spectrae_desktop_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(spectrae_desktop_lib SYSTEM PRIVATE "${stb_image_SOURCE_DIR}")
 find_package(Threads REQUIRED)
 target_link_libraries(spectrae_desktop_lib
-  PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui
+  PUBLIC spectrae_core spectrae_ports spectrae_app spectrae_ui spectrae_adapter_preset_manifest
   PRIVATE spectrae_warnings Threads::Threads
 )
 

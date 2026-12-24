@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_visualizer_short">Dispositivo</string>
+    <string name="shortcut_visualizer_long">Audio di questo dispositivo</string>
+    <string name="shortcut_microphone_short">Microfono</string>
+    <string name="shortcut_microphone_long">Ascolta dal microfono</string>
+    <string name="no_file_picker">Su questo dispositivo manca un\'app per scegliere i file</string>
+</resources>

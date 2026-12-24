@@ -494,6 +494,7 @@ LayoutResult compute_layout(const UiState& state, const Viewport& viewport, Inpu
   LayoutResult result;
   result.viewport = viewport;
   result.input_mode = input_mode;
+  result.language = state.language;
   result.overlay_visible = state.has_content();
   result.focus_visible = input_mode == InputMode::DPad || state.focus_visible;
 

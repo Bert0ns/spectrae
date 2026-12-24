@@ -112,6 +112,9 @@ public:
   // Shows the music controls and sends them to `media`, which must outlive the controller. Null,
   // the default, for a host that cannot control other apps.
   void set_media_control(ports::IMediaControl* media);
+  // The language of every text from now on, English until a host sets it. A message on screen, or
+  // waiting for an Undo to end, keeps its words.
+  void set_language(ui::Language language);
   // The version and license texts About shows.
   void set_app_info(std::shared_ptr<const ui::AppInfo> info);
   // Reports whether Android microphone permission is granted. If denied right after the user
@@ -196,6 +199,7 @@ public:
   void set_frame_stats(float fps, float internal_scale);
   // Displays a one-line status message (e.g. import/export result or preset load failure).
   void show_status_message(std::string text);
+  void show_status_message(const ui::Phrase& text);
   // Goes up with every status message shown, so a repeated one still counts as new.
   [[nodiscard]] std::uint64_t message_serial() const {
     return message_serial_;
