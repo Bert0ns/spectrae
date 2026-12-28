@@ -1,22 +1,23 @@
 #include "adapters/render_gl/image_buffer.hpp"
 
+#include <miniz.h>
+
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <new>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 
 namespace spectrae::adapters::render_gl {
 namespace {
 
 constexpr std::size_t kChannels = 4;
-constexpr std::size_t kMaxStoredBlock = 65535;
+constexpr std::uint32_t kMaxPngSide = 65535; // miniz writes 16 bits of the width and height.
 constexpr std::uint64_t kMaxPngChunkBytes = 0x7FFFFFFFULL;
 
 std::optional<std::size_t> checked_rgba_size(std::uint32_t width, std::uint32_t height) {
@@ -39,75 +40,6 @@ std::size_t validated_pixel_count(const ImageBuffer& image, const char* caller) 
     throw std::invalid_argument(std::string(caller) + ": invalid dimensions or rgba size mismatch");
   }
   return *expected / kChannels;
-}
-
-constexpr std::array<std::uint32_t, 256> make_crc_table() {
-  std::array<std::uint32_t, 256> table{};
-  for (std::uint32_t n = 0; n < 256; ++n) {
-    std::uint32_t c = n;
-    for (int k = 0; k < 8; ++k) {
-      c = (c & 1U) != 0 ? 0xEDB88320U ^ (c >> 1U) : c >> 1U;
-    }
-    table[n] = c;
-  }
-  return table;
-}
-
-constexpr std::array<std::uint32_t, 256> kCrcTable = make_crc_table();
-
-std::uint32_t crc32(std::span<const std::uint8_t> bytes) {
-  std::uint32_t crc = 0xFFFFFFFFU;
-  for (const std::uint8_t byte : bytes) {
-    crc = kCrcTable[(crc ^ byte) & 0xFFU] ^ (crc >> 8U);
-  }
-  return crc ^ 0xFFFFFFFFU;
-}
-
-void put_be32(std::vector<std::uint8_t>& out, std::uint32_t value) {
-  out.insert(out.end(),
-             {static_cast<std::uint8_t>(value >> 24U), static_cast<std::uint8_t>(value >> 16U),
-              static_cast<std::uint8_t>(value >> 8U), static_cast<std::uint8_t>(value)});
-}
-
-void put_chunk(std::vector<std::uint8_t>& out, std::string_view type,
-               std::span<const std::uint8_t> data) {
-  if (data.size() > kMaxPngChunkBytes) {
-    throw std::invalid_argument("encode_png: PNG chunk exceeds 31-bit length limit");
-  }
-  put_be32(out, static_cast<std::uint32_t>(data.size()));
-  const std::size_t type_start = out.size();
-  out.insert(out.end(), type.begin(), type.end());
-  out.insert(out.end(), data.begin(), data.end());
-  put_be32(out, crc32(std::span(out).subspan(type_start)));
-}
-
-// Wraps raw bytes in a zlib stream of stored DEFLATE blocks.
-std::vector<std::uint8_t> zlib_stored(std::span<const std::uint8_t> raw) {
-  std::vector<std::uint8_t> out{0x78, 0x01}; // Deflate, 32 KiB window, no dictionary.
-  std::size_t pos = 0;
-  do {
-    const std::size_t len = std::min(kMaxStoredBlock, raw.size() - pos);
-    const bool final_block = pos + len == raw.size();
-    const auto len16 = static_cast<std::uint16_t>(len);
-    const auto nlen16 = static_cast<std::uint16_t>(~len16);
-    out.insert(out.end(),
-               {static_cast<std::uint8_t>(final_block ? 1 : 0),
-                static_cast<std::uint8_t>(len16 & 0xFFU), static_cast<std::uint8_t>(len16 >> 8U),
-                static_cast<std::uint8_t>(nlen16 & 0xFFU),
-                static_cast<std::uint8_t>(nlen16 >> 8U)});
-    out.insert(out.end(), raw.begin() + static_cast<std::ptrdiff_t>(pos),
-               raw.begin() + static_cast<std::ptrdiff_t>(pos + len));
-    pos += len;
-  } while (pos < raw.size());
-
-  std::uint32_t a = 1;
-  std::uint32_t b = 0;
-  for (const std::uint8_t byte : raw) {
-    a = (a + byte) % 65521U;
-    b = (b + a) % 65521U;
-  }
-  put_be32(out, (b << 16U) | a);
-  return out;
 }
 
 } // namespace
@@ -170,30 +102,25 @@ std::vector<std::uint8_t> encode_png(const ImageBuffer& image) {
   if (count == 0) {
     throw std::invalid_argument("encode_png: empty image");
   }
-
-  const std::size_t row_bytes = std::size_t{image.width} * kChannels;
-  const std::uint64_t raw_bytes = std::uint64_t{image.height} * (std::uint64_t{row_bytes} + 1ULL);
-  if (raw_bytes > kMaxPngChunkBytes || raw_bytes > std::numeric_limits<std::size_t>::max()) {
-    throw std::invalid_argument("encode_png: image exceeds PNG 31-bit size limit");
+  // Every row has one more byte, its filter type, and miniz counts the bytes in an int.
+  constexpr std::uint64_t kHeaderBytes = 57;
+  const std::uint64_t raw_bytes = std::uint64_t{count} * kChannels + image.height + kHeaderBytes;
+  if (image.width > kMaxPngSide || image.height > kMaxPngSide || raw_bytes > kMaxPngChunkBytes) {
+    throw std::invalid_argument("encode_png: image exceeds the encoder's limits");
   }
-  std::vector<std::uint8_t> raw;
-  raw.reserve(static_cast<std::size_t>(raw_bytes));
-  for (std::size_t y = 0; y < image.height; ++y) {
-    raw.push_back(0); // Filter type None.
-    const auto row = image.rgba.begin() + static_cast<std::ptrdiff_t>(y * row_bytes);
-    raw.insert(raw.end(), row, row + static_cast<std::ptrdiff_t>(row_bytes));
+  // The fastest level: these are pictures to look at once, and higher levels save little.
+  constexpr mz_uint kLevel = 1;
+  std::size_t size = 0;
+  const std::unique_ptr<void, decltype(&mz_free)> png(
+      tdefl_write_image_to_png_file_in_memory_ex(
+          image.rgba.data(), static_cast<int>(image.width), static_cast<int>(image.height),
+          static_cast<int>(kChannels), &size, kLevel, MZ_FALSE),
+      &mz_free);
+  if (png == nullptr) {
+    throw std::bad_alloc();
   }
-
-  std::vector<std::uint8_t> ihdr;
-  put_be32(ihdr, image.width);
-  put_be32(ihdr, image.height);
-  ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0}); // 8-bit RGBA, deflate, no filter, no interlace.
-
-  std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-  put_chunk(png, "IHDR", ihdr);
-  put_chunk(png, "IDAT", zlib_stored(raw));
-  put_chunk(png, "IEND", {});
-  return png;
+  const auto* bytes = static_cast<const std::uint8_t*>(png.get());
+  return {bytes, bytes + size};
 }
 
 bool write_png_file(const std::filesystem::path& path, const ImageBuffer& image) {

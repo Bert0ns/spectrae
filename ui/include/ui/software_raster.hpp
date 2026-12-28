@@ -31,7 +31,9 @@ struct DrawInputs {
 void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float scale_x = 1.0F,
                          float scale_y = 1.0F, const DrawInputs& inputs = {});
 
-[[nodiscard]] RgbaImage render_gallery_frame(const LayoutResult& layout,
+// Draws the layout over `background`, a picture of its size: usually make_test_pattern(), which
+// takes longer than the drawing, so callers with many layouts keep it.
+[[nodiscard]] RgbaImage render_gallery_frame(RgbaImage background, const LayoutResult& layout,
                                              const AnimationValues& animation = {},
                                              IImageProvider* images = nullptr);
 

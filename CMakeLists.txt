@@ -124,6 +124,15 @@ else()
   target_compile_options(spectrae_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
+# Debug builds still optimize the targets that work through whole pictures pixel by pixel:
+# unoptimized, the gallery and the rendering tests take minutes longer. MSVC builds are
+# RelWithDebInfo already, and sanitizer builds keep their flags so reports stay readable.
+function(spectrae_optimize_debug target)
+  if(NOT MSVC AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-O2>")
+  endif()
+endfunction()
+
 if(SPECTRAE_BUILD_TESTS)
   enable_testing()
   set(SPECTRAE_CATCH2_SOURCE_DIR "${SPECTRAE_DEPS_CACHE}/catch2-3.7.1-src")
@@ -345,7 +354,10 @@ if(SPECTRAE_BUILD_DESKTOP OR SPECTRAE_BUILD_ANDROID)
     URL_HASH SHA256=8bfb8f70a72f216dff66cde64b9d7b863d5e8aa46be7f2fd400d7f1f9baafe76
     SOURCE_DIR "${SPECTRAE_SDL3_SOURCE_DIR}"
   )
+  # ccache cannot store what uses a precompiled header, so every new build tree compiled SDL again.
+  set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
   FetchContent_MakeAvailable(SDL3)
+  unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
 endif()
 
 foreach(_module IN ITEMS core ports app adapters ui tools hosts)

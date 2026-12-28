@@ -62,3 +62,4 @@ target_link_libraries(spectrae_ui
   PRIVATE
     spectrae_warnings
 )
+spectrae_optimize_debug(spectrae_ui)

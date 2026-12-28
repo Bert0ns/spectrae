@@ -18,8 +18,9 @@ add_library(spectrae_adapter_render_gl STATIC src/image_buffer.cpp)
 target_include_directories(spectrae_adapter_render_gl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spectrae_adapter_render_gl
   PUBLIC spectrae_ports
-  PRIVATE spectrae_warnings
+  PRIVATE spectrae_miniz spectrae_warnings
 )
+spectrae_optimize_debug(spectrae_adapter_render_gl)
 
 if(SPECTRAE_HAS_GL)
   target_sources(spectrae_adapter_render_gl PRIVATE src/offscreen_framebuffer.cpp)

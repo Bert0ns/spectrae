@@ -90,6 +90,15 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(opt_out["CCACHE_HASHDIR"], "true")
         self.assertEqual(opt_out["CCACHE_BASEDIR"], "/custom")
 
+    def test_build_env_leaves_out_the_windows_path_of_wsl(self) -> None:
+        path = os.pathsep.join(["/usr/bin", "/mnt/c/Windows/System32", "/home/me/bin"])
+        with mock.patch.object(platform, "system", return_value="Linux"):
+            env = procutil.build_env(Path("/repo"), {"PATH": path})
+        self.assertEqual(env["PATH"], os.pathsep.join(["/usr/bin", "/home/me/bin"]))
+        with mock.patch.object(platform, "system", return_value="Windows"):
+            env = procutil.build_env(Path("/repo"), {"PATH": path})
+        self.assertEqual(env["PATH"], path)
+
     def test_run_build_skips_reconfigure_when_build_ninja_is_fresh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             build_dir = Path(tmp) / "build" / "linux-debug"
@@ -436,6 +445,7 @@ class XCliTest(unittest.TestCase):
             self.assertEqual(payload["violation_count"], 0)
             self.assertIn("15 entries, 0 violations", lines[0])
             self.assertEqual(recorded_cmd[:4], ["nice", "-n", "15", str(gallery_bin)])
+            self.assertEqual(recorded_cmd[-2:], ["--jobs", str(procutil.default_jobs())])
             self.assertLessEqual(len(lines), 10)
             self.assertIn("gallery: ok", lines[0])
 
@@ -796,6 +806,57 @@ class XCliTest(unittest.TestCase):
         self.assertEqual(steps["format"], "ok")
         self.assertEqual(steps["react"], "ok")
         self.assertEqual(steps["gallery"], "ok")
+
+    def test_cmd_check_skips_what_needs_the_build_when_it_fails(self) -> None:
+        captured: dict[str, object] = {}
+        emitted: list[str] = []
+
+        def fake_write_json(name: str, payload: dict[str, object]) -> Path:
+            captured[name] = payload
+            return REPO_ROOT / "out" / f"{name}.json"
+
+        with (
+            mock.patch.object(lint_deps, "scan_dependencies", return_value=[]),
+            mock.patch.object(
+                format_check,
+                "run_format",
+                return_value=(0, {"status": "ok", "summary": "10 files clean"}, ["format: ok"]),
+            ),
+            mock.patch.object(check, "run_tool_unit_tests", return_value=(False, "FAILED")),
+            mock.patch.object(
+                build,
+                "run_build",
+                return_value=(
+                    1,
+                    {"status": "fail", "duration_s": 1.0},
+                    ["build: fail", "report: r", "log: l", "error: no such file"],
+                ),
+            ),
+            mock.patch.object(test, "run_test") as run_test,
+            mock.patch.object(react, "run_react") as run_react,
+            mock.patch.object(gallery, "run_gallery") as run_gallery,
+            mock.patch.object(common, "write_json", side_effect=fake_write_json),
+            mock.patch.object(common, "emit_summary", side_effect=emitted.extend),
+        ):
+            rc = check.cmd_check(argparse.Namespace())
+
+        self.assertEqual(rc, 1)
+        for step in (run_test, run_react, run_gallery):
+            step.assert_not_called()
+        steps = [(s["step"], s["status"]) for s in captured["check"]["steps"]]  # type: ignore[index]
+        self.assertEqual(
+            steps,
+            [
+                ("lint-deps", "ok"),
+                ("format", "ok"),
+                ("tool-tests", "fail"),
+                ("build", "fail"),
+                ("test", "skipped"),
+                ("react", "skipped"),
+                ("gallery", "skipped"),
+            ],
+        )
+        self.assertIn("error: no such file", emitted)
 
     def test_cmd_check_surfaces_gallery_fail_lines_within_budget(self) -> None:
         emitted: list[str] = []

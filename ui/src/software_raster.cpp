@@ -523,12 +523,11 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
   }
 }
 
-RgbaImage render_gallery_frame(const LayoutResult& layout, const AnimationValues& animation,
-                               IImageProvider* images) {
-  RgbaImage frame = make_test_pattern(layout.draw_list.width, layout.draw_list.height);
-  rasterize_draw_list(frame, layout.draw_list, 1.0F, 1.0F,
+RgbaImage render_gallery_frame(RgbaImage background, const LayoutResult& layout,
+                               const AnimationValues& animation, IImageProvider* images) {
+  rasterize_draw_list(background, layout.draw_list, 1.0F, 1.0F,
                       {.images = images, .animation = animation});
-  return frame;
+  return background;
 }
 
 RgbaImage downsample_image(const RgbaImage& src, std::uint32_t dst_width,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from xlib import build, common, format_check, gallery, lint_deps, procutil, react, test
@@ -30,103 +31,44 @@ def run_tool_unit_tests() -> tuple[bool, str]:
 def cmd_check(_args: argparse.Namespace) -> int:
     results: list[dict[str, Any]] = []
 
+    def add(step: str, status: str, detail: str) -> None:
+        results.append({"step": step, "status": status, "detail": detail})
+
     violations = lint_deps.scan_dependencies(common.REPO_ROOT)
-    results.append(
-        {
-            "step": "lint-deps",
-            "status": "ok" if not violations else "fail",
-            "detail": f"{len(violations)} violations",
-        }
-    )
-
-    format_rc, format_payload, format_lines = format_check.run_format(fix=False)
-    results.append(
-        {
-            "step": "format",
-            "status": format_payload["status"],
-            "detail": format_payload["summary"],
-        }
-    )
-
-    tools_ok, tools_detail = run_tool_unit_tests()
-    results.append(
-        {
-            "step": "tool-tests",
-            "status": "ok" if tools_ok else "fail",
-            "detail": tools_detail,
-        }
-    )
+    add("lint-deps", "ok" if not violations else "fail", f"{len(violations)} violations")
 
     preset = build.default_preset()
     jobs = procutil.default_jobs()
-    build_rc, build_payload, build_lines = build.run_build(preset, jobs)
-    results.append(
-        {
-            "step": "build",
-            "status": build_payload["status"],
-            "detail": f"{preset} -j{jobs} ({build_payload['duration_s']:.2f}s)",
-        }
-    )
-
+    test_rc = react_rc = gallery_rc = 1
     test_lines: list[str] = []
-    if build_rc == 0:
-        test_rc, test_payload, test_lines = test.run_test(preset, None)
-        results.append(
-            {
-                "step": "test",
-                "status": test_payload["status"],
-                "detail": test_payload["summary"],
-            }
-        )
-    else:
-        test_rc = 1
-        results.append(
-            {
-                "step": "test",
-                "status": "skipped",
-                "detail": "build failed",
-            }
-        )
-
     react_lines: list[str] = []
-    if build_rc == 0:
-        react_rc, react_payload, react_lines = react.run_react(preset, ensure_build=False)
-        results.append(
-            {
-                "step": "react",
-                "status": react_payload["status"],
-                "detail": react_payload["summary"],
-            }
-        )
-    else:
-        react_rc = 1
-        results.append(
-            {
-                "step": "react",
-                "status": "skipped",
-                "detail": "build failed",
-            }
-        )
-
     gallery_lines: list[str] = []
-    if build_rc == 0:
-        gallery_rc, gallery_payload, gallery_lines = gallery.run_gallery(preset, ensure_build=False)
-        results.append(
-            {
-                "step": "gallery",
-                "status": gallery_payload["status"],
-                "detail": gallery_payload["summary"],
-            }
-        )
-    else:
-        gallery_rc = 1
-        results.append(
-            {
-                "step": "gallery",
-                "status": "skipped",
-                "detail": "build failed",
-            }
-        )
+    # These need one core each, so they run beside the steps that use the others.
+    with ThreadPoolExecutor() as pool:
+        format_run = pool.submit(format_check.run_format, fix=False)
+        tools_run = pool.submit(run_tool_unit_tests)
+        build_rc, build_payload, build_lines = build.run_build(preset, jobs)
+        format_rc, format_payload, format_lines = format_run.result()
+        tools_ok, tools_detail = tools_run.result()
+
+        add("format", format_payload["status"], format_payload["summary"])
+        add("tool-tests", "ok" if tools_ok else "fail", tools_detail)
+        build_detail = f"{preset} -j{jobs} ({build_payload['duration_s']:.2f}s)"
+        add("build", build_payload["status"], build_detail)
+
+        if build_rc == 0:
+            react_run = pool.submit(react.run_react, preset, ensure_build=False)
+            test_rc, test_payload, test_lines = test.run_test(preset, None)
+            react_rc, react_payload, react_lines = react_run.result()
+            gallery_rc, gallery_payload, gallery_lines = gallery.run_gallery(
+                preset, ensure_build=False
+            )
+            add("test", test_payload["status"], test_payload["summary"])
+            add("react", react_payload["status"], react_payload["summary"])
+            add("gallery", gallery_payload["status"], gallery_payload["summary"])
+        else:
+            for step in ("test", "react", "gallery"):
+                add(step, "skipped", "build failed")
 
     failed = [r for r in results if r["status"] == "fail"]
     status = "ok" if not failed else "fail"

@@ -64,7 +64,14 @@ def run_gallery(
     if manifest_path.is_file():
         manifest_path.unlink()
     prefix = procutil.throttle_prefix(include_ionice=False, system_name=sys_name)
-    cmd = [*prefix, str(gallery_bin), "--out-dir", common.rel_path(gallery_out_dir)]
+    cmd = [
+        *prefix,
+        str(gallery_bin),
+        "--out-dir",
+        common.rel_path(gallery_out_dir),
+        "--jobs",
+        str(procutil.default_jobs()),
+    ]
     proc = subprocess.run(
         cmd,
         cwd=common.REPO_ROOT,

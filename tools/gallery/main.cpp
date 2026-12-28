@@ -7,18 +7,22 @@
 #include "ui/ui_state.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -29,6 +33,7 @@ namespace ui = spectrae::ui;
 
 struct CliOptions {
   std::filesystem::path out_dir = "out/gallery";
+  unsigned jobs = 1;
 };
 
 struct GalleryEntry {
@@ -47,8 +52,15 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
         throw std::invalid_argument("missing value for --out-dir");
       }
       opts.out_dir = argv[++i];
+    } else if (arg == "--jobs") {
+      const std::string_view value = i + 1 < argc ? argv[++i] : "";
+      const auto [end, error] =
+          std::from_chars(value.data(), value.data() + value.size(), opts.jobs);
+      if (error != std::errc{} || end != value.data() + value.size() || opts.jobs == 0) {
+        throw std::invalid_argument("--jobs needs a number above 0");
+      }
     } else if (arg == "--help" || arg == "-h") {
-      std::cout << "Usage: spectrae_gallery [--out-dir DIR]\n";
+      std::cout << "Usage: spectrae_gallery [--out-dir DIR] [--jobs N]\n";
       return false;
     } else {
       throw std::invalid_argument("unknown argument: " + std::string(arg));
@@ -459,6 +471,40 @@ private:
   std::map<std::string, ui::RgbaImage, std::less<>> images_;
 };
 
+GalleryEntry render_entry(const ui::SceneSpec& scene, const ui::Viewport& vp,
+                          const ui::RgbaImage& background, GalleryImageProvider& images,
+                          const std::filesystem::path& out_dir) {
+  constexpr std::uint32_t kSlotW = 384;
+  constexpr std::uint32_t kSlotH = 420;
+
+  ui::SceneEvaluation eval = ui::evaluate_scene(scene, vp);
+  const ui::RgbaImage frame =
+      ui::render_gallery_frame(background, eval.layout, ui::animation_values(scene.state), &images);
+  const std::filesystem::path img_path = out_dir / (scene.id + "__" + vp.name + ".png");
+  if (!write_png_file(img_path, to_image_buffer(frame))) {
+    throw std::runtime_error("failed to write gallery PNG: " + img_path.string());
+  }
+
+  std::uint32_t thumb_w = kSlotW;
+  std::uint32_t thumb_h = kSlotH;
+  if (std::uint64_t{vp.width} * kSlotH > std::uint64_t{kSlotW} * vp.height) {
+    thumb_h =
+        std::max(1U, static_cast<std::uint32_t>((std::uint64_t{vp.height} * kSlotW) / vp.width));
+  } else {
+    thumb_w =
+        std::max(1U, static_cast<std::uint32_t>((std::uint64_t{vp.width} * kSlotH) / vp.height));
+  }
+  ui::RgbaImage thumb = ui::downsample_image(frame, thumb_w, thumb_h);
+
+  return GalleryEntry{
+      .scene = scene,
+      .viewport = vp,
+      .eval = std::move(eval),
+      .image_path = img_path.generic_string(),
+      .thumbnail = std::move(thumb),
+  };
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -473,44 +519,34 @@ int main(int argc, char** argv) {
     const std::vector<ui::SceneSpec> scenes = ui::default_scenes();
     const std::vector<ui::Viewport> viewports = ui::default_viewports();
     GalleryImageProvider gallery_images;
-    std::vector<GalleryEntry> entries;
-    entries.reserve(scenes.size() * viewports.size());
+    std::vector<ui::RgbaImage> backgrounds;
+    for (const ui::Viewport& vp : viewports) {
+      backgrounds.push_back(ui::make_test_pattern(vp.width, vp.height));
+    }
+    std::vector<GalleryEntry> entries(scenes.size() * viewports.size());
+
+    // Each entry has its own slot, so the output does not depend on which worker renders it. Each
+    // worker has its own scenes, because they hold LongText, which is not thread-safe.
+    std::atomic<std::size_t> next{0};
+    const auto render_entries = [&] {
+      const std::vector<ui::SceneSpec> own_scenes = ui::default_scenes();
+      for (std::size_t i = next++; i < entries.size(); i = next++) {
+        const std::size_t v = i % viewports.size();
+        entries[i] = render_entry(own_scenes[i / viewports.size()], viewports[v], backgrounds[v],
+                                  gallery_images, opts.out_dir);
+      }
+    };
+    std::vector<std::future<void>> workers;
+    for (unsigned w = 0; w < opts.jobs; ++w) {
+      workers.push_back(std::async(std::launch::async, render_entries));
+    }
+    for (std::future<void>& worker : workers) {
+      worker.get();
+    }
 
     std::size_t total_violations = 0;
-    constexpr std::uint32_t kSlotW = 384;
-    constexpr std::uint32_t kSlotH = 420;
-
-    for (const ui::SceneSpec& scene : scenes) {
-      for (const ui::Viewport& vp : viewports) {
-        ui::SceneEvaluation eval = ui::evaluate_scene(scene, vp);
-        total_violations += eval.lint.violations.size();
-
-        const ui::RgbaImage frame = ui::render_gallery_frame(
-            eval.layout, ui::animation_values(scene.state), &gallery_images);
-        const std::filesystem::path img_path = opts.out_dir / (scene.id + "__" + vp.name + ".png");
-        if (!write_png_file(img_path, to_image_buffer(frame))) {
-          throw std::runtime_error("failed to write gallery PNG: " + img_path.string());
-        }
-
-        std::uint32_t thumb_w = kSlotW;
-        std::uint32_t thumb_h = kSlotH;
-        if (std::uint64_t{vp.width} * kSlotH > std::uint64_t{kSlotW} * vp.height) {
-          thumb_h = std::max(
-              1U, static_cast<std::uint32_t>((std::uint64_t{vp.height} * kSlotW) / vp.width));
-        } else {
-          thumb_w = std::max(
-              1U, static_cast<std::uint32_t>((std::uint64_t{vp.width} * kSlotH) / vp.height));
-        }
-        ui::RgbaImage thumb = ui::downsample_image(frame, thumb_w, thumb_h);
-
-        entries.push_back(GalleryEntry{
-            .scene = scene,
-            .viewport = vp,
-            .eval = std::move(eval),
-            .image_path = img_path.generic_string(),
-            .thumbnail = std::move(thumb),
-        });
-      }
+    for (const GalleryEntry& entry : entries) {
+      total_violations += entry.eval.lint.violations.size();
     }
 
     const ui::RgbaImage sheet = build_contact_sheet(scenes, viewports, entries);
