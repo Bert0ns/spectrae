@@ -7,7 +7,7 @@
 #include <future>
 #include <memory>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // The settings in use, shared by both hosts. Loads them once and saves changes on a background
 // thread, so storage never delays a frame. Not thread-safe: use it from the render thread.
@@ -51,4 +51,4 @@ private:
 // Call it before the first preset is picked.
 void apply_settings(app::Director& director, const core::UserSettings& settings);
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

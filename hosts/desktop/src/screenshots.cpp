@@ -6,11 +6,11 @@
 
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
-#include "hosts/desktop/background_images.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/gl_compositor.hpp"
-#include "hosts/desktop/gl_overlay_renderer.hpp"
 #include "ports/i_media_control.hpp"
+#include "shell/background_images.hpp"
+#include "shell/controller.hpp"
+#include "shell/gl_compositor.hpp"
+#include "shell/gl_overlay_renderer.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
@@ -45,7 +45,7 @@ using ui::UiScreen;
 
 constexpr int kFps = 60;
 
-using Script = std::function<void(DesktopController&)>;
+using Script = std::function<void(shell::Controller&)>;
 
 struct Shot {
   std::string file; // Below the repository's root.
@@ -71,7 +71,7 @@ ui::Viewport tv() {
 }
 
 Script screen(UiScreen which) {
-  return [which](DesktopController& c) { c.dispatch(UiAction::OpenScreen, {.screen = which}); };
+  return [which](shell::Controller& c) { c.dispatch(UiAction::OpenScreen, {.screen = which}); };
 }
 
 std::vector<Shot> shots() {
@@ -113,7 +113,7 @@ std::vector<Shot> shots() {
        .seconds = 12,
        .sound = false},
       {spec + "phone-landscape.jpg", size(844, 390), InputMode::Touch, "Planet_escher", 5,
-       [](DesktopController& c) {
+       [](shell::Controller& c) {
          c.dispatch(UiAction::ShowOverlay);
          c.dispatch(UiAction::ToggleLock);
        }},
@@ -124,14 +124,14 @@ std::vector<Shot> shots() {
       {spec + "tv-controls.jpg", tv(), InputMode::DPad, "Mashup_13_", 5, controls},
       {spec + "tv-library.jpg", tv(), InputMode::DPad, "Mash-Up_Sphere", 5, library},
       {spec + "tv-start.jpg", tv(), InputMode::DPad, "Fractical_dancer_v2d", 5,
-       [](DesktopController& c) { c.show_start_hint(); }},
+       [](shell::Controller& c) { c.show_start_hint(); }},
   };
 }
 
 // Loads at once, unlike BackgroundImages, so no card is still empty in the picture.
 class Images final : public ui::IImageProvider {
 public:
-  explicit Images(fs::path pack) : load_(image_files_in(std::move(pack))) {}
+  explicit Images(fs::path pack) : load_(shell::image_files_in(std::move(pack))) {}
   const ui::RgbaImage* find_image(std::string_view key) override {
     const std::string name(key);
     const auto [it, added] = images_.try_emplace(name);
@@ -142,7 +142,7 @@ public:
   }
 
 private:
-  ImageSource load_;
+  shell::ImageSource load_;
   std::map<std::string, std::optional<ui::RgbaImage>> images_;
 };
 
@@ -187,7 +187,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
   OffscreenFramebuffer output(w, h);
   OffscreenFramebuffer internal(w, h);
   Images images(options.manifest->parent_path());
-  GlOverlayRenderer overlay(&images);
+  shell::GlOverlayRenderer overlay(&images);
   Music music(shot.input == InputMode::Touch ? std::optional(true) : std::nullopt);
   const AudioSetup audio = make_audio(options);
   ports::FixedClock clock(1.0 / kFps);
@@ -202,7 +202,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
     director.set_favorite(id_of(director, liked), true);
   }
 
-  DesktopController controller;
+  shell::Controller controller;
   controller.set_viewport(shot.viewport);
   controller.set_input_mode(shot.input);
   controller.set_settings(settings);
@@ -233,8 +233,8 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
     } else {
       pipeline->session->tick({internal.target().framebuffer, w, h});
       const app::Dimensions drawn = director.internal_dimensions(w, h);
-      GlCompositor::blit(internal.target().framebuffer, drawn.width, drawn.height,
-                         output.target().framebuffer, w, h);
+      shell::GlCompositor::blit(internal.target().framebuffer, drawn.width, drawn.height,
+                                output.target().framebuffer, w, h);
     }
     if (controller.state().has_content()) {
       overlay.set_frame({output.target().framebuffer, w, h}, controller.revision());

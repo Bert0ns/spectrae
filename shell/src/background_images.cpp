@@ -1,4 +1,4 @@
-#include "hosts/desktop/background_images.hpp"
+#include "shell/background_images.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -15,7 +15,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 std::optional<ui::RgbaImage> decode_image(std::span<const std::uint8_t> file) {
   constexpr std::size_t kMaxFileBytes = std::size_t{64} * 1024U * 1024U;
@@ -169,4 +169,4 @@ void BackgroundImages::run() {
   }
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Ticks a session that plays MilkDrop presets next to Spectrum bars, and recovers when a visual
 // fails to render: skips it for this session, then plays Spectrum bars if the next one fails too.
@@ -15,4 +15,4 @@ namespace spectrae::hosts::desktop {
                                       double frame_cost_ms,
                                       void (*log_warning)(const std::string& text));
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

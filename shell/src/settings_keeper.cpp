@@ -1,10 +1,10 @@
-#include "hosts/desktop/settings_keeper.hpp"
+#include "shell/settings_keeper.hpp"
 
 #include <chrono>
 #include <system_error>
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 SettingsKeeper::SettingsKeeper(std::unique_ptr<ports::ISettingsStore> store)
     : store_(std::move(store)) {
@@ -65,4 +65,4 @@ void apply_settings(app::Director& director, const core::UserSettings& settings)
   director.set_skip_flashing(settings.skip_flashing);
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

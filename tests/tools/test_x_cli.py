@@ -1016,6 +1016,7 @@ class XCliTest(unittest.TestCase):
                 "core/c.cpp",
                 "hosts/d.c",
                 "ports/e.h",
+                "shell/i.cpp",
                 "tests/f.cpp",
                 "tools/g.hpp",
                 "ui/h.cpp",

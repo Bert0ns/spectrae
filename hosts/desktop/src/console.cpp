@@ -1,6 +1,6 @@
 #include "console.hpp"
 
-#include "hosts/desktop/system_language.hpp"
+#include "shell/system_language.hpp"
 #include "ui/words.hpp"
 
 #ifdef _WIN32
@@ -65,7 +65,7 @@ void attach_parent_console([[maybe_unused]] std::span<const std::string_view> ar
 void report_fatal(std::string_view message, SDL_Window* parent) {
   std::cerr << "spectrae_desktop: " << message << "\n";
   if (g_show_message_box) {
-    std::string text(ui::words::kFatalError.in(system_language()));
+    std::string text(ui::words::kFatalError.in(shell::system_language()));
     text += "\n\n";
     text += message; // Technical, and in English like the logs.
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Spectrae", text.c_str(), parent);

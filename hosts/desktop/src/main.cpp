@@ -1,24 +1,24 @@
 // Spectrae desktop host: composition root for the SDL3 window, the GL visualizer pipeline, live
-// audio capture, and the overlay UI. Pure control logic lives in spectrae_desktop_lib.
+// audio capture, and the overlay UI. Pure control logic lives in shell/.
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "app/frame_pacer.hpp"
 #include "console.hpp"
-#include "hosts/desktop/app_info.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
 #include "hosts/desktop/pending_dialogs.hpp"
-#include "hosts/desktop/preferences_keeper.hpp"
-#include "hosts/desktop/settings_keeper.hpp"
-#include "hosts/desktop/system_language.hpp"
-#include "hosts/desktop/transfer_message.hpp"
-#include "hosts/desktop/visual_recovery.hpp"
-#include "hosts/desktop/visual_transfers.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 #include "sdl_session.hpp"
+#include "shell/app_info.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
+#include "shell/preferences_keeper.hpp"
+#include "shell/settings_keeper.hpp"
+#include "shell/system_language.hpp"
+#include "shell/transfer_message.hpp"
+#include "shell/visual_recovery.hpp"
+#include "shell/visual_transfers.hpp"
 
 #include "ui/layout.hpp"
 #include "ui/software_raster.hpp"
@@ -27,9 +27,9 @@
 #include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "gl_window.hpp"
-#include "hosts/desktop/gl_compositor.hpp"
-#include "hosts/desktop/gl_overlay_renderer.hpp"
-#include "hosts/desktop/thumbnail_capturer.hpp"
+#include "shell/gl_compositor.hpp"
+#include "shell/gl_overlay_renderer.hpp"
+#include "shell/thumbnail_capturer.hpp"
 #include "spectrae_gl/gl.hpp"
 #endif
 
@@ -67,51 +67,51 @@ namespace {
 constexpr double kStatsIntervalSeconds = 0.5;
 constexpr double kMaxInstantFps = 1000.0;
 
-std::optional<Key> map_key(SDL_Keycode key) {
+std::optional<shell::Key> map_key(SDL_Keycode key) {
   switch (key) {
   case SDLK_F:
-    return Key::F;
+    return shell::Key::F;
   case SDLK_F11:
-    return Key::F11;
+    return shell::Key::F11;
   case SDLK_H:
-    return Key::H;
+    return shell::Key::H;
   case SDLK_SPACE:
-    return Key::Space;
+    return shell::Key::Space;
   case SDLK_TAB:
-    return Key::Tab;
+    return shell::Key::Tab;
   case SDLK_ESCAPE:
-    return Key::Escape;
+    return shell::Key::Escape;
   case SDLK_Q:
-    return Key::Q;
+    return shell::Key::Q;
   case SDLK_RIGHT:
-    return Key::Right;
+    return shell::Key::Right;
   case SDLK_N:
-    return Key::N;
+    return shell::Key::N;
   case SDLK_LEFT:
-    return Key::Left;
+    return shell::Key::Left;
   case SDLK_P:
-    return Key::P;
+    return shell::Key::P;
   case SDLK_L:
-    return Key::L;
+    return shell::Key::L;
   case SDLK_V:
-    return Key::V;
+    return shell::Key::V;
   case SDLK_B:
-    return Key::B;
+    return shell::Key::B;
   case SDLK_D:
-    return Key::D;
+    return shell::Key::D;
   case SDLK_M:
-    return Key::M;
+    return shell::Key::M;
   case SDLK_S:
-    return Key::S;
+    return shell::Key::S;
   case SDLK_Z:
-    return Key::Z;
+    return shell::Key::Z;
   case SDLK_UP:
-    return Key::Up;
+    return shell::Key::Up;
   case SDLK_DOWN:
-    return Key::Down;
+    return shell::Key::Down;
   case SDLK_RETURN:
   case SDLK_KP_ENTER:
-    return Key::Enter;
+    return shell::Key::Enter;
   default:
     return std::nullopt;
   }
@@ -119,9 +119,10 @@ std::optional<Key> map_key(SDL_Keycode key) {
 
 // Holding a preset key repeats it, and so does holding an arrow that moves the focus in a sheet.
 // Every other key acts once per press.
-bool repeats(Key key, ui::UiScreen screen) {
-  return key == Key::Right || key == Key::Left || key == Key::N || key == Key::P ||
-         ((key == Key::Up || key == Key::Down) && ui::is_sheet(screen));
+bool repeats(shell::Key key, ui::UiScreen screen) {
+  return key == shell::Key::Right || key == shell::Key::Left || key == shell::Key::N ||
+         key == shell::Key::P ||
+         ((key == shell::Key::Up || key == shell::Key::Down) && ui::is_sheet(screen));
 }
 
 struct WindowSize {
@@ -172,9 +173,9 @@ using ApplyVsync = std::function<bool(bool)>;
 // Input and frame pacing shared by the GL and software presentation paths.
 class WindowLoop {
 public:
-  WindowLoop(SDL_Window* window, const DesktopCliOptions& options, DesktopController& controller,
-             SettingsKeeper& keeper, ApplyVsync apply_vsync, DemoAudioSource* demo_audio = nullptr,
-             std::string live_audio_label = {})
+  WindowLoop(SDL_Window* window, const DesktopCliOptions& options, shell::Controller& controller,
+             shell::SettingsKeeper& keeper, ApplyVsync apply_vsync,
+             shell::DemoAudioSource* demo_audio = nullptr, std::string live_audio_label = {})
       : window_(window), options_(options), controller_(controller), keeper_(keeper),
         apply_vsync_(std::move(apply_vsync)), demo_audio_(demo_audio),
         live_audio_label_(std::move(live_audio_label)) {}
@@ -194,13 +195,13 @@ public:
       if (options_.screensaver && quits_screensaver(event)) {
         return false;
       }
-      HostRequest request = HostRequest::None;
+      shell::HostRequest request = shell::HostRequest::None;
       switch (event.type) {
       case SDL_EVENT_QUIT:
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         return false;
       case SDL_EVENT_KEY_DOWN:
-        if (const std::optional<Key> key = map_key(event.key.key)) {
+        if (const std::optional<shell::Key> key = map_key(event.key.key)) {
           if (!event.key.repeat || repeats(*key, controller_.state().screen)) {
             request = controller_.handle_key(*key);
           }
@@ -258,7 +259,7 @@ public:
         }
         break;
       case SDL_EVENT_LOCALE_CHANGED:
-        controller_.set_language(system_language());
+        controller_.set_language(shell::system_language());
         break;
       case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
         controller_.set_fullscreen(true);
@@ -270,20 +271,20 @@ public:
         break;
       }
       switch (request) {
-      case HostRequest::Quit:
+      case shell::HostRequest::Quit:
         return false;
-      case HostRequest::ApplyFullscreen:
+      case shell::HostRequest::ApplyFullscreen:
         SDL_SetWindowFullscreen(window_, controller_.state().fullscreen);
         break;
-      case HostRequest::StartDemoBeat:
+      case shell::HostRequest::StartDemoBeat:
         if (demo_audio_ != nullptr) {
           demo_audio_->set_demo(true);
         }
         controller_.set_audio_label("AUDIO: SYNTHETIC");
         break;
-      case HostRequest::UseDevice:
-      case HostRequest::UseMicrophone:
-      case HostRequest::LeaveDemoBeat:
+      case shell::HostRequest::UseDevice:
+      case shell::HostRequest::UseMicrophone:
+      case shell::HostRequest::LeaveDemoBeat:
         if (demo_audio_ != nullptr) {
           demo_audio_->set_demo(false);
         }
@@ -291,29 +292,30 @@ public:
           controller_.set_audio_label(live_audio_label_);
         }
         break;
-      case HostRequest::ImportVisuals: {
+      case shell::HostRequest::ImportVisuals: {
         const FileFilters& filters = file_filters(controller_.state().language);
         SDL_ShowOpenFileDialog(&PendingDialogs::on_import_chosen, dialogs_.new_request(), window_,
                                filters.open.data(), static_cast<int>(filters.open.size()), nullptr,
                                true);
         break;
       }
-      case HostRequest::ExportLiked: {
+      case shell::HostRequest::ExportLiked: {
         SDL_ShowSaveFileDialog(&PendingDialogs::on_export_chosen, dialogs_.new_request(), window_,
                                &file_filters(controller_.state().language).save, 1,
                                "spectrae-liked.zip");
         break;
       }
-      case HostRequest::OpenSourceCode:
-      case HostRequest::OpenPrivacyPolicy:
-        if (!SDL_OpenURL(request == HostRequest::OpenSourceCode ? ui::kSourceUrl.data()
-                                                                : ui::kPrivacyPolicyUrl.data())) {
+      case shell::HostRequest::OpenSourceCode:
+      case shell::HostRequest::OpenPrivacyPolicy:
+        if (!SDL_OpenURL(request == shell::HostRequest::OpenSourceCode
+                             ? ui::kSourceUrl.data()
+                             : ui::kPrivacyPolicyUrl.data())) {
           controller_.show_status_message(ui::words::kNoBrowser);
         }
         break;
-      case HostRequest::RequestAudioPermission:
-      case HostRequest::AllowAudioAccess:
-      case HostRequest::None:
+      case shell::HostRequest::RequestAudioPermission:
+      case shell::HostRequest::AllowAudioAccess:
+      case shell::HostRequest::None:
         break;
       }
     }
@@ -324,7 +326,7 @@ public:
   WindowSize begin_frame() {
     const auto now = std::chrono::steady_clock::now();
     const double dt = std::clamp(std::chrono::duration<double>(now - last_frame_).count(), 0.0,
-                                 SteadyClock::kMaxDeltaSeconds);
+                                 shell::SteadyClock::kMaxDeltaSeconds);
     last_frame_ = now;
     last_dt_ = dt;
     if (dt > 0.0) {
@@ -417,13 +419,13 @@ private:
 
   SDL_Window* window_;
   const DesktopCliOptions& options_;
-  DesktopController& controller_;
-  SettingsKeeper& keeper_;
+  shell::Controller& controller_;
+  shell::SettingsKeeper& keeper_;
   ApplyVsync apply_vsync_;
   std::optional<bool> vsync_wanted_; // As last applied; empty before the first frame.
   bool vsync_in_use_ = false;
   app::FramePacer pacer_;
-  DemoAudioSource* demo_audio_ = nullptr;
+  shell::DemoAudioSource* demo_audio_ = nullptr;
   std::string live_audio_label_;
   bool dragging_slider_ = false;
   ScreensaverMotion motion_;
@@ -478,8 +480,8 @@ public:
     if (report_.frames_rendered % kSampleEvery != 0) {
       return;
     }
-    GlCompositor::blit(internal, dims.width, dims.height, thumbnail_.target().framebuffer,
-                       kThumbnailWidth, kThumbnailHeight);
+    shell::GlCompositor::blit(internal, dims.width, dims.height, thumbnail_.target().framebuffer,
+                              kThumbnailWidth, kThumbnailHeight);
     adapters::render_gl::ImageBuffer image = thumbnail_.read_pixels();
     report_.non_black_samples += image.is_all_black() ? 0U : 1U;
     if (report_.video_samples++ > 0) {
@@ -524,7 +526,7 @@ public:
       std::filesystem::create_directories(path.parent_path(), ec);
     }
     std::ofstream file(path);
-    file << window_json(report_);
+    file << shell::window_json(report_);
     file.close();
     if (!file) {
       throw std::runtime_error("cannot write " + path.string());
@@ -537,8 +539,8 @@ private:
   static constexpr std::uint32_t kThumbnailWidth = 64;
   static constexpr std::uint32_t kThumbnailHeight = 36;
 
-  WindowReport report_;
-  MeteredAudioSource meter_;
+  shell::WindowReport report_;
+  shell::MeteredAudioSource meter_;
   adapters::render_gl::OffscreenFramebuffer thumbnail_{kThumbnailWidth, kThumbnailHeight};
   adapters::render_gl::ImageBuffer previous_;
   std::uint64_t samples_seen_ = 0;
@@ -551,7 +553,7 @@ void log_warning(const std::string& text) {
 
 // Throws GlUnavailable when the machine has no usable GL context.
 int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineKind kind,
-                  AudioSetup& audio, SettingsKeeper& keeper, std::string initial_status) {
+                  AudioSetup& audio, shell::SettingsKeeper& keeper, std::string initial_status) {
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
                     static_cast<int>(effective_window_height(options)), window_flags(options));
   SDL_Window* window = gl.window();
@@ -562,8 +564,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
 #ifdef _WIN32
     adapters::media_windows::WindowsMediaControl media;
 #endif
-    DesktopController controller(options.fullscreen);
-    controller.set_language(system_language());
+    shell::Controller controller(options.fullscreen);
+    controller.set_language(shell::system_language());
     controller.set_settings(keeper.settings());
     controller.set_app_info(make_app_info());
     controller.set_audio_label(audio.label);
@@ -578,7 +580,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     if (!initial_status.empty() && !options.screensaver) {
       controller.show_status_message(std::move(initial_status));
     }
-    DemoAudioSource demo_audio(audio.source.get());
+    shell::DemoAudioSource demo_audio(audio.source.get());
     // Reading the interval back also catches a driver that reports success and ignores the change.
     const ApplyVsync apply_vsync = [](bool on) {
       int interval = 0;
@@ -588,19 +590,20 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
-    GpuFrameTimer gpu_timer;
-    FrameCostTracker frame_cost;
-    PreferencesKeeper preferences(data.preferences);
-    VisualTransfers transfers(data.imported_dir, preferences, resolve_texture_dirs(options, data));
-    const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options, data);
-    GlOverlayRenderer overlay(thumbnails.get());
-    ThumbnailCapturer thumbnail_capturer(data.imported_dir);
+    shell::GpuFrameTimer gpu_timer;
+    shell::FrameCostTracker frame_cost;
+    shell::PreferencesKeeper preferences(data.preferences);
+    shell::VisualTransfers transfers(data.imported_dir, preferences,
+                                     resolve_texture_dirs(options, data));
+    const std::unique_ptr<shell::BackgroundImages> thumbnails = make_thumbnails(options, data);
+    shell::GlOverlayRenderer overlay(thumbnails.get());
+    shell::ThumbnailCapturer thumbnail_capturer(data.imported_dir);
     std::optional<WindowTelemetry> telemetry;
     if (options.out_given) {
       telemetry.emplace(gl, audio);
     }
     ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
-    SteadyClock clock;
+    shell::SteadyClock clock;
     std::unique_ptr<Pipeline> pipeline;
     const auto director = [&pipeline]() -> app::Director& { return pipeline->session->director(); };
     const auto show_pipeline = [&](EngineKind shown) {
@@ -675,7 +678,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       bool engine_replaced = false;
       if (pipeline->kind != EngineKind::ProjectM) {
         pipeline->session->tick(target, frame_cost_ms);
-      } else if (!tick_with_recovery(*pipeline->session, target, frame_cost_ms, &log_warning)) {
+      } else if (!shell::tick_with_recovery(*pipeline->session, target, frame_cost_ms,
+                                            &log_warning)) {
         log_warning("falling back to the native engine until the next start");
         show_pipeline(EngineKind::Native);
         pipeline->session->tick(target);
@@ -695,8 +699,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
           }
         }
       }
-      GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
-                         size.height);
+      shell::GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0,
+                                size.width, size.height);
       // A screensaver shows the visual alone: whatever the controller has to say waits.
       if (state.has_content() && !options.screensaver) {
         overlay.render_overlay(state, controller.viewport(), controller.input_mode());
@@ -743,7 +747,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
 
 // No GL engine: the overlay over a frozen test pattern through SDL_Renderer.
 int run_window_software(const DesktopCliOptions& options, const UserDataPaths& data,
-                        AudioSetup& audio, SettingsKeeper& keeper, std::string initial_status) {
+                        AudioSetup& audio, shell::SettingsKeeper& keeper,
+                        std::string initial_status) {
   const int width = static_cast<int>(effective_window_width(options));
   const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
@@ -772,12 +777,12 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
     SDL_UpdateTexture(texture, nullptr, image.rgba.data(), w * 4);
   };
   try {
-    SteadyClock clock;
+    shell::SteadyClock clock;
 #ifdef _WIN32
     adapters::media_windows::WindowsMediaControl media;
 #endif
-    DesktopController controller(options.fullscreen);
-    controller.set_language(system_language());
+    shell::Controller controller(options.fullscreen);
+    controller.set_language(shell::system_language());
     controller.set_settings(keeper.settings());
     controller.set_app_info(make_app_info());
     // Only the projectM engine plays imported visuals. Nothing here has a file to export.
@@ -794,7 +799,7 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
     if (!initial_status.empty() && !options.screensaver) {
       controller.show_status_message(std::move(initial_status));
     }
-    DemoAudioSource demo_audio(audio.source.get());
+    shell::DemoAudioSource demo_audio(audio.source.get());
     const ApplyVsync apply_vsync = [renderer](bool on) {
       int vsync = SDL_RENDERER_VSYNC_DISABLED;
       const bool applied = SDL_SetRenderVSync(renderer, on ? 1 : SDL_RENDERER_VSYNC_DISABLED);
@@ -861,8 +866,8 @@ std::string run_cli_imports(const DesktopCliOptions& options, const UserDataPath
   }
   const auto result =
       adapters::preset_manifest::import_preset_paths(imported_dir, options.import_paths);
-  std::cout << "spectrae_desktop: " << import_message(result, ui::Language::English) << "\n";
-  return import_message(result, system_language());
+  std::cout << "spectrae_desktop: " << shell::import_message(result, ui::Language::English) << "\n";
+  return shell::import_message(result, shell::system_language());
 }
 
 } // namespace
@@ -875,7 +880,7 @@ int run_window(const DesktopCliOptions& options) {
     report_fatal(audio.error);
     return 2;
   }
-  SettingsKeeper keeper(make_settings_store(data));
+  shell::SettingsKeeper keeper(make_settings_store(data));
   std::string engine_error;
   const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
   if (!kind) {
@@ -903,7 +908,7 @@ int run_window(const DesktopCliOptions& options) {
       }
       std::cerr << "spectrae_desktop: " << e.what() << "\n";
       std::cerr << "spectrae_desktop: showing the overlay without an engine\n";
-      initial_status = ui::words::kNoOpenGl.in(system_language());
+      initial_status = ui::words::kNoOpenGl.in(shell::system_language());
     }
   }
 #endif

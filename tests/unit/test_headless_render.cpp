@@ -4,8 +4,8 @@
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/clock.hpp"
 #include "core/wav.hpp"
-#include "hosts/desktop/gl_compositor.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/gl_compositor.hpp"
+#include "shell/host_support.hpp"
 #include "spectrae_gl/gl.hpp"
 #include "tools/triage/flash.hpp"
 #include "tools/triage/thumbnail.hpp"
@@ -278,7 +278,7 @@ TEST_CASE("GpuFrameTimer reports frame GPU time without blocking, or stays off c
   INFO("OpenGL 3.3 Core: " << core33);
   (core33 ? core_context() : context()).make_current();
   OffscreenFramebuffer fbo(64, 64);
-  hosts::desktop::GpuFrameTimer timer;
+  shell::GpuFrameTimer timer;
   REQUIRE(glGetError() == GL_NO_ERROR);
   std::optional<double> result;
   for (int frame = 0; frame < 500 && !result; ++frame) {
@@ -348,7 +348,7 @@ TEST_CASE("NativeShaderEngine presets look alike at any frame rate", "[render][n
   const core::WavData music =
       tools::triage::generate_thumbnail_music({kRate, 2, static_cast<double>(kSeconds)});
   const std::span<const float> pcm(music.samples);
-  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+  for (const core::PresetMetadata& builtin : shell::native_builtin_presets()) {
     const auto run_at = [&](std::size_t fps) {
       context().make_current();
       OffscreenFramebuffer fbo(kWidth, kHeight);
@@ -384,7 +384,7 @@ TEST_CASE("NativeShaderEngine presets move as much as their mood says",
   constexpr std::size_t kTriageFrames = 30;
   const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
   const std::span<const float> pcm(clicks.samples);
-  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+  for (const core::PresetMetadata& builtin : shell::native_builtin_presets()) {
     INFO("preset: " << builtin.id);
     context().make_current();
     OffscreenFramebuffer fbo(kWidth, kHeight);
@@ -405,7 +405,7 @@ TEST_CASE("NativeShaderEngine presets move as much as their mood says",
 // Spectrum bars also plays when every other visual is skipped for flashing.
 TEST_CASE("NativeShaderEngine presets stay within the flash limit", "[render][native][flashing]") {
   const core::WavData music = tools::triage::generate_thumbnail_music({kRate, 2, 12.0});
-  for (const core::PresetMetadata& builtin : hosts::desktop::native_builtin_presets()) {
+  for (const core::PresetMetadata& builtin : shell::native_builtin_presets()) {
     INFO("preset: " << builtin.id);
     context().make_current();
     OffscreenFramebuffer fbo(kWidth, kHeight);

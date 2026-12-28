@@ -1,5 +1,5 @@
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/transfer_message.hpp"
+#include "shell/controller.hpp"
+#include "shell/transfer_message.hpp"
 #include "ui/language.hpp"
 #include "ui/layout.hpp"
 #include "ui/scene_registry.hpp"
@@ -95,8 +95,8 @@ TEST_CASE("counts use the singular for one only", "[ui][language]") {
 
 TEST_CASE("import and export results are sentences in both languages", "[ui][language][import]") {
   using adapters::preset_manifest::ExportFailure;
-  using hosts::desktop::export_message;
-  using hosts::desktop::import_message;
+  using shell::export_message;
+  using shell::import_message;
   constexpr Language kEn = Language::English;
   constexpr Language kIt = Language::Italian;
 
@@ -121,7 +121,7 @@ TEST_CASE("import and export results are sentences in both languages", "[ui][lan
 }
 
 TEST_CASE("a new system language relabels the open screen", "[ui][language][controller]") {
-  hosts::desktop::DesktopController controller;
+  shell::Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.dispatch(ui::UiAction::ShowOverlay);
   const auto labels = [&controller](std::string_view id) {

@@ -7,8 +7,8 @@
 namespace spectrae::hosts::android {
 namespace {
 
-using desktop::DesktopController;
-using desktop::HostRequest;
+using shell::Controller;
+using shell::HostRequest;
 
 constexpr std::string_view kVisualId = "a11y_visual";
 constexpr std::string_view kLibraryGridId = "a11y_library_grid";
@@ -181,7 +181,7 @@ std::vector<AccessibilityNode> accessibility_nodes(const ui::LayoutResult& layou
   return nodes;
 }
 
-HostRequest perform_accessibility_action(DesktopController& controller, std::string_view widget_id,
+HostRequest perform_accessibility_action(Controller& controller, std::string_view widget_id,
                                          AccessibilityAction action) {
   const bool forward = action == AccessibilityAction::ScrollForward;
   const bool scroll = forward || action == AccessibilityAction::ScrollBackward;
@@ -236,7 +236,7 @@ void AccessibilityBridge::queue_action(int virtual_id, AccessibilityAction actio
   pending_.push_back({virtual_id, action});
 }
 
-std::vector<HostRequest> AccessibilityBridge::apply_actions(DesktopController& controller) {
+std::vector<HostRequest> AccessibilityBridge::apply_actions(Controller& controller) {
   std::vector<HostRequest> requests;
   if (!was_active_) {
     return requests; // update() turns the bridge on first.
@@ -272,7 +272,7 @@ void AccessibilityBridge::reset() {
   pending_.clear();
 }
 
-AccessibilityBridge::Update AccessibilityBridge::update(DesktopController& controller) {
+AccessibilityBridge::Update AccessibilityBridge::update(Controller& controller) {
   const bool active = active_.load(std::memory_order_acquire);
   if (active != was_active_) {
     was_active_ = active;

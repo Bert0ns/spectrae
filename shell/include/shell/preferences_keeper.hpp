@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // The only writer of preferences.json (likes and hidden visuals), shared by both hosts. It saves on
 // a background thread, so storage never delays a frame. Use it from the render thread, except
@@ -59,4 +59,4 @@ private:
   std::future<bool> saving_;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

@@ -5,10 +5,10 @@
 #include <SDL3/SDL_locale.h>
 #include <SDL3/SDL_stdinc.h>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // The UI language for the first of the system's preferred languages. English without any. For the
-// hosts' main files: the libraries beside them have no SDL.
+// hosts' main files: the shell libraries do not link SDL.
 [[nodiscard]] inline ui::Language system_language() {
   int count = 0;
   SDL_Locale** const locales = SDL_GetPreferredLocales(&count);
@@ -18,4 +18,4 @@ namespace spectrae::hosts::desktop {
   return language;
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

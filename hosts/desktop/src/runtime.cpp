@@ -3,10 +3,10 @@
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "adapters/settings_json/settings_json_store.hpp"
-#include "hosts/desktop/app_info.hpp"
-#include "hosts/desktop/background_images.hpp"
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/settings_keeper.hpp"
+#include "shell/app_info.hpp"
+#include "shell/background_images.hpp"
+#include "shell/host_support.hpp"
+#include "shell/settings_keeper.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/engine_native/native_shader_engine.hpp"
@@ -63,7 +63,7 @@ std::filesystem::path executable_dir() {
 
 // The pack a release archive ships next to the executable.
 std::optional<std::filesystem::path> packaged_manifest() {
-  return bundled_manifest(executable_dir());
+  return shell::bundled_manifest(executable_dir());
 }
 
 std::filesystem::path manifest_dir_of(const std::filesystem::path& manifest) {
@@ -87,21 +87,22 @@ make_repository(EngineKind kind, const DesktopCliOptions& options, const UserDat
     return std::make_unique<CombinedPresetRepository>(
         nullptr, std::filesystem::path{},
         kind == EngineKind::Native ? data.preferences : std::filesystem::path{},
-        native_builtin_presets(), keep_in_memory);
+        shell::native_builtin_presets(), keep_in_memory);
   }
   std::unique_ptr<ports::IPresetRepository> bundled;
   if (!manifest) {
-    bundled = std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
+    bundled = std::make_unique<shell::BuiltinPresetRepository>(
+        shell::milk_presets_in(fixture_presets_dir()));
   } else {
     const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
-    bundled = std::make_unique<PathResolvingRepository>(
+    bundled = std::make_unique<shell::PathResolvingRepository>(
         std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest,
                                                                               data.preferences),
         options.presets_dir.value_or(manifest_dir));
   }
   return std::make_unique<CombinedPresetRepository>(
-      std::move(bundled), data.imported_dir, data.preferences, std::vector{spectrum_bars_preset()},
-      keep_in_memory);
+      std::move(bundled), data.imported_dir, data.preferences,
+      std::vector{shell::spectrum_bars_preset()}, keep_in_memory);
 }
 
 std::unique_ptr<ports::IVisualizerEngine>
@@ -142,8 +143,8 @@ make_engine(EngineKind kind, [[maybe_unused]] const DesktopCliOptions& options,
 }
 
 std::unique_ptr<ports::IAudioSource> synthetic_source() {
-  return std::make_unique<LoopingAudioSource>(std::make_unique<ports::MemoryAudioSource>(
-      make_synthetic_audio(kSyntheticClipSeconds), "synthetic"));
+  return std::make_unique<shell::LoopingAudioSource>(std::make_unique<ports::MemoryAudioSource>(
+      shell::make_synthetic_audio(kSyntheticClipSeconds), "synthetic"));
 }
 
 } // namespace
@@ -245,7 +246,7 @@ std::shared_ptr<const ui::AppInfo> make_app_info() {
   const std::filesystem::path source = std::filesystem::path(SPECTRAE_DESKTOP_SOURCE_DIR) /
                                        "hosts" / "android" / "app" / "src" / "main" / "assets" /
                                        "licenses";
-  return load_app_info([&](std::string_view name) -> std::optional<std::string> {
+  return shell::load_app_info([&](std::string_view name) -> std::optional<std::string> {
     for (const std::filesystem::path& dir : {packaged, source}) {
       if (std::ifstream file(dir / name, std::ios::binary); file) {
         return std::string(std::istreambuf_iterator<char>(file), {});
@@ -255,8 +256,8 @@ std::shared_ptr<const ui::AppInfo> make_app_info() {
   });
 }
 
-std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options,
-                                                  const UserDataPaths& data) {
+std::unique_ptr<shell::BackgroundImages> make_thumbnails(const DesktopCliOptions& options,
+                                                         const UserDataPaths& data) {
   const std::optional<std::filesystem::path> manifest = active_manifest(options);
   std::vector<std::filesystem::path> dirs;
   if (!data.imported_dir.empty()) {
@@ -268,14 +269,14 @@ std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& optio
   if (dirs.empty()) {
     return nullptr;
   }
-  return std::make_unique<BackgroundImages>(image_files_in(std::move(dirs)));
+  return std::make_unique<shell::BackgroundImages>(shell::image_files_in(std::move(dirs)));
 }
 
 std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,
                                         const UserDataPaths& data, ports::IClock& clock,
                                         ports::IAudioSource* audio, std::uint64_t seed,
                                         const core::UserSettings& settings,
-                                        PreferencesKeeper* preferences) {
+                                        shell::PreferencesKeeper* preferences) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->kind = kind;
   const std::optional<std::filesystem::path> manifest = active_manifest(options);
@@ -288,18 +289,18 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
   }
   pipeline->engine = make_engine(kind, options, data, manifest);
   if (kind == EngineKind::ProjectM) {
-    auto both = std::make_unique<EngineSwitch>(
+    auto both = std::make_unique<shell::EngineSwitch>(
         std::move(pipeline->engine), make_engine(EngineKind::Native, options, data, manifest));
     pipeline->engine_switch = both.get();
     pipeline->engine = std::move(both);
   }
   app::DirectorConfig config;
   config.seed = seed;
-  config.last_resort_id = kSpectrumBarsId;
+  config.last_resort_id = shell::kSpectrumBarsId;
   pipeline->session = std::make_unique<app::Session>(
       clock, audio, pipeline->engine.get(), pipeline->repository.get(), nullptr, nullptr, config);
   pipeline->session->start();
-  apply_settings(pipeline->session->director(), settings);
+  shell::apply_settings(pipeline->session->director(), settings);
   return pipeline;
 }
 
@@ -354,8 +355,8 @@ AudioSetup make_audio(const DesktopCliOptions& options) {
     return setup;
   }
   const std::string name = std::filesystem::path(spec).filename().string();
-  setup.source =
-      std::make_unique<LoopingAudioSource>(std::make_unique<ports::WavFileSource>(std::move(*wav)));
+  setup.source = std::make_unique<shell::LoopingAudioSource>(
+      std::make_unique<ports::WavFileSource>(std::move(*wav)));
   setup.id = "wav:" + name;
   setup.label = "AUDIO: " + upper(name);
   return setup;

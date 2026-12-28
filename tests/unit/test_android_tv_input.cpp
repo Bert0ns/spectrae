@@ -2,9 +2,9 @@
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "app/session.hpp"
 #include "hosts/android/tv_input.hpp"
-#include "hosts/desktop/app_info.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "ports/i_clock.hpp"
+#include "shell/app_info.hpp"
+#include "shell/host_support.hpp"
 #include "ui/layout.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
@@ -29,9 +29,9 @@ using hosts::android::is_player_key;
 using hosts::android::press_tv_key;
 using hosts::android::remote_key;
 using hosts::android::TvPress;
-using hosts::desktop::DesktopController;
-using hosts::desktop::HostRequest;
-using hosts::desktop::Key;
+using shell::Controller;
+using shell::HostRequest;
+using shell::Key;
 using ui::UiScreen;
 
 namespace {
@@ -58,8 +58,7 @@ std::unique_ptr<ports::IPresetRepository> shipped_presets() {
   return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
       std::make_unique<adapters::preset_manifest::PresetManifestRepository>(
           SPECTRAE_PACK_MANIFEST, std::filesystem::path{}),
-      std::filesystem::path{}, std::filesystem::path{},
-      std::vector{hosts::desktop::spectrum_bars_preset()});
+      std::filesystem::path{}, std::filesystem::path{}, std::vector{shell::spectrum_bars_preset()});
 }
 
 ui::Viewport fire_tv_stick() {
@@ -74,7 +73,7 @@ struct Tv {
   contract::NullVisualizerEngine engine;
   std::unique_ptr<ports::IPresetRepository> repository = shipped_presets();
   app::Session session{clock, nullptr, &engine, repository.get()};
-  DesktopController controller;
+  Controller controller;
 
   explicit Tv(bool accepted = true) {
     session.start();
@@ -84,7 +83,7 @@ struct Tv {
     controller.set_settings(settings);
     controller.set_viewport(fire_tv_stick());
     controller.set_input_mode(ui::InputMode::DPad);
-    controller.set_app_info(hosts::desktop::load_app_info(shipped_license));
+    controller.set_app_info(shell::load_app_info(shipped_license));
     controller.bind_director(&session.director());
     controller.show_first_run_if_needed();
   }
@@ -106,14 +105,14 @@ struct Tv {
 
 // Where the four arrows lead from here, tried on copies of the controller.
 struct Walk {
-  std::map<std::string, DesktopController> at; // The controller with the focus on each id.
-  std::set<std::string> offered;               // Every focusable widget any layout showed.
+  std::map<std::string, Controller> at; // The controller with the focus on each id.
+  std::set<std::string> offered;        // Every focusable widget any layout showed.
 
-  explicit Walk(const DesktopController& start) {
+  explicit Walk(const Controller& start) {
     std::deque<std::string> open{start.layout().focused_id};
     at.emplace(open.front(), start);
     while (!open.empty()) {
-      const DesktopController& from = at.at(open.front());
+      const Controller& from = at.at(open.front());
       open.pop_front();
       for (const ui::WidgetBox& widget : from.layout().widgets) {
         if (widget.visible && widget.focusable) {
@@ -121,7 +120,7 @@ struct Walk {
         }
       }
       for (const std::int32_t arrow : {kUp, kDown, kLeft, kRight}) {
-        DesktopController next = from;
+        Controller next = from;
         (void)press_tv_key(next, arrow, false);
         const std::string id = next.layout().focused_id;
         if (at.try_emplace(id, std::move(next)).second) {

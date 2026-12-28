@@ -1,8 +1,8 @@
 #include "app/session.hpp"
 #include "hosts/android/accessibility.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "ports/i_clock.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
 #include "ui/layout.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
@@ -27,7 +27,7 @@ using hosts::android::kAccessibilityFocus;
 using hosts::android::kAccessibilityScrollBackward;
 using hosts::android::kAccessibilityScrollForward;
 using hosts::android::perform_accessibility_action;
-using hosts::desktop::DesktopController;
+using shell::Controller;
 
 namespace {
 
@@ -44,9 +44,9 @@ std::vector<core::PresetMetadata> test_presets(int count = 3) {
 struct Rig {
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository;
+  shell::BuiltinPresetRepository repository;
   app::Session session{clock, nullptr, &engine, &repository};
-  DesktopController controller;
+  Controller controller;
 
   explicit Rig(int presets = 3) : repository(test_presets(presets)) {
     session.start();
@@ -675,11 +675,11 @@ TEST_CASE("wrapped, scrolled and cut text never leaks into another label", "[and
   presets[0].name = "Geiss - Reaction Diffusion 20 with a name far too long for any card";
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(presets);
+  shell::BuiltinPresetRepository repository(presets);
   app::Session session{clock, nullptr, &engine, &repository};
   session.start();
   session.tick({0, 1080, 2400});
-  DesktopController controller;
+  Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   controller.bind_director(&session.director());

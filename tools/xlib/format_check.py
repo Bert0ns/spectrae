@@ -13,7 +13,7 @@ from typing import Any
 
 from xlib import clang_format, common
 
-FORMAT_ROOTS = ("core", "ports", "app", "adapters", "ui", "hosts", "tools", "tests")
+FORMAT_ROOTS = ("core", "ports", "app", "adapters", "ui", "shell", "hosts", "tools", "tests")
 FORMAT_EXTENSIONS = {".hpp", ".h", ".cpp", ".cc", ".c"}
 FORMAT_DIAG_RE = re.compile(r"^(.+?):\d+:\d+:\s*(?:error|warning):")
 

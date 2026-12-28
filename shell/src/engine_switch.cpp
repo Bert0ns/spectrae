@@ -1,9 +1,9 @@
-#include "hosts/desktop/engine_switch.hpp"
+#include "shell/engine_switch.hpp"
 
 #include <string_view>
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 EngineSwitch::EngineSwitch(std::unique_ptr<ports::IVisualizerEngine> milkdrop,
                            std::unique_ptr<ports::IVisualizerEngine> native)
@@ -67,4 +67,4 @@ void EngineSwitch::set_catch_up(bool allowed) {
   native_->set_catch_up(allowed);
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

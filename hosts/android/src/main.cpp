@@ -21,23 +21,23 @@
 #include "hosts/android/pack_extractor.hpp"
 #include "hosts/android/touch_input.hpp"
 #include "hosts/android/tv_input.hpp"
-#include "hosts/desktop/app_info.hpp"
-#include "hosts/desktop/background_images.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/engine_switch.hpp"
-#include "hosts/desktop/gl_compositor.hpp"
-#include "hosts/desktop/gl_overlay_renderer.hpp"
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/preferences_keeper.hpp"
-#include "hosts/desktop/settings_keeper.hpp"
-#include "hosts/desktop/system_language.hpp"
-#include "hosts/desktop/thumbnail_capturer.hpp"
-#include "hosts/desktop/visual_recovery.hpp"
-#include "hosts/desktop/visual_transfers.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_visualizer_engine.hpp"
 #include "selftest_driver.hpp"
+#include "shell/app_info.hpp"
+#include "shell/background_images.hpp"
+#include "shell/controller.hpp"
+#include "shell/engine_switch.hpp"
+#include "shell/gl_compositor.hpp"
+#include "shell/gl_overlay_renderer.hpp"
+#include "shell/host_support.hpp"
+#include "shell/preferences_keeper.hpp"
+#include "shell/settings_keeper.hpp"
+#include "shell/system_language.hpp"
+#include "shell/thumbnail_capturer.hpp"
+#include "shell/visual_recovery.hpp"
+#include "shell/visual_transfers.hpp"
 
 #if SPECTRAE_ANDROID_HAS_PROJECTM
 #include "adapters/engine_projectm/projectm_engine.hpp"
@@ -76,7 +76,7 @@ using spectrae::adapters::audio_android::AndroidAudioSource;
 using spectrae::adapters::audio_android::AndroidCaptureMode;
 using spectrae::adapters::preset_manifest::ImportFile;
 using spectrae::adapters::preset_manifest::OwnedFd;
-namespace desktop = spectrae::hosts::desktop;
+namespace shell = spectrae::shell;
 namespace android = spectrae::hosts::android;
 
 constexpr std::uint32_t kSampleRate = 48000; // AudioCapture.kt creates its source with these.
@@ -411,11 +411,11 @@ public:
 // One engine stack. Members are declared so the session goes first, then the engine, then the
 // presets.
 struct EnginePipeline {
-  desktop::SteadyClock clock;
+  shell::SteadyClock clock;
   std::unique_ptr<spectrae::ports::IPresetRepository> repository;
   std::unique_ptr<spectrae::ports::IVisualizerEngine> engine;
   std::unique_ptr<spectrae::app::Session> session;
-  desktop::EngineSwitch* engine_switch = nullptr; // `engine` with projectM, else null.
+  shell::EngineSwitch* engine_switch = nullptr; // `engine` with projectM, else null.
 
   // The engine drawing now.
   [[nodiscard]] EngineKind shown_engine() const {
@@ -437,33 +437,33 @@ struct App {
   SDL_GLContext gl = nullptr;
 
   SharedAudioSource audio;
-  desktop::DemoAudioSource demo_audio{&audio};
+  shell::DemoAudioSource demo_audio{&audio};
   std::uint64_t seen_permission_seq = 0;
   AndroidCaptureMode seen_capture_mode = AndroidCaptureMode::None;
   std::optional<spectrae::adapters::media_android::AndroidMediaControl> media;
-  desktop::DesktopController controller{true};
+  shell::Controller controller{true};
   android::TouchTracker touch;
 
   android::PackExtractResult pack;
-  std::unique_ptr<desktop::BackgroundImages> thumbnails; // Null without a pack.
+  std::unique_ptr<shell::BackgroundImages> thumbnails; // Null without a pack.
   std::filesystem::path preferences_path;
   std::filesystem::path imported_dir;
-  std::unique_ptr<desktop::PreferencesKeeper> preferences; // Outlives every engine stack.
-  std::unique_ptr<desktop::VisualTransfers> transfers;     // Created by start_transfers().
-  std::unique_ptr<desktop::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
+  std::unique_ptr<shell::PreferencesKeeper> preferences; // Outlives every engine stack.
+  std::unique_ptr<shell::VisualTransfers> transfers;     // Created by start_transfers().
+  std::unique_ptr<shell::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
   bool has_active_engine = false;
   EngineKind active_engine = EngineKind::Native;
   std::uint64_t prior_engine_switches = 0; // Of the stacks freed so far, like the next one.
   std::uint64_t prior_presets_loaded = 0;
 
-  desktop::EngineWork engine_work; // Of every engine stack, for the selftest.
-  android::FrameWork frame_work;   // Of the frame being rendered, for the selftest.
+  shell::EngineWork engine_work; // Of every engine stack, for the selftest.
+  android::FrameWork frame_work; // Of the frame being rendered, for the selftest.
 
   // GL objects: built and destroyed with the context current. Only one engine stack exists at a
   // time, except while a failed projectM one is replaced.
-  std::unique_ptr<desktop::GlOverlayRenderer> overlay;
-  std::unique_ptr<desktop::GpuFrameTimer> gpu_timer;
-  std::unique_ptr<desktop::ThumbnailCapturer> thumbnail_capturer;
+  std::unique_ptr<shell::GlOverlayRenderer> overlay;
+  std::unique_ptr<shell::GpuFrameTimer> gpu_timer;
+  std::unique_ptr<shell::ThumbnailCapturer> thumbnail_capturer;
   std::unique_ptr<spectrae::adapters::render_gl::OffscreenFramebuffer> internal;
   std::unique_ptr<EnginePipeline> projectm;
   std::unique_ptr<EnginePipeline> native;
@@ -476,7 +476,7 @@ struct App {
   bool context_lost = false;
 
   // Governor input for the next tick: never measured with glFinish, which would stall the GPU.
-  desktop::FrameCostTracker frame_cost;
+  shell::FrameCostTracker frame_cost;
   double frame_cost_ms = 0.0;
   std::uint64_t last_frame_ns = 0;
   std::uint64_t last_present_ns = 0; // When the last swap returned.
@@ -589,7 +589,7 @@ void prepare_preset_pack(App& app) {
     }
     thumb_dirs.push_back(app.pack.pack_dir);
     app.thumbnails =
-        std::make_unique<desktop::BackgroundImages>(desktop::image_files_in(std::move(thumb_dirs)));
+        std::make_unique<shell::BackgroundImages>(shell::image_files_in(std::move(thumb_dirs)));
     SDL_Log("spectrae: preset pack %s (%s, %zu files) at %s", app.pack.version.c_str(),
             app.pack.extracted ? "extracted" : "cached", app.pack.files_written,
             app.pack.pack_dir.c_str());
@@ -601,7 +601,7 @@ void prepare_preset_pack(App& app) {
 
 void start_transfers(App& app) {
   // Selftest runs never read or write preferences.json.
-  app.preferences = std::make_unique<desktop::PreferencesKeeper>(
+  app.preferences = std::make_unique<shell::PreferencesKeeper>(
       app.selftest ? std::filesystem::path{} : app.preferences_path);
   std::vector<std::filesystem::path> texture_dirs;
   if (!app.pack.textures_dir.empty()) {
@@ -610,8 +610,8 @@ void start_transfers(App& app) {
   if (!app.imported_dir.empty()) {
     texture_dirs.push_back(app.imported_dir / "textures");
   }
-  app.transfers = std::make_unique<desktop::VisualTransfers>(app.imported_dir, *app.preferences,
-                                                             std::move(texture_dirs));
+  app.transfers = std::make_unique<shell::VisualTransfers>(app.imported_dir, *app.preferences,
+                                                           std::move(texture_dirs));
 }
 
 // settings.json next to preferences.json. Selftest runs never read or write it.
@@ -621,7 +621,7 @@ void load_settings(App& app) {
     store = std::make_unique<spectrae::adapters::settings_json::SettingsJsonStore>(
         app.preferences_path.parent_path() / "settings.json");
   }
-  app.keeper = std::make_unique<desktop::SettingsKeeper>(std::move(store));
+  app.keeper = std::make_unique<shell::SettingsKeeper>(std::move(store));
   app.controller.set_settings(app.keeper->settings());
 }
 
@@ -640,7 +640,7 @@ void flush_settings(App& app) {
 spectrae::app::DirectorConfig director_config(const App& app, std::uint64_t seed) {
   spectrae::app::DirectorConfig config;
   config.seed = seed;
-  config.last_resort_id = desktop::kSpectrumBarsId;
+  config.last_resort_id = shell::kSpectrumBarsId;
   // Dense screens (the SM-F966B main display is 4.3 MP) start below full scale, so the first
   // frames do not miss vsync before the governor steps down.
   config.governor.initial_scale = spectrae::app::initial_scale_for_output(app.width, app.height);
@@ -663,13 +663,13 @@ bool start_native_pipeline(App& app) {
         std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
             nullptr, std::filesystem::path{},
             app.selftest ? std::filesystem::path{} : app.preferences_path,
-            desktop::native_builtin_presets()));
-    pipeline->engine = std::make_unique<desktop::MeteredEngine>(
+            shell::native_builtin_presets()));
+    pipeline->engine = std::make_unique<shell::MeteredEngine>(
         std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>(), app.engine_work);
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
         nullptr, nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
-    desktop::apply_settings(pipeline->session->director(), app.controller.settings());
+    shell::apply_settings(pipeline->session->director(), app.controller.settings());
     if (!pipeline->session->start()) {
       return false;
     }
@@ -706,12 +706,12 @@ bool build_projectm_pipeline(App& app) {
         std::make_unique<spectrae::adapters::preset_manifest::PresetManifestRepository>(
             app.pack.manifest_path, prefs);
     std::unique_ptr<spectrae::ports::IPresetRepository> bundled =
-        std::make_unique<desktop::PathResolvingRepository>(std::move(manifest_repo),
-                                                           app.pack.pack_dir);
+        std::make_unique<shell::PathResolvingRepository>(std::move(manifest_repo),
+                                                         app.pack.pack_dir);
     pipeline->repository = app.preferences->wrap(
         std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
             std::move(bundled), app.selftest ? std::filesystem::path{} : app.imported_dir, prefs,
-            std::vector{desktop::spectrum_bars_preset()}));
+            std::vector{shell::spectrum_bars_preset()}));
 
     spectrae::adapters::engine_projectm::ProjectMConfig pm_config;
     pm_config.rng_seed = static_cast<std::uint32_t>(seed);
@@ -726,15 +726,15 @@ bool build_projectm_pipeline(App& app) {
                   static_cast<int>(preset.size()), preset.data(), static_cast<int>(reason.size()),
                   reason.data());
     };
-    auto engine = std::make_unique<desktop::EngineSwitch>(
+    auto engine = std::make_unique<shell::EngineSwitch>(
         std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>(pm_config),
         std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>());
     pipeline->engine_switch = engine.get();
-    pipeline->engine = std::make_unique<desktop::MeteredEngine>(std::move(engine), app.engine_work);
+    pipeline->engine = std::make_unique<shell::MeteredEngine>(std::move(engine), app.engine_work);
     pipeline->session = std::make_unique<spectrae::app::Session>(
         pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
         nullptr, nullptr, director_config(app, seed));
-    desktop::apply_settings(pipeline->session->director(), app.controller.settings());
+    shell::apply_settings(pipeline->session->director(), app.controller.settings());
     spectrae::app::Director& director = pipeline->session->director();
     director.set_on_preset_broken([&app](const spectrae::core::PresetMetadata& preset) {
       const std::string& label = preset.name.empty() ? preset.id : preset.name;
@@ -876,12 +876,12 @@ void refresh_audio_status(App& app) {
   app.controller.set_audio_banner(std::string(source->status_banner()));
 }
 
-void handle_host_request(App& app, desktop::HostRequest request) {
+void handle_host_request(App& app, shell::HostRequest request) {
   switch (request) {
-  case desktop::HostRequest::RequestAudioPermission:
+  case shell::HostRequest::RequestAudioPermission:
     call_activity_void("requestAudioPermission");
     break;
-  case desktop::HostRequest::StartDemoBeat:
+  case shell::HostRequest::StartDemoBeat:
     app.demo_audio.set_demo(true);
     // The microphone does not record behind the demo beat.
     if (AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
@@ -890,40 +890,40 @@ void handle_host_request(App& app, desktop::HostRequest request) {
     }
     refresh_audio_status(app);
     break;
-  case desktop::HostRequest::AllowAudioAccess:
+  case shell::HostRequest::AllowAudioAccess:
     call_activity_void("allowAudioAccess");
     break;
-  case desktop::HostRequest::UseDevice:
+  case shell::HostRequest::UseDevice:
     app.demo_audio.set_demo(false);
     call_activity_void("useDevice");
     refresh_audio_status(app);
     break;
-  case desktop::HostRequest::UseMicrophone:
+  case shell::HostRequest::UseMicrophone:
     app.demo_audio.set_demo(false);
     call_activity_void("useMicrophone");
     refresh_audio_status(app);
     break;
-  case desktop::HostRequest::LeaveDemoBeat:
+  case shell::HostRequest::LeaveDemoBeat:
     app.demo_audio.set_demo(false);
     refresh_audio_status(app);
     break;
-  case desktop::HostRequest::ImportVisuals:
+  case shell::HostRequest::ImportVisuals:
     call_activity_void("openImportPicker");
     break;
-  case desktop::HostRequest::ExportLiked:
+  case shell::HostRequest::ExportLiked:
     call_activity_void("openExportPicker");
     break;
-  case desktop::HostRequest::OpenSourceCode:
-  case desktop::HostRequest::OpenPrivacyPolicy:
-    if (!SDL_OpenURL(request == desktop::HostRequest::OpenSourceCode
+  case shell::HostRequest::OpenSourceCode:
+  case shell::HostRequest::OpenPrivacyPolicy:
+    if (!SDL_OpenURL(request == shell::HostRequest::OpenSourceCode
                          ? spectrae::ui::kSourceUrl.data()
                          : spectrae::ui::kPrivacyPolicyUrl.data())) {
       app.controller.show_status_message(spectrae::ui::words::kNoBrowser);
     }
     break;
-  case desktop::HostRequest::None:
-  case desktop::HostRequest::Quit:
-  case desktop::HostRequest::ApplyFullscreen:
+  case shell::HostRequest::None:
+  case shell::HostRequest::Quit:
+  case shell::HostRequest::ApplyFullscreen:
     break;
   }
 }
@@ -957,7 +957,7 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
   const auto log_warning = [](const std::string& text) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s", text.c_str());
   };
-  if (!desktop::tick_with_recovery(app.session(), output, app.frame_cost_ms, log_warning)) {
+  if (!shell::tick_with_recovery(app.session(), output, app.frame_cost_ms, log_warning)) {
     log_warning("falling back to NativeShaderEngine until the next start");
     fall_back_to_native(app);
     app.session().tick(output);
@@ -966,15 +966,15 @@ void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
 
 void draw_overlay(App& app) {
   const auto start = std::chrono::steady_clock::now();
-  const desktop::GlOverlayRenderer::Stats before = app.overlay->stats();
+  const shell::GlOverlayRenderer::Stats before = app.overlay->stats();
   const std::uint64_t decoded_before = app.thumbnails ? app.thumbnails->decoded() : 0U;
   app.overlay->set_frame({0, app.width, app.height}, app.controller.revision());
   app.overlay->render_overlay(app.controller.state(), app.controller.viewport(),
                               app.controller.input_mode());
-  const desktop::GlOverlayRenderer::Stats& after = app.overlay->stats();
+  const shell::GlOverlayRenderer::Stats& after = app.overlay->stats();
   android::FrameWork& work = app.frame_work;
   work.upload_ms = after.image_upload_ms - before.image_upload_ms;
-  work.overlay_ms = desktop::elapsed_ms(start) - work.upload_ms;
+  work.overlay_ms = shell::elapsed_ms(start) - work.upload_ms;
   work.image_uploads = after.image_uploads - before.image_uploads;
   work.images_decoded = app.thumbnails ? app.thumbnails->decoded() - decoded_before : 0U;
   if (after.atlas_overflows > before.atlas_overflows) {
@@ -985,10 +985,10 @@ void draw_overlay(App& app) {
 
 // Everything that needs only the context and the viewport; the engines come after it.
 void create_gl_objects(App& app) {
-  app.overlay = std::make_unique<desktop::GlOverlayRenderer>(app.thumbnails.get());
-  app.gpu_timer = std::make_unique<desktop::GpuFrameTimer>();
+  app.overlay = std::make_unique<shell::GlOverlayRenderer>(app.thumbnails.get());
+  app.gpu_timer = std::make_unique<shell::GpuFrameTimer>();
   if (!app.selftest && !app.imported_dir.empty()) {
-    app.thumbnail_capturer = std::make_unique<desktop::ThumbnailCapturer>(app.imported_dir);
+    app.thumbnail_capturer = std::make_unique<shell::ThumbnailCapturer>(app.imported_dir);
   }
   app.internal =
       std::make_unique<spectrae::adapters::render_gl::OffscreenFramebuffer>(app.width, app.height);
@@ -1047,12 +1047,11 @@ void render_visual(App& app, double dt) {
       }
     }
   }
-  desktop::GlCompositor::blit(target.framebuffer, dims.width, dims.height, 0, app.width,
-                              app.height);
+  shell::GlCompositor::blit(target.framebuffer, dims.width, dims.height, 0, app.width, app.height);
   if (app.selftest) {
     const auto start = std::chrono::steady_clock::now();
     if (app.selftest->sample(app.width, app.height)) {
-      app.frame_work.probe_ms = desktop::elapsed_ms(start);
+      app.frame_work.probe_ms = shell::elapsed_ms(start);
     }
   }
   if (app.controller.state().has_content()) {
@@ -1113,7 +1112,7 @@ void run_transfers(App& app) {
 
 SDL_AppResult render_frame(App& app) {
   const auto frame_start = std::chrono::steady_clock::now();
-  const desktop::EngineWork engine_before = app.engine_work;
+  const shell::EngineWork engine_before = app.engine_work;
   app.frame_work = {};
   if (app.context_lost) {
     app.context_lost = false;
@@ -1124,7 +1123,7 @@ SDL_AppResult render_frame(App& app) {
     const double load_ms_before = app.engine_work.load_ms;
     app.selftest->test().before_frame(app.controller);
     app.frame_work.input_ms =
-        desktop::elapsed_ms(input_start) - (app.engine_work.load_ms - load_ms_before);
+        shell::elapsed_ms(input_start) - (app.engine_work.load_ms - load_ms_before);
   }
 
   const std::uint64_t now = SDL_GetTicksNS();
@@ -1156,7 +1155,7 @@ SDL_AppResult render_frame(App& app) {
     refresh_audio_status(app);
   }
   if (!app.selftest) {
-    for (const desktop::HostRequest request : g_accessibility.apply_actions(app.controller)) {
+    for (const shell::HostRequest request : g_accessibility.apply_actions(app.controller)) {
       handle_host_request(app, request);
     }
   }
@@ -1190,12 +1189,12 @@ SDL_AppResult render_frame(App& app) {
   } else {
     render_visual(app, dt);
   }
-  app.frame_work.cpu_ms = desktop::elapsed_ms(frame_start);
+  app.frame_work.cpu_ms = shell::elapsed_ms(frame_start);
   const auto swap_start = std::chrono::steady_clock::now();
   if (!SDL_GL_SwapWindow(app.window)) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: SDL_GL_SwapWindow: %s", SDL_GetError());
   }
-  app.frame_work.swap_ms = desktop::elapsed_ms(swap_start);
+  app.frame_work.swap_ms = shell::elapsed_ms(swap_start);
   // Swap to swap, so that the work of this frame is inside its own interval, and unclamped: a stall
   // is what the selftest has to see.
   const std::uint64_t presented = SDL_GetTicksNS();
@@ -1448,9 +1447,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     with_activity([&app](JNIEnv* env, jobject activity) {
       app->controller.set_media_control(&app->media.emplace(env, activity));
     });
-    app->controller.set_language(desktop::system_language());
+    app->controller.set_language(shell::system_language());
     load_settings(*app);
-    app->controller.set_app_info(desktop::load_app_info(
+    app->controller.set_app_info(shell::load_app_info(
         [](std::string_view name) { return read_apk_asset("licenses/" + std::string(name)); }));
     if (!app->selftest) {
       app->controller.set_no_sound_enabled(true);
@@ -1494,7 +1493,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
 
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
   App& app = *static_cast<App*>(appstate);
-  desktop::HostRequest request = desktop::HostRequest::None;
+  shell::HostRequest request = shell::HostRequest::None;
   // Stray input must not change what a selftest run renders.
   if (app.selftest &&
       (event->type == SDL_EVENT_FINGER_DOWN || event->type == SDL_EVENT_FINGER_UP ||
@@ -1519,7 +1518,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.discard_frame_cost();
     break;
   case SDL_EVENT_LOCALE_CHANGED:
-    app.controller.set_language(desktop::system_language());
+    app.controller.set_language(shell::system_language());
     break;
   case SDL_EVENT_WINDOW_FOCUS_GAINED:
     // The font size can change under the app, from the quick settings or in split screen.
@@ -1568,14 +1567,14 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
       request = press.request;
     } else if (event->key.key == SDLK_AC_BACK || event->key.key == SDLK_ESCAPE) {
       // Back closes the sheet, then hides the controls, then leaves the app.
-      request = app.controller.handle_key(desktop::Key::Escape);
+      request = app.controller.handle_key(shell::Key::Escape);
     }
     break;
   default:
     break;
   }
   handle_host_request(app, request);
-  return request == desktop::HostRequest::Quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+  return request == shell::HostRequest::Quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppIterate(void* appstate) {

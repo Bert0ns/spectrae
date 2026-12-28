@@ -1,6 +1,6 @@
-#include "hosts/desktop/gl_compositor.hpp"
+#include "shell/gl_compositor.hpp"
 
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include "spectrae_gl/gl.hpp"
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 namespace {
 
 void check_gl(const char* what) {
@@ -178,4 +178,4 @@ std::optional<double> GpuFrameTimer::poll() {
   return latest;
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

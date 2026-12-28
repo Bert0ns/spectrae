@@ -25,6 +25,7 @@ class ProblemsTest(unittest.TestCase):
         for subject in (
             "docs: a",
             "feat(ui)!: drop the old sheet",
+            "refactor(shell): split the controller",
             "docs: " + "a" * 66,  # 72 characters.
             "Merge branch 'master' into topic",
             'Revert "feat(ui): Something long"',

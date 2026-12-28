@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // A fixed, read-only preset list (the built-in native presets or the MilkDrop fixtures).
 class BuiltinPresetRepository final : public ports::IPresetRepository {
@@ -333,4 +333,4 @@ struct WindowReport {
 
 [[nodiscard]] std::string window_json(const WindowReport& report);
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

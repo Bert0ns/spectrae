@@ -1,10 +1,10 @@
-#include "hosts/desktop/visual_recovery.hpp"
+#include "shell/visual_recovery.hpp"
 
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include <exception>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 bool tick_with_recovery(app::Session& session, const ports::RenderTarget& target,
                         double frame_cost_ms, void (*log_warning)(const std::string& text)) {
@@ -41,4 +41,4 @@ bool tick_with_recovery(app::Session& session, const ports::RenderTarget& target
   return false;
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

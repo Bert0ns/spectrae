@@ -3,7 +3,7 @@
 namespace spectrae::hosts::android {
 namespace {
 
-using desktop::Key;
+using shell::Key;
 
 constexpr float kTvHeightDp = 720.0F;
 
@@ -76,7 +76,7 @@ bool is_player_key(std::int32_t key_code) {
          key_code == kMediaPause;
 }
 
-TvPress press_tv_key(desktop::DesktopController& controller, std::int32_t key_code, bool repeat) {
+TvPress press_tv_key(shell::Controller& controller, std::int32_t key_code, bool repeat) {
   if (is_player_key(key_code)) {
     return {.player_key = repeat ? std::nullopt : std::optional(key_code)};
   }

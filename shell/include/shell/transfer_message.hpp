@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // What the user reads after an import: "Added 12 visuals. 2 could not be read".
 [[nodiscard]] std::string import_message(const adapters::preset_manifest::ImportResult& result,
@@ -15,4 +15,4 @@ namespace spectrae::hosts::desktop {
 [[nodiscard]] std::string export_message(const adapters::preset_manifest::ExportResult& result,
                                          ui::Language language);
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

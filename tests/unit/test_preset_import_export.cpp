@@ -4,10 +4,10 @@
 #include "app/director.hpp"
 #include "core/preset_catalog.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/transfer_message.hpp"
 #include "ports/i_visualizer_engine.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
+#include "shell/transfer_message.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <miniz.h>
@@ -212,7 +212,7 @@ TEST_CASE("preset import: valid .milk file, Flow mood, empty thumbnail, duplicat
   CHECK(first.added == 1U);
   CHECK(first.duplicates == 0U);
   CHECK(first.failed == 0U);
-  CHECK(hosts::desktop::import_message(first, ui::Language::English) == "Added 1 visual");
+  CHECK(shell::import_message(first, ui::Language::English) == "Added 1 visual");
 
   const std::vector<core::PresetMetadata> loaded = load_imported_presets(imported_dir);
   REQUIRE(loaded.size() == 1U);
@@ -232,7 +232,7 @@ TEST_CASE("preset import: valid .milk file, Flow mood, empty thumbnail, duplicat
   CHECK(second.added == 0U);
   CHECK(second.duplicates == 1U);
   CHECK(second.failed == 0U);
-  CHECK(hosts::desktop::import_message(second, ui::Language::English) == "Already in library");
+  CHECK(shell::import_message(second, ui::Language::English) == "Already in library");
   CHECK(load_imported_presets(imported_dir).size() == 1U);
 }
 
@@ -253,7 +253,7 @@ TEST_CASE("preset import: valid .zip with presets and projectM textures", "[impo
   CHECK(res.added == 2U);
   CHECK(res.textures_added == 1U);
   CHECK(res.failed == 0U);
-  CHECK(hosts::desktop::import_message(res, ui::Language::English) == "Added 2 visuals");
+  CHECK(shell::import_message(res, ui::Language::English) == "Added 2 visuals");
   CHECK(fs::is_regular_file(imported_dir / "textures" / "clouds.jpg"));
 }
 
@@ -332,7 +332,7 @@ TEST_CASE("preset import: rejects hostile zip bomb, path traversal, symlink, and
     const ImportResult res = import_preset_bytes(imported_dir, "mixed.zip", zip_bytes);
     CHECK(res.added == 1U);
     CHECK(res.failed == 4U);
-    CHECK(hosts::desktop::import_message(res, ui::Language::English) ==
+    CHECK(shell::import_message(res, ui::Language::English) ==
           "Added 1 visual. 4 could not be read");
   }
 
@@ -386,7 +386,7 @@ TEST_CASE("preset export liked then re-import without loss", "[import][export]")
   REQUIRE(exp.ok);
   CHECK(exp.presets_exported == 1U);
   CHECK(exp.textures_exported == 1U);
-  CHECK(hosts::desktop::export_message(exp, ui::Language::English) == "Exported 1 visual");
+  CHECK(shell::export_message(exp, ui::Language::English) == "Exported 1 visual");
 
   // Re-import into a fresh imported directory and verify lossless metadata + texture.
   const fs::path dest_imported = tmp.path / "dest_imported";
@@ -453,8 +453,7 @@ TEST_CASE("preset export enforces ImportLimits and reports skipped presets", "[i
   REQUIRE(exp.ok);
   CHECK(exp.presets_exported == 1U);
   CHECK(exp.presets_skipped == 2U);
-  CHECK(hosts::desktop::export_message(exp, ui::Language::English) ==
-        "Exported 1 visual. 2 skipped");
+  CHECK(shell::export_message(exp, ui::Language::English) == "Exported 1 visual. 2 skipped");
 
   // The exported archive must re-import cleanly under the same limits.
   const fs::path reimport_dir = tmp.path / "reimport";
@@ -683,7 +682,7 @@ TEST_CASE("pack update preserves imports, likes, and hidden state", "[import]") 
   REQUIRE(import_preset_paths(imported_dir, std::span<const fs::path>(&user_milk, 1)).added == 1U);
 
   auto make_repo = [&]() {
-    auto bundled = std::make_unique<hosts::desktop::PathResolvingRepository>(
+    auto bundled = std::make_unique<shell::PathResolvingRepository>(
         std::make_unique<PresetManifestRepository>(pack_dir / "manifest.json", prefs_path),
         pack_dir);
     return CombinedPresetRepository(std::move(bundled), imported_dir, prefs_path);
@@ -731,22 +730,22 @@ TEST_CASE("the combined repository keeps the likes and hides of a built-in visua
   write_bytes(user_milk, kSampleMilkB);
   REQUIRE(import_preset_paths(imported_dir, std::span<const fs::path>(&user_milk, 1)).added == 1U);
   const auto make_repo = [&] {
-    auto bundled = std::make_unique<hosts::desktop::BuiltinPresetRepository>(
+    auto bundled = std::make_unique<shell::BuiltinPresetRepository>(
         std::vector<core::PresetMetadata>{{.id = "pack", .name = "Pack", .path = "pack.milk"}});
     return CombinedPresetRepository(std::move(bundled), imported_dir, tmp.path / "preferences.json",
-                                    {hosts::desktop::spectrum_bars_preset()});
+                                    {shell::spectrum_bars_preset()});
   };
 
   CombinedPresetRepository repo = make_repo();
   auto all = repo.list_presets();
   REQUIRE(all.size() == 3U); // The pack, the built-in ones, then the user's.
   CHECK(all[0].id == "pack");
-  CHECK(all[1].id == hosts::desktop::kSpectrumBarsId);
+  CHECK(all[1].id == shell::kSpectrumBarsId);
   CHECK(all[1].built_in);
   CHECK(all[2].imported);
-  REQUIRE(repo.save_preference(hosts::desktop::kSpectrumBarsId, true, false));
+  REQUIRE(repo.save_preference(shell::kSpectrumBarsId, true, false));
   CHECK(make_repo().list_presets()[1].favorite);
-  REQUIRE(repo.save_preference(hosts::desktop::kSpectrumBarsId, false, true));
+  REQUIRE(repo.save_preference(shell::kSpectrumBarsId, false, true));
   all = make_repo().list_presets();
   CHECK(all[1].banned);
   CHECK_FALSE(all[1].favorite);
@@ -757,7 +756,7 @@ TEST_CASE("an export leaves out the built-in visual without calling it skipped",
   TempDir tmp;
   const fs::path file = tmp.path / "a.milk";
   write_bytes(file, kSampleMilkA);
-  core::PresetMetadata bars = hosts::desktop::spectrum_bars_preset();
+  core::PresetMetadata bars = shell::spectrum_bars_preset();
   bars.favorite = true;
   const std::vector<core::PresetMetadata> catalog{
       bars, {.id = "a", .name = "A", .path = file.string(), .favorite = true}};
@@ -776,12 +775,11 @@ TEST_CASE("desktop CLI parses repeatable --import flags and controller wires Set
   CHECK(parsed.options->import_paths[0] == "a.milk");
   CHECK(parsed.options->import_paths[1] == "pack.zip");
 
-  hosts::desktop::DesktopController controller(true);
+  shell::Controller controller(true);
   controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Settings});
-  CHECK(controller.dispatch(ui::UiAction::ImportVisuals) ==
-        hosts::desktop::HostRequest::ImportVisuals);
+  CHECK(controller.dispatch(ui::UiAction::ImportVisuals) == shell::HostRequest::ImportVisuals);
   // With nothing to export there is no button, and the action opens no dialog.
-  CHECK(controller.dispatch(ui::UiAction::ExportLiked) == hosts::desktop::HostRequest::None);
+  CHECK(controller.dispatch(ui::UiAction::ExportLiked) == shell::HostRequest::None);
   CHECK(controller.state().message == ui::UiMessage::None);
 
   controller.show_status_message("Added 12 visuals. 2 could not be read");
@@ -797,8 +795,7 @@ TEST_CASE("Preset repository wrappers forward preference batches", "[adapters][p
     wrapper = std::make_unique<CombinedPresetRepository>(std::move(inner), fs::path{}, fs::path{});
   }
   SECTION("Path resolving repository") {
-    wrapper =
-        std::make_unique<hosts::desktop::PathResolvingRepository>(std::move(inner), fs::path{});
+    wrapper = std::make_unique<shell::PathResolvingRepository>(std::move(inner), fs::path{});
   }
   std::vector<core::PresetMetadata> batch(2);
   batch[0].id = "liked";

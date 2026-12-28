@@ -1,4 +1,4 @@
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include "core/wav.hpp"
 
@@ -12,7 +12,7 @@
 #include <system_error>
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 std::string json_string(std::string_view text) {
   std::string out = "\"";
@@ -417,4 +417,4 @@ std::string window_json(const WindowReport& report) {
   return os.str();
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

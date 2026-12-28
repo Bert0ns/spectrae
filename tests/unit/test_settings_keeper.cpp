@@ -1,11 +1,11 @@
-#include "hosts/desktop/settings_keeper.hpp"
+#include "shell/settings_keeper.hpp"
 
 #include "app/director.hpp"
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "ports/i_settings_store.hpp"
+#include "shell/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,7 +19,7 @@ namespace spectrae {
 namespace {
 
 using core::UserSettings;
-using hosts::desktop::SettingsKeeper;
+using shell::SettingsKeeper;
 
 // What the store saw. Read it only after flush(), which waits for the background save.
 struct StoreLog {
@@ -139,14 +139,14 @@ TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
   presets[0] = {.id = "calm", .name = "", .path = "calm", .avg_motion = 0.01F};
   presets[1] = {.id = "flow", .name = "", .path = "flow", .avg_motion = 0.03F};
   presets[2] = {.id = "wild", .name = "", .path = "wild", .avg_motion = 0.09F};
-  hosts::desktop::BuiltinPresetRepository repository(presets);
+  shell::BuiltinPresetRepository repository(presets);
   contract::NullVisualizerEngine engine;
   app::Director director(nullptr, &engine, &repository);
 
   UserSettings settings = with_pace(300);
   settings.pool = core::PlaybackPool::Wild;
   settings.bass_reaction_percent = 160;
-  hosts::desktop::apply_settings(director, settings);
+  shell::apply_settings(director, settings);
   CHECK(director.auto_advance_seconds() == 300.0);
   CHECK(director.bass_reaction_percent() == 160);
   director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
@@ -155,7 +155,7 @@ TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
   CHECK(director.presets_loaded() == 1U);
 
   settings.pool = core::PlaybackPool::Liked; // Nothing is liked.
-  hosts::desktop::apply_settings(director, settings);
+  shell::apply_settings(director, settings);
   CHECK(director.pool() == core::PlaybackPool::Wild);
 }
 
@@ -164,7 +164,7 @@ core::PresetMetadata measured(const std::string& id, float motion, float flashes
 }
 
 TEST_CASE("stored flashing filter applies before the first preset", "[desktop][settings]") {
-  hosts::desktop::BuiltinPresetRepository repository(
+  shell::BuiltinPresetRepository repository(
       {measured("calm-strobe", 0.01F, 9.0F), measured("wild", 0.09F, 1.0F)});
   contract::NullVisualizerEngine engine;
   app::Director director(nullptr, &engine, &repository);
@@ -172,19 +172,19 @@ TEST_CASE("stored flashing filter applies before the first preset", "[desktop][s
   UserSettings settings;
   settings.pool = core::PlaybackPool::Calm;
   settings.skip_flashing = true;
-  hosts::desktop::apply_settings(director, settings);
+  shell::apply_settings(director, settings);
   CHECK(director.pool() == core::PlaybackPool::Calm); // Kept for when the filter is turned off.
   director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
   CHECK(engine.loaded_presets() == std::vector<std::string>{"wild"});
 }
 
 TEST_CASE("the flashing filter never empties Spectrum bars", "[desktop][settings]") {
-  hosts::desktop::BuiltinPresetRepository repository(hosts::desktop::native_builtin_presets());
+  shell::BuiltinPresetRepository repository(shell::native_builtin_presets());
   contract::NullVisualizerEngine engine;
   app::Director director(nullptr, &engine, &repository);
   UserSettings settings;
   settings.skip_flashing = true;
-  hosts::desktop::apply_settings(director, settings);
+  shell::apply_settings(director, settings);
   director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
   CHECK(director.current_preset() != nullptr);
 }

@@ -1,7 +1,7 @@
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/visual_recovery.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
+#include "shell/host_support.hpp"
+#include "shell/visual_recovery.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,8 +16,8 @@
 namespace spectrae {
 namespace {
 
-using hosts::desktop::kSpectrumBarsId;
-using hosts::desktop::tick_with_recovery;
+using shell::kSpectrumBarsId;
+using shell::tick_with_recovery;
 
 // Throws in the next `failures` frames.
 class ThrowingEngine final : public ports::IVisualizerEngine {
@@ -85,7 +85,7 @@ struct RecoveryRig {
       std::vector<core::PresetMetadata> presets = {{.id = "a", .name = "A", .path = "a.milk"},
                                                    {.id = "b", .name = "B", .path = "b.milk"},
                                                    {.id = "c", .name = "C", .path = "c.milk"},
-                                                   hosts::desktop::spectrum_bars_preset()})
+                                                   shell::spectrum_bars_preset()})
       : repository(std::move(presets)) {
     warnings().clear();
     session.director().set_on_preset_broken(

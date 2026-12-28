@@ -1,8 +1,8 @@
-#include "hosts/desktop/transfer_message.hpp"
+#include "shell/transfer_message.hpp"
 
 #include "ui/words.hpp"
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 namespace words = ui::words;
 using adapters::preset_manifest::ExportFailure;
@@ -50,4 +50,4 @@ std::string export_message(const adapters::preset_manifest::ExportResult& result
   return text;
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

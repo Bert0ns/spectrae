@@ -1,6 +1,6 @@
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
 #include "hosts/android/pack_extractor.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -86,7 +86,7 @@ TEST_CASE("preset pack extracts once and skips re-extraction when version matche
   CHECK(reads == 5U); // version + file list + 3 files.
 
   // Verify the extracted pack loads through PresetManifestRepository + PathResolvingRepository.
-  spectrae::hosts::desktop::PathResolvingRepository repo(
+  spectrae::shell::PathResolvingRepository repo(
       std::make_unique<spectrae::adapters::preset_manifest::PresetManifestRepository>(
           first.manifest_path, tmp.path / "preferences.json"),
       first.pack_dir);

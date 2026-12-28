@@ -5,7 +5,7 @@
 #include <memory>
 #include <optional>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Presents the engine's internal render; GlOverlayRenderer then draws on top. Needs a current GLES
 // 3.0 or OpenGL 3.3 Core context and holds no GL object.
@@ -52,4 +52,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

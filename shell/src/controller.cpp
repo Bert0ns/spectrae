@@ -1,7 +1,7 @@
-#include "hosts/desktop/desktop_controller.hpp"
+#include "shell/controller.hpp"
 
 #include "core/preset_catalog.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 #include "ui/layout.hpp"
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 namespace {
 
 using ui::UiAction;
@@ -413,12 +413,12 @@ KeyBinding binding_for(Key key) {
   return ui_action(UiAction::ShowOverlay);
 }
 
-DesktopController::DesktopController(bool fullscreen) {
+Controller::Controller(bool fullscreen) {
   state_.fullscreen = fullscreen;
   sync();
 }
 
-void DesktopController::bind_director(app::Director* director) {
+void Controller::bind_director(app::Director* director) {
   if (director != director_) {
     director_ = director;
     forget_visuals();
@@ -434,12 +434,12 @@ void DesktopController::bind_director(app::Director* director) {
   sync();
 }
 
-void DesktopController::set_settings(core::UserSettings settings) {
+void Controller::set_settings(core::UserSettings settings) {
   settings_ = std::move(settings);
   sync();
 }
 
-void DesktopController::show_first_run_if_needed() {
+void Controller::show_first_run_if_needed() {
   if (!settings_.photosensitivity_accepted && state_.screen == UiScreen::None) {
     set_screen(UiScreen::FirstRun);
     sync();
@@ -448,7 +448,7 @@ void DesktopController::show_first_run_if_needed() {
   }
 }
 
-void DesktopController::show_start_hint() {
+void Controller::show_start_hint() {
   if (!viewport_.is_tv || state_.screen != UiScreen::None) {
     return;
   }
@@ -457,7 +457,7 @@ void DesktopController::show_start_hint() {
   sync();
 }
 
-void DesktopController::dismiss_start_hint() {
+void Controller::dismiss_start_hint() {
   if (state_.start_hint) {
     state_.start_hint = false;
     start_hint_left_ = 0.0;
@@ -465,11 +465,11 @@ void DesktopController::dismiss_start_hint() {
   }
 }
 
-void DesktopController::set_no_sound_enabled(bool enabled) {
+void Controller::set_no_sound_enabled(bool enabled) {
   no_sound_enabled_ = enabled;
 }
 
-void DesktopController::set_microphone_supported(bool supported) {
+void Controller::set_microphone_supported(bool supported) {
   if (supported != state_.microphone_supported) {
     state_.microphone_supported = supported;
     ++revision_;
@@ -477,7 +477,7 @@ void DesktopController::set_microphone_supported(bool supported) {
   }
 }
 
-void DesktopController::set_import_supported(bool supported) {
+void Controller::set_import_supported(bool supported) {
   if (supported != state_.import_supported) {
     state_.import_supported = supported;
     ++revision_;
@@ -485,7 +485,7 @@ void DesktopController::set_import_supported(bool supported) {
   }
 }
 
-void DesktopController::set_vsync_in_use(bool in_use) {
+void Controller::set_vsync_in_use(bool in_use) {
   state_.vsync = in_use;
   if (in_use != settings_.vsync && state_.focused_id == "settings_vsync") {
     state_.focused_id = "frame_limit_none"; // The switch goes: the next row takes the focus.
@@ -493,17 +493,17 @@ void DesktopController::set_vsync_in_use(bool in_use) {
   sync();
 }
 
-void DesktopController::set_language(ui::Language language) {
+void Controller::set_language(ui::Language language) {
   state_.language = language;
   sync();
 }
 
-void DesktopController::set_app_info(std::shared_ptr<const ui::AppInfo> info) {
+void Controller::set_app_info(std::shared_ptr<const ui::AppInfo> info) {
   state_.app_info = std::move(info);
   sync();
 }
 
-void DesktopController::set_media_control(ports::IMediaControl* media) {
+void Controller::set_media_control(ports::IMediaControl* media) {
   media_ = media;
   state_.music_controls = media != nullptr;
   state_.music_playing.reset();
@@ -511,7 +511,7 @@ void DesktopController::set_media_control(ports::IMediaControl* media) {
   sync();
 }
 
-void DesktopController::control_music(ports::MediaCommand command) {
+void Controller::control_music(ports::MediaCommand command) {
   if (media_ != nullptr) {
     media_->send(command);
     music_poll_left_ = kMusicPollSeconds;
@@ -519,7 +519,7 @@ void DesktopController::control_music(ports::MediaCommand command) {
 }
 
 // Asks only while the controls can show the answer, and at once when they open.
-void DesktopController::poll_music(double dt_seconds) {
+void Controller::poll_music(double dt_seconds) {
   if (media_ == nullptr || viewport_.is_tv || state_.screen != UiScreen::Controls) {
     music_poll_left_ = 0.0;
     return;
@@ -531,7 +531,7 @@ void DesktopController::poll_music(double dt_seconds) {
   }
 }
 
-void DesktopController::set_audio_permission_granted(bool granted) {
+void Controller::set_audio_permission_granted(bool granted) {
   const bool was_awaiting = std::exchange(awaiting_permission_, false);
   state_.audio_permission_missing = !granted;
   if (!granted && was_awaiting && no_sound_enabled_ && !demo_mode_ &&
@@ -541,14 +541,14 @@ void DesktopController::set_audio_permission_granted(bool granted) {
   sync();
 }
 
-void DesktopController::set_demo_mode(bool enabled) {
+void Controller::set_demo_mode(bool enabled) {
   demo_mode_ = enabled;
   if (enabled) {
     silence_seconds_ = 0.0;
   }
 }
 
-HostRequest DesktopController::exit_demo_mode() {
+HostRequest Controller::exit_demo_mode() {
   if (!demo_mode_) {
     return HostRequest::None;
   }
@@ -558,7 +558,7 @@ HostRequest DesktopController::exit_demo_mode() {
   return HostRequest::LeaveDemoBeat;
 }
 
-HostRequest DesktopController::handle_key(Key key) {
+HostRequest Controller::handle_key(Key key) {
   dismiss_start_hint();
   const std::optional<ui::DPadKey> direction = arrow(key);
   if (direction && state_.screen == UiScreen::Settings &&
@@ -607,14 +607,14 @@ HostRequest DesktopController::handle_key(Key key) {
   return HostRequest::None;
 }
 
-HostRequest DesktopController::go_back() {
+HostRequest Controller::go_back() {
   if (state_.screen == UiScreen::None || state_.screen == UiScreen::FirstRun) {
     return HostRequest::Quit;
   }
   return dispatch(UiAction::CloseScreen);
 }
 
-HostRequest DesktopController::press(std::string_view widget_id) {
+HostRequest Controller::press(std::string_view widget_id) {
   // The next visual is under the finger at once, and Undo brings back only the last one: a double
   // tap must not hide or restore two.
   const auto pressed_twice = [this](UiMessage message) {
@@ -672,7 +672,7 @@ HostRequest DesktopController::press(std::string_view widget_id) {
   return dispatch(UiAction::ShowOverlay);
 }
 
-HostRequest DesktopController::handle_pointer_click(float x, float y) {
+HostRequest Controller::handle_pointer_click(float x, float y) {
   state_.focus_visible = false;
   const ui::LayoutResult current = layout();
   // Later widgets draw on top, so search from the back.
@@ -694,7 +694,7 @@ HostRequest DesktopController::handle_pointer_click(float x, float y) {
   return dispatch(UiAction::ShowOverlay);
 }
 
-HostRequest DesktopController::press_widget(std::string_view widget_id) {
+HostRequest Controller::press_widget(std::string_view widget_id) {
   if (widget_id == "settings_bass_slider") {
     return HostRequest::None;
   }
@@ -702,7 +702,7 @@ HostRequest DesktopController::press_widget(std::string_view widget_id) {
   return press(widget_id);
 }
 
-void DesktopController::focus_widget(std::string_view widget_id) {
+void Controller::focus_widget(std::string_view widget_id) {
   auto_hide_.restart();
   const ui::LayoutResult current = layout();
   const auto found = std::find_if(
@@ -719,7 +719,7 @@ void DesktopController::focus_widget(std::string_view widget_id) {
   sync();
 }
 
-void DesktopController::set_screen_reader_active(bool active) {
+void Controller::set_screen_reader_active(bool active) {
   screen_reader_active_ = active;
   auto_hide_.restart();
   if (active) {
@@ -727,7 +727,7 @@ void DesktopController::set_screen_reader_active(bool active) {
   }
 }
 
-void DesktopController::handle_pointer_motion(float x, float y) {
+void Controller::handle_pointer_motion(float x, float y) {
   auto_hide_.restart();
   pointer_awake_left_ = kCursorSeconds;
   if (input_mode_ != ui::InputMode::Pointer) {
@@ -750,7 +750,7 @@ void DesktopController::handle_pointer_motion(float x, float y) {
   sync();
 }
 
-void DesktopController::hover(std::string id) {
+void Controller::hover(std::string id) {
   if (id == state_.hovered_id) {
     return;
   }
@@ -759,11 +759,11 @@ void DesktopController::hover(std::string id) {
   hover_seconds_ = 0.0;
 }
 
-ui::LayoutResult DesktopController::layout() const {
+ui::LayoutResult Controller::layout() const {
   return ui::compute_layout(state_, viewport_, input_mode_);
 }
 
-bool DesktopController::scroll_library(float delta_y) {
+bool Controller::scroll_library(float delta_y) {
   if (state_.screen != UiScreen::Library || !std::isfinite(delta_y) || delta_y == 0.0F) {
     return false;
   }
@@ -775,7 +775,7 @@ bool DesktopController::scroll_library(float delta_y) {
   return moved;
 }
 
-bool DesktopController::scroll_library_chips(float delta_x) {
+bool Controller::scroll_library_chips(float delta_x) {
   if (state_.screen != UiScreen::Library || !std::isfinite(delta_x) || delta_x == 0.0F) {
     return false;
   }
@@ -788,7 +788,7 @@ bool DesktopController::scroll_library_chips(float delta_x) {
   return moved;
 }
 
-float* DesktopController::list_scroll_offset() {
+float* Controller::list_scroll_offset() {
   switch (state_.screen) {
   case UiScreen::Settings:
     return &state_.settings_scroll_offset;
@@ -803,7 +803,7 @@ float* DesktopController::list_scroll_offset() {
   }
 }
 
-bool DesktopController::scroll_settings(float delta_y) {
+bool Controller::scroll_settings(float delta_y) {
   float* const offset = list_scroll_offset();
   if (offset == nullptr || !std::isfinite(delta_y) || delta_y == 0.0F) {
     return false;
@@ -816,7 +816,7 @@ bool DesktopController::scroll_settings(float delta_y) {
   return moved;
 }
 
-bool DesktopController::is_point_in_settings(float x, float y) const {
+bool Controller::is_point_in_settings(float x, float y) const {
   const ui::SettingsScrollInfo scroll = layout().settings_scroll;
   if (!scroll.open) {
     return false;
@@ -826,7 +826,7 @@ bool DesktopController::is_point_in_settings(float x, float y) const {
          contains(scroll.panel_rect, x, y);
 }
 
-bool DesktopController::is_point_in_settings_slider(float x, float y) const {
+bool Controller::is_point_in_settings_slider(float x, float y) const {
   if (state_.screen != UiScreen::Settings) {
     return false;
   }
@@ -836,7 +836,7 @@ bool DesktopController::is_point_in_settings_slider(float x, float y) const {
   return top != current.widgets.rend() && top->id == "settings_bass_slider";
 }
 
-bool DesktopController::set_bass_slider_at(float x) {
+bool Controller::set_bass_slider_at(float x) {
   if (state_.screen != UiScreen::Settings) {
     return false;
   }
@@ -857,15 +857,15 @@ bool DesktopController::set_bass_slider_at(float x) {
   return settings_.bass_reaction_percent != before;
 }
 
-bool DesktopController::is_point_in_library(float x, float y) const {
+bool Controller::is_point_in_library(float x, float y) const {
   return state_.screen == UiScreen::Library && contains(layout().library_scroll.panel_rect, x, y);
 }
 
-bool DesktopController::is_point_in_library_chips(float x, float y) const {
+bool Controller::is_point_in_library_chips(float x, float y) const {
   return state_.screen == UiScreen::Library && contains(layout().library_scroll.chips_rect, x, y);
 }
 
-bool DesktopController::can_pull_drawer(float x, float y) const {
+bool Controller::can_pull_drawer(float x, float y) const {
   const ui::LayoutResult current = layout();
   if (!contains(current.drawer_rect, x, y)) {
     return false;
@@ -878,7 +878,7 @@ bool DesktopController::can_pull_drawer(float x, float y) const {
   return !list.open || y < list.content_rect.y || list.scroll_offset <= 0.0F;
 }
 
-void DesktopController::grab_drawer() {
+void Controller::grab_drawer() {
   if (!ui::is_drawer(state_.screen, viewport_, input_mode_)) {
     return;
   }
@@ -888,7 +888,7 @@ void DesktopController::grab_drawer() {
   pull_drawer(0.0F);
 }
 
-void DesktopController::pull_drawer(float distance) {
+void Controller::pull_drawer(float distance) {
   if (!drawer_pull_ || !(drawer_pull_->distance > 0.0) || !std::isfinite(distance)) {
     return;
   }
@@ -899,7 +899,7 @@ void DesktopController::pull_drawer(float distance) {
   sync();
 }
 
-void DesktopController::release_drawer(bool close) {
+void Controller::release_drawer(bool close) {
   if (!drawer_pull_) {
     return;
   }
@@ -912,7 +912,7 @@ void DesktopController::release_drawer(bool close) {
 }
 
 // From here on the drawer moves by itself again.
-void DesktopController::let_go_of_drawer() {
+void Controller::let_go_of_drawer() {
   if (!std::exchange(drawer_pull_, std::nullopt)) {
     return;
   }
@@ -924,14 +924,14 @@ void DesktopController::let_go_of_drawer() {
   }
 }
 
-bool DesktopController::is_point_on_visual(float x, float y) const {
+bool Controller::is_point_on_visual(float x, float y) const {
   const ui::LayoutResult current = layout();
   return !ui::covers_visual(state_.screen, viewport_) &&
          std::none_of(current.widgets.begin(), current.widgets.end(),
                       [x, y](const ui::WidgetBox& widget) { return hit_widget(widget, x, y); });
 }
 
-void DesktopController::open_screen(UiScreen screen) {
+void Controller::open_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
@@ -948,13 +948,13 @@ void DesktopController::open_screen(UiScreen screen) {
   set_screen(screen);
 }
 
-void DesktopController::remember_focus() {
+void Controller::remember_focus() {
   const bool shown = input_mode_ == ui::InputMode::DPad || state_.focus_visible;
   focus_stack_.push_back(shown && state_.screen != UiScreen::None ? layout().focused_id
                                                                   : std::string());
 }
 
-void DesktopController::restore_focus() {
+void Controller::restore_focus() {
   if (focus_stack_.empty()) {
     return;
   }
@@ -965,7 +965,7 @@ void DesktopController::restore_focus() {
   }
 }
 
-void DesktopController::close_screen() {
+void Controller::close_screen() {
   if (state_.screen == UiScreen::FirstRun) {
     finish_first_run(false);
   } else if (ui::is_sheet(state_.screen)) {
@@ -980,19 +980,19 @@ void DesktopController::close_screen() {
   }
 }
 
-void DesktopController::apply_skip_flashing() {
+void Controller::apply_skip_flashing() {
   if (director_ != nullptr) {
     director_->set_skip_flashing(settings_.skip_flashing);
   }
 }
 
-void DesktopController::apply_bass_reaction() {
+void Controller::apply_bass_reaction() {
   if (director_ != nullptr) {
     director_->set_bass_reaction_percent(settings_.bass_reaction_percent);
   }
 }
 
-void DesktopController::finish_first_run(bool demo) {
+void Controller::finish_first_run(bool demo) {
   settings_.photosensitivity_accepted = true;
   settings_.first_run_done = true;
   if (demo) {
@@ -1008,13 +1008,13 @@ void DesktopController::finish_first_run(bool demo) {
   }
 }
 
-void DesktopController::open_no_sound() {
+void Controller::open_no_sound() {
   no_sound_shown_ = true;
   return_to_ = UiScreen::None;
   set_screen(UiScreen::NoSound);
 }
 
-void DesktopController::set_screen(UiScreen screen) {
+void Controller::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
@@ -1087,7 +1087,7 @@ void DesktopController::set_screen(UiScreen screen) {
   }
 }
 
-void DesktopController::show_message(UiMessage message) {
+void Controller::show_message(UiMessage message) {
   if (message == UiMessage::Liked) {
     heart_left_ = kHeartSeconds;
   }
@@ -1099,7 +1099,7 @@ void DesktopController::show_message(UiMessage message) {
   message_left_ = ui::message_seconds(message);
 }
 
-void DesktopController::clear_message() {
+void Controller::clear_message() {
   message_ = UiMessage::None;
   custom_message_.clear();
   message_left_ = 0.0;
@@ -1115,7 +1115,7 @@ void DesktopController::clear_message() {
   }
 }
 
-void DesktopController::show_status_message(std::string text) {
+void Controller::show_status_message(std::string text) {
   if (text.empty()) {
     return;
   }
@@ -1127,18 +1127,18 @@ void DesktopController::show_status_message(std::string text) {
   sync();
 }
 
-void DesktopController::show_status_message(const ui::Phrase& text) {
+void Controller::show_status_message(const ui::Phrase& text) {
   show_status_message(std::string(text.in(state_.language)));
 }
 
-void DesktopController::set_status_message(std::string text) {
+void Controller::set_status_message(std::string text) {
   custom_message_ = std::move(text);
   ++message_serial_;
   message_ = UiMessage::Custom;
   message_left_ = ui::message_seconds(UiMessage::Custom);
 }
 
-void DesktopController::hide_visual() {
+void Controller::hide_visual() {
   const core::PresetMetadata* current =
       director_ != nullptr ? director_->current_preset() : nullptr;
   if (current == nullptr || current->banned) {
@@ -1157,7 +1157,7 @@ void DesktopController::hide_visual() {
   focus_undo();
 }
 
-void DesktopController::restore_hidden() {
+void Controller::restore_hidden() {
   if (director_ == nullptr) {
     return;
   }
@@ -1181,7 +1181,7 @@ void DesktopController::restore_hidden() {
   focus_undo();
 }
 
-void DesktopController::restore_visual(const std::string& id) {
+void Controller::restore_visual(const std::string& id) {
   const core::PresetMetadata* const preset =
       director_ != nullptr ? director_->catalog().find(id) : nullptr;
   if (preset == nullptr || !preset->banned) {
@@ -1206,13 +1206,13 @@ void DesktopController::restore_visual(const std::string& id) {
 }
 
 // A remote gets to a new Undo at once.
-void DesktopController::focus_undo() {
+void Controller::focus_undo() {
   if (input_mode_ == ui::InputMode::DPad) {
     state_.focused_id = "undo";
   }
 }
 
-void DesktopController::scroll_library_to_current() {
+void Controller::scroll_library_to_current() {
   if (state_.screen != UiScreen::Library) {
     return;
   }
@@ -1239,7 +1239,7 @@ void DesktopController::scroll_library_to_current() {
 
 // The Library opens on the chip of the pool that is playing. A pool whose list is empty (no
 // visual of that mood, nothing liked) opens on All, and so does the TV, whose rows have no chips.
-void DesktopController::open_library_filter() {
+void Controller::open_library_filter() {
   ui::LibraryFilter filter = ui::LibraryFilter::All;
   if (!tv_library() && state_.library_cache != nullptr) {
     const ui::LibraryFilter wanted = ui::library_filter_for_pool(state_.pool);
@@ -1256,7 +1256,7 @@ void DesktopController::open_library_filter() {
   }
 }
 
-void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
+void Controller::reveal_library_chip(ui::LibraryFilter filter) {
   if (state_.screen != UiScreen::Library) {
     return;
   }
@@ -1287,7 +1287,7 @@ void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
   }
 }
 
-void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll) {
+void Controller::reveal_library_focus(const ui::LibraryScrollInfo& scroll) {
   if (const std::optional<std::size_t> target = ui::library_card_index(state_.focused_id)) {
     const float top = static_cast<float>(*target / scroll.columns) * scroll.row_stride;
     const float min_offset = std::max(top + scroll.row_height - scroll.grid_rect.h, 0.0F);
@@ -1299,7 +1299,7 @@ void DesktopController::reveal_library_focus(const ui::LibraryScrollInfo& scroll
   }
 }
 
-void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
+void Controller::reveal_settings_focus(const ui::LayoutResult& current) {
   float* const offset = list_scroll_offset();
   if (offset == nullptr) {
     return;
@@ -1332,12 +1332,12 @@ void DesktopController::reveal_settings_focus(const ui::LayoutResult& current) {
   }
 }
 
-void DesktopController::rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts) {
+void Controller::rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts) {
   state_.library_cache =
       ui::build_library_cache(state_.visuals, state_.library_filter, known_counts);
 }
 
-void DesktopController::move_focus(ui::DPadKey direction) {
+void Controller::move_focus(ui::DPadKey direction) {
   auto_hide_.restart();
   const ui::LayoutResult current = layout();
   const std::optional<std::size_t> card = ui::library_card_index(current.focused_id);
@@ -1366,7 +1366,7 @@ void DesktopController::move_focus(ui::DPadKey direction) {
 }
 
 // The rows remember where the focus was and keep it in view, so the next layout starts from there.
-void DesktopController::settle_tv_library() {
+void Controller::settle_tv_library() {
   if (!tv_library()) {
     return;
   }
@@ -1382,7 +1382,7 @@ void DesktopController::settle_tv_library() {
   }
 }
 
-void DesktopController::focus_next() {
+void Controller::focus_next() {
   auto_hide_.restart();
   const ui::LayoutResult current = layout();
   std::vector<std::string_view> ids;
@@ -1406,7 +1406,7 @@ void DesktopController::focus_next() {
   sync();
 }
 
-HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs& args) {
+HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) {
   if (state_.screen == UiScreen::FirstRun && action != UiAction::CloseScreen &&
       action != UiAction::ToggleFullscreen && action != UiAction::ToggleSkipFlashing &&
       action != UiAction::AcceptFirstRun && action != UiAction::StartDemoBeat) {
@@ -1633,7 +1633,7 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
   return request;
 }
 
-void DesktopController::leave_behind(ui::Surface surface) {
+void Controller::leave_behind(ui::Surface surface) {
   if (viewport_.reduced_motion || surface == ui::kStill || motions_[surface].value <= 0.0) {
     return;
   }
@@ -1646,7 +1646,7 @@ void DesktopController::leave_behind(ui::Surface surface) {
   }
 }
 
-float DesktopController::replace_drawers(UiScreen next) {
+float Controller::replace_drawers(UiScreen next) {
   if (viewport_.reduced_motion) {
     return 0.0F;
   }
@@ -1672,7 +1672,7 @@ float DesktopController::replace_drawers(UiScreen next) {
 }
 
 // What is leaving was drawn for another viewport: everything is at its end at once.
-void DesktopController::drop_motion() {
+void Controller::drop_motion() {
   drawer_pull_.reset();
   state_.leaving = {};
   for (Motion& motion : motions_) {
@@ -1682,7 +1682,7 @@ void DesktopController::drop_motion() {
 }
 
 // Eases every surface out to its place, or out of sight, always from where it is now.
-void DesktopController::advance_motion(double dt_seconds) {
+void Controller::advance_motion(double dt_seconds) {
   const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kMotionSeconds;
   const std::size_t panel = ui::panel_surface(state_.screen);
   const std::size_t message = ui::message_surface(state_.screen);
@@ -1704,7 +1704,7 @@ void DesktopController::advance_motion(double dt_seconds) {
   }
 }
 
-void DesktopController::tick(double dt_seconds) {
+void Controller::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
       auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(message_) ||
@@ -1749,7 +1749,7 @@ void DesktopController::tick(double dt_seconds) {
   sync();
 }
 
-void DesktopController::set_viewport(const ui::Viewport& viewport) {
+void Controller::set_viewport(const ui::Viewport& viewport) {
   const bool changed = viewport.width != viewport_.width || viewport.height != viewport_.height ||
                        viewport.density_scale != viewport_.density_scale ||
                        viewport.text_scale != viewport_.text_scale ||
@@ -1804,28 +1804,28 @@ void DesktopController::set_viewport(const ui::Viewport& viewport) {
   }
 }
 
-void DesktopController::set_input_mode(ui::InputMode mode) {
+void Controller::set_input_mode(ui::InputMode mode) {
   if (mode != input_mode_) {
     input_mode_ = mode;
     ++revision_;
   }
 }
 
-void DesktopController::set_fullscreen(bool fullscreen) {
+void Controller::set_fullscreen(bool fullscreen) {
   state_.fullscreen = fullscreen;
 }
 
-void DesktopController::set_audio_label(std::string label) {
+void Controller::set_audio_label(std::string label) {
   state_.audio_source_label = std::move(label);
   sync();
 }
 
-void DesktopController::set_audio_banner(std::string banner) {
+void Controller::set_audio_banner(std::string banner) {
   state_.audio_status_banner = std::move(banner);
   sync();
 }
 
-void DesktopController::set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices) {
+void Controller::set_audio_output_devices(std::vector<ui::AudioDeviceOption> devices) {
   state_.audio_output_devices = std::move(devices);
   if (state_.screen == UiScreen::SoundSource) {
     // A shorter list may end above the old offset, or drop the row that had the focus.
@@ -1839,7 +1839,7 @@ void DesktopController::set_audio_output_devices(std::vector<ui::AudioDeviceOpti
   sync();
 }
 
-void DesktopController::set_frame_stats(float fps, float internal_scale) {
+void Controller::set_frame_stats(float fps, float internal_scale) {
   // Kept at the precision the performance readout prints ("120 fps, scale 1.00"), so jitter below
   // it never bumps the revision and re-rasterizes an overlay that would look the same.
   state_.fps = std::round(fps);
@@ -1848,7 +1848,7 @@ void DesktopController::set_frame_stats(float fps, float internal_scale) {
 }
 
 // The listed director changed: its ids mean nothing to the next one.
-void DesktopController::forget_visuals() {
+void Controller::forget_visuals() {
   const bool had_visuals = !state_.visuals.empty() || state_.library_cache != nullptr;
   state_.visuals.clear();
   state_.library_cache.reset();
@@ -1866,7 +1866,7 @@ void DesktopController::forget_visuals() {
   }
 }
 
-void DesktopController::refresh_visuals() {
+void Controller::refresh_visuals() {
   // All playable visuals and the hidden ones in stable catalog order, so switching between them
   // never reorders rows or resets the user's scroll position.
   const app::Director* const source = director_;
@@ -1905,7 +1905,7 @@ void DesktopController::refresh_visuals() {
   }
 }
 
-void DesktopController::project_playback() {
+void Controller::project_playback() {
   const core::PresetMetadata* current = nullptr;
   state_.locked = false;
   state_.seconds_left.reset();
@@ -1952,7 +1952,7 @@ void DesktopController::project_playback() {
   state_.interval_seconds = settings_.auto_advance_seconds;
 }
 
-void DesktopController::sync() {
+void Controller::sync() {
   if (message_ == UiMessage::None && !pending_status_.empty()) {
     set_status_message(std::exchange(pending_status_, {}));
   }
@@ -2002,4 +2002,4 @@ void DesktopController::sync() {
   }
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

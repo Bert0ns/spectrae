@@ -12,8 +12,8 @@ The app is shown in English and Italian on Android, Windows, and Linux. The UI i
 
 1. **Every text is a `ui::Phrase{"English", "Italian"}` in `ui/include/ui/words.hpp`.** Its constructor is `consteval`: an empty text, different placeholders in the two languages, or a character that the fonts lack does not compile. A `CountedPhrase` holds the form for one and for any other number.
 2. **A text is a whole sentence with numbered placeholders** (`{0}`), never glued from pieces, because the word order and agreement differ.
-3. **The language is state:** `UiState::language`, English by default. The host reads the system's first preferred language (`SDL_GetPreferredLocales`) at start and again on `SDL_EVENT_LOCALE_CHANGED`, and hands it to `DesktopController::set_language()`. Any Italian gives Italian, anything else English. There is no setting.
-4. **`core/`, `app/`, and `adapters/` know no language.** They return results and reasons; `ui/` and `hosts/` choose the words. Widget ids, settings, logs, command-line output, and reports stay the same in every language.
+3. **The language is state:** `UiState::language`, English by default. The host reads the system's first preferred language (`SDL_GetPreferredLocales`) at start and again on `SDL_EVENT_LOCALE_CHANGED`, and hands it to `Controller::set_language()`. Any Italian gives Italian, anything else English. There is no setting.
+4. **`core/`, `app/`, and `adapters/` know no language.** They return results and reasons; `ui/`, `shell/`, and `hosts/` choose the words. Widget ids, settings, logs, command-line output, and reports stay the same in every language.
 5. **The few texts Android itself shows** (the shortcuts and one toast) are string resources, in `res/values` and `res/values-it`.
 
 ## Alternatives

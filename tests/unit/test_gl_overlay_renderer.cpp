@@ -2,10 +2,10 @@
 #include "adapters/render_gl/image_buffer.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "app/session.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/gl_overlay_renderer.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "ports/i_clock.hpp"
+#include "shell/controller.hpp"
+#include "shell/gl_overlay_renderer.hpp"
+#include "shell/host_support.hpp"
 #include "spectrae_gl/gl.hpp"
 #include "ui/layout.hpp"
 #include "ui/scene_registry.hpp"
@@ -37,7 +37,7 @@ using adapters::render_gl::HeadlessEglContext;
 using adapters::render_gl::HeadlessGlApi;
 using adapters::render_gl::ImageBuffer;
 using adapters::render_gl::OffscreenFramebuffer;
-using hosts::desktop::GlOverlayRenderer;
+using shell::GlOverlayRenderer;
 using ui::ColorRgba;
 using ui::DrawArcCmd;
 using ui::DrawIconCmd;
@@ -389,12 +389,12 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
   constexpr double kFrame = 1.0 / 120.0;
   ports::FixedClock clock(kFrame);
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(
+  shell::BuiltinPresetRepository repository(
       {{.id = "a", .name = "Sphere", .path = "a", .tier = core::PresetTier::TvSafe}});
   app::Session session(clock, nullptr, &engine, &repository);
   session.start();
   session.tick({0, 64, 64});
-  hosts::desktop::DesktopController controller;
+  shell::Controller controller;
   const ui::Viewport viewport = ui::mobile_viewport();
   controller.set_viewport(viewport);
   controller.set_input_mode(ui::InputMode::Touch);
@@ -442,7 +442,7 @@ TEST_CASE(
   const ui::Viewport viewport = GENERATE(Catch::Generators::from_range(ui::default_viewports()));
   const ui::InputMode mode = ui::default_input_mode(viewport);
   INFO(viewport.name);
-  hosts::desktop::DesktopController controller;
+  shell::Controller controller;
   controller.set_viewport(viewport);
   controller.set_input_mode(mode);
   const ui::UiState& state = controller.state();

@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Keys the desktop host reacts to. main.cpp maps SDL keycodes onto these, so the controller and
 // its tests never depend on SDL.
@@ -76,12 +76,12 @@ enum class HostRequest : std::uint8_t {
 // The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
 // decides which screen is open and which message shows, and projects everything into a UiState.
 // Time only comes from tick().
-class DesktopController {
+class Controller {
 public:
   static constexpr double kNoSoundTimeoutSeconds = 10.0;
   static constexpr float kSilenceRmsThreshold = 0.001F;
 
-  explicit DesktopController(bool fullscreen = true);
+  explicit Controller(bool fullscreen = true);
 
   // The director that plays now. Pass null before destroying it. The first one after an update from
   // a version with the Spectrum style opens on Spectrum bars, so call set_settings() before.
@@ -342,4 +342,4 @@ private:
   std::uint64_t revision_ = 0;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

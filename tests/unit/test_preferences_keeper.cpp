@@ -1,10 +1,10 @@
-#include "hosts/desktop/preferences_keeper.hpp"
+#include "shell/preferences_keeper.hpp"
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "app/director.hpp"
 #include "core/preset_catalog.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/user_data.hpp"
+#include "shell/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -26,7 +26,7 @@ namespace spectrae {
 namespace {
 
 namespace fs = std::filesystem;
-using hosts::desktop::PreferencesKeeper;
+using shell::PreferencesKeeper;
 
 struct Storage {
   std::error_code ec;

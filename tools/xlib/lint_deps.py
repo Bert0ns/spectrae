@@ -17,8 +17,23 @@ ALLOWED_DEPS: dict[str, set[str]] = {
     "app": {"core", "ports"},
     "adapters": {"core", "ports"},
     "ui": {"core", "ports"},
+    "shell": {"core", "ports", "app", "adapters", "ui"},
     "tools": {"core", "ports", "app", "adapters", "ui"},
-    "hosts": {"core", "ports", "app", "adapters", "ui"},
+    "hosts": {"core", "ports", "app", "adapters", "ui", "shell"},
+}
+# The only adapters `shell/` may include and link, so that hosts keep choosing the backends.
+SHELL_ADAPTERS = {"preset_manifest"}
+SHELL_ADAPTER_TARGETS = {"adapter_preset_manifest", "gl_api"}
+# Modules whose first subdirectories never include each other, and the rule that says so.
+ISOLATED_PARTS = {"adapters": ("no-cross-adapter", "adapter"), "hosts": ("no-cross-host", "host")}
+# Module of a CMake target, by the first word after `spectrae_`, where the two names differ.
+TARGET_MODULES = {
+    "adapter": "adapters",
+    "audio": "adapters",
+    "media": "adapters",
+    "gl": "adapters",
+    "desktop": "hosts",
+    "android": "hosts",
 }
 TRACKED_MODULES = set(ALLOWED_DEPS.keys())
 CPP_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".mm"}
@@ -146,17 +161,17 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
 
                     if dst_mod == src_mod:
                         if (
-                            src_mod == "adapters"
+                            src_mod in ISOLATED_PARTS
                             and len(inc_parts) > 1
-                            and src_adapter is not None
-                            and inc_parts[1] != src_adapter
+                            and inc_parts[1] != rel.parts[1]
                         ):
+                            rule, kind = ISOLATED_PARTS[src_mod]
                             violations.append(
                                 {
                                     "file": rel.as_posix(),
                                     "line": lineno,
-                                    "rule": "no-cross-adapter",
-                                    "message": f"adapter '{src_adapter}' cannot include '{inc}'",
+                                    "rule": rule,
+                                    "message": f"{kind} '{rel.parts[1]}' cannot include '{inc}'",
                                 }
                             )
                         continue
@@ -168,6 +183,19 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                                 "line": lineno,
                                 "rule": "module-boundary",
                                 "message": f"module '{src_mod}' cannot include '{inc}' (allowed: {sorted(ALLOWED_DEPS[src_mod])})",
+                            }
+                        )
+                    elif (
+                        src_mod == "shell"
+                        and dst_mod == "adapters"
+                        and (len(inc_parts) < 2 or inc_parts[1] not in SHELL_ADAPTERS)
+                    ):
+                        violations.append(
+                            {
+                                "file": rel.as_posix(),
+                                "line": lineno,
+                                "rule": "shell-adapter",
+                                "message": f"shell cannot include '{inc}' (allowed adapters: {sorted(SHELL_ADAPTERS)})",
                             }
                         )
 
@@ -213,12 +241,17 @@ def scan_dependencies(root: Path) -> list[dict[str, Any]]:
                         # First token in target_link_libraries is the target itself.
                         if idx == 0:
                             continue
-                        dst_mod = tok.split("_", 1)[0]
-                        if dst_mod == "adapter":
-                            dst_mod = "adapters"
-                        if dst_mod not in TRACKED_MODULES or dst_mod == src_mod:
+                        prefix = tok.split("_", 1)[0]
+                        dst_mod = TARGET_MODULES.get(prefix, prefix)
+                        if dst_mod not in TRACKED_MODULES:
                             continue
-                        if dst_mod not in ALLOWED_DEPS[src_mod]:
+                        if dst_mod == src_mod:
+                            forbidden = src_mod == "hosts" and prefix != rel.parts[1]
+                        elif src_mod == "shell" and dst_mod == "adapters":
+                            forbidden = tok not in SHELL_ADAPTER_TARGETS
+                        else:
+                            forbidden = dst_mod not in ALLOWED_DEPS[src_mod]
+                        if forbidden:
                             violations.append(
                                 {
                                     "file": rel.as_posix(),

@@ -1,4 +1,4 @@
-#include "hosts/desktop/background_images.hpp"
+#include "shell/background_images.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,7 +20,7 @@
 namespace spectrae {
 namespace {
 
-using hosts::desktop::BackgroundImages;
+using shell::BackgroundImages;
 using ui::RgbaImage;
 
 RgbaImage tile(std::uint8_t value) {
@@ -72,7 +72,7 @@ TEST_CASE("Pack thumbnails decode to RGBA", "[images]") {
     key = "thumbnails/" + entry.path().filename().string();
   }
   REQUIRE_FALSE(key.empty());
-  BackgroundImages images(hosts::desktop::image_files_in(pack));
+  BackgroundImages images(shell::image_files_in(pack));
   const RgbaImage* image = wait_for(images, key);
   REQUIRE(image != nullptr);
   CHECK(image->width == 400U);
@@ -128,18 +128,18 @@ std::vector<std::uint8_t> make_gray_png(std::uint32_t width) {
 }
 
 TEST_CASE("decode_image rejects dimensions above 2048", "[images]") {
-  const std::optional<RgbaImage> ok = hosts::desktop::decode_image(make_gray_png(2048U));
+  const std::optional<RgbaImage> ok = shell::decode_image(make_gray_png(2048U));
   REQUIRE(ok.has_value());
   CHECK(ok->width == 2048U);
   CHECK(ok->height == 1U);
-  CHECK_FALSE(hosts::desktop::decode_image(make_gray_png(2049U)).has_value());
+  CHECK_FALSE(shell::decode_image(make_gray_png(2049U)).has_value());
 }
 
 TEST_CASE("Broken and missing files are no image", "[images]") {
-  CHECK_FALSE(hosts::desktop::decode_image({}).has_value());
+  CHECK_FALSE(shell::decode_image({}).has_value());
   const std::vector<std::uint8_t> junk(100, 7);
-  CHECK_FALSE(hosts::desktop::decode_image(junk).has_value());
-  CHECK_FALSE(hosts::desktop::image_files_in("no/such/directory")("x.jpg").has_value());
+  CHECK_FALSE(shell::decode_image(junk).has_value());
+  CHECK_FALSE(shell::image_files_in("no/such/directory")("x.jpg").has_value());
 
   std::atomic<int> loads = 0;
   BackgroundImages images([&loads](const std::string& key) -> std::optional<RgbaImage> {

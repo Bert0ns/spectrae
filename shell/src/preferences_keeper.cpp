@@ -1,4 +1,4 @@
-#include "hosts/desktop/preferences_keeper.hpp"
+#include "shell/preferences_keeper.hpp"
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
@@ -10,7 +10,7 @@
 #include <system_error>
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 class PreferencesKeeper::Repository final : public ports::IPresetRepository {
 public:
@@ -145,4 +145,4 @@ PreferencesKeeper::with_stored(std::vector<core::PresetMetadata> presets) {
       .list_presets();
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

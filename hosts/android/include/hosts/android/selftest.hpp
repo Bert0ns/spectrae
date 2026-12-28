@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hosts/desktop/desktop_controller.hpp"
+#include "shell/controller.hpp"
 #include "ui/ui_state.hpp"
 
 #include <array>
@@ -123,7 +123,7 @@ public:
   // Settings, and the library one after the other, pick Spectrum bars there and leave it again
   // (ProjectM -> Native -> ProjectM), and hide the controls. The screen open after the input times
   // the next add_frame().
-  void before_frame(desktop::DesktopController& controller);
+  void before_frame(shell::Controller& controller);
   [[nodiscard]] bool wants_pixel_sample() const;
   // RGBA8 pixels of the visualization, without the overlay.
   void add_pixel_sample(std::span<const std::uint8_t> rgba);

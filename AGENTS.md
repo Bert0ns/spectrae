@@ -12,7 +12,7 @@
 
 1. Define or update the spec, then split it into small GitHub issues with their checks. Work that needs several PRs gets a parent issue labeled `milestone`, with a spec link, work order, sub-issues, and "Done when" criteria. Add later discoveries as sub-issues. Close it only when every criterion holds.
 2. In T3 Code, run each issue in its own top-level thread in a worktree. Reviews can run as delegated tasks.
-3. Run at most 3 implementation worktrees, on separate modules, plus 1 or 2 read-only agents. Issues that edit the same large file (`desktop_controller.cpp`, `layout_sheets.cpp`, `scene_registry.cpp`, a host's `main.cpp`) go one after the other.
+3. Run at most 3 implementation worktrees, on separate modules, plus 1 or 2 read-only agents. Issues that edit the same large file (`controller.cpp`, `layout_sheets.cpp`, `scene_registry.cpp`, a host's `main.cpp`) go one after the other.
 4. Open one PR per issue, with `Closes #<n>`. Never push to `master`: GitHub does not stop you.
 5. Merge only when every check has passed and every finding is fixed or answered, using squash. A coordinator may merge the PRs in its wave without asking first, and notifies the user after each merge. Any other agent merges only with the user's OK, which covers only the PRs or batch they named.
 6. After a merge, delete the branch, locally and on GitHub, only if no active thread, worktree, or open PR uses it and its tip is the merged PR's head. Check with `gh pr list --state merged --head <branch> --json number,headRefOid`, because `git branch --merged` misses squash merges. Never delete the main checkout's `.git/modules`: the worktrees' submodules use it.
@@ -29,7 +29,7 @@
 ## Architecture
 
 - Name: **Spectrae**. C++ namespace: `spectrae`. Android id: `io.github.bert0ns.spectrae`.
-- `./x lint-deps` enforces the module boundaries in `docs/design.md`. `core/`, `ports/`, `app/`, and `ui/` never see an adapter, and adapters never see each other, except the shared GL header target `spectrae_gl_api`.
+- `./x lint-deps` enforces the module boundaries in `docs/design.md`. `core/`, `ports/`, `app/`, and `ui/` never see an adapter, and adapters never see each other, except the shared GL header target `spectrae_gl_api`. `shell/` sees only that target and `adapters/preset_manifest/`. Only `hosts/` sees `shell/`, and the two hosts never see each other.
 - Keep `libprojectM` headers inside `adapters/engine_projectm/` and link it dynamically (LGPL-2.1). Never use its playlist library: `core/` owns the catalog and scheduler ([ADR-0002](docs/adr/0002-projectm-isolation-and-milkdrop-strategy.md)).
 - Kotlin (`hosts/android/`) only handles permissions, audio capture, file pickers, launch intents, the Back callback, the JNI bridge, and `ScreenReaderBridge.kt`, which translates nodes and actions computed in C++. All other logic is C++20.
 - Stay store-compliant: no foreground service, `MediaProjection`, or notification permission ([ADR-0003](docs/adr/0003-audio-capture-and-platform-fallbacks.md)). `adb appops` helpers belong only under `./x dev`, which is still a stub.
@@ -44,7 +44,7 @@
 
 1. Add the field, default, and range to `core/include/core/user_settings.hpp` and `validated()`. Store it in `settings_json_store.cpp`: old files must still load. Extend `test_settings_store_contract.cpp`.
 2. If it changes playback, set it on `Director` both in `apply_settings()` (startup) and when the controller handles the action (live).
-3. Add the state and action to `ui_state.hpp`, the row to `layout_sheets.cpp`, and the texts to `words.hpp`. Handle it in `desktop_controller.cpp` and compare it in `same_overlay_content()`, or the row will not redraw.
+3. Add the state and action to `ui_state.hpp`, the row to `layout_sheets.cpp`, and the texts to `words.hpp`. Handle it in `shell/src/controller.cpp` and compare it in `same_overlay_content()`, or the row will not redraw.
 4. Update the controller tests, the TV focus order in `test_android_tv_input.cpp`, a gallery scene, and the Settings table in `docs/ui/spec.md`.
 
 **Add a UI scene** (example: `settings_scrolled` in `scene_registry.cpp`)
@@ -59,7 +59,7 @@ Explain any exception in the PR.
 
 - **Design:** make the smallest complete change, without speculative options or layers. An interface needs a module boundary or a second real implementation. Give each type and function one job. Fix causes, never hide them behind a null check, retry, or delay. Unify duplicated rules, delete dead code, and link every `TODO` to an issue.
 - **C++:** own resources with RAII. Raw owning pointers may only cross a C API or JNI. Say in the header which thread may call what. Put units in names (`delta_seconds`). Prefer enums to boolean flags. Comment why, not what.
-- **Errors:** return expected failures (`false`, `std::optional`, a reason) and throw only for broken invariants and failed setup. Catch only where you can recover or report. No exception may leave a thread, a C callback, or a JNI function. Check outside data where it enters: it must never crash the app or destroy what the user stored. Only `ui/` and `hosts/` choose user-facing words.
+- **Errors:** return expected failures (`false`, `std::optional`, a reason) and throw only for broken invariants and failed setup. Catch only where you can recover or report. No exception may leave a thread, a C callback, or a JNI function. Check outside data where it enters: it must never crash the app or destroy what the user stored. Only `ui/`, `shell/`, and `hosts/` choose user-facing words.
 - **Determinism:** no wall clock, global randomness, or global audio device in `core/`, `app/`, or `adapters/engine_*`: inject `IClock`, `IRng`, and `IAudioSource`. The one exception is libprojectM's `rand()`, which `ProjectMEngine` seeds. Behavior follows time, never the number of frames, and never the order of an unordered container.
 - **Render loop:** add no wait for a file, the audio thread, or the GPU. Load and save on another thread, like `SettingsKeeper`. Reuse buffers instead of allocating per frame. The hidden overlay costs nothing, and the layout is computed only when the state changes.
 - **Audio callbacks:** no locks, waits, logging, or file access, and no allocation for a normal block. Push into `core::AudioRingBuffer`, which takes one producer and one consumer.
@@ -124,14 +124,14 @@ Read `.agents/skills/<skill>/SKILL.md` before the task it covers. Skills are pin
 ## Commits and pull requests
 
 - Commit subjects and PR titles use `type(scope): subject`: at most 72 characters, imperative, starting with a lowercase verb, no final period, `!` before `:` for breaking changes. `commit-format` checks every commit in a PR.
-- Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`. Scopes: `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `desktop`, `android`, `triage`, `tools`, `skills` (omit for a repo-wide change).
+- Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`. Scopes: `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `shell`, `desktop`, `android`, `triage`, `tools`, `skills` (omit for a repo-wide change).
 - The hooks check each commit: never skip them with `--no-verify`. They do not see the PR title: run `./x commits --title="<title>"` before opening the PR.
 - In the body, explain why and cite the issue.
 - Never credit an AI agent in commits or PRs: no `Co-Authored-By` line for a model and no "Generated with" line, even if your tool adds them.
 
 ## Layout
 
-- `core/` (pure domain), `ports/` (interfaces), `app/` (use cases), `adapters/` (backends), `ui/` (state, layout, texts, gallery scenes), `hosts/` (composition roots; `desktop/` also holds the controller and GL overlay that `android/` shares). See the module table in `docs/design.md`.
+- `core/` (pure domain), `ports/` (interfaces), `app/` (use cases), `adapters/` (backends), `ui/` (state, layout, texts, gallery scenes), `shell/` (what both hosts share: the controller, the keepers, the GL overlay), `hosts/` (composition roots). See the module table in `docs/design.md`.
 - `tools/`: offline CLIs, asset scripts, and `xlib/`, the code behind `./x`. `tests/`: `unit/`, `contract/`, `golden/`, `tools/`.
 - `site/`: the website. Its contact form posts to a backend in another repository ([ADR-0008](docs/adr/0008-contact-form-shared-backend.md)).
 - Releases: [`docs/releasing.md`](docs/releasing.md). Play listing: [`docs/play/`](docs/play/README.md).

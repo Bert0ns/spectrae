@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Draws the overlay on the GPU at native resolution (ADR-0006), on GLES 3.0 and OpenGL 3.3 Core.
 // Shapes come from signed distances in one shader, glyphs and icons from one R8 atlas, and
@@ -50,7 +50,7 @@ public:
   GlOverlayRenderer(const GlOverlayRenderer&) = delete;
   GlOverlayRenderer& operator=(const GlOverlayRenderer&) = delete;
 
-  // Where the next draws go, and DesktopController::revision(): render_overlay() computes the
+  // Where the next draws go, and Controller::revision(): render_overlay() computes the
   // layout only when the revision, the viewport, or the input mode differs from the last time.
   void set_frame(const Target& target, std::uint64_t revision);
   void render_overlay(const ui::UiState& state, const ui::Viewport& viewport,
@@ -68,4 +68,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell
