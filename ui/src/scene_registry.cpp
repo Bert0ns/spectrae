@@ -633,6 +633,16 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "settings_no_import",
+          .description = "Settings without OpenGL: Add visuals says why it has no button",
+          .state = UiState{.screen = UiScreen::Settings,
+                           .import_supported = false,
+                           .settings_scroll_offset = 100000.0F,
+                           .app_info = app_info,
+                           .focused_id = "settings_about"},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "focus_bass_slider",
           .description = "Settings: the bass slider focused",
           .state = UiState{.screen = UiScreen::Settings,

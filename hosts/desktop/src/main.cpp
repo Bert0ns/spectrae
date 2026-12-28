@@ -9,6 +9,7 @@
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
+#include "hosts/desktop/pending_dialogs.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/transfer_message.hpp"
@@ -49,7 +50,6 @@
 #include <functional>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -147,35 +147,6 @@ WindowSize window_size(SDL_Window* window) {
   return size;
 }
 
-struct PendingDialogs {
-  std::mutex mutex;
-  std::vector<std::filesystem::path> import_paths;
-  std::optional<std::filesystem::path> export_path;
-};
-
-void SDLCALL on_open_dialog_done(void* userdata, const char* const* filelist, int /*filter*/) {
-  auto* pending = static_cast<PendingDialogs*>(userdata);
-  if (pending == nullptr || filelist == nullptr) {
-    return;
-  }
-  const std::lock_guard lock(pending->mutex);
-  for (const char* const* p = filelist; *p != nullptr; ++p) {
-    if (**p != '\0') {
-      pending->import_paths.emplace_back(std::u8string(reinterpret_cast<const char8_t*>(*p)));
-    }
-  }
-}
-
-void SDLCALL on_save_dialog_done(void* userdata, const char* const* filelist, int /*filter*/) {
-  auto* pending = static_cast<PendingDialogs*>(userdata);
-  if (pending == nullptr || filelist == nullptr || filelist[0] == nullptr || *filelist[0] == '\0') {
-    return;
-  }
-  const std::lock_guard lock(pending->mutex);
-  pending->export_path =
-      std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(filelist[0])));
-}
-
 struct FileFilters {
   std::array<SDL_DialogFileFilter, 2> open;
   SDL_DialogFileFilter save;
@@ -204,21 +175,10 @@ public:
              std::string live_audio_label = {})
       : window_(window), options_(options), controller_(controller), keeper_(keeper),
         apply_vsync_(std::move(apply_vsync)), demo_audio_(demo_audio),
-        live_audio_label_(std::move(live_audio_label)),
-        pending_dialogs_(std::make_shared<PendingDialogs>()) {}
+        live_audio_label_(std::move(live_audio_label)) {}
 
-  std::vector<std::filesystem::path> take_pending_imports() {
-    const std::lock_guard lock(pending_dialogs_->mutex);
-    std::vector<std::filesystem::path> out;
-    out.swap(pending_dialogs_->import_paths);
-    return out;
-  }
-
-  std::optional<std::filesystem::path> take_pending_export() {
-    const std::lock_guard lock(pending_dialogs_->mutex);
-    std::optional<std::filesystem::path> out = std::move(pending_dialogs_->export_path);
-    pending_dialogs_->export_path.reset();
-    return out;
+  PendingDialogs& dialogs() noexcept {
+    return dialogs_;
   }
 
   [[nodiscard]] double last_dt() const noexcept {
@@ -344,14 +304,14 @@ public:
         break;
       case HostRequest::ImportVisuals: {
         const FileFilters& filters = file_filters(controller_.state().language);
-        SDL_ShowOpenFileDialog(&on_open_dialog_done, pending_dialogs_.get(), window_,
-                               filters.open.data(), static_cast<int>(filters.open.size()), nullptr,
-                               true);
+        SDL_ShowOpenFileDialog(&PendingDialogs::on_import_chosen, dialogs_.new_callback_data(),
+                               window_, filters.open.data(), static_cast<int>(filters.open.size()),
+                               nullptr, true);
         break;
       }
       case HostRequest::ExportLiked: {
-        SDL_ShowSaveFileDialog(&on_save_dialog_done, pending_dialogs_.get(), window_,
-                               &file_filters(controller_.state().language).save, 1,
+        SDL_ShowSaveFileDialog(&PendingDialogs::on_export_chosen, dialogs_.new_callback_data(),
+                               window_, &file_filters(controller_.state().language).save, 1,
                                "spectrae-liked.zip");
         break;
       }
@@ -488,7 +448,7 @@ private:
   std::chrono::steady_clock::time_point last_stats_ = last_frame_;
   std::uint64_t frames_ = 0;
   bool cursor_visible_ = true;
-  std::shared_ptr<PendingDialogs> pending_dialogs_;
+  PendingDialogs dialogs_;
 };
 
 std::uint64_t random_seed() {
@@ -680,7 +640,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         break;
       }
       const WindowSize next_size = loop.begin_frame();
-      if (const std::vector<std::filesystem::path> imports = loop.take_pending_imports();
+      if (const std::vector<std::filesystem::path> imports = loop.dialogs().take_imports();
           !imports.empty() && !imported_dir.empty()) {
         const auto res = adapters::preset_manifest::import_preset_paths(
             imported_dir, imports, {}, director().catalog().presets());
@@ -690,7 +650,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         }
         controller.show_status_message(import_message(res, controller.state().language));
       }
-      if (const std::optional<std::filesystem::path> export_path = loop.take_pending_export()) {
+      if (const std::optional<std::filesystem::path> export_path = loop.dialogs().take_export()) {
         const auto res = adapters::preset_manifest::export_liked_to_file(
             director().catalog().presets(), texture_dirs, *export_path);
         if (!res.ok) {
@@ -835,6 +795,8 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
     controller.set_language(system_language());
     controller.set_settings(keeper.settings());
     controller.set_app_info(make_app_info());
+    // Only the projectM engine plays imported visuals. Nothing here has a file to export.
+    controller.set_import_supported(false);
     controller.set_audio_label(audio.label);
     controller.set_audio_banner(audio.banner);
 #ifdef _WIN32

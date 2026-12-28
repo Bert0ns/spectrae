@@ -108,6 +108,7 @@ inline constexpr Phrase kKeepCleanAbout{"No messages while controls are hidden",
                                         "Niente messaggi a comandi nascosti"};
 inline constexpr Phrase kAddVisuals{"Add visuals", "Aggiungi visual"};
 inline constexpr Phrase kAddVisualsAbout{".milk files or a .zip", "File .milk o uno .zip"};
+inline constexpr Phrase kAddVisualsNoOpenGl{"Works only with OpenGL", "Funziona solo con OpenGL"};
 inline constexpr Phrase kExportLiked{"Export liked", "Esporta i Mi piace"};
 inline constexpr Phrase kExportLikedAbout{"One .zip", "In un solo .zip"};
 inline constexpr Phrase kNothingLiked{"Nothing liked yet", "Ancora nessun Mi piace"};
