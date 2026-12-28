@@ -120,6 +120,22 @@ Rect sheet_column(const Frame& f, Rect sheet) {
   return sheet;
 }
 
+void add_scroll_indicator(Frame& f, Rect column, Rect content, float scroll, float max_scroll) {
+  if (f.form == FormFactor::Tv || max_scroll <= 0.0F || content.h <= 0.0F) {
+    return;
+  }
+  const float width = f.px(3.0F);
+  const float inset = std::min(f.px(16.0F), content.h * 0.125F);
+  const Rect track{column.x + column.w - f.px(4.0F) - width, content.y + inset, width,
+                   content.h - 2.0F * inset};
+  const float min_thumb = std::min(f.px(24.0F), track.h * 0.5F);
+  const float thumb_h = std::max(min_thumb, track.h * (content.h / (content.h + max_scroll)));
+  const Rect thumb{track.x, track.y + (track.h - thumb_h) * (scroll / max_scroll), width, thumb_h};
+
+  f.add(fill_box("sheet_scroll_track", track, f.theme.line, width * 0.5F)).passive = true;
+  f.add(fill_box("sheet_scroll_thumb", thumb, f.theme.ink_secondary, width * 0.5F)).passive = true;
+}
+
 // The gap above a sheet's header, in a drawer with room for the handle.
 float header_pad(const Frame& f, float pad) {
   if (is_drawer(f)) {
@@ -1187,6 +1203,8 @@ Rect layout_library(Frame& f) {
     }
   }
 
+  add_scroll_indicator(f, sheet, grid_rect, scroll, max_scroll);
+
   f.result.library_scroll = LibraryScrollInfo{
       .open = true,
       .panel_rect = panel_rect,
@@ -1365,7 +1383,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   const float pad_top = header_pad(f, pad);
   const float header_h = std::max(f.px(48.0F), f.line(title_style));
   const float header_gap = f.px(compact ? 4.0F : 8.0F);
-  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
+  // Leave room for both the scroll indicator and a switch row's expanded focus outline.
+  const float right_pad = tv ? pad : f.px(20.0F);
+  const float inner_w = std::max(0.0F, column.w - pad - right_pad);
   const float content_x = column.x + pad;
   const float content_y = sheet.y + pad_top + header_h + header_gap;
   const float content_h = std::max(0.0F, sheet.y + sheet.h - content_y);
@@ -1925,6 +1945,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     }
   }
 
+  add_scroll_indicator(f, column, content_rect, scroll, max_scroll);
+
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
       .title = sheet_title(state),
@@ -2076,6 +2098,8 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     y += m.height + row_gap;
   }
 
+  add_scroll_indicator(f, column, list_clip, scroll, max_scroll);
+
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,
       .title = sheet_title(state),
@@ -2160,6 +2184,8 @@ Rect layout_license(Frame& f, FocusRows& rows) {
     }
     i = last;
   }
+
+  add_scroll_indicator(f, column, content, scroll, max_scroll);
 
   f.result.settings_scroll = SettingsScrollInfo{
       .open = true,

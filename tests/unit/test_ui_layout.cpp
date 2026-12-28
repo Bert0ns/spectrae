@@ -733,8 +733,6 @@ TEST_CASE("Library virtualizes 2-column grid, shows counts, badges, and clips cl
       }
       return nullptr;
     };
-    CHECK(find_widget(top, "drawer_scrollbar_track") == nullptr);
-    CHECK(find_widget(top, "drawer_scrollbar_thumb") == nullptr);
     CHECK(find_widget(top, "library_chip_all")->label == "All 36");
     CHECK(find_widget(top, "library_chip_liked")->label == "Liked 1");
     CHECK(find_widget(top, "library_chip_calm")->label == "Calm 1");
@@ -1818,6 +1816,81 @@ UiState drawer_state(UiScreen screen, ui::Language language = ui::Language::Engl
 
 } // namespace
 
+TEST_CASE("Library scroll indicator measures and follows the visible fraction",
+          "[ui][layout][library]") {
+  for (const Viewport& vp :
+       {Viewport{"phone", 360, 800, 1.0F, false}, Viewport{"desktop", 1280, 720, 1.0F, false}}) {
+    INFO(vp.name);
+    UiState state = library_state(numbered_visuals(12, "Preset "));
+    const InputMode mode = ui::default_input_mode(vp);
+    const LayoutResult top = ui::compute_layout(state, vp, mode);
+    const auto& scroll = top.library_scroll;
+    REQUIRE(scroll.max_scroll > 0.0F);
+    const WidgetBox* track = find_widget_ptr(top, "sheet_scroll_track");
+    REQUIRE(track != nullptr);
+    CHECK(track->rect.w == 3.0F);
+    CHECK(track->rect.x > scroll.grid_rect.x + scroll.grid_rect.w);
+    CHECK(track->rect.y >= scroll.grid_rect.y);
+    CHECK(track->rect.y + track->rect.h <= scroll.grid_rect.y + scroll.grid_rect.h);
+
+    for (const float fraction : {0.0F, 0.5F, 1.0F}) {
+      INFO(fraction);
+      state.library_scroll_offset = fraction * scroll.max_scroll;
+      const LayoutResult layout = ui::compute_layout(state, vp, mode);
+      const WidgetBox* thumb = find_widget_ptr(layout, "sheet_scroll_thumb");
+      REQUIRE(thumb != nullptr);
+      const float expected_h = track->rect.h * scroll.grid_rect.h / scroll.content_height;
+      CHECK(thumb->rect.h == Catch::Approx(expected_h));
+      CHECK(thumb->rect.y ==
+            Catch::Approx(track->rect.y + fraction * (track->rect.h - expected_h)));
+      CHECK(thumb->rect.x == track->rect.x);
+      CHECK(thumb->rect.w == track->rect.w);
+      CHECK(track->passive);
+      CHECK(thumb->passive);
+      CHECK_FALSE(thumb->focusable);
+      CHECK(thumb->accessible_label.empty());
+    }
+
+    state.visuals = numbered_visuals(474, "Preset ");
+    state.library_scroll_offset = 0.0F;
+    const LayoutResult long_list = ui::compute_layout(state, vp, mode);
+    const WidgetBox* short_thumb = find_widget_ptr(long_list, "sheet_scroll_thumb");
+    REQUIRE(short_thumb != nullptr);
+    CHECK(short_thumb->rect.h == 24.0F);
+
+    state.visuals.resize(1);
+    const LayoutResult fits = ui::compute_layout(state, vp, mode);
+    CHECK(find_widget_ptr(fits, "sheet_scroll_track") == nullptr);
+    CHECK(find_widget_ptr(fits, "sheet_scroll_thumb") == nullptr);
+  }
+}
+
+TEST_CASE("Scrollable sheets show an indicator in drawers and side panels",
+          "[ui][layout][settings]") {
+  for (const UiScreen screen :
+       {UiScreen::Settings, UiScreen::About, UiScreen::SoundSource, UiScreen::License}) {
+    INFO(static_cast<int>(screen));
+    UiState state = drawer_state(screen);
+    for (int i = 0; i < 12; ++i) {
+      state.audio_output_devices.push_back({std::to_string(i), "Output " + std::to_string(i)});
+    }
+    for (const Viewport& vp :
+         {Viewport{"phone", 360, 300, 1.0F, false}, Viewport{"desktop", 1280, 320, 1.0F, false}}) {
+      INFO(vp.name);
+      const LayoutResult layout = ui::compute_layout(state, vp, ui::default_input_mode(vp));
+      REQUIRE(layout.settings_scroll.max_scroll > 0.0F);
+      CHECK(find_widget_ptr(layout, "sheet_scroll_track") != nullptr);
+      CHECK(find_widget_ptr(layout, "sheet_scroll_thumb") != nullptr);
+    }
+
+    const LayoutResult tv = ui::compute_layout(state, ui::tv_viewport(), InputMode::DPad);
+    CHECK(find_widget_ptr(tv, "sheet_scroll_thumb") == nullptr);
+  }
+  const UiState library = drawer_state(UiScreen::Library);
+  const LayoutResult tv = ui::compute_layout(library, ui::tv_viewport(), InputMode::DPad);
+  CHECK(find_widget_ptr(tv, "sheet_scroll_thumb") == nullptr);
+}
+
 TEST_CASE("every sheet is a drawer on a touch screen and in a narrow window", "[ui][layout]") {
   const Viewport half{"half", 1080, 1200, 3.0F, false};
   std::vector<Viewport> touch = ui::default_viewports();
@@ -2560,7 +2633,9 @@ TEST_CASE("Listening to scrolls when its rows do not fit", "[ui][layout][setting
 
   // A list that fits has nothing to scroll.
   state.audio_output_devices.clear();
-  CHECK(at(50.0F).settings_scroll.max_scroll == 0.0F);
+  const LayoutResult fits = at(50.0F);
+  CHECK(fits.settings_scroll.max_scroll == 0.0F);
+  CHECK(find_widget_ptr(fits, "sheet_scroll_thumb") == nullptr);
   for (const ui::Viewport& vp :
        {ui::mobile_viewport(), ui::foldable_viewport(), ui::tv_viewport()}) {
     CHECK(controls_on(vp, state).settings_scroll.max_scroll == 0.0F);
