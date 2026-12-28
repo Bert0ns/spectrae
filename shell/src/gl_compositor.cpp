@@ -178,4 +178,27 @@ std::optional<double> GpuFrameTimer::poll() {
   return latest;
 }
 
+std::optional<double> FrameCostMeter::begin_frame() {
+  const std::optional<double> gpu_ms = timer_.poll();
+  tracker_.add_gpu_sample(gpu_ms);
+  timer_.begin();
+  return gpu_ms;
+}
+
+void FrameCostMeter::end_frame(double tick_ms, bool sleeps) {
+  timer_.end();
+  if (sleeps) {
+    // The query's end must reach the GPU before the limiter sleeps, or the sleep counts as GPU
+    // time. Presenting usually flushes, but not on every driver.
+    glFlush();
+  }
+  cost_ms_ = tracker_.cost_ms(tick_ms);
+}
+
+void FrameCostMeter::discard() {
+  timer_.discard_in_flight();
+  tracker_.reset();
+  cost_ms_ = 0.0;
+}
+
 } // namespace spectrae::shell

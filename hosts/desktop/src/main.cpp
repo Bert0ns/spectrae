@@ -12,12 +12,12 @@
 #include "sdl_session.hpp"
 #include "shell/app_info.hpp"
 #include "shell/controller.hpp"
+#include "shell/engine_stack.hpp"
 #include "shell/host_support.hpp"
 #include "shell/preferences_keeper.hpp"
 #include "shell/settings_keeper.hpp"
 #include "shell/system_language.hpp"
 #include "shell/transfer_message.hpp"
-#include "shell/visual_recovery.hpp"
 #include "shell/visual_transfers.hpp"
 
 #include "ui/layout.hpp"
@@ -65,7 +65,6 @@ namespace spectrae::hosts::desktop {
 namespace {
 
 constexpr double kStatsIntervalSeconds = 0.5;
-constexpr double kMaxInstantFps = 1000.0;
 
 std::optional<shell::Key> map_key(SDL_Keycode key) {
   switch (key) {
@@ -292,11 +291,7 @@ public:
       }
       case shell::HostRequest::OpenSourceCode:
       case shell::HostRequest::OpenPrivacyPolicy:
-        if (!SDL_OpenURL(request == shell::HostRequest::OpenSourceCode
-                             ? ui::kSourceUrl.data()
-                             : ui::kPrivacyPolicyUrl.data())) {
-          controller_.show_status_message(ui::words::kNoBrowser);
-        }
+        shell::open_about_page(controller_, request, &SDL_OpenURL);
         break;
       case shell::HostRequest::RequestAudioPermission:
       case shell::HostRequest::AllowAudioAccess:
@@ -314,10 +309,7 @@ public:
                                  shell::SteadyClock::kMaxDeltaSeconds);
     last_frame_ = now;
     last_dt_ = dt;
-    if (dt > 0.0) {
-      const double instant_fps = std::min(1.0 / dt, kMaxInstantFps);
-      smoothed_fps_ = smoothed_fps_ * 0.9 + instant_fps * 0.1;
-    }
+    smoothed_fps_ = shell::smoothed_fps(smoothed_fps_, dt);
     controller_.tick(dt);
     keeper_.update(controller_.settings());
     keeper_.tick(dt);
@@ -497,12 +489,13 @@ public:
   }
 
   // Throws when the report cannot be written.
-  void write(const std::filesystem::path& path, const Pipeline& pipeline, const WindowSize& size) {
-    report_.engine = engine_kind_name(pipeline.shown_kind());
-    report_.engine_switches = static_cast<std::uint32_t>(pipeline.engine_switches());
+  void write(const std::filesystem::path& path, const shell::EngineStack& stack,
+             const WindowSize& size) {
+    report_.engine = engine_kind_name(stack.shown_kind());
+    report_.engine_switches = static_cast<std::uint32_t>(stack.engine_switches());
     report_.width = size.width;
     report_.height = size.height;
-    report_.presets_loaded = pipeline.session->stats().presets_loaded;
+    report_.presets_loaded = stack.presets_loaded();
     report_.audio_samples = meter_.samples();
     report_.audio_nonzero_samples = meter_.nonzero_samples();
     report_.audio_peak = meter_.peak();
@@ -575,8 +568,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
     WindowSize size = window_size(window);
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
-    shell::GpuFrameTimer gpu_timer;
-    shell::FrameCostTracker frame_cost;
+    shell::FrameCostMeter frame_cost;
     shell::PreferencesKeeper preferences(data.preferences);
     shell::VisualTransfers transfers(data.imported_dir, preferences,
                                      resolve_texture_dirs(options, data));
@@ -589,23 +581,19 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     }
     ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
     shell::SteadyClock clock;
-    std::unique_ptr<Pipeline> pipeline;
-    const auto director = [&pipeline]() -> app::Director& { return pipeline->session->director(); };
-    const auto show_pipeline = [&](EngineKind shown) {
-      controller.bind_director(nullptr);
-      pipeline.reset();
-      pipeline = make_pipeline(shown, options, data, clock, audio_source, seed,
+    shell::EngineStack stack(
+        [&](EngineKind wanted) {
+          shell::EngineStackParts parts =
+              make_stack_parts(wanted, options, data, clock, audio_source, seed,
                                controller.settings(), &preferences);
-      director().set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
-        const std::string& label = preset.name.empty() ? preset.id : preset.name;
-        controller.show_status_message(
-            ui::words::kCouldNotLoad.in(controller.state().language, {label}));
-      });
-      controller.bind_director(&director());
-    };
-    show_pipeline(kind);
+          parts.on_preset_broken = shell::broken_visual_message(controller);
+          return parts;
+        },
+        {.on_director = [&controller](app::Director* shown) { controller.bind_director(shown); },
+         .log_warning = &log_warning});
+    const auto director = [&stack]() -> app::Director& { return stack.session().director(); };
+    stack.start(kind);
 
-    double frame_cost_ms = 0.0;
     bool running = true;
     while (running && !loop.frame_limit_reached()) {
       running = loop.pump();
@@ -635,10 +623,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       overlay.set_frame({0, size.width, size.height}, controller.revision());
       if (controller.visual_covered()) {
         // The overlay is opaque: no engine frame, and nothing for the governor to learn from.
-        pipeline->session->tick_covered();
-        gpu_timer.discard_in_flight();
-        frame_cost.reset();
-        frame_cost_ms = 0.0;
+        stack.session().tick_covered();
+        frame_cost.discard();
         overlay.render_overlay(state, controller.layout());
         SDL_GL_SwapWindow(window);
         if (telemetry) {
@@ -648,11 +634,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         continue;
       }
 
-      // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
-      const std::optional<double> gpu_ms = gpu_timer.poll();
-      frame_cost.add_gpu_sample(gpu_ms);
-      gpu_timer.begin();
-      const std::uint64_t switches_before = pipeline->engine_switches();
+      const std::optional<double> gpu_ms = frame_cost.begin_frame();
+      const std::uint64_t switches_before = stack.engine_switches();
       const float scale_before = director().latest_resolution().scale;
       // NVIDIA's threaded Windows driver waits for vsync in the first call that synchronizes with
       // its worker thread, which used to be inside the tick. On an idle GPU the governor then saw a
@@ -660,16 +643,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       (void)glGetError();
       const auto tick_start = std::chrono::steady_clock::now();
       const ports::RenderTarget target{internal.target().framebuffer, size.width, size.height};
-      bool engine_replaced = false;
-      if (pipeline->kind != EngineKind::ProjectM) {
-        pipeline->session->tick(target, frame_cost_ms);
-      } else if (!shell::tick_with_recovery(*pipeline->session, target, frame_cost_ms,
-                                            &log_warning)) {
-        log_warning("falling back to the native engine until the next start");
-        show_pipeline(EngineKind::Native);
-        pipeline->session->tick(target);
-        engine_replaced = true;
-      }
+      stack.tick(target, frame_cost.cost_ms());
       const double tick_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
               .count();
@@ -690,21 +664,10 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       if (state.has_content() && !options.screensaver) {
         overlay.render_overlay(state, controller.layout());
       }
-      gpu_timer.end();
-      if (controller.settings().frame_limit_fps != 0) {
-        // The query's end must reach the GPU before the limiter sleeps, or the sleep counts as GPU
-        // time. Presenting usually flushes, but not on every driver.
-        glFlush();
-      }
-      frame_cost_ms = frame_cost.cost_ms(tick_ms);
+      frame_cost.end_frame(tick_ms, controller.settings().frame_limit_fps != 0);
       const float scale = director().latest_resolution().scale;
-      if (engine_replaced || scale != scale_before ||
-          pipeline->engine_switches() != switches_before) {
-        // Frames still in flight ran at the old scale or on the other engine: fed to the new
-        // scale's governor window, heavy ones would trigger a second, cascading step-down.
-        gpu_timer.discard_in_flight();
-        frame_cost.reset();
-        frame_cost_ms = 0.0;
+      if (scale != scale_before || stack.engine_switches() != switches_before) {
+        frame_cost.discard();
       }
       if (telemetry) {
         telemetry->sample_video(internal.target().framebuffer, dims);
@@ -716,7 +679,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       loop.end_frame(scale);
     }
     if (telemetry) {
-      telemetry->write(options.out, *pipeline, size);
+      telemetry->write(options.out, stack, size);
     }
     controller.bind_director(nullptr);
     if (!preferences.flush()) {
@@ -792,9 +755,12 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
                                                   : applied == on;
     };
     WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
-    std::unique_ptr<Pipeline> pipeline = make_pipeline(
-        EngineKind::None, options, data, clock, &demo_audio, random_seed(), controller.settings());
-    controller.bind_director(&pipeline->session->director());
+    shell::EngineStack stack([&](EngineKind kind) {
+      return make_stack_parts(kind, options, data, clock, &demo_audio, random_seed(),
+                              controller.settings());
+    });
+    stack.start(EngineKind::None);
+    controller.bind_director(&stack.session().director());
 
     WindowSize size{};
     OverlayLayer overlay;
@@ -811,9 +777,9 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
                         SDL_BLENDMODE_NONE);
       }
       if (controller.visual_covered()) {
-        pipeline->session->tick_covered();
+        stack.session().tick_covered();
       } else {
-        pipeline->session->tick({0, size.width, size.height});
+        stack.session().tick({0, size.width, size.height});
       }
       SDL_RenderClear(renderer);
       if (!options.screensaver) { // A still pattern for hours would burn into some screens.

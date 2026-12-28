@@ -27,4 +27,18 @@ std::shared_ptr<const ui::AppInfo> load_app_info(const LicenseReader& read) {
   return std::make_shared<const ui::AppInfo>(std::move(info));
 }
 
+void open_about_page(Controller& controller, HostRequest request, bool (*open_url)(const char*)) {
+  std::string_view url;
+  if (request == HostRequest::OpenSourceCode) {
+    url = ui::kSourceUrl;
+  } else if (request == HostRequest::OpenPrivacyPolicy) {
+    url = ui::kPrivacyPolicyUrl;
+  } else {
+    return;
+  }
+  if (!open_url(url.data())) {
+    controller.show_status_message(ui::words::kNoBrowser);
+  }
+}
+
 } // namespace spectrae::shell

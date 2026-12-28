@@ -92,11 +92,11 @@ public:
     frame_ms_.push_back(ms);
   }
 
-  void finish(const Pipeline& pipeline) {
+  void finish(const shell::EngineStack& stack) {
     report_.timing = shell::frame_percentiles(frame_ms_);
-    report_.final_scale = pipeline.session->director().latest_resolution().scale;
-    report_.presets_loaded = pipeline.session->stats().presets_loaded;
-    report_.engine_switches = static_cast<std::uint32_t>(pipeline.engine_switches());
+    report_.final_scale = stack.session().director().latest_resolution().scale;
+    report_.presets_loaded = stack.presets_loaded();
+    report_.engine_switches = static_cast<std::uint32_t>(stack.engine_switches());
     report_.escape_quits_when_hidden =
         !controller_.state().overlay_visible() &&
         controller_.handle_key(shell::Key::Escape) == shell::HostRequest::Quit;
@@ -132,13 +132,15 @@ ui::Viewport selftest_viewport(const DesktopCliOptions& options) {
 void run_software(const DesktopCliOptions& options, AudioSetup& audio,
                   shell::SelftestReport& report) {
   ports::FixedClock clock(kFrameSeconds);
-  std::unique_ptr<Pipeline> pipeline =
-      make_pipeline(EngineKind::None, options, {}, clock, audio.source.get(), kSelftestSeed);
+  shell::EngineStack stack([&](EngineKind kind) {
+    return make_stack_parts(kind, options, {}, clock, audio.source.get(), kSelftestSeed);
+  });
+  stack.start(EngineKind::None);
   shell::Controller controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&pipeline->session->director());
+  controller.bind_director(&stack.session().director());
   report.renderer = "software";
   Script script(controller, report, options.fullscreen);
 
@@ -150,9 +152,9 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio,
     script.before_frame(i);
     const auto start = std::chrono::steady_clock::now();
     if (controller.visual_covered()) {
-      pipeline->session->tick_covered();
+      stack.session().tick_covered();
     } else {
-      pipeline->session->tick({0, options.width, options.height});
+      stack.session().tick({0, options.width, options.height});
     }
     const ui::UiState& state = controller.state();
     const std::pair look{controller.revision(), state.reveals};
@@ -175,7 +177,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio,
     }
     script.after_frame(composed_has_overlay, non_black, ms);
   }
-  script.finish(*pipeline);
+  script.finish(stack);
 }
 
 #if SPECTRAE_DESKTOP_HAS_GL
@@ -211,13 +213,15 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
   OffscreenFramebuffer internal(w, h);
   shell::GlOverlayRenderer overlay;
 
-  std::unique_ptr<Pipeline> pipeline =
-      make_pipeline(kind, options, data, clock, audio.source.get(), kSelftestSeed);
+  shell::EngineStack stack([&](EngineKind wanted) {
+    return make_stack_parts(wanted, options, data, clock, audio.source.get(), kSelftestSeed);
+  });
+  stack.start(kind);
   shell::Controller controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&pipeline->session->director());
+  controller.bind_director(&stack.session().director());
   Script script(controller, report, options.fullscreen);
 
   double last_ms = 0.0;
@@ -226,10 +230,10 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
     const auto start = std::chrono::steady_clock::now();
     const bool covered = controller.visual_covered();
     if (covered) {
-      pipeline->session->tick_covered();
+      stack.session().tick_covered();
     } else {
-      pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
-      const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
+      stack.session().tick({internal.target().framebuffer, w, h}, last_ms);
+      const app::Dimensions dims = stack.session().director().internal_dimensions(w, h);
       shell::GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height,
                                 output.target().framebuffer, w, h);
     }
@@ -248,13 +252,13 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
     if (is_screenshot_frame(options, i)) {
       save_screenshot(*options.screenshot, std::move(pixels));
     }
-    controller.set_frame_stats(60.0F, pipeline->session->director().latest_resolution().scale);
+    controller.set_frame_stats(60.0F, stack.session().director().latest_resolution().scale);
     script.after_frame(drawn, non_black, ms);
   }
-  script.finish(*pipeline);
+  script.finish(stack);
   // Engines free GL objects, so they go before the context.
   controller.bind_director(nullptr);
-  pipeline.reset();
+  stack.stop();
 }
 #endif
 
