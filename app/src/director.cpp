@@ -204,9 +204,17 @@ bool Director::ban_current() {
 
 bool Director::hide(std::span<const std::string> ids) {
   bool saved = true;
+  std::vector<core::PresetMetadata> changed;
   for (const std::string& id : ids) {
     catalog_.set_banned(id, true);
-    saved = save_preference(id) && saved;
+    if (const auto* preset = catalog_.find(id)) {
+      changed.push_back(*preset);
+    } else {
+      saved = false;
+    }
+  }
+  if (!changed.empty() && repository_ != nullptr) {
+    saved = repository_->save_preferences(changed) && saved;
   }
   const core::PresetMetadata* current = current_preset();
   // With nothing to pick, next_preset() already left the hidden preset.
@@ -226,13 +234,14 @@ bool Director::unhide(std::string_view id) {
 }
 
 bool Director::unhide_all() {
-  bool saved = true;
+  std::vector<core::PresetMetadata> changed;
   for (const core::PresetMetadata& preset : catalog_.presets()) {
-    if (preset.banned && !unhide(preset.id)) {
-      saved = false;
+    if (preset.banned) {
+      catalog_.set_banned(preset.id, false);
+      changed.push_back(preset);
     }
   }
-  return saved;
+  return changed.empty() || repository_ == nullptr || repository_->save_preferences(changed);
 }
 
 std::size_t Director::hidden_count() const {

@@ -129,16 +129,19 @@ std::optional<std::string> CombinedPresetRepository::read_preset_text(std::strin
 }
 
 bool CombinedPresetRepository::save_preference(std::string_view id, bool favorite, bool banned) {
-  if (id.empty()) {
-    return false;
-  }
+  core::PresetMetadata preset;
+  preset.id = id;
+  preset.favorite = favorite;
+  preset.banned = banned;
+  return save_preferences({&preset, 1});
+}
+
+bool CombinedPresetRepository::save_preferences(std::span<const core::PresetMetadata> presets) {
   if (!preferences_path_.empty()) {
-    // Reuse PresetManifestRepository's atomic preferences writer so bundled and imported presets
-    // share one preferences.json file regardless of whether a bundled manifest exists.
     PresetManifestRepository writer({}, preferences_path_);
-    return writer.save_preference(id, favorite, banned);
+    return writer.save_preferences(presets);
   }
-  return bundled_ ? bundled_->save_preference(id, favorite, banned) : false;
+  return bundled_ ? bundled_->save_preferences(presets) : false;
 }
 
 bool CombinedPresetRepository::save_thumbnail(std::string_view id, std::string_view thumbnail) {

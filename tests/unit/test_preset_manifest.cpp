@@ -464,5 +464,91 @@ TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest
   CHECK(director.catalog().find(liked)->favorite);
 }
 
+TEST_CASE("Damaged preferences are preserved and can be saved again",
+          "[adapters][preset_manifest]") {
+  for (const std::string& damaged :
+       {std::string("{broken"), std::string("[]"), std::string(R"({"preferences":[]})")}) {
+    TempDir tmp;
+    const auto manifest = tmp.path / "manifest.json";
+    const auto prefs = tmp.path / "preferences.json";
+    write_text_file(
+        manifest,
+        R"({"presets":[{"id":"liked","name":"Liked","path":"a.milk","tier":"tv-safe"},{"id":"hidden","name":"Hidden","path":"b.milk","tier":"tv-safe"}]})");
+    write_text_file(prefs, damaged);
+    PresetManifestRepository repo(manifest, prefs);
+    REQUIRE(repo.save_preference("liked", true, false));
+    REQUIRE(repo.save_preference("hidden", false, true));
+    CHECK(read_text_file(tmp.path / "preferences.json.bad") == damaged);
+    const auto presets = repo.list_presets();
+    REQUIRE(presets.size() == 2);
+    CHECK(presets[0].favorite);
+    CHECK(presets[1].banned);
+  }
+}
+
+TEST_CASE("Blank preferences preserve an existing backup", "[adapters][preset_manifest]") {
+  for (const std::string& blank :
+       {std::string(), std::string(" \t\n"), std::string("\xef\xbb\xbf \n")}) {
+    TempDir tmp;
+    const auto prefs = tmp.path / "preferences.json";
+    const auto backup = tmp.path / "preferences.json.bad";
+    write_text_file(prefs, blank);
+    write_text_file(backup, "previous backup");
+    PresetManifestRepository repo({}, prefs);
+    REQUIRE(repo.save_preference("liked", true, false));
+    CHECK(read_text_file(backup) == "previous backup");
+  }
+}
+
+TEST_CASE("Preferences are left alone when the backup cannot be created",
+          "[adapters][preset_manifest]") {
+  TempDir tmp;
+  const auto prefs = tmp.path / "preferences.json";
+  write_text_file(prefs, "{broken");
+  std::filesystem::create_directory(tmp.path / "preferences.json.bad");
+  PresetManifestRepository repo({}, prefs);
+  CHECK_FALSE(repo.save_preference("liked", true, false));
+  CHECK(read_text_file(prefs) == "{broken");
+}
+
+TEST_CASE("A preferences batch keeps unrelated entries", "[adapters][preset_manifest]") {
+  TempDir tmp;
+  const auto manifest = tmp.path / "manifest.json";
+  const auto prefs = tmp.path / "preferences.json";
+  write_text_file(manifest, R"({"presets":[
+    {"id":"a","name":"A","path":"a.milk","tier":"tv-safe"},
+    {"id":"b","name":"B","path":"b.milk","tier":"tv-safe"},
+    {"id":"c","name":"C","path":"c.milk","tier":"tv-safe"}]})");
+  PresetManifestRepository repo(manifest, prefs);
+  REQUIRE(repo.save_preference("c", true, false));
+  auto batch = repo.list_presets();
+  batch[0].banned = true;
+  batch[1].banned = true;
+  REQUIRE(repo.save_preferences({batch.data(), 2}));
+  const auto saved = repo.list_presets();
+  REQUIRE(saved.size() == 3);
+  CHECK(saved[0].banned);
+  CHECK(saved[1].banned);
+  CHECK(saved[2].favorite);
+}
+
+#ifndef _WIN32
+TEST_CASE("Unreadable preferences are left alone", "[adapters][preset_manifest]") {
+  TempDir tmp;
+  const auto prefs = tmp.path / "preferences.json";
+  write_text_file(prefs, "{broken");
+  std::filesystem::permissions(prefs, std::filesystem::perms::none);
+  std::ifstream probe(prefs);
+  if (!probe) {
+    PresetManifestRepository repo({}, prefs);
+    CHECK_FALSE(repo.save_preference("liked", true, false));
+    CHECK_FALSE(std::filesystem::exists(tmp.path / "preferences.json.bad"));
+  }
+  std::filesystem::permissions(prefs, std::filesystem::perms::owner_read |
+                                          std::filesystem::perms::owner_write);
+  CHECK(read_text_file(prefs) == "{broken");
+}
+#endif
+
 } // namespace
 } // namespace spectrae

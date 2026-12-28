@@ -67,6 +67,9 @@ public:
   bool save_preference(std::string_view id, bool favorite, bool banned) override {
     return inner_->save_preference(id, favorite, banned);
   }
+  bool save_preferences(std::span<const core::PresetMetadata> presets) override {
+    return inner_->save_preferences(presets);
+  }
   bool save_thumbnail(std::string_view id, std::string_view thumbnail) override {
     return inner_->save_thumbnail(id, thumbnail);
   }
