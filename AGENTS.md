@@ -14,7 +14,7 @@
 2. In T3 Code, run each issue in its own top-level thread in a worktree. Reviews can run as delegated tasks.
 3. Run at most 3 implementation worktrees, on separate modules, plus 1 or 2 read-only agents. Issues that edit the same large file (`desktop_controller.cpp`, `layout_sheets.cpp`, `scene_registry.cpp`, a host's `main.cpp`) go one after the other.
 4. Open one PR per issue, with `Closes #<n>`. Never push to `master`: GitHub does not stop you.
-5. Merge only with the user's OK, which covers only the PRs or batch they named, when every check has passed and every finding is fixed or answered. Squash.
+5. Merge only when every check has passed and every finding is fixed or answered, using squash. A coordinator may merge the PRs in its wave without asking first, and notifies the user after each merge. Any other agent merges only with the user's OK, which covers only the PRs or batch they named.
 6. After a merge, delete the branch, locally and on GitHub, only if no active thread, worktree, or open PR uses it and its tip is the merged PR's head. Check with `gh pr list --state merged --head <branch> --json number,headRefOid`, because `git branch --merged` misses squash merges. Never delete the main checkout's `.git/modules`: the worktrees' submodules use it.
 
 ## Waiting and delegating
