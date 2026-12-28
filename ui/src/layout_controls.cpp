@@ -55,16 +55,19 @@ MoodText mood_text(const Frame& f) {
 }
 
 void icon_button(Frame& f, std::string id, const Phrase& label, IconId icon, Rect rect,
-                 ColorRgba fg, float icon_dp) {
+                 ColorRgba fg, float icon_dp, UiAction action, UiActionArgs args = {}) {
   WidgetBox box = button_box(std::move(id), std::string(f.tr(label)), rect, fg, rect.w * 0.5F);
   box.icon = icon;
   box.icon_px = f.px(icon_dp);
+  box.action = action;
+  box.action_args = std::move(args);
   f.add(std::move(box));
 }
 
 void like_button(Frame& f, Rect rect) {
   icon_button(f, "favorite", f.state.liked ? words::kRemoveLike : words::kLike,
-              f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, f.theme.ink, 28.0F);
+              f.state.liked ? IconId::HeartFilled : IconId::Heart, rect, f.theme.ink, 28.0F,
+              UiAction::ToggleFavorite);
   if (f.state.liked) {
     mark_on(f, f.result.widgets.back());
   }
@@ -73,15 +76,18 @@ void like_button(Frame& f, Rect rect) {
 constexpr float kHideGapDp = 12.0F; // Beside Like, so that a tap for one does not hit the other.
 
 void hide_button(Frame& f, Rect rect) {
-  icon_button(f, "hide", words::kHide, IconId::Hide, rect, f.theme.ink, 26.0F);
+  icon_button(f, "hide", words::kHide, IconId::Hide, rect, f.theme.ink, 26.0F,
+              UiAction::HideVisual);
 }
 
 void previous_button(Frame& f, Rect rect) {
-  icon_button(f, "prev", words::kPreviousVisual, IconId::ChevronLeft, rect, f.theme.ink, 32.0F);
+  icon_button(f, "prev", words::kPreviousVisual, IconId::ChevronLeft, rect, f.theme.ink, 32.0F,
+              UiAction::PrevPreset);
 }
 
 void next_button(Frame& f, Rect rect) {
-  icon_button(f, "next", words::kNextVisual, IconId::ChevronRight, rect, f.theme.ink, 32.0F);
+  icon_button(f, "next", words::kNextVisual, IconId::ChevronRight, rect, f.theme.ink, 32.0F,
+              UiAction::NextPreset);
 }
 
 // The ring fills with the time the visual has played. A held visual has a filled pin.
@@ -90,6 +96,7 @@ void stay_button(Frame& f, Rect rect) {
   WidgetBox box = button_box("play_pause_lock",
                              std::string(f.tr(held ? words::kStopStaying : words::kStayOnVisual)),
                              rect, f.theme.ink, rect.w * 0.5F);
+  box.action = UiAction::ToggleLock;
   box.icon = held ? IconId::PinFilled : IconId::Pin;
   box.icon_px = f.px(28.0F);
   box.bg_rgba = f.theme.raised;
@@ -125,7 +132,11 @@ float name_block_height(const Frame& f) {
 }
 
 void mood_target(Frame& f, const MoodText& text, Rect rect) {
-  f.add(button_box("mood", text.spoken, rect, f.theme.ink, std::min(rect.h * 0.5F, f.px(24.0F))));
+  WidgetBox box =
+      button_box("mood", text.spoken, rect, f.theme.ink, std::min(rect.h * 0.5F, f.px(24.0F)));
+  box.action = UiAction::OpenScreen;
+  box.action_args.screen = UiScreen::Mood;
+  f.add(std::move(box));
 }
 
 void add_mood_part(Frame& f, WidgetBox part) {
@@ -239,21 +250,21 @@ void music_label(Frame& f, Rect rect) {
 void music_buttons(Frame& f, float x, float mid_y, std::vector<std::string>& row) {
   const std::optional<bool> playing = f.state.music_playing;
   const float side = f.px(kMusicButtonDp);
-  const auto add = [&](std::string id, const Phrase& label, IconId icon) {
+  const auto add = [&](std::string id, const Phrase& label, IconId icon, UiAction action) {
     row.push_back(id);
     icon_button(f, std::move(id), label, icon, {x, mid_y - side * 0.5F, side, side},
-                f.theme.ink_secondary, kMusicIconDp);
+                f.theme.ink_secondary, kMusicIconDp, action);
     x += side;
   };
-  add("music_prev", words::kPreviousSong, IconId::SkipPrevious);
+  add("music_prev", words::kPreviousSong, IconId::SkipPrevious, UiAction::PreviousSong);
   if (!playing) {
-    add("music_play_pause", words::kPlayOrPauseMusic, IconId::PlayPause);
+    add("music_play_pause", words::kPlayOrPauseMusic, IconId::PlayPause, UiAction::PlayPauseMusic);
   } else if (*playing) {
-    add("music_play_pause", words::kPauseMusic, IconId::Pause);
+    add("music_play_pause", words::kPauseMusic, IconId::Pause, UiAction::PlayPauseMusic);
   } else {
-    add("music_play_pause", words::kPlayMusic, IconId::Play);
+    add("music_play_pause", words::kPlayMusic, IconId::Play, UiAction::PlayPauseMusic);
   }
-  add("music_next", words::kNextSong, IconId::SkipNext);
+  add("music_next", words::kNextSong, IconId::SkipNext, UiAction::NextSong);
 }
 
 // What the group takes beside another one, its vertical divider included.
@@ -340,11 +351,13 @@ float layout_dock(Frame& f, FocusRows& rows) {
     bx += side + gap;
     return rect;
   };
-  icon_button(f, "presets_drawer", words::kLibrary, IconId::Grid, slot(0), f.theme.ink, 26.0F);
+  icon_button(f, "presets_drawer", words::kLibrary, IconId::Grid, slot(0), f.theme.ink, 26.0F,
+              UiAction::OpenScreen, {.screen = UiScreen::Library});
   previous_button(f, slot(1));
   stay_button(f, slot(2));
   next_button(f, slot(3));
-  icon_button(f, "more", words::kMore, IconId::More, slot(4), f.theme.ink, 26.0F);
+  icon_button(f, "more", words::kMore, IconId::More, slot(4), f.theme.ink, 26.0F,
+              UiAction::OpenScreen, {.screen = UiScreen::Settings});
 
   rows = {{"favorite"}, {"presets_drawer", "prev", "play_pause_lock", "next", "more"}, {"mood"}};
   if (can_hide) {
@@ -470,7 +483,7 @@ float layout_bar(Frame& f, FocusRows& rows) {
   }
   like_button(f, centered(like_x, small));
   icon_button(f, "presets_drawer", words::kLibrary, IconId::Grid, centered(bx, small), f.theme.ink,
-              26.0F);
+              26.0F, UiAction::OpenScreen, {.screen = UiScreen::Library});
   bx += small + skip_gap;
   previous_button(f, centered(bx, skip));
   bx += skip + skip_gap;
@@ -478,7 +491,8 @@ float layout_bar(Frame& f, FocusRows& rows) {
   bx += stay + skip_gap;
   next_button(f, centered(bx, skip));
   bx += skip + skip_gap;
-  icon_button(f, "more", words::kMore, IconId::More, centered(bx, small), f.theme.ink, 26.0F);
+  icon_button(f, "more", words::kMore, IconId::More, centered(bx, small), f.theme.ink, 26.0F,
+              UiAction::OpenScreen, {.screen = UiScreen::Settings});
 
   const float mood_h = std::max(small, stacked ? mood_line + detail_line : mood_line);
   const Rect mood_rect{right_x, row_y + (row - mood_h) * 0.5F, mood_w, mood_h};
@@ -495,7 +509,8 @@ float layout_bar(Frame& f, FocusRows& rows) {
   if (fullscreen_button) {
     bx += f.px(4.0F);
     icon_button(f, "fullscreen", f.state.fullscreen ? words::kLeaveFullScreen : words::kFullScreen,
-                IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F);
+                IconId::Fullscreen, centered(bx, small), f.theme.ink, 26.0F,
+                UiAction::ToggleFullscreen);
     rows.front().push_back("fullscreen");
   }
   if (music_below) {
@@ -514,6 +529,8 @@ struct TvControl {
   std::string_view label; // Empty for a round button with only its icon.
   std::string accessible;
   IconId icon;
+  UiAction action;
+  UiActionArgs action_args{};
   bool on = false;
 };
 
@@ -527,6 +544,8 @@ void tv_control(Frame& f, const TvControl& button, Rect rect, float pad, float t
   const ColorRgba fg = f.theme.ink;
   WidgetBox box = button_box(button.id, button.accessible, rect, fg, rect.h * 0.5F);
   box.bg_rgba = f.theme.raised;
+  box.action = button.action;
+  box.action_args = button.action_args;
   if (button.on) {
     mark_on(f, box);
   }
@@ -616,22 +635,54 @@ float layout_tv(Frame& f, FocusRows& rows) {
 
   const bool held = f.state.locked;
   std::vector<TvControl> buttons{
-      {"favorite", f.tr(words::kLike),
-       std::string(f.tr(f.state.liked ? words::kRemoveLike : words::kLike)),
-       f.state.liked ? IconId::HeartFilled : IconId::Heart, f.state.liked},
-      {"presets_drawer", f.tr(words::kLibrary), std::string(f.tr(words::kLibrary)), IconId::Grid},
-      {"prev", f.tr(words::kPrevious), std::string(f.tr(words::kPreviousVisual)),
-       IconId::ChevronLeft},
-      {"play_pause_lock", f.tr(words::kStay),
-       std::string(f.tr(held ? words::kStopStaying : words::kStayOnVisual)),
-       held ? IconId::PinFilled : IconId::Pin, held},
-      {"next", f.tr(words::kNext), std::string(f.tr(words::kNextVisual)), IconId::ChevronRight},
-      {"more", f.tr(words::kMore), std::string(f.tr(words::kMore)), IconId::More},
-      {"mood", f.tr(words::kMood), mood.spoken, IconId::Mood},
+      {.id = "favorite",
+       .label = f.tr(words::kLike),
+       .accessible = std::string(f.tr(f.state.liked ? words::kRemoveLike : words::kLike)),
+       .icon = f.state.liked ? IconId::HeartFilled : IconId::Heart,
+       .action = UiAction::ToggleFavorite,
+       .on = f.state.liked},
+      {.id = "presets_drawer",
+       .label = f.tr(words::kLibrary),
+       .accessible = std::string(f.tr(words::kLibrary)),
+       .icon = IconId::Grid,
+       .action = UiAction::OpenScreen,
+       .action_args = {.screen = UiScreen::Library}},
+      {.id = "prev",
+       .label = f.tr(words::kPrevious),
+       .accessible = std::string(f.tr(words::kPreviousVisual)),
+       .icon = IconId::ChevronLeft,
+       .action = UiAction::PrevPreset},
+      {.id = "play_pause_lock",
+       .label = f.tr(words::kStay),
+       .accessible = std::string(f.tr(held ? words::kStopStaying : words::kStayOnVisual)),
+       .icon = held ? IconId::PinFilled : IconId::Pin,
+       .action = UiAction::ToggleLock,
+       .on = held},
+      {.id = "next",
+       .label = f.tr(words::kNext),
+       .accessible = std::string(f.tr(words::kNextVisual)),
+       .icon = IconId::ChevronRight,
+       .action = UiAction::NextPreset},
+      {.id = "more",
+       .label = f.tr(words::kMore),
+       .accessible = std::string(f.tr(words::kMore)),
+       .icon = IconId::More,
+       .action = UiAction::OpenScreen,
+       .action_args = {.screen = UiScreen::Settings}},
+      {.id = "mood",
+       .label = f.tr(words::kMood),
+       .accessible = mood.spoken,
+       .icon = IconId::Mood,
+       .action = UiAction::OpenScreen,
+       .action_args = {.screen = UiScreen::Mood}},
   };
   const float round_w = f.state.can_hide ? button_h : 0.0F;
   if (f.state.can_hide) {
-    buttons.insert(buttons.begin(), {"hide", "", std::string(f.tr(words::kHide)), IconId::Hide});
+    buttons.insert(buttons.begin(), {.id = "hide",
+                                     .label = "",
+                                     .accessible = std::string(f.tr(words::kHide)),
+                                     .icon = IconId::Hide,
+                                     .action = UiAction::HideVisual});
   }
   // Spread over the width: the pad shrinks first, then the words, all by the same amount.
   const float inner_w = inner_right - inner_left;

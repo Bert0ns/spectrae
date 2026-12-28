@@ -190,21 +190,6 @@ build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
   return cache;
 }
 
-std::optional<std::size_t> find_filtered_visual_index(std::span<const VisualItem> visuals,
-                                                      LibraryFilter filter,
-                                                      std::size_t filtered_index) noexcept {
-  std::size_t match = 0;
-  for (std::size_t i = 0; i < visuals.size(); ++i) {
-    if (matches_library_filter(visuals[i], filter)) {
-      if (match == filtered_index) {
-        return i;
-      }
-      ++match;
-    }
-  }
-  return std::nullopt;
-}
-
 std::optional<std::size_t> find_filtered_position(std::span<const VisualItem> visuals,
                                                   LibraryFilter filter,
                                                   std::string_view visual_id) noexcept {
@@ -314,10 +299,6 @@ std::optional<std::size_t> library_card_index(std::string_view id) noexcept {
 
 std::string license_row_id(std::size_t index) {
   return "about_license_" + std::to_string(index);
-}
-
-std::optional<std::size_t> license_row_index(std::string_view id) noexcept {
-  return index_after(id, "about_license_");
 }
 
 std::string_view tv_row_label(TvRow row, Language language) noexcept {

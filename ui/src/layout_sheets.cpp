@@ -275,6 +275,7 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
       button_box("skip_flashing", f.tr(on ? words::kSwitchOn : words::kSwitchOff, {label}),
                  {x, y, width, height}, f.theme.ink, f.px(f.theme.radius_card));
   target.focus_pad_dp = kRowFocusPadDp;
+  target.action = UiAction::ToggleSkipFlashing;
   f.add(std::move(target));
   const auto part = [&f](WidgetBox box) {
     box.focus_owner = "skip_flashing";
@@ -299,7 +300,7 @@ void layout_first_run_switch(Frame& f, float x, float y, float width, float heig
 }
 
 WidgetBox action_button(std::string id, std::string_view label, Rect rect, ColorRgba fg,
-                        ColorRgba bg, TextStyle style, float density) {
+                        ColorRgba bg, TextStyle style, float density, UiAction action) {
   WidgetBox box = text_box(std::move(id), label, rect, fg, style, density, true);
   box.accessible_label = std::string(label);
   box.bg_rgba = bg;
@@ -308,6 +309,7 @@ WidgetBox action_button(std::string id, std::string_view label, Rect rect, Color
   box.focusable = true;
   box.touch_target = true;
   box.focus_fill = true;
+  box.action = action;
   return box;
 }
 
@@ -425,7 +427,8 @@ Rect layout_first_run(Frame& f) {
   const float primary_d =
       fit_density(btn_style, primary_text, right_w - f.px(24.0F), text_d, std::min(f.dp, text_d));
   f.add(action_button("allow_and_start", primary_text, {right_x, ry, right_w, primary_h},
-                      f.theme.ink_on_accent, f.theme.accent, btn_style, primary_d));
+                      f.theme.ink_on_accent, f.theme.accent, btn_style, primary_d,
+                      UiAction::AcceptFirstRun));
   ry += primary_h + gap;
 
   std::vector<FocusLink>& links = f.result.focus_links;
@@ -436,7 +439,8 @@ Rect layout_first_run(Frame& f) {
     const float secondary_d = fit_density(btn_style, secondary_text, right_w - f.px(24.0F), text_d,
                                           std::min(f.dp, text_d));
     f.add(action_button("demo_beat", secondary_text, {right_x, ry, right_w, secondary_h},
-                        f.theme.ink, f.theme.raised, btn_style, secondary_d));
+                        f.theme.ink, f.theme.raised, btn_style, secondary_d,
+                        UiAction::StartDemoBeat));
     links.push_back(FocusLink{.from = "skip_flashing", .down = "allow_and_start"});
     links.push_back(
         FocusLink{.from = "allow_and_start", .up = "skip_flashing", .down = "demo_beat"});
@@ -507,21 +511,23 @@ Rect layout_no_sound(Frame& f) {
 
   std::vector<FocusLink>& links = f.result.focus_links;
   const std::string alt_id = missing ? "allow_access" : "use_microphone";
+  const UiAction alt_action = missing ? UiAction::AllowAudioAccess : UiAction::UseMicrophone;
   const ColorRgba alt_bg = missing ? f.theme.accent : f.theme.raised;
   const ColorRgba alt_fg = missing ? f.theme.ink_on_accent : f.theme.ink;
   if (!has_alt_button) {
     const float ok_d =
         fit_density(btn_style, ok_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
     f.add(action_button("got_it", ok_text, {x, y, inner_w, btn_h}, f.theme.ink, f.theme.raised,
-                        btn_style, ok_d));
+                        btn_style, ok_d, UiAction::DismissNoSound));
     links.push_back(FocusLink{.from = "got_it"});
   } else if (side_by_side) {
     const float half_w = (inner_w - btn_gap) * 0.5F;
     const float alt_w = std::max(half_w, std::min(alt_needed, inner_w - btn_gap - ok_needed));
     const float ok_w = inner_w - btn_gap - alt_w;
-    f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, btn_style, f.text));
+    f.add(action_button(alt_id, alt_text, {x, y, alt_w, btn_h}, alt_fg, alt_bg, btn_style, f.text,
+                        alt_action));
     f.add(action_button("got_it", ok_text, {x + alt_w + btn_gap, y, ok_w, btn_h}, f.theme.ink,
-                        f.theme.raised, btn_style, f.text));
+                        f.theme.raised, btn_style, f.text, UiAction::DismissNoSound));
     links.push_back(FocusLink{.from = alt_id, .left = "got_it", .right = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .left = alt_id, .right = alt_id});
   } else {
@@ -529,10 +535,10 @@ Rect layout_no_sound(Frame& f) {
         fit_density(btn_style, alt_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
     const float ok_d =
         fit_density(btn_style, ok_text, inner_w - f.px(16.0F), f.text, std::min(f.dp, f.text));
-    f.add(
-        action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, btn_style, alt_d));
+    f.add(action_button(alt_id, alt_text, {x, y, inner_w, btn_h}, alt_fg, alt_bg, btn_style, alt_d,
+                        alt_action));
     f.add(action_button("got_it", ok_text, {x, y + btn_h + btn_gap, inner_w, btn_h}, f.theme.ink,
-                        f.theme.raised, btn_style, ok_d));
+                        f.theme.raised, btn_style, ok_d, UiAction::DismissNoSound));
     links.push_back(FocusLink{.from = alt_id, .down = "got_it"});
     links.push_back(FocusLink{.from = "got_it", .up = alt_id});
   }
@@ -640,6 +646,7 @@ void add_sheet_header(Frame& f, const Rect& sheet, float pad, float pad_top, flo
   button.bg_rgba = f.theme.raised;
   button.icon = IconId::Close;
   button.icon_px = f.px(24.0F);
+  button.action = UiAction::CloseScreen;
   if (height < 2.0F * pad_top + header_h) {
     title.clip_rect = sheet;
     button.clip_rect = sheet;
@@ -685,8 +692,8 @@ Rect add_sheet_chrome(Frame& f, std::string id, const Rect& sheet, float pad, fl
 
 // A full-width button centered on one line of text.
 WidgetBox sheet_button(const Frame& f, std::string id, std::string_view label, Rect rect,
-                       TextStyle style, ColorRgba bg, float text_pad_x, float radius,
-                       bool selected) {
+                       TextStyle style, ColorRgba bg, float text_pad_x, float radius, bool selected,
+                       UiAction action, UiActionArgs args = {}) {
   const float avail = std::max(0.0F, rect.w - 2.0F * text_pad_x);
   const float density = fit_density(style, label, avail, f.text, std::min(f.dp, f.text) * 0.65F);
   WidgetBox box = text_box(std::move(id), label, rect, f.theme.ink, style, density, true);
@@ -699,6 +706,8 @@ WidgetBox sheet_button(const Frame& f, std::string id, std::string_view label, R
   box.focusable = true;
   box.touch_target = true;
   box.focus_fill = true;
+  box.action = action;
+  box.action_args = std::move(args);
   if (selected) {
     mark_on(f, box);
   }
@@ -797,6 +806,8 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     }
     card.focus_fill = false;
     card.focus_ring_dp = tv ? kCardFocusRingDp : 0.0F;
+    card.action = UiAction::SetPool;
+    card.action_args.pool = spec.pool;
     if (selected) {
       mark_on(f, card);
     }
@@ -831,10 +842,10 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
   for (std::size_t i = 0; i < kPoolButtons.size(); ++i) {
     const PoolButtonSpec& spec = kPoolButtons[i];
     const bool selected = state.pool == spec.pool;
-    f.add(
-        sheet_button(f, std::string(spec.id), pool_label(spec.pool, state.language),
-                     {item_x + static_cast<float>(i) * (pool_w + card_gap), pool_y, pool_w, btn_h},
-                     btn_style, f.theme.raised, f.px(8.0F), radius_card, selected));
+    f.add(sheet_button(
+        f, std::string(spec.id), pool_label(spec.pool, state.language),
+        {item_x + static_cast<float>(i) * (pool_w + card_gap), pool_y, pool_w, btn_h}, btn_style,
+        f.theme.raised, f.px(8.0F), radius_card, selected, UiAction::SetPool, {.pool = spec.pool}));
   }
 
   const float pace_label_y = pool_y + btn_h + gap;
@@ -850,7 +861,8 @@ Rect layout_mood_sheet(Frame& f, FocusRows& rows) {
     const bool selected = state.interval_seconds == spec.seconds;
     f.add(sheet_button(f, std::string(spec.id), spec.label,
                        {item_x + static_cast<float>(i) * seg_w, pace_y, seg_w, btn_h}, btn_style,
-                       ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius_card, selected));
+                       ColorRgba{0, 0, 0, 0}, f.px(4.0F), radius_card, selected, UiAction::SetPace,
+                       {.seconds = spec.seconds}));
   }
 
   rows = {
@@ -1024,6 +1036,8 @@ Rect layout_library(Frame& f) {
           std::max(chip.text_width_px, chip_widths[i] - 2.0F * chip_pad_x);
       chip.label = chip_labels[i];
       chip.clip_rect = chips_rect;
+      chip.action = UiAction::SetLibraryFilter;
+      chip.action_args.filter = filter;
       f.add(std::move(chip));
       chip_ids.push_back(std::move(id));
     }
@@ -1035,7 +1049,7 @@ Rect layout_library(Frame& f) {
   const std::string restore_id = restore_all ? "library_restore_all" : "";
   if (restore_all) {
     f.add(sheet_button(f, restore_id, f.tr(words::kRestoreAll), restore_rect, TextStyle::Label,
-                       f.theme.raised, chip_pad_x, chip_h * 0.5F, false));
+                       f.theme.raised, chip_pad_x, chip_h * 0.5F, false, UiAction::UnhideAll));
   }
 
   // Virtualized grid: lay out only visible rows plus one row above and below.
@@ -1078,6 +1092,8 @@ Rect layout_library(Frame& f) {
       card.focus_fill = false;
       card.active = current;
       card.clip_rect = grid_rect;
+      card.action = item.hidden ? UiAction::RestoreVisual : UiAction::SelectPreset;
+      card.action_args.visual_id = item.id;
       f.add(std::move(card));
 
       const Rect thumb_rect{card_x, card_y, card_w, thumb_h};
@@ -1457,6 +1473,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     std::string_view title{};
     std::string subtitle{};
     std::string_view button_label{};
+    std::optional<UiAction> action{};
+    UiActionArgs action_args{};
     bool toggled = false;
     bool accent_button = false;
     float height = 0.0F;
@@ -1507,13 +1525,16 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   // Without a `btn` the row only tells: an action that has nothing to act on has no button, and
   // the subtitle says why.
   const auto push_button_row = [&](std::string_view id, std::string_view title, std::string sub,
-                                   std::string_view btn, bool accent = false,
+                                   std::string_view btn, std::optional<UiAction> action,
+                                   UiActionArgs action_args = {}, bool accent = false,
                                    bool whole_subtitle = false) {
     Item item{.kind = ItemKind::ButtonRow,
               .id = id,
               .title = title,
               .subtitle = std::move(sub),
               .button_label = btn,
+              .action = action,
+              .action_args = std::move(action_args),
               .accent_button = accent};
     if (!btn.empty()) {
       const float max_btn_w = std::min(inner_w * 0.48F, f.px(160.0F));
@@ -1538,11 +1559,12 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     items.push_back(std::move(item));
   };
   const auto push_switch_row = [&](std::string_view id, std::string_view title, std::string sub,
-                                   bool on, bool fit_subtitle = false) {
+                                   bool on, UiAction action, bool fit_subtitle = false) {
     Item item{.kind = ItemKind::SwitchRow,
               .id = id,
               .title = title,
               .subtitle = std::move(sub),
+              .action = action,
               .toggled = on};
     const float text_w = std::max(0.0F, inner_w - switch_w - control_gap);
     item.label_density = fit_density(row_title_style, title, text_w, f.text, min_d);
@@ -1616,10 +1638,11 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
     push_paragraph("about_copyright", f.tr(words::kCopyright), paragraph_style);
     push_divider();
     push_button_row("about_source", f.tr(words::kSourceCode), std::string(kSourceUrl.substr(8)),
-                    f.tr(words::kOpen), false, true);
+                    f.tr(words::kOpen), UiAction::OpenSourceCode, {}, false, true);
     push_divider();
     push_button_row("about_privacy", f.tr(words::kPrivacyPolicy),
-                    std::string(kPrivacyPolicyUrl.substr(8)), f.tr(words::kOpen), false, true);
+                    std::string(kPrivacyPolicyUrl.substr(8)), f.tr(words::kOpen),
+                    UiAction::OpenPrivacyPolicy, {}, false, true);
 
     push_section("about_section_flashing", f.tr(words::kFlashingImages));
     push_paragraph("about_warning", f.tr(words::kFlashingWarning), warning_style);
@@ -1634,61 +1657,69 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
         const bool found = license.text != nullptr;
         push_button_row(license_ids.emplace_back(license_row_id(i)), f.tr(license.title),
                         std::string(f.tr(found ? license.about : words::kLicenseMissing)),
-                        found ? f.tr(words::kRead) : "");
+                        found ? f.tr(words::kRead) : "", UiAction::OpenScreen,
+                        {.screen = UiScreen::License, .license = i});
       }
     }
   } else {
     push_section("settings_section_sound", f.tr(words::kSound));
     push_button_row("settings_listening", f.tr(words::kListeningTo), listening_sub, listening_btn,
-                    state.audio_permission_missing);
+                    state.audio_permission_missing ? UiAction::AllowAudioAccess
+                                                   : UiAction::OpenScreen,
+                    {.screen = UiScreen::SoundSource}, state.audio_permission_missing);
     push_divider();
     push_bass_slider();
 
     push_section("settings_section_playback", f.tr(words::kPlayback));
-    push_button_row("settings_mood", f.tr(words::kWhatPlaysNext), mood_sub, f.tr(words::kChange));
+    push_button_row("settings_mood", f.tr(words::kWhatPlaysNext), mood_sub, f.tr(words::kChange),
+                    UiAction::OpenScreen, {.screen = UiScreen::Mood});
     push_divider();
     push_switch_row("settings_skip_flashing", f.tr(words::kSkipFlashing),
-                    std::string(f.tr(words::kSkipFlashingAbout)), state.skip_flashing);
+                    std::string(f.tr(words::kSkipFlashingAbout)), state.skip_flashing,
+                    UiAction::ToggleSkipFlashing);
     push_divider();
     push_switch_row("settings_keep_clean", f.tr(words::kKeepClean),
-                    std::string(f.tr(words::kKeepCleanAbout)), state.keep_screen_clean);
+                    std::string(f.tr(words::kKeepCleanAbout)), state.keep_screen_clean,
+                    UiAction::ToggleKeepScreenClean);
 
     push_section("settings_section_visuals", f.tr(words::kYourVisuals));
     push_button_row("settings_add_visuals", f.tr(words::kAddVisuals),
                     std::string(f.tr(state.import_supported ? words::kAddVisualsAbout
                                                             : words::kAddVisualsNoOpenGl)),
-                    state.import_supported ? f.tr(words::kAdd) : "");
+                    state.import_supported ? f.tr(words::kAdd) : "", UiAction::ImportVisuals);
     push_divider();
     const bool can_export = state.exportable_count > 0U;
     push_button_row("settings_export_liked", f.tr(words::kExportLiked),
                     std::string(f.tr(can_export                ? words::kExportLikedAbout
                                      : state.liked_count == 0U ? words::kNothingLiked
                                                                : words::kBuiltInNoFile)),
-                    can_export ? f.tr(words::kExport) : "");
+                    can_export ? f.tr(words::kExport) : "", UiAction::ExportLiked);
     if (tv) { // Elsewhere the library lists them.
       push_divider();
       push_button_row("settings_restore_hidden", f.tr(words::kHiddenVisuals), hidden_sub,
-                      state.hidden_count > 0U ? f.tr(words::kRestoreAll) : "");
+                      state.hidden_count > 0U ? f.tr(words::kRestoreAll) : "", UiAction::UnhideAll);
     }
 
     push_section("settings_section_advanced", f.tr(words::kAdvanced));
     push_switch_row("settings_performance", f.tr(words::kPerformance), perf_sub,
-                    state.show_performance, true);
+                    state.show_performance, UiAction::ToggleShowPerformance, true);
     push_divider();
     if (state.vsync) {
       if (state.vsync_refused) {
         push_button_row(
             "settings_vsync", f.tr(words::kVsync),
-            std::string(f.tr(*state.vsync ? words::kVsyncStuckOn : words::kVsyncStuckOff)), "");
+            std::string(f.tr(*state.vsync ? words::kVsyncStuckOn : words::kVsyncStuckOff)), "",
+            std::nullopt);
       } else {
         push_switch_row("settings_vsync", f.tr(words::kVsync),
-                        std::string(f.tr(words::kVsyncAbout)), *state.vsync);
+                        std::string(f.tr(words::kVsyncAbout)), *state.vsync, UiAction::ToggleVsync);
       }
       push_divider();
     }
     push_frame_limit();
     push_divider();
-    push_button_row("settings_about", f.tr(words::kAbout), version, f.tr(words::kOpen));
+    push_button_row("settings_about", f.tr(words::kAbout), version, f.tr(words::kOpen),
+                    UiAction::OpenScreen, {.screen = UiScreen::About});
   }
 
   float total_h = pad;
@@ -1796,6 +1827,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       btn.touch_target = true;
       btn.focus_fill = true;
       btn.clip_rect = content_rect;
+      btn.action = item.action;
+      btn.action_args = item.action_args;
       f.add(std::move(btn));
       rows.push_back({std::string(item.id)});
       y += item.height;
@@ -1817,6 +1850,8 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       target.active = item.toggled;
       target.focus_pad_dp = kRowFocusPadDp;
       target.clip_rect = content_rect;
+      target.action = item.action;
+      target.action_args = item.action_args;
       f.add(std::move(target));
 
       WidgetBox title = text_box(std::string(item.id) + "_title", item.title,
@@ -1949,10 +1984,10 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
       for (const FrameLimitChoice& spec : kFrameLimitChoices) {
         const float choice_w =
             measure_text(btn_style, f.tr(spec.label), f.text) * shrink + 2.0F * choice_pad + spare;
-        WidgetBox button = sheet_button(f, std::string(spec.id), f.tr(spec.label),
-                                        {choice_x, track_rect.y, choice_w, btn_h}, btn_style,
-                                        ColorRgba{0, 0, 0, 0}, choice_pad, radius,
-                                        state.frame_limit_fps == spec.fps);
+        WidgetBox button = sheet_button(
+            f, std::string(spec.id), f.tr(spec.label), {choice_x, track_rect.y, choice_w, btn_h},
+            btn_style, ColorRgba{0, 0, 0, 0}, choice_pad, radius, state.frame_limit_fps == spec.fps,
+            UiAction::SetFrameLimit, {.fps = spec.fps});
         choice_x += choice_w;
         button.accessible_label = f.tr(words::kFrameLimitChoice, {f.tr(spec.label)});
         button.clip_rect = content_rect;
@@ -2006,6 +2041,8 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
     std::string id;
     std::string title;
     std::string subtitle;
+    UiAction action = UiAction::SelectAudioSource;
+    UiActionArgs action_args{};
     bool selected = false;
   };
   const bool microphone =
@@ -2017,6 +2054,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .id = "sound_device_0",
         .title = std::string(f.tr(words::kSystemDefault)),
         .subtitle = std::string(f.tr(words::kSystemDefaultAbout)),
+        .action = UiAction::SelectAudioSource,
         .selected = device && state.output_device.empty(),
     });
     for (std::size_t i = 0; i < state.audio_output_devices.size(); ++i) {
@@ -2025,6 +2063,8 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
           .id = "sound_device_" + std::to_string(i + 1U),
           .title = dev.label,
           .subtitle = std::string(f.tr(words::kOutputDevice)),
+          .action = UiAction::SelectAudioSource,
+          .action_args = {.output_device = dev.id},
           .selected = device && state.output_device == dev.id,
       });
     }
@@ -2033,6 +2073,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .id = "sound_device_0",
         .title = std::string(f.tr(words::kThisDevice)),
         .subtitle = std::string(f.tr(words::kThisDeviceAbout)),
+        .action = UiAction::SelectAudioSource,
         .selected = device,
     });
   }
@@ -2041,6 +2082,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
         .id = "sound_microphone",
         .title = std::string(f.tr(words::kMicrophone)),
         .subtitle = std::string(f.tr(words::kMicrophoneAbout)),
+        .action = UiAction::UseMicrophone,
         .selected = microphone,
     });
   }
@@ -2048,6 +2090,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
       .id = "sound_demo_beat",
       .title = std::string(f.tr(words::kDemoBeat)),
       .subtitle = std::string(f.tr(words::kDemoBeatAbout)),
+      .action = UiAction::StartDemoBeat,
       .selected = state.demo_mode,
   });
 
@@ -2100,6 +2143,8 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
       mark_on(f, row);
     }
     row.clip_rect = list_clip;
+    row.action = opt.action;
+    row.action_args = opt.action_args;
     f.add(std::move(row));
     const float text_y = y + (m.height - m.title_h - m.sub_h) * 0.5F;
     WidgetBox title = text_box(opt.id + "_title", opt.title, {text_x, text_y, text_w, m.title_h},

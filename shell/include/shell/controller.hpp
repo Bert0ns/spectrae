@@ -246,7 +246,8 @@ private:
   // layout() for code that still reads it after a change that may lay out again.
   [[nodiscard]] std::shared_ptr<const ui::LayoutResult> hold_layout() const;
   HostRequest go_back();
-  HostRequest press(std::string_view widget_id);
+  HostRequest press(const ui::WidgetBox& widget);
+  HostRequest press(const ui::LayoutResult& current, std::string_view widget_id);
   void open_screen(ui::UiScreen screen);
   void close_screen();
   void set_screen(ui::UiScreen screen);

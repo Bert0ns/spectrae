@@ -6,12 +6,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <optional>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -140,144 +138,6 @@ KeyBinding open_action(UiScreen screen) {
   return ui_action(UiAction::OpenScreen, {.screen = screen});
 }
 
-std::optional<KeyBinding> action_for_widget(std::string_view id) {
-  if (id == "prev") {
-    return ui_action(UiAction::PrevPreset);
-  }
-  if (id == "next") {
-    return ui_action(UiAction::NextPreset);
-  }
-  if (id == "play_pause_lock") {
-    return ui_action(UiAction::ToggleLock);
-  }
-  if (id == "favorite") {
-    return ui_action(UiAction::ToggleFavorite);
-  }
-  if (id == "hide") {
-    return ui_action(UiAction::HideVisual);
-  }
-  if (id == "presets_drawer") {
-    return open_action(UiScreen::Library);
-  }
-  if (id == "more") {
-    return open_action(UiScreen::Settings);
-  }
-  if (id == "music_prev") {
-    return ui_action(UiAction::PreviousSong);
-  }
-  if (id == "music_play_pause") {
-    return ui_action(UiAction::PlayPauseMusic);
-  }
-  if (id == "music_next") {
-    return ui_action(UiAction::NextSong);
-  }
-  if (id == "mood") {
-    return open_action(UiScreen::Mood);
-  }
-  if (id == "mood_calm") {
-    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
-  }
-  if (id == "mood_flow") {
-    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Flow});
-  }
-  if (id == "mood_wild") {
-    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Wild});
-  }
-  if (id == "pool_everything") {
-    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Everything});
-  }
-  if (id == "pool_liked") {
-    return ui_action(UiAction::SetPool, {.pool = core::PlaybackPool::Liked});
-  }
-  if (id == "pace_10") {
-    return ui_action(UiAction::SetPace, {.seconds = 10});
-  }
-  if (id == "pace_20") {
-    return ui_action(UiAction::SetPace, {.seconds = 20});
-  }
-  if (id == "pace_60") {
-    return ui_action(UiAction::SetPace, {.seconds = 60});
-  }
-  if (id == "pace_300") {
-    return ui_action(UiAction::SetPace, {.seconds = 300});
-  }
-  if (id == "settings_mood") {
-    return open_action(UiScreen::Mood);
-  }
-  if (id == "settings_skip_flashing") {
-    return ui_action(UiAction::ToggleSkipFlashing);
-  }
-  if (id == "settings_keep_clean") {
-    return ui_action(UiAction::ToggleKeepScreenClean);
-  }
-  if (id == "settings_add_visuals") {
-    return ui_action(UiAction::ImportVisuals);
-  }
-  if (id == "settings_export_liked") {
-    return ui_action(UiAction::ExportLiked);
-  }
-  if (id == "settings_restore_hidden" || id == "library_restore_all") {
-    return ui_action(UiAction::UnhideAll);
-  }
-  if (id == "settings_performance") {
-    return ui_action(UiAction::ToggleShowPerformance);
-  }
-  if (id == "settings_vsync") {
-    return ui_action(UiAction::ToggleVsync);
-  }
-  for (const ui::FrameLimitChoice& choice : ui::kFrameLimitChoices) {
-    if (id == choice.id) {
-      return ui_action(UiAction::SetFrameLimit, {.fps = choice.fps});
-    }
-  }
-  if (id == "settings_about") {
-    return open_action(UiScreen::About);
-  }
-  if (id == "about_source") {
-    return ui_action(UiAction::OpenSourceCode);
-  }
-  if (id == "about_privacy") {
-    return ui_action(UiAction::OpenPrivacyPolicy);
-  }
-  if (const std::optional<std::size_t> license = ui::license_row_index(id)) {
-    return ui_action(UiAction::OpenScreen, {.screen = UiScreen::License, .license = *license});
-  }
-  if (id == "sound_microphone") {
-    return ui_action(UiAction::UseMicrophone);
-  }
-  if (id == "sound_demo_beat") {
-    return ui_action(UiAction::StartDemoBeat);
-  }
-  if (id == "fullscreen") {
-    return ui_action(UiAction::ToggleFullscreen);
-  }
-  if (id == "close") {
-    return ui_action(UiAction::CloseScreen);
-  }
-  if (id == "undo") {
-    return ui_action(UiAction::Undo);
-  }
-  if (id == "skip_flashing") {
-    return ui_action(UiAction::ToggleSkipFlashing);
-  }
-  if (id == "allow_and_start") {
-    return ui_action(UiAction::AcceptFirstRun);
-  }
-  if (id == "demo_beat") {
-    return ui_action(UiAction::StartDemoBeat);
-  }
-  if (id == "allow_access") {
-    return ui_action(UiAction::AllowAudioAccess);
-  }
-  if (id == "use_microphone") {
-    return ui_action(UiAction::UseMicrophone);
-  }
-  if (id == "got_it") {
-    return ui_action(UiAction::DismissNoSound);
-  }
-  return std::nullopt;
-}
-
 std::optional<ui::DPadKey> arrow(Key key) {
   switch (key) {
   case Key::Up:
@@ -297,24 +157,6 @@ constexpr int kBassReactionStep = 10;
 
 int clamp_bass_reaction(int percent) {
   return std::clamp(percent, core::kMinBassReactionPercent, core::kMaxBassReactionPercent);
-}
-
-std::optional<std::size_t> parse_sound_device_index(std::string_view id) {
-  constexpr std::string_view kPrefix = "sound_device_";
-  if (!id.starts_with(kPrefix)) {
-    return std::nullopt;
-  }
-  const std::string_view suffix = id.substr(kPrefix.size());
-  if (suffix.empty()) {
-    return std::nullopt;
-  }
-  std::size_t index = 0;
-  const char* end = suffix.data() + suffix.size();
-  const auto [ptr, ec] = std::from_chars(suffix.data(), end, index);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return index;
 }
 
 // Sheets that Settings links to and that go back to it.
@@ -586,10 +428,12 @@ HostRequest Controller::handle_key(Key key) {
   }
   if ((key == Key::Enter || key == Key::Space) &&
       (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
-    return press(hold_layout()->focused_id);
+    const std::shared_ptr<const ui::LayoutResult> current = hold_layout();
+    return press(*current, current->focused_id);
   }
   if (key == Key::Enter && state_.screen == UiScreen::FirstRun) {
-    return press("allow_and_start"); // The one main action, before any Tab.
+    const std::shared_ptr<const ui::LayoutResult> current = hold_layout();
+    return press(*current, "allow_and_start"); // The one main action, before any Tab.
   }
   const KeyBinding binding = binding_for(key);
   switch (binding.kind) {
@@ -614,65 +458,37 @@ HostRequest Controller::go_back() {
   return dispatch(UiAction::CloseScreen);
 }
 
-HostRequest Controller::press(std::string_view widget_id) {
+HostRequest Controller::press(const ui::WidgetBox& widget) {
+  if (!widget.action) {
+    // A panel, label, or control without one action: keep the overlay up.
+    return dispatch(UiAction::ShowOverlay);
+  }
   // The next visual is under the finger at once, and Undo brings back only the last one: a double
   // tap must not hide or restore two.
   const auto pressed_twice = [this](UiMessage message) {
     return message_ == message &&
            message_left_ > ui::message_seconds(message) - kDoublePressSeconds;
   };
-  if (widget_id == "hide" && pressed_twice(UiMessage::Hidden)) {
+  if ((*widget.action == UiAction::HideVisual && pressed_twice(UiMessage::Hidden)) ||
+      (*widget.action == UiAction::RestoreVisual && pressed_twice(UiMessage::Restored))) {
     sync(); // The press took the focus ring away.
     return HostRequest::None;
   }
-  if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(widget_id)) {
-    const std::vector<ui::TvRowItems> rows = ui::tv_rows(state_.visuals, state_.library_filter);
-    if (const std::optional<std::size_t> index = ui::tv_card_visual(rows, *card)) {
-      return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*index].id});
-    }
+  // Copy before dispatching: dispatch() may replace the layout this widget lives in.
+  const UiAction action = *widget.action;
+  const ui::UiActionArgs args = widget.action_args;
+  return dispatch(action, args);
+}
+
+HostRequest Controller::press(const ui::LayoutResult& current, std::string_view widget_id) {
+  const auto it = std::find_if(current.widgets.begin(), current.widgets.end(),
+                               [widget_id](const ui::WidgetBox& widget) {
+                                 return widget.visible && !widget.passive && widget.id == widget_id;
+                               });
+  if (it == current.widgets.end()) {
     return dispatch(UiAction::ShowOverlay);
   }
-  if (const std::optional<std::size_t> filtered = ui::library_card_index(widget_id)) {
-    const std::optional<std::size_t> actual =
-        (state_.library_cache != nullptr &&
-         state_.library_cache->counts.total() == state_.visuals.size() &&
-         state_.library_cache->filter == state_.library_filter &&
-         *filtered < state_.library_cache->filtered_indices.size())
-            ? std::optional<std::size_t>(state_.library_cache->filtered_indices[*filtered])
-            : ui::find_filtered_visual_index(state_.visuals, state_.library_filter, *filtered);
-    if (actual && *actual < state_.visuals.size()) {
-      if (state_.visuals[*actual].hidden) {
-        if (pressed_twice(UiMessage::Restored)) {
-          sync();
-          return HostRequest::None;
-        }
-        return dispatch(UiAction::RestoreVisual, {.visual_id = state_.visuals[*actual].id});
-      }
-      return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*actual].id});
-    }
-    return dispatch(UiAction::ShowOverlay);
-  }
-  if (const std::optional<ui::LibraryFilter> filter = ui::library_filter_for_chip(widget_id)) {
-    return dispatch(UiAction::SetLibraryFilter, {.filter = *filter});
-  }
-  if (widget_id == "settings_listening") {
-    if (state_.audio_permission_missing) {
-      return dispatch(UiAction::AllowAudioAccess);
-    }
-    return dispatch(UiAction::OpenScreen, {.screen = UiScreen::SoundSource});
-  }
-  if (const std::optional<std::size_t> device_idx = parse_sound_device_index(widget_id)) {
-    std::string device_id;
-    if (*device_idx > 0U && *device_idx - 1U < state_.audio_output_devices.size()) {
-      device_id = state_.audio_output_devices[*device_idx - 1U].id;
-    }
-    return dispatch(UiAction::SelectAudioSource, {.output_device = std::move(device_id)});
-  }
-  if (const std::optional<KeyBinding> action = action_for_widget(widget_id)) {
-    return dispatch(action->action, action->args);
-  }
-  // A panel or label: keep the overlay up.
-  return dispatch(UiAction::ShowOverlay);
+  return press(*it);
 }
 
 HostRequest Controller::handle_pointer_click(float x, float y) {
@@ -685,7 +501,7 @@ HostRequest Controller::handle_pointer_click(float x, float y) {
         set_bass_slider_at(x);
         return HostRequest::None;
       }
-      return press(it->id);
+      return press(*it);
     }
   }
   if (state_.screen == UiScreen::Controls) {
@@ -701,8 +517,9 @@ HostRequest Controller::press_widget(std::string_view widget_id) {
   if (widget_id == "settings_bass_slider") {
     return HostRequest::None;
   }
+  const std::shared_ptr<const ui::LayoutResult> current = hold_layout();
   state_.focus_visible = false;
-  return press(widget_id);
+  return press(*current, widget_id);
 }
 
 void Controller::focus_widget(std::string_view widget_id) {
