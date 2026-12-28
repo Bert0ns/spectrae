@@ -62,6 +62,8 @@ Unzip the whole folder and run `spectrae_desktop.exe`. The program is not code-s
 
 **How it hears the music:** it records what goes to your default output (WASAPI loopback). No permission or setup is needed.
 
+**As a screensaver:** right-click `Spectrae.scr` in the unzipped folder and choose **Install**. Leave it in that folder, since it loads `projectM-4.dll` and the presets from beside itself. The first key, click, or mouse movement closes it, and **Settings** in Screen Saver Settings opens the app in a window, whose settings the screensaver uses.
+
 ### Linux
 
 File: `spectrae-<version>-linux-x86_64.tar.gz`
@@ -75,6 +77,14 @@ cd spectrae-<version>-linux-x86_64
 ```
 
 **How it hears the music:** it records the monitor of your audio output through PulseAudio or PipeWire. No permission or setup is needed.
+
+**As a screensaver:** Linux desktops share no screensaver API, so start `./spectrae_desktop --screensaver` from an idle daemon. It runs full screen without controls, and the first key, click, or mouse movement closes it. For example, with `swayidle` on Sway or another wlroots compositor:
+
+```bash
+swayidle timeout 600 '/path/to/spectrae_desktop --screensaver'
+```
+
+`hypridle` takes the same command as an `on-timeout`, and `xidlehook --timer 600 '/path/to/spectrae_desktop --screensaver' ''` works on X11. Put your screen locker on a later timeout: Spectrae does not lock the session.
 
 On Windows and Linux, press `H` for the controls, `D` for the library, `S` for settings, the left and right arrow keys to change visual, `F` for full screen, and `Q` to quit. If audio capture fails, the visuals follow a built-in demo beat instead. There is no on-screen warning: **Listening to** in the settings reads `(using demo beat)`.
 

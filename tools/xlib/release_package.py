@@ -53,8 +53,12 @@ Source: https://github.com/Bert0ns/spectrae/tree/{tag}
 """
 PLATFORM_NOTES = {
     "linux": "Needs glibc 2.39 or newer, OpenGL ES 3.0 (Mesa or vendor drivers), and PulseAudio or\n"
-    "PipeWire (libpulse-simple).\n",
+    "PipeWire (libpulse-simple).\n"
+    "As a screensaver, start `spectrae_desktop --screensaver` from an idle daemon such as swayidle,\n"
+    "hypridle, or xidlehook. The first key, click, or mouse movement closes it.\n",
     "windows": "Needs 64-bit Windows 10 or newer and an OpenGL 3.3 driver.\n"
+    "To use it as the screensaver, right-click Spectrae.scr in this folder and choose Install.\n"
+    "Keep it here: it loads projectM-4.dll and presets/ from beside itself.\n"
     "A terminal does not wait for the program. To wait for it, for example in a script, use\n"
     "`start /wait /b spectrae_desktop.exe --help` in cmd, or\n"
     "`.\\spectrae_desktop.exe --help | Out-Host` in PowerShell.\n",
@@ -115,6 +119,10 @@ def stage_desktop(platform_name: str, version: release.Version, build_dir: Path,
     licenses.mkdir(parents=True)
     shutil.copy2(binary, stage / binary.name)
     if platform_name == "windows":
+        screensaver = binary.parent / "Spectrae.scr"
+        if not screensaver.is_file():
+            raise RuntimeError(f"missing {common.rel_path(screensaver)}; run ./x build --preset first")
+        shutil.copy2(screensaver, stage / screensaver.name)
         for dll in vc_runtime_dlls(os.environ):
             shutil.copy2(dll, stage / dll.name)
     if with_projectm:

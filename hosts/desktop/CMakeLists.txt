@@ -82,6 +82,12 @@ if(WIN32)
   target_link_libraries(spectrae_desktop PRIVATE spectrae_audio_wasapi spectrae_media_windows)
   # The GUI subsystem: Windows opens no console window for it. src/console.cpp uses the terminal's.
   set_target_properties(spectrae_desktop PROPERTIES WIN32_EXECUTABLE ON)
+  # A Windows screensaver is the same program under a .scr name, beside the DLLs and presets it loads.
+  add_custom_command(TARGET spectrae_desktop POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:spectrae_desktop>"
+            "$<TARGET_FILE_DIR:spectrae_desktop>/Spectrae.scr"
+    VERBATIM
+  )
 endif()
 target_compile_definitions(spectrae_desktop PRIVATE
   SPECTRAE_DESKTOP_HAS_GL=$<BOOL:${SPECTRAE_HAS_GL}>

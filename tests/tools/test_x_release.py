@@ -140,6 +140,8 @@ def fake_build(root: Path, platform_name: str, projectm: bool) -> Path:
     desktop.mkdir(parents=True)
     exe = ".exe" if platform_name == "windows" else ""
     (desktop / f"spectrae_desktop{exe}").write_bytes(b"exe")
+    if platform_name == "windows":
+        (desktop / "Spectrae.scr").write_bytes(b"exe")
     value = "ON" if projectm else "OFF"
     (build_dir / "CMakeCache.txt").write_text(
         f"SPECTRAE_ENABLE_PROJECTM:BOOL={value}\n", encoding="utf-8"
@@ -206,13 +208,25 @@ class PackageTest(unittest.TestCase):
                 self.assertEqual("projectM-4.dll" in names, projectm)
                 self.assertEqual("licenses/LGPL-2.1.txt" in names, projectm)
                 self.assertLessEqual(
-                    {"spectrae_desktop.exe", "msvcp140.dll", "vcruntime140_1.dll"}, names
+                    {"spectrae_desktop.exe", "Spectrae.scr", "msvcp140.dll", "vcruntime140_1.dll"},
+                    names,
                 )
                 self.assertIn("licenses/NOTICE.txt", names)
                 release_package.check_pack(names, "presets/")
                 notice = (stage / "licenses" / "NOTICE.txt").read_text(encoding="utf-8")
                 self.assertEqual("libprojectM v" in notice, projectm)
                 self.assertEqual("Milan Ikits" in notice, projectm)
+
+    def test_windows_without_the_screensaver_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = fake_build(Path(tmp), "windows", projectm=False)
+            (build_dir / "hosts" / "desktop" / "Spectrae.scr").unlink()
+            with mock.patch.dict(os.environ, fake_redist(Path(tmp))), self.assertRaisesRegex(
+                RuntimeError, "Spectrae.scr"
+            ):
+                release_package.stage_desktop(
+                    "windows", self.version, build_dir, Path(tmp) / "stage"
+                )
 
     def test_windows_without_the_vc_runtime_fails(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "VCToolsRedistDir"):
