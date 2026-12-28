@@ -1,0 +1,8 @@
+#!/bin/sh
+# spectrae-hook: installed by `./x setup`; edit tools/githooks/commit-msg instead.
+# Every worktree shares this hook, so a branch from before the check exists must still commit.
+[ -f tools/xlib/commits.py ] || exit 0
+for python in python3 python; do
+  "$python" -c '' 2>/dev/null && exec "$python" x commits --message-file "$1"
+done
+echo "commit-msg: python not found, message not checked" >&2

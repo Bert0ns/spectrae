@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from xlib import common, procutil, setup
+from xlib import clang_format, common, procutil, setup
 
 
 def probe_header(paths: list[str]) -> bool:
@@ -42,7 +42,6 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         ("cmake", ["cmake", "--version"], True, "sudo apt install -y cmake"),
         ("ninja", ["ninja", "--version"], True, "sudo apt install -y ninja-build"),
         ("g++", ["g++", "--version"], True, "sudo apt install -y g++"),
-        ("clang-format", ["clang-format", "--version"], False, "sudo apt install -y clang-format"),
         ("clang-tidy", ["clang-tidy", "--version"], False, "sudo apt install -y clang-tidy"),
         ("ccache", ["ccache", "--version"], False, "sudo apt install -y ccache"),
         ("ffmpeg", ["ffmpeg", "-version"], False, "sudo apt install -y ffmpeg"),
@@ -77,8 +76,15 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         "Install Android platform-tools (prefer Windows adb.exe from WSL)",
     )
 
-    hook = setup.hook_state()
-    add_check("worktree-hook", False, hook == "ok", f"post-checkout hook: {hook}", "./x setup")
+    formatter = clang_format.installed()
+    add_check(
+        "clang-format", False, formatter is not None, formatter or "not installed", "./x setup"
+    )
+
+    hooks = {name: setup.hook_state(name) for name in setup.HOOKS}
+    hooks_ok = all(state == "ok" for state in hooks.values())
+    detail = ", ".join(f"{name}: {state}" for name, state in hooks.items())
+    add_check("git-hooks", False, hooks_ok, detail, "./x setup")
 
     missing_req = [c for c in checks if c["required"] and not c["ok"]]
     missing_opt = [c for c in checks if not c["required"] and not c["ok"]]

@@ -1,0 +1,8 @@
+#!/bin/sh
+# spectrae-hook: installed by `./x setup`; edit tools/githooks/pre-commit instead.
+# Every worktree shares this hook, so a branch from before the check exists must still commit.
+[ -f tools/xlib/clang_format.py ] || exit 0
+for python in python3 python; do
+  "$python" -c '' 2>/dev/null && exec "$python" x format --staged
+done
+echo "pre-commit: python not found, format not checked" >&2
