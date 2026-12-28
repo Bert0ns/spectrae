@@ -5,6 +5,7 @@
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/engine_switch.hpp"
+#include "hosts/desktop/user_data.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
@@ -52,33 +53,27 @@ struct Pipeline {
   }
 };
 
-// The settings file beside preferences.json, or null when nothing is stored (a source build playing
-// the fixtures).
-[[nodiscard]] std::unique_ptr<ports::ISettingsStore>
-make_settings_store(const DesktopCliOptions& options);
+// Resolves writable paths once and copies legacy data before anything opens those paths.
+[[nodiscard]] UserDataPaths resolve_user_data(const DesktopCliOptions& options);
 
-// Earlier releases kept the user's data next to the executable: copies it to the user's folder,
-// when this run stores there. Call it before anything reads or writes that folder.
-void adopt_packaged_data(const DesktopCliOptions& options);
+[[nodiscard]] std::unique_ptr<ports::ISettingsStore> make_settings_store(const UserDataPaths& data);
 
 // The version and license texts for About: from licenses/ next to the executable (releases, and the
 // Windows build), else from the source tree.
 [[nodiscard]] std::shared_ptr<const ui::AppInfo> make_app_info();
 
 // The thumbnails of the preset pack and imported visuals, or null without either.
-[[nodiscard]] std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options);
-
-// Directory storing user-imported presets, textures, and thumbnails (separate from bundled packs).
-[[nodiscard]] std::filesystem::path resolve_imported_dir(const DesktopCliOptions& options);
+[[nodiscard]] std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options,
+                                                                const UserDataPaths& data);
 
 // Directories searched for textures referenced by presets (bundled and imported).
 [[nodiscard]] std::vector<std::filesystem::path>
-resolve_texture_dirs(const DesktopCliOptions& options);
+resolve_texture_dirs(const DesktopCliOptions& options, const UserDataPaths& data);
 
 // Throws std::runtime_error when the engine cannot be created.
 [[nodiscard]] std::unique_ptr<Pipeline>
-make_pipeline(EngineKind kind, const DesktopCliOptions& options, ports::IClock& clock,
-              ports::IAudioSource* audio, std::uint64_t seed,
+make_pipeline(EngineKind kind, const DesktopCliOptions& options, const UserDataPaths& data,
+              ports::IClock& clock, ports::IAudioSource* audio, std::uint64_t seed,
               const core::UserSettings& settings = {});
 
 struct AudioSetup {

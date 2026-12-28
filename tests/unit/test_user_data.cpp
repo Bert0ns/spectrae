@@ -2,6 +2,7 @@
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
+#include "hosts/desktop/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -137,6 +139,40 @@ TEST_CASE("copying never overwrites data already in the user's folder", "[deskto
   CHECK_FALSE(fs::exists(user_dir / "imported" / "presets"));
 }
 
+TEST_CASE("migration preserves data created after staging", "[desktop][user-data]") {
+  const TempDir temp;
+  const fs::path old_dir = temp.path / "program";
+  const fs::path user_dir = temp.path / "user";
+  write_old_data(old_dir);
+  write_file(user_dir / "settings.json.tmp", "settings writer");
+  write_file(user_dir / "preferences.json.tmp", "preferences writer");
+
+  CHECK(copy_user_data(old_dir, user_dir, [&](const fs::path& target) {
+          if (target.filename() == "imported") {
+            fs::create_directory(target);
+          } else {
+            write_file(target, "new data");
+          }
+        }).empty());
+
+  CHECK(read_file(user_dir / "settings.json") == "new data");
+  CHECK(read_file(user_dir / "preferences.json") == "new data");
+  CHECK(fs::is_empty(user_dir / "imported"));
+  CHECK(read_file(user_dir / "settings.json.tmp") == "settings writer");
+  CHECK(read_file(user_dir / "preferences.json.tmp") == "preferences writer");
+}
+
+TEST_CASE("migration reports a legacy path it cannot inspect", "[desktop][user-data]") {
+  const TempDir temp;
+  const fs::path source = temp.path / "settings.json";
+  std::error_code ec;
+  fs::create_symlink(source, source, ec);
+  if (ec) {
+    SKIP("cannot create a symlink here");
+  }
+  CHECK(copy_user_data(temp.path, temp.path / "user") == std::vector<std::string>{"settings.json"});
+}
+
 TEST_CASE("a program folder without data copies nothing", "[desktop][user-data]") {
   const TempDir temp;
   fs::create_directories(temp.path / "program");
@@ -169,13 +205,35 @@ TEST_CASE("a half copied folder is not left behind, so the next start copies it"
 
   CHECK(copy_user_data(old_dir, user_dir) == std::vector<std::string>{"imported"});
   CHECK_FALSE(fs::exists(user_dir / "imported"));
-  CHECK_FALSE(fs::exists(user_dir / "imported.tmp"));
+  CHECK(std::distance(fs::directory_iterator(user_dir), fs::directory_iterator{}) == 2);
 
   fs::remove(dangling);
-  write_file(user_dir / "imported.tmp" / "leftover", "from a start that was killed");
   CHECK(copy_user_data(old_dir, user_dir).empty());
   CHECK(read_file(user_dir / "imported" / "presets" / "a.milk") == "old preset");
-  CHECK_FALSE(fs::exists(user_dir / "imported" / "leftover"));
+}
+
+TEST_CASE("preferences without a file stay in the repository for the run", "[desktop][user-data]") {
+  using adapters::preset_manifest::CombinedPresetRepository;
+  constexpr auto in_memory = CombinedPresetRepository::WithoutPreferencesFile::KeepInMemory;
+  core::PresetMetadata bundled;
+  bundled.id = "bundled";
+  core::PresetMetadata built_in;
+  built_in.id = "built-in";
+  const auto make_repo = [&] {
+    return CombinedPresetRepository(
+        std::make_unique<hosts::desktop::BuiltinPresetRepository>(std::vector{bundled}), {}, {},
+        {built_in}, in_memory);
+  };
+
+  auto repo = make_repo();
+  REQUIRE(repo.save_preference(bundled.id, true, false));
+  REQUIRE(repo.save_preference(built_in.id, false, true));
+  CHECK(repo.list_presets().at(0).favorite);
+  CHECK(repo.list_presets().at(1).banned);
+
+  auto next_run = make_repo();
+  CHECK_FALSE(next_run.list_presets().at(0).favorite);
+  CHECK_FALSE(next_run.list_presets().at(1).banned);
 }
 
 TEST_CASE("imported visuals and their likes still work after the copy", "[desktop][user-data]") {
