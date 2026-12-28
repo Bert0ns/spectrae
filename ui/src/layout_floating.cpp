@@ -175,6 +175,7 @@ void layout_message(Frame& f, Rect area, float bottom, bool on_sheet, FocusRows&
     button.touch_target = true;
     button.focus_fill = true;
     button.corner_radius = f.px(f.theme.radius_panel);
+    button.action = UiAction::Undo;
     f.add(std::move(button));
     if (f.state.screen == UiScreen::Library) {
       // The library links its widgets itself: Undo is left of the cards and above Close.

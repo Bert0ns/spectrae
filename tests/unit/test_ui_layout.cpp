@@ -3431,5 +3431,175 @@ TEST_CASE("the TV start hint draws the remote's keys inside the safe area", "[ui
                       "start_hint") == nullptr);
 }
 
+TEST_CASE("every focusable widget carries its action or is explicitly special", "[ui][layout]") {
+  auto app_info = std::make_shared<ui::AppInfo>();
+  app_info->version = "1.0.0";
+  app_info->licenses.push_back(
+      {.title = ui::words::kLicense,
+       .about = ui::words::kLicense,
+       .text = std::make_shared<ui::LongText>("License text line one.\n\nLine two.")});
+
+  std::vector<ui::VisualItem> visuals;
+  visuals.push_back({.id = "v_calm", .title = "Calm One", .mood = core::Mood::Calm, .liked = true});
+  visuals.push_back({.id = "v_flow", .title = "Flow One", .mood = core::Mood::Flow});
+  visuals.push_back({.id = "v_wild", .title = "Wild One", .mood = core::Mood::Wild});
+  visuals.push_back(
+      {.id = "v_hidden", .title = "Hidden One", .mood = core::Mood::Flow, .hidden = true});
+
+  auto base_state = [&](UiScreen screen) {
+    UiState state;
+    state.screen = screen;
+    state.visual_id = "v_calm";
+    state.title = "Calm One";
+    state.author = "Author";
+    state.can_hide = true;
+    state.visuals = visuals;
+    state.hidden_count = 1;
+    state.liked_count = 1;
+    state.exportable_count = 1;
+    state.vsync = true;
+    state.microphone_supported = true;
+    state.import_supported = true;
+    state.music_controls = true;
+    state.music_playing = true;
+    state.audio_output_devices = {{.id = "dev_1", .label = "Speakers"}};
+    state.app_info = app_info;
+    return state;
+  };
+
+  struct Case {
+    std::string name;
+    UiState state;
+  };
+  std::vector<Case> cases;
+  cases.push_back({"none_undo", [&] {
+                     UiState s = base_state(UiScreen::None);
+                     s.message = ui::UiMessage::Hidden;
+                     s.custom_message = "Hidden: Calm One";
+                     return s;
+                   }()});
+  cases.push_back({"none_start_hint", [&] {
+                     UiState s = base_state(UiScreen::None);
+                     s.start_hint = true;
+                     return s;
+                   }()});
+  cases.push_back({"controls", base_state(UiScreen::Controls)});
+  cases.push_back({"library_all", base_state(UiScreen::Library)});
+  cases.push_back({"library_hidden", [&] {
+                     UiState s = base_state(UiScreen::Library);
+                     s.library_filter = ui::LibraryFilter::Hidden;
+                     s.message = ui::UiMessage::Restored;
+                     s.custom_message = "Restored: Hidden One";
+                     return s;
+                   }()});
+  cases.push_back({"mood", base_state(UiScreen::Mood)});
+  cases.push_back({"settings", base_state(UiScreen::Settings)});
+  cases.push_back({"settings_permission_missing", [&] {
+                     UiState s = base_state(UiScreen::Settings);
+                     s.audio_permission_missing = true;
+                     s.vsync_refused = true;
+                     return s;
+                   }()});
+  cases.push_back({"first_run", base_state(UiScreen::FirstRun)});
+  cases.push_back({"no_sound_mic", base_state(UiScreen::NoSound)});
+  cases.push_back({"no_sound_permission", [&] {
+                     UiState s = base_state(UiScreen::NoSound);
+                     s.audio_permission_missing = true;
+                     return s;
+                   }()});
+  cases.push_back({"sound_source", base_state(UiScreen::SoundSource)});
+  cases.push_back({"about", base_state(UiScreen::About)});
+  cases.push_back({"license", base_state(UiScreen::License)});
+
+  // Focusable widgets that do not dispatch a single UiAction on press.
+  const std::set<std::string_view> special_without_action = {"settings_bass_slider"};
+
+  const std::array<std::pair<Viewport, InputMode>, 4> targets{{
+      {ui::desktop_viewport(), InputMode::Pointer},
+      {ui::desktop_viewport(), InputMode::DPad},
+      {ui::mobile_viewport(), InputMode::Touch},
+      {ui::tv_viewport(), InputMode::DPad},
+  }};
+
+  std::size_t checked_actions = 0;
+  std::size_t checked_special = 0;
+  for (const auto& [vp, mode] : targets) {
+    for (const Case& c : cases) {
+      const LayoutResult layout = ui::compute_layout(c.state, vp, mode);
+      INFO("viewport=" << vp.name << " mode=" << static_cast<int>(mode) << " case=" << c.name);
+      for (const WidgetBox& w : layout.widgets) {
+        INFO("widget=" << w.id);
+        if (w.focusable) {
+          if (special_without_action.contains(w.id)) {
+            CHECK_FALSE(w.action.has_value());
+            ++checked_special;
+          } else {
+            CHECK(w.action.has_value());
+            ++checked_actions;
+          }
+        } else {
+          CHECK_FALSE(w.action.has_value());
+        }
+      }
+    }
+  }
+  CHECK(checked_actions > 0U);
+  CHECK(checked_special > 0U);
+
+  // Key action + argument bindings carried by widgets.
+  const LayoutResult settings = ui::compute_layout(base_state(UiScreen::Settings),
+                                                   ui::desktop_viewport(), InputMode::Pointer);
+  const WidgetBox* listening = find_widget_ptr(settings, "settings_listening");
+  REQUIRE(listening != nullptr);
+  CHECK(listening->action == ui::UiAction::OpenScreen);
+  CHECK(listening->action_args.screen == UiScreen::SoundSource);
+
+  UiState missing_perm = base_state(UiScreen::Settings);
+  missing_perm.audio_permission_missing = true;
+  const WidgetBox* allow =
+      find_widget_ptr(ui::compute_layout(missing_perm, ui::mobile_viewport(), InputMode::Touch),
+                      "settings_listening");
+  REQUIRE(allow != nullptr);
+  CHECK(allow->action == ui::UiAction::AllowAudioAccess);
+
+  const LayoutResult lib_all =
+      ui::compute_layout(base_state(UiScreen::Library), ui::desktop_viewport(), InputMode::Pointer);
+  const WidgetBox* card = find_widget_ptr(lib_all, ui::library_card_id(0));
+  REQUIRE(card != nullptr);
+  CHECK(card->action == ui::UiAction::SelectPreset);
+  CHECK(card->action_args.visual_id == "v_calm");
+
+  UiState lib_hidden_state = base_state(UiScreen::Library);
+  lib_hidden_state.library_filter = ui::LibraryFilter::Hidden;
+  const LayoutResult lib_hidden =
+      ui::compute_layout(lib_hidden_state, ui::desktop_viewport(), InputMode::Pointer);
+  const WidgetBox* hidden_card = find_widget_ptr(lib_hidden, ui::library_card_id(0));
+  REQUIRE(hidden_card != nullptr);
+  CHECK(hidden_card->action == ui::UiAction::RestoreVisual);
+  CHECK(hidden_card->action_args.visual_id == "v_hidden");
+
+  const LayoutResult tv_lib =
+      ui::compute_layout(base_state(UiScreen::Library), ui::tv_viewport(), InputMode::DPad);
+  const WidgetBox* tv_card = find_widget_ptr(tv_lib, ui::tv_card_id(ui::TvRow::Liked, 0));
+  REQUIRE(tv_card != nullptr);
+  CHECK(tv_card->action == ui::UiAction::SelectPreset);
+  CHECK(tv_card->action_args.visual_id == "v_calm");
+
+  const LayoutResult sound = ui::compute_layout(base_state(UiScreen::SoundSource),
+                                                ui::desktop_viewport(), InputMode::Pointer);
+  const WidgetBox* dev1 = find_widget_ptr(sound, "sound_device_1");
+  REQUIRE(dev1 != nullptr);
+  CHECK(dev1->action == ui::UiAction::SelectAudioSource);
+  CHECK(dev1->action_args.output_device == "dev_1");
+
+  const LayoutResult about =
+      ui::compute_layout(base_state(UiScreen::About), ui::desktop_viewport(), InputMode::Pointer);
+  const WidgetBox* lic = find_widget_ptr(about, ui::license_row_id(0));
+  REQUIRE(lic != nullptr);
+  CHECK(lic->action == ui::UiAction::OpenScreen);
+  CHECK(lic->action_args.screen == UiScreen::License);
+  CHECK(lic->action_args.license == 0U);
+}
+
 } // namespace
 } // namespace spectrae

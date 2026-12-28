@@ -285,9 +285,6 @@ struct LibraryFilterCache {
 build_library_cache(std::span<const VisualItem> visuals, LibraryFilter filter,
                     std::optional<LibraryCounts> known_counts = std::nullopt);
 [[nodiscard]] std::optional<std::size_t>
-find_filtered_visual_index(std::span<const VisualItem> visuals, LibraryFilter filter,
-                           std::size_t filtered_index) noexcept;
-[[nodiscard]] std::optional<std::size_t>
 find_filtered_position(std::span<const VisualItem> visuals, LibraryFilter filter,
                        std::string_view visual_id) noexcept;
 [[nodiscard]] std::string_view library_filter_label(LibraryFilter filter,
@@ -355,9 +352,8 @@ struct AppInfo {
   std::vector<License> licenses{};
 };
 
-// "about_license_<index>", the row of a license in About, and the index back from it.
+// "about_license_<index>", the row of a license in About.
 [[nodiscard]] std::string license_row_id(std::size_t index);
-[[nodiscard]] std::optional<std::size_t> license_row_index(std::string_view id) noexcept;
 
 // What the UI shows, as data: layouts turn it into text. The default is the pure visualization,
 // full screen with nothing on top.

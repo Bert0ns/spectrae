@@ -68,6 +68,11 @@ struct WidgetBox {
   bool passive = false;     // Only drawn: clicks and the pointer go to what is below.
   Surface surface = kStill; // What it comes and goes with.
 
+  // What pressing this widget dispatches; empty for passive widgets and controls that do not map
+  // to one action (such as the bass slider).
+  std::optional<UiAction> action{};
+  UiActionArgs action_args{};
+
   // Focus. A button with `focus_fill` turns white with dark text while it shows the focus, and so
   // do the widgets inside it that name it as `focus_owner`. `focus_pad_dp` widens a row whose text
   // starts at its edge, and `focus_bg_rgba` is what an owned fill turns into on the white one.

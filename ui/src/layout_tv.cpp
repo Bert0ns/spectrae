@@ -203,6 +203,8 @@ Rect layout_tv_library(Frame& f) {
       card.focus_ring_dp = kCardFocusRingDp;
       card.focus_rect = thumb;
       card.overscan_exempt = !focused;
+      card.action = UiAction::SelectPreset;
+      card.action_args.visual_id = item.id;
       f.add(std::move(card));
       laid[i].ids[c] = id;
       if (!on_screen) {
