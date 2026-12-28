@@ -7,12 +7,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.window.OnBackInvokedDispatcher
+import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import org.libsdl.app.SDLActivity
@@ -329,31 +332,72 @@ class SpectraeActivity : SDLActivity() {
                     data.data?.let { uris.add(it) }
                 }
                 if (uris.isEmpty()) return
-                val fds = mutableListOf<Int>()
-                val names = mutableListOf<String>()
-                for (uri in uris) {
-                    try {
-                        val name = queryDisplayName(uri)
-                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: continue
-                        fds.add(pfd.detachFd())
-                        names.add(name)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "could not open selected file: ${e.message}")
-                    }
-                }
-                if (fds.isNotEmpty()) {
-                    nativeOnImportFiles(fds.toIntArray(), names.toTypedArray())
-                }
+                importFiles(uris)
             }
             REQUEST_EXPORT_LIKED -> {
                 if (resultCode != RESULT_OK || data?.data == null) return
+                exportTo(data.data!!)
+            }
+        }
+    }
+
+    /** Hands the files over in one call. The native side duplicates the descriptors. */
+    private fun importFiles(uris: List<Uri>) {
+        val files = mutableListOf<ParcelFileDescriptor>()
+        val names = mutableListOf<String>()
+        try {
+            for (uri in uris) {
                 try {
-                    val pfd = contentResolver.openFileDescriptor(data.data!!, "wt") ?: return
-                    nativeOnExportFile(pfd.detachFd())
+                    val name = queryDisplayName(uri)
+                    files.add(contentResolver.openFileDescriptor(uri, "r") ?: continue)
+                    names.add(name)
                 } catch (e: Exception) {
-                    Log.w(TAG, "could not open export file: ${e.message}")
+                    Log.w(TAG, "could not open selected file: ${e.message}")
                 }
             }
+            if (files.isNotEmpty() &&
+                !nativeOnImportFiles(IntArray(files.size) { files[it].fd }, names.toTypedArray())
+            ) {
+                Log.w(TAG, "the app is closing; nothing imported")
+            }
+        } finally {
+            files.forEach { closeQuietly(it) }
+        }
+    }
+
+    private fun exportTo(document: Uri) {
+        var taken = false
+        try {
+            contentResolver.openFileDescriptor(document, "wt")?.let { file ->
+                try {
+                    taken = nativeOnExportFile(file.fd, document.toString())
+                } finally {
+                    closeQuietly(file)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not open export file: ${e.message}")
+        }
+        if (!taken) discardExport(document.toString())
+    }
+
+    /**
+     * Deletes the document the picker created, which would stay empty. Also called over JNI when the
+     * app quits without having written it.
+     */
+    fun discardExport(document: String) {
+        try {
+            DocumentsContract.deleteDocument(contentResolver, Uri.parse(document))
+        } catch (e: Exception) {
+            Log.w(TAG, "could not delete the empty export file: ${e.message}")
+        }
+    }
+
+    private fun closeQuietly(file: ParcelFileDescriptor) {
+        try {
+            file.close()
+        } catch (e: IOException) {
+            Log.w(TAG, "could not close a file: ${e.message}")
         }
     }
 
@@ -382,7 +426,7 @@ class SpectraeActivity : SDLActivity() {
 
         @JvmStatic private external fun nativeSetAudioHandle(handle: Long)
         @JvmStatic private external fun nativeSetAudioPermission(granted: Boolean)
-        @JvmStatic private external fun nativeOnImportFiles(fds: IntArray, names: Array<String>)
-        @JvmStatic private external fun nativeOnExportFile(fd: Int)
+        @JvmStatic private external fun nativeOnImportFiles(fds: IntArray, names: Array<String>): Boolean
+        @JvmStatic private external fun nativeOnExportFile(fd: Int, document: String): Boolean
     }
 }

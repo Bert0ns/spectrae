@@ -78,6 +78,9 @@ public:
   // Hides presets and persists it, then changes away from the current one if it is among them.
   // Returns false if an id is unknown or a change could not be persisted.
   bool hide(std::span<const std::string> ids);
+  // Likes all of them with one save. Returns false if an id is unknown or the change could not be
+  // persisted.
+  bool like(std::span<const std::string> ids);
   // Lifts a user ban and persists it; does not change the current preset. Returns false if the
   // preset is not hidden or the change could not be persisted.
   bool unhide(std::string_view id);
@@ -89,9 +92,9 @@ public:
   [[nodiscard]] std::size_t liked_count() const;
   // The liked presets that have a file, which is what an export can hold.
   [[nodiscard]] std::size_t exportable_count() const;
-  // Re-reads the repository and adds any new presets (e.g. after an import) to the catalog.
-  // Returns the number of newly added entries.
-  std::size_t reload_presets();
+  // Adds the presets of an import that the catalog does not have yet. An engine that cannot play
+  // MilkDrop presets gets none.
+  void add_imported(std::vector<core::PresetMetadata> presets);
   // Updates a preset's thumbnail path in the catalog and persists it if the repository supports it.
   bool set_preset_thumbnail(std::string_view id, std::string thumbnail);
   // Optional callback invoked when a preset fails to load or render (marked broken in memory, never

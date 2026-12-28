@@ -236,6 +236,22 @@ bool Director::hide(std::span<const std::string> ids) {
   return saved;
 }
 
+bool Director::like(std::span<const std::string> ids) {
+  bool saved = true;
+  std::vector<core::PresetMetadata> changed;
+  for (const std::string& id : ids) {
+    if (catalog_.set_favorite(id, true)) {
+      changed.push_back(*catalog_.find(id));
+    } else {
+      saved = false;
+    }
+  }
+  if (!changed.empty() && repository_ != nullptr) {
+    saved = repository_->save_preferences(changed) && saved;
+  }
+  return saved;
+}
+
 bool Director::unhide(std::string_view id) {
   const core::PresetMetadata* preset = catalog_.find(id);
   if (preset == nullptr || !preset->banned) {
@@ -280,17 +296,13 @@ std::size_t Director::exportable_count() const {
       }));
 }
 
-std::size_t Director::reload_presets() {
-  if (repository_ == nullptr) {
-    return 0;
+void Director::add_imported(std::vector<core::PresetMetadata> presets) {
+  if (engine_ != nullptr && !engine_->capabilities().supports_milkdrop_presets) {
+    return;
   }
-  std::size_t added = 0;
-  for (core::PresetMetadata& preset : repository_->list_presets()) {
-    if (catalog_.add(std::move(preset))) {
-      ++added;
-    }
+  for (core::PresetMetadata& preset : presets) {
+    catalog_.add(std::move(preset));
   }
-  return added;
 }
 
 bool Director::set_preset_thumbnail(std::string_view id, std::string thumbnail) {

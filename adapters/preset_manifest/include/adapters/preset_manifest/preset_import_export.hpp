@@ -2,6 +2,7 @@
 
 #include "core/preset_catalog.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spectrae::adapters::preset_manifest {
@@ -61,11 +63,14 @@ struct ExportResult {
 
 // Imports one or more `.milk` files or `.zip` archives from disk into `imported_dir`,
 // validating all inputs as hostile and deduplicating by SHA-256 content hash against both
-// previously imported presets and `existing_presets`.
+// previously imported presets and `existing_presets`. Another thread may set `cancel` to stop it
+// early: the files and archives imported until then stay, whole and in the manifest. If the
+// manifest cannot be written, nothing stays.
 [[nodiscard]] ImportResult
 import_preset_paths(const std::filesystem::path& imported_dir,
                     std::span<const std::filesystem::path> paths, const ImportLimits& limits = {},
-                    std::span<const core::PresetMetadata> existing_presets = {});
+                    std::span<const core::PresetMetadata> existing_presets = {},
+                    const std::atomic<bool>* cancel = nullptr);
 
 // Imports a single in-memory `.milk` or `.zip` payload (named `display_name`) into `imported_dir`.
 [[nodiscard]] ImportResult
@@ -74,12 +79,41 @@ import_preset_bytes(const std::filesystem::path& imported_dir, std::string_view 
                     std::span<const core::PresetMetadata> existing_presets = {});
 
 #if !defined(_WIN32)
-// Reads from a POSIX file descriptor (taking ownership and always closing it) up to
-// `limits.max_zip_bytes` and imports it into `imported_dir`.
+// Closes its POSIX file descriptor. Negative holds none.
+class OwnedFd {
+public:
+  OwnedFd() = default;
+  explicit OwnedFd(int fd) : fd_(fd) {}
+  ~OwnedFd();
+  OwnedFd(OwnedFd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+  OwnedFd& operator=(OwnedFd&& other) noexcept {
+    std::swap(fd_, other.fd_);
+    return *this;
+  }
+  OwnedFd(const OwnedFd&) = delete;
+  OwnedFd& operator=(const OwnedFd&) = delete;
+
+  [[nodiscard]] int get() const {
+    return fd_;
+  }
+
+private:
+  int fd_ = -1;
+};
+
+struct ImportFile {
+  OwnedFd fd;
+  std::string name;
+};
+
+// import_preset_paths() for open files, each closed once read. The limits count for each file on
+// its own. `cancel` also ends the wait for a provider that does not answer: its file is closed when
+// it does.
 [[nodiscard]] ImportResult
-import_preset_fd(const std::filesystem::path& imported_dir, int fd, std::string_view display_name,
-                 const ImportLimits& limits = {},
-                 std::span<const core::PresetMetadata> existing_presets = {});
+import_preset_fds(const std::filesystem::path& imported_dir, std::vector<ImportFile> files,
+                  const ImportLimits& limits = {},
+                  std::span<const core::PresetMetadata> existing_presets = {},
+                  const std::atomic<bool>* cancel = nullptr);
 #endif
 
 // Exports all liked, non-banned, non-blocked presets and their referenced textures into a `.zip`
@@ -97,11 +131,12 @@ export_liked_to_file(std::span<const core::PresetMetadata> presets,
                      const std::filesystem::path& output_zip_path, const ImportLimits& limits = {});
 
 #if !defined(_WIN32)
-// Exports all liked presets to a POSIX file descriptor (taking ownership and always closing it).
+// Exports all liked presets to an open file, and closes it. Once `closing` is set, a provider that
+// does not take the data delays this by 2 seconds at most: the writing goes on without it.
 [[nodiscard]] ExportResult
 export_liked_to_fd(std::span<const core::PresetMetadata> presets,
-                   std::span<const std::filesystem::path> texture_search_dirs, int fd,
-                   const ImportLimits& limits = {});
+                   std::span<const std::filesystem::path> texture_search_dirs, OwnedFd fd,
+                   const ImportLimits& limits = {}, const std::atomic<bool>* closing = nullptr);
 #endif
 
 // Updates the `thumbnail` field of an imported preset in `imported_dir/manifest.json` atomically.

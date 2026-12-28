@@ -17,12 +17,18 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#endif
 
 namespace {
 
@@ -455,6 +461,146 @@ TEST_CASE("preset export enforces ImportLimits and reports skipped presets", "[i
   const ImportResult imp = import_preset_bytes(reimport_dir, "liked.zip", zip_bytes, tight);
   CHECK(imp.added == 1U);
   CHECK(imp.failed == 0U);
+}
+
+TEST_CASE("the total size limit is shared by paths and counts per file for descriptors",
+          "[import]") {
+  TempDir tmp;
+  const std::vector<fs::path> paths{tmp.path / "a.milk", tmp.path / "b.milk"};
+  write_bytes(paths[0], kSampleMilkA);
+  write_bytes(paths[1], kSampleMilkB);
+  ImportLimits tight;
+  tight.max_total_bytes = kSampleMilkA.size();
+  const ImportResult by_path = import_preset_paths(tmp.path / "paths", paths, tight);
+  CHECK(by_path.added == 1U);
+  CHECK(by_path.failed == 1U);
+
+#if !defined(_WIN32)
+  const auto open_all = [&paths] {
+    std::vector<ImportFile> files;
+    for (const fs::path& path : paths) {
+      files.push_back({OwnedFd(::open(path.c_str(), O_RDONLY)), path.filename().string()});
+    }
+    files.push_back({OwnedFd{}, "none.milk"});
+    return files;
+  };
+  const ImportResult by_fd = import_preset_fds(tmp.path / "fds", open_all(), tight);
+  CHECK(by_fd.added == 2U);
+  CHECK(by_fd.failed == 1U); // The one without a descriptor.
+
+  tight.max_file_bytes = kSampleMilkB.size();
+  const ImportResult too_big = import_preset_fds(tmp.path / "big", open_all(), tight);
+  CHECK(too_big.added == 1U);
+  CHECK(too_big.failed == 2U);
+#endif
+}
+
+TEST_CASE("a cancelled import adds nothing more", "[import]") {
+  TempDir tmp;
+  const fs::path milk_file = tmp.path / "a.milk";
+  write_bytes(milk_file, kSampleMilkA);
+  const std::atomic<bool> cancel{true};
+  const ImportResult result = import_preset_paths(
+      tmp.path / "imported", std::span<const fs::path>(&milk_file, 1), {}, {}, &cancel);
+  CHECK(result.added == 0U);
+  CHECK(result.failed == 0U);
+  CHECK_FALSE(fs::exists(tmp.path / "imported"));
+}
+
+TEST_CASE("an import whose manifest cannot be written leaves nothing and adds nothing",
+          "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  fs::create_directories(imported_dir / "manifest.json" / "in the way");
+  const auto zip = make_zip({{"presets/a.milk", std::string(kSampleMilkA)},
+                             {"textures/clouds.png", "png"},
+                             {"manifest.json", R"({"generated_by": "spectrae_export", "presets":
+                               [{"path": "presets/a.milk", "name": "A"}]})"}});
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 0U);
+  CHECK(result.textures_added == 0U);
+  CHECK(result.failed == 1U);
+  CHECK(result.favorite_ids.empty());
+  CHECK(fs::is_empty(imported_dir / "presets"));
+  CHECK(fs::is_empty(imported_dir / "textures"));
+}
+
+TEST_CASE("a failed import puts back the texture it replaced", "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  const fs::path texture = imported_dir / "textures" / "clouds.png";
+  const auto read = [&texture] {
+    std::ifstream in(texture, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  const auto files_beside = [&texture] {
+    return std::distance(fs::directory_iterator(texture.parent_path()), fs::directory_iterator());
+  };
+  write_bytes(texture, "old");
+  fs::create_directories(imported_dir / "manifest.json" / "in the way");
+  const auto zip = make_zip({{"a.milk", std::string(kSampleMilkA)}, {"clouds.png", "new"}});
+
+  CHECK(import_preset_bytes(imported_dir, "a.zip", zip).added == 0U);
+  CHECK(read() == "old");
+  CHECK(files_beside() == 1);
+
+  fs::remove_all(imported_dir / "manifest.json");
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 1U);
+  CHECK(result.textures_added == 1U);
+  CHECK(read() == "new");
+  CHECK(files_beside() == 1);
+}
+
+TEST_CASE("an import that cannot replace a texture leaves nothing and adds nothing", "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  const fs::path textures = imported_dir / "textures";
+  write_bytes(textures / "a.png", "old");
+  fs::create_directories(textures / "b.png" / "in the way");
+  const auto zip = make_zip({{"a.milk", std::string(kSampleMilkA)},
+                             {"a.png", "new"},
+                             {"b.png", "new"},
+                             {"c.png", "new"}});
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 0U);
+  CHECK(result.textures_added == 0U);
+  CHECK(result.failed == 1U);
+  CHECK(load_imported_presets(imported_dir).empty());
+  CHECK(fs::is_empty(imported_dir / "presets"));
+  CHECK(std::distance(fs::directory_iterator(textures), fs::directory_iterator()) == 2);
+  CHECK(fs::file_size(textures / "a.png") == 3U);
+  std::ifstream old(textures / "a.png");
+  CHECK(std::string(std::istreambuf_iterator<char>(old), {}) == "old");
+}
+
+TEST_CASE("cancelling never splits an archive", "[import]") {
+  TempDir tmp;
+  std::vector<std::pair<std::string, std::string>> entries;
+  for (int i = 0; i < 200; ++i) {
+    entries.emplace_back(std::to_string(i) + ".milk",
+                         std::string(kSampleMilkB) + std::to_string(i) + "\n");
+  }
+  entries.emplace_back("textures/clouds.png", "png");
+  const auto zip = make_zip(entries);
+  const fs::path file = tmp.path / "pack.zip";
+  write_bytes(file, {reinterpret_cast<const char*>(zip.data()), zip.size()});
+  const fs::path imported_dir = tmp.path / "imported";
+
+  std::atomic<bool> cancel{false};
+  auto import = std::async(std::launch::async, [&] {
+    return import_preset_paths(imported_dir, std::span<const fs::path>(&file, 1), {}, {}, &cancel);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!fs::exists(imported_dir / "presets") && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  cancel = true; // While the presets are being written.
+  const ImportResult result = import.get();
+  CHECK(result.added == 200U);
+  CHECK(result.textures_added == 1U);
+  CHECK(load_imported_presets(imported_dir).size() == 200U);
+  CHECK(fs::exists(imported_dir / "textures" / "clouds.png"));
 }
 
 TEST_CASE("imported manifest rejects unsafe thumbnail paths", "[import]") {

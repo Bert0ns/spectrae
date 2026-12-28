@@ -274,7 +274,8 @@ std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& optio
 std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,
                                         const UserDataPaths& data, ports::IClock& clock,
                                         ports::IAudioSource* audio, std::uint64_t seed,
-                                        const core::UserSettings& settings) {
+                                        const core::UserSettings& settings,
+                                        PreferencesKeeper* preferences) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->kind = kind;
   const std::optional<std::filesystem::path> manifest = active_manifest(options);
@@ -282,6 +283,9 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
     std::cerr << "spectrae_desktop: playing the bundled preset pack\n";
   }
   pipeline->repository = make_repository(kind, options, data, manifest);
+  if (preferences != nullptr) {
+    pipeline->repository = preferences->wrap(std::move(pipeline->repository));
+  }
   pipeline->engine = make_engine(kind, options, data, manifest);
   if (kind == EngineKind::ProjectM) {
     auto both = std::make_unique<EngineSwitch>(

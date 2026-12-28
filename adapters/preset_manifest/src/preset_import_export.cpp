@@ -6,27 +6,36 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #if !defined(_WIN32)
 #include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -288,6 +297,125 @@ read_file_bounded(const fs::path& path, std::size_t max_bytes, std::string& erro
   return buf;
 }
 
+bool is_set(const std::atomic<bool>* cancel) {
+  return cancel != nullptr && cancel->load(std::memory_order_relaxed);
+}
+
+std::size_t max_bytes_of(const fs::path& name, const ImportLimits& limits) {
+  return is_zip_extension(to_lower_ascii(name.extension().string())) ? limits.max_zip_bytes
+                                                                     : limits.max_file_bytes;
+}
+
+#if !defined(_WIN32)
+constexpr auto kCancelCheck = std::chrono::milliseconds(50);
+
+// Runs `work(abandoned)` on a thread of its own and waits for it. A document provider can block a
+// write for as long as it likes, and a read of a file that ignores O_NONBLOCK. So once `cancel` is
+// set, this waits only `grace` longer, then returns nothing and leaves the thread to end by itself.
+// `work` must own all it uses.
+template <typename Work>
+auto run_apart(Work work, const std::atomic<bool>* cancel, std::chrono::milliseconds grace)
+    -> std::optional<std::invoke_result_t<Work&, const std::atomic<bool>&>> {
+  struct State {
+    std::promise<std::invoke_result_t<Work&, const std::atomic<bool>&>> promise;
+    std::atomic<bool> abandoned{false};
+  };
+  const auto state = std::make_shared<State>();
+  auto future = state->promise.get_future();
+  std::thread([state, work = std::move(work)]() mutable {
+    try {
+      state->promise.set_value(work(state->abandoned));
+    } catch (...) {
+      state->promise.set_exception(std::current_exception());
+    }
+  }).detach();
+  while (future.wait_for(kCancelCheck) != std::future_status::ready) {
+    if (is_set(cancel)) {
+      state->abandoned = true;
+      if (future.wait_for(grace) != std::future_status::ready) {
+        return std::nullopt;
+      }
+    }
+  }
+  return future.get();
+}
+
+struct FdContent {
+  std::optional<std::vector<std::uint8_t>> bytes;
+  std::string error;
+};
+
+std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max_bytes,
+                                                         const std::atomic<bool>& cancel,
+                                                         std::string& error) {
+  if (fd < 0) {
+    error = "invalid file descriptor";
+    return std::nullopt;
+  }
+  // poll() may call a file readable whose read() then blocks. Pipes and sockets heed this flag. A
+  // file of a FUSE provider may not, and the kernel keeps it open until that read returns, even if
+  // the descriptor is closed meanwhile.
+  if (const int flags = ::fcntl(fd, F_GETFL); flags >= 0) {
+    (void)::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  }
+  std::vector<std::uint8_t> bytes;
+  std::array<std::uint8_t, 16384> chunk{};
+  while (!cancel) {
+    pollfd ready{.fd = fd, .events = POLLIN, .revents = 0};
+    if (::poll(&ready, 1, static_cast<int>(kCancelCheck.count())) <= 0) {
+      continue;
+    }
+    const ssize_t n = ::read(fd, chunk.data(), chunk.size());
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      if (errno == EAGAIN) { // Although poll() called it ready.
+        std::this_thread::sleep_for(kCancelCheck);
+        continue;
+      }
+      error = "read error";
+      return std::nullopt;
+    }
+    if (n == 0) {
+      return bytes;
+    }
+    if (bytes.size() + static_cast<std::size_t>(n) > max_bytes) {
+      error = "exceeds size limit";
+      return std::nullopt;
+    }
+    bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + n);
+  }
+  error = "cancelled";
+  return std::nullopt;
+}
+
+// Nothing when cancelled. The file is closed by then, unless its read() ignores O_NONBLOCK.
+std::optional<FdContent> read_fd_apart(OwnedFd fd, std::size_t max_bytes,
+                                       const std::atomic<bool>* cancel) {
+  return run_apart(
+      [fd = std::move(fd), max_bytes](const std::atomic<bool>& abandoned) mutable {
+        const OwnedFd owned = std::move(fd);
+        FdContent content;
+        content.bytes = read_fd_bounded(owned.get(), max_bytes, abandoned, content.error);
+        return content;
+      },
+      cancel, 4 * kCancelCheck);
+}
+
+std::string write_fd(int fd, std::span<const std::uint8_t> bytes) {
+  while (!bytes.empty()) {
+    const ssize_t n = ::write(fd, bytes.data(), bytes.size());
+    if (n >= 0) {
+      bytes = bytes.subspan(static_cast<std::size_t>(n));
+    } else if (errno != EINTR) {
+      return "failed to write export ZIP";
+    }
+  }
+  return {};
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Imported manifest persistence
 // ---------------------------------------------------------------------------
@@ -470,9 +598,10 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
 class ImportSession {
 public:
   ImportSession(const fs::path& imported_dir, const ImportLimits& limits,
-                std::span<const core::PresetMetadata> existing_presets = {})
-      : imported_dir_(imported_dir), limits_(limits),
-        records_(read_imported_manifest(imported_dir)) {
+                std::span<const core::PresetMetadata> existing_presets,
+                const std::atomic<bool>* cancel)
+      : imported_dir_(imported_dir), limits_(limits), cancel_(cancel),
+        records_(read_imported_manifest(imported_dir)), stored_records_(records_.size()) {
     for (const ImportedRecord& r : records_) {
       if (!r.sha256.empty()) {
         seen_hashes_.emplace(r.sha256, r.id);
@@ -480,6 +609,9 @@ public:
       seen_ids_.insert(r.id);
     }
     for (const core::PresetMetadata& preset : existing_presets) {
+      if (is_set(cancel_)) {
+        return; // Nothing is imported any more, so no duplicate gets through.
+      }
       if (preset.imported || preset.path.empty()) {
         continue;
       }
@@ -490,6 +622,13 @@ public:
       }
     }
   }
+
+  // Nothing that is not in the manifest stays behind, whatever ends the import.
+  ~ImportSession() {
+    roll_back();
+  }
+  ImportSession(const ImportSession&) = delete;
+  ImportSession& operator=(const ImportSession&) = delete;
 
   void add_milk(std::string_view display_name, std::span<const std::uint8_t> bytes,
                 const ZipManifestMeta* manifest_meta, ImportResult& result) {
@@ -524,7 +663,7 @@ public:
     }
     const std::string rel_path = "presets/" + unique_stem + ".milk";
 
-    if (!write_file_atomic(imported_dir_ / fs::path(rel_path), bytes)) {
+    if (!write_new(imported_dir_ / fs::path(rel_path), bytes)) {
       ++result.failed;
       result.errors.push_back(std::string(display_name) + ": failed to write preset file");
       return;
@@ -576,7 +715,7 @@ public:
     }
     const std::string stem = sanitize_ascii_stem(p.stem().string(), 64U);
     const fs::path dest = imported_dir_ / "textures" / (stem + ext);
-    if (!write_file_atomic(dest, bytes)) {
+    if (!write_new(dest, bytes)) {
       ++result.failed;
       result.errors.push_back(std::string(filename) + ": failed to write texture");
       return;
@@ -630,6 +769,9 @@ public:
 
     std::vector<ExtractedEntry> extracted;
     for (mz_uint i = 0; i < num_files; ++i) {
+      if (is_set(cancel_)) {
+        return;
+      }
       mz_zip_archive_file_stat stat{};
       if (!mz_zip_reader_file_stat(&guard.zip, i, &stat)) {
         ++result.failed;
@@ -738,6 +880,7 @@ public:
       }
     }
 
+    // Not cancelled from here on: a visual must not end up in the manifest without its textures.
     for (const ExtractedEntry& e : extracted) {
       if (e.kind == ExtractedEntry::Kind::Milk) {
         const auto it = zip_manifest.find(e.normalized_path);
@@ -770,17 +913,90 @@ public:
     result.errors.push_back(std::string(display_name) + ": unsupported file type");
   }
 
-  bool commit() {
-    if (!dirty_) {
-      return true;
+  // The files after this count towards a total size limit of their own.
+  void start_new_total() {
+    total_bytes_ = 0;
+  }
+
+  // Publishes the import: the files first, so nobody reads a manifest whose files are not there. If
+  // that fails, nothing of it stays, and `result` says so.
+  void commit(ImportResult& result) {
+    if (put_replacements() && (!dirty_ || write_imported_manifest(imported_dir_, records_))) {
+      uncommitted_.clear();
+      for (const auto& [path, backup] : std::exchange(backups_, {})) {
+        std::error_code ec;
+        fs::remove(backup, ec);
+      }
+      return;
     }
-    return write_imported_manifest(imported_dir_, records_);
+    roll_back();
+    result.errors.push_back("failed to publish the import");
+    result.failed += std::max<std::size_t>(std::exchange(result.added, 0U), 1U);
+    result.textures_added = 0;
+    std::erase_if(result.favorite_ids, [this](const std::string& id) {
+      return std::any_of(records_.begin() + static_cast<std::ptrdiff_t>(stored_records_),
+                         records_.end(), [&id](const ImportedRecord& r) { return r.id == id; });
+    });
   }
 
 private:
+  // A file that is there already keeps its content until commit().
+  bool write_new(const fs::path& path, std::span<const std::uint8_t> bytes) {
+    fs::path target = path;
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+      target += ".new";
+    }
+    if (!write_file_atomic(target, bytes)) {
+      return false;
+    }
+    uncommitted_.push_back(target);
+    if (target != path) {
+      replacements_[path] = target;
+    }
+    return true;
+  }
+
+  // Puts the staged files in place of the old ones, and keeps a copy of those.
+  bool put_replacements() {
+    for (const auto& [path, staged] : replacements_) {
+      fs::path backup = path;
+      backup += ".bak";
+      std::error_code ec;
+      fs::copy_file(path, backup, fs::copy_options::overwrite_existing, ec);
+      if (ec) {
+        uncommitted_.push_back(backup); // Not whole.
+        return false;
+      }
+      backups_.emplace_back(path, backup);
+      fs::rename(staged, path, ec);
+      if (ec) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void roll_back() {
+    std::error_code ec;
+    for (const auto& [path, backup] : backups_) {
+      fs::rename(backup, path, ec);
+    }
+    backups_.clear();
+    for (const fs::path& path : uncommitted_) {
+      fs::remove(path, ec);
+    }
+    uncommitted_.clear();
+  }
+
   fs::path imported_dir_;
   ImportLimits limits_;
+  const std::atomic<bool>* cancel_;
   std::vector<ImportedRecord> records_;
+  std::size_t stored_records_;                // How many of them were there before this import.
+  std::vector<fs::path> uncommitted_;         // New files that the manifest does not cover yet.
+  std::map<fs::path, fs::path> replacements_; // Each existing file, and the new one to put there.
+  std::vector<std::pair<fs::path, fs::path>> backups_; // Each replaced file, and its old content.
   std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
   std::size_t total_bytes_ = 0;
@@ -916,7 +1132,8 @@ std::vector<std::string> extract_texture_references(std::string_view milk_text) 
 
 ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const fs::path> paths,
                                  const ImportLimits& limits,
-                                 std::span<const core::PresetMetadata> existing_presets) {
+                                 std::span<const core::PresetMetadata> existing_presets,
+                                 const std::atomic<bool>* cancel) {
   ImportResult result;
   if (paths.empty()) {
     return result;
@@ -927,13 +1144,14 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
     return result;
   }
 
-  ImportSession session(imported_dir, limits, existing_presets);
+  ImportSession session(imported_dir, limits, existing_presets, cancel);
   for (const fs::path& path : paths) {
+    if (is_set(cancel)) {
+      break;
+    }
     const std::string display = path.filename().string();
-    const std::string ext = to_lower_ascii(path.extension().string());
-    const std::size_t cap = is_zip_extension(ext) ? limits.max_zip_bytes : limits.max_file_bytes;
     std::string err;
-    const auto bytes = read_file_bounded(path, cap, err);
+    const auto bytes = read_file_bounded(path, max_bytes_of(path, limits), err);
     if (!bytes) {
       ++result.failed;
       result.errors.push_back(display + ": " + err);
@@ -941,9 +1159,7 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
     }
     session.import_bytes(display, *bytes, result);
   }
-  if (!session.commit()) {
-    result.errors.push_back("failed to write imported manifest");
-  }
+  session.commit(result);
   return result;
 }
 
@@ -951,59 +1167,40 @@ ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view 
                                  std::span<const std::uint8_t> bytes, const ImportLimits& limits,
                                  std::span<const core::PresetMetadata> existing_presets) {
   ImportResult result;
-  ImportSession session(imported_dir, limits, existing_presets);
+  ImportSession session(imported_dir, limits, existing_presets, nullptr);
   session.import_bytes(display_name, bytes, result);
-  if (!session.commit()) {
-    result.errors.push_back("failed to write imported manifest");
-  }
+  session.commit(result);
   return result;
 }
 
 #if !defined(_WIN32)
-ImportResult import_preset_fd(const fs::path& imported_dir, int fd, std::string_view display_name,
-                              const ImportLimits& limits,
-                              std::span<const core::PresetMetadata> existing_presets) {
-  struct FdCloser {
-    int fd = -1;
-    ~FdCloser() {
-      if (fd >= 0) {
-        ::close(fd);
-      }
-    }
-  } closer{fd};
-
-  ImportResult result;
-  if (fd < 0) {
-    ++result.failed;
-    result.errors.push_back(std::string(display_name) + ": invalid file descriptor");
-    return result;
+OwnedFd::~OwnedFd() {
+  if (fd_ >= 0) {
+    ::close(fd_);
   }
+}
 
-  const std::string ext = to_lower_ascii(fs::path(display_name).extension().string());
-  const std::size_t cap = is_zip_extension(ext) ? limits.max_zip_bytes : limits.max_file_bytes;
-  std::vector<std::uint8_t> bytes;
-  std::array<std::uint8_t, 16384> chunk{};
-  for (;;) {
-    const ssize_t n = ::read(fd, chunk.data(), chunk.size());
-    if (n < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      ++result.failed;
-      result.errors.push_back(std::string(display_name) + ": read error");
-      return result;
-    }
-    if (n == 0) {
+ImportResult import_preset_fds(const fs::path& imported_dir, std::vector<ImportFile> files,
+                               const ImportLimits& limits,
+                               std::span<const core::PresetMetadata> existing_presets,
+                               const std::atomic<bool>* cancel) {
+  ImportResult result;
+  ImportSession session(imported_dir, limits, existing_presets, cancel);
+  for (ImportFile& file : files) {
+    const auto content = read_fd_apart(std::move(file.fd), max_bytes_of(file.name, limits), cancel);
+    if (is_set(cancel) || !content) {
       break;
     }
-    if (bytes.size() + static_cast<std::size_t>(n) > cap) {
+    if (!content->bytes) {
       ++result.failed;
-      result.errors.push_back(std::string(display_name) + ": exceeds size limit");
-      return result;
+      result.errors.push_back(file.name + ": " + content->error);
+      continue;
     }
-    bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + n);
+    session.start_new_total();
+    session.import_bytes(file.name, *content->bytes, result);
   }
-  return import_preset_bytes(imported_dir, display_name, bytes, limits, existing_presets);
+  session.commit(result);
+  return result;
 }
 #endif
 
@@ -1235,19 +1432,11 @@ ExportResult export_liked_to_file(std::span<const core::PresetMetadata> presets,
 
 #if !defined(_WIN32)
 ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
-                                std::span<const fs::path> texture_search_dirs, int fd,
-                                const ImportLimits& limits) {
-  struct FdCloser {
-    int fd = -1;
-    ~FdCloser() {
-      if (fd >= 0) {
-        ::close(fd);
-      }
-    }
-  } closer{fd};
-
+                                std::span<const fs::path> texture_search_dirs, OwnedFd fd,
+                                const ImportLimits& limits, const std::atomic<bool>* closing) {
+  constexpr auto kLongestQuitDelay = std::chrono::seconds(2);
   ExportResult result;
-  if (fd < 0) {
+  if (fd.get() < 0) {
     result.error = "invalid file descriptor";
     return result;
   }
@@ -1256,19 +1445,14 @@ ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
   if (!result.ok) {
     return result;
   }
-  std::size_t written = 0;
-  while (written < zip_bytes.size()) {
-    const ssize_t n = ::write(fd, zip_bytes.data() + written, zip_bytes.size() - written);
-    if (n < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      result.ok = false;
-      result.error = "failed to write export ZIP";
-      return result;
-    }
-    written += static_cast<std::size_t>(n);
-  }
+  const auto error = run_apart(
+      [fd = std::move(fd), bytes = std::move(zip_bytes)](const std::atomic<bool>&) mutable {
+        const OwnedFd owned = std::move(fd);
+        return write_fd(owned.get(), bytes);
+      },
+      closing, kLongestQuitDelay);
+  result.error = error.value_or("the file is still being written");
+  result.ok = result.error.empty();
   return result;
 }
 #endif

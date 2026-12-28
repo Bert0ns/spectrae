@@ -233,6 +233,8 @@ inline constexpr CountedPhrase kRestoredCount{{"Restored {0} visual", "Ripristin
                                               {"Restored {0} visuals", "Ripristinati {0} visual"}};
 inline constexpr Phrase kNoBrowser{"Could not open a browser", "Impossibile aprire un browser"};
 inline constexpr Phrase kCouldNotLoad{"Could not load {0}", "Impossibile caricare {0}"};
+inline constexpr Phrase kCouldNotSaveLikes{"Could not save likes and hidden visuals",
+                                           "Impossibile salvare Mi piace e visual nascosti"};
 inline constexpr Phrase kNoOpenGl{"OpenGL is unavailable, so there are no visuals",
                                   "OpenGL non è disponibile, quindi non ci sono visual"};
 // Above the technical reason, which stays in English.

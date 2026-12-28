@@ -5,6 +5,7 @@
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/engine_switch.hpp"
+#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/user_data.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
@@ -70,11 +71,12 @@ struct Pipeline {
 [[nodiscard]] std::vector<std::filesystem::path>
 resolve_texture_dirs(const DesktopCliOptions& options, const UserDataPaths& data);
 
-// Throws std::runtime_error when the engine cannot be created.
+// Likes and hidden visuals are saved through `preferences`, which must outlive the pipeline. Throws
+// std::runtime_error when the engine cannot be created.
 [[nodiscard]] std::unique_ptr<Pipeline>
 make_pipeline(EngineKind kind, const DesktopCliOptions& options, const UserDataPaths& data,
               ports::IClock& clock, ports::IAudioSource* audio, std::uint64_t seed,
-              const core::UserSettings& settings = {});
+              const core::UserSettings& settings = {}, PreferencesKeeper* preferences = nullptr);
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;
