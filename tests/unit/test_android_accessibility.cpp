@@ -300,6 +300,9 @@ TEST_CASE("scroll actions scroll the library and settings and step the slider", 
          rig.controller.state().library_scroll_offset > 0.0F) {
   }
   std::vector<AccessibilityNode> nodes = rig.nodes();
+  CHECK(widget(rig.controller.layout(), "sheet_scroll_thumb").visible);
+  CHECK(find(nodes, "sheet_scroll_track") == nullptr);
+  CHECK(find(nodes, "sheet_scroll_thumb") == nullptr);
   const AccessibilityNode* grid = find(nodes, "a11y_library_grid");
   REQUIRE(grid != nullptr);
   CHECK(grid->role == AccessibilityRole::List);
