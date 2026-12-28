@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import os
 import platform
@@ -48,16 +49,22 @@ def cached_path() -> Path:
     return cache_dir() / f"clang-format-{VERSION}" / name
 
 
+def installed() -> str | None:
+    if (platform.system(), platform.machine()) not in WHEELS:
+        return shutil.which("clang-format")  # No pinned wheel for this platform.
+    return str(cached_path()) if cached_path().is_file() else None
+
+
 def find() -> str | None:
     """The pinned binary, downloaded on first use, or None if that fails."""
     wheel = WHEELS.get((platform.system(), platform.machine()))
     if wheel is None:
-        return shutil.which("clang-format")  # No pinned wheel for this platform.
+        return installed()
     target = cached_path()
     if not target.is_file():
         try:
             _download(*wheel, target)
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        except (OSError, ValueError, KeyError, http.client.HTTPException, zipfile.BadZipFile):
             return None
     return str(target)
 
@@ -79,4 +86,5 @@ def _download(url: str, sha256: str, target: Path) -> None:
         os.replace(tmp, target)
     except OSError:
         Path(tmp).unlink(missing_ok=True)
-        raise
+        if not target.is_file():  # On Windows it cannot replace a copy that is running.
+            raise

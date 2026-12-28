@@ -26,11 +26,11 @@ AI coding agents write most of this repo. Read this first.
 
 ### Delegation and waiting
 
-- **Waiting:** never poll CI or another thread with `sleep`, loops, or repeated checks: every wake-up sends the whole context to the model again. In T3 Code, the thread that has to act on the PR pushes, calls `watch_pull_request`, and ends its turn. Delegates never watch: they report the PR URL, head SHA, and check state, then stop. Outside T3 Code, run one blocking `gh pr checks <n> --watch`.
+- **Waiting:** never poll CI or another thread with `sleep`, loops, or repeated checks: every wake-up sends the whole context to the model again. In T3 Code, exactly one thread watches a PR: the coordinator if there is one, otherwise the author. It calls `watch_pull_request` after the push and ends its turn. Every other thread or delegate reports the PR URL, head SHA, and check state, then stops. Outside T3 Code, run one blocking `gh pr checks <n> --watch`.
 - **Waves:** start independent delegates together and act when all are done. Act on an early result only if it blocks or changes the others. Otherwise end the turn without re-reading state.
 - **Briefs and reports:** give a delegate the issue, the spec sections it needs, and one focused task. Report passed checks in a line, failures in detail.
 - **Fixes and rebases** go back to the author's thread, in the same worktree. Start a new thread only if the author ran out of quota or failed. Cancel delegates you replace or no longer need, so that none resumes later.
-- **Coordinators** write no code and run on a Senior model at low effort, in one thread per wave of work. Before it closes, write its decisions and discoveries in the parent issue.
+- **Coordinators** write no code and run on a Senior model, in one thread per wave of work. Before it closes, write its decisions and discoveries in the parent issue, or in the issues of the wave.
 
 ## Architecture
 
@@ -113,7 +113,7 @@ Run checks through `./x`. It prints at most 10 summary lines and writes full log
 | `./x setup` | Once per clone, and again when `tools/githooks/` changes: install the git hooks and the pinned `clang-format`. The hooks check commits and let new worktrees reuse the main checkout's submodules |
 | `./x lint-deps` | Module includes and CMake links |
 | `./x format [--fix]` | Check or apply the pinned `clang-format` |
-| `./x commits --title <title>` | Check a PR title. `--range <a>..<b>` checks commits |
+| `./x commits --title=<title>` | Check a PR title. `--range <a>..<b>` checks commits |
 | `./x build [--preset <name>] [--tag T]` | Build a preset of `CMakePresets.json` (`--tag` only for releases) |
 | `./x test [--filter <pattern>] [--preset <name>]` | Unit and contract tests |
 | `./x gallery` | Render the UI for desktop, mobile, and TV, and run layout lints |
@@ -143,10 +143,11 @@ CI runs `./x check` on Linux and Windows, builds the debug APK, and runs `commit
 
 ### Review
 
-- A PR gets a `code-review`. A few lines that change no behavior need only a self-review, unless they touch threads, the ring buffer, JNI, or stored user data (settings, likes, hidden and imported visuals). Those, and any code PR with more than 500 added plus deleted lines (without generated files, fixtures, and `third_party/`), never merge without one.
+- Every PR gets a `code-review`, except a few lines that change no behavior: a self-review is enough for those.
+- **High risk:** threads, the ring buffer, JNI, stored user data (settings, likes, hidden and imported visuals), or a code PR with more than 500 added plus deleted lines (without generated files, fixtures, and `third_party/`). These never merge without a `code-review`, however small the change. The reviewer also checks failure paths and interactions in depth.
 - The reviewer is a different model from the author, from another provider when possible, at least at the tier the change needed.
-- Start a fresh reviewer for each PR and never reuse it for another.
-- After substantial fixes, the same reviewer must check them again: send its findings and only the new diff. Repeat only while a serious finding is open. Verify small, tested fixes yourself.
+- One fresh reviewer per PR covers both axes of the skill and is never reused for another PR.
+- After substantial fixes, the same reviewer must check them again: send its findings and only the new diff. If it is unavailable, give a new one the same material. Repeat only while a serious finding is open. Verify small, tested fixes yourself.
 
 ## Skills
 
@@ -183,9 +184,9 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 
 ## Commits and pull requests
 
-Every commit subject and PR title must pass `commit-format`: `type(scope): subject`, at most 72 characters, imperative, lowercase after the colon, no final period, `!` before `:` for breaking changes. Start the subject with a verb, never a type name.
+Every commit subject and PR title must pass `commit-format`: `type(scope): subject`, at most 72 characters, imperative, lowercase after the colon, no final period, `!` before `:` for breaking changes. Start the subject with a verb, never a class name such as `Director`.
 
-- The hooks from `./x setup` check every commit. Never skip them with `--no-verify`. They do not see the PR title: run `./x commits --title "<title>"` before you open the PR.
+- The hooks from `./x setup` check every commit. Never skip them with `--no-verify`. They do not see the PR title: run `./x commits --title="<title>"` before you open the PR.
 - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 - Scopes (listed in `tools/xlib/commits.py`): `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `desktop`, `android`, `triage`, `tools`, `skills`. Omit the scope for a repo-wide change; CI rejects others.
 - Body: explain why, follow the `unslop` rules, and cite the issue.

@@ -83,15 +83,15 @@ def run_format(
                 "file_count": 0,
                 "offending_count": 0,
                 "offending_files": [],
-                "summary": "clang-format not found on Windows",
-                "reason": "clang-format not found on Windows",
+                "summary": "cannot get clang-format on Windows",
+                "reason": "cannot get clang-format on Windows",
             }
             report_path = common.write_json("format", payload)
             return (
                 0,
                 payload,
                 [
-                    "format: skipped (clang-format not found on Windows)",
+                    "format: skipped (cannot get clang-format on Windows)",
                     f"report: {common.rel_path(report_path)}",
                 ],
             )
@@ -220,7 +220,7 @@ def run_format(
 
 def staged_files() -> list[str]:
     proc = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"],
         cwd=common.REPO_ROOT,
         stdout=subprocess.PIPE,
         encoding="utf-8",
@@ -235,14 +235,30 @@ def staged_files() -> list[str]:
     ]
 
 
-def run_staged() -> tuple[int, list[str]]:
+def run_staged() -> tuple[int, dict[str, Any], list[str]]:
     """Checks what will be committed, which can differ from the files on disk."""
+
+    def finish(status: str, summary: str, offending: list[str]) -> tuple[int, dict[str, Any], list[str]]:
+        payload = {
+            "command": "format",
+            "status": status,
+            "mode": "staged",
+            "offending_files": offending,
+            "summary": summary,
+        }
+        report = common.write_json("format-staged", payload)
+        lines = [f"format: {status} ({summary})"]
+        if offending:
+            lines.append("run ./x format --fix, then git add them again")
+            lines += common.cut_list([f"  {name}" for name in offending], 8, report)
+        return (1 if status == "fail" else 0), payload, lines
+
     files = staged_files()
     if not files:
-        return 0, ["format: ok (no staged C/C++ files)"]
+        return finish("ok", "no staged C/C++ files", [])
     clang_format_bin = clang_format.find()
     if clang_format_bin is None:  # CI still checks. Being offline must not stop a commit.
-        return 0, [f"format: skipped (cannot download clang-format {clang_format.VERSION})"]
+        return finish("skipped", f"cannot download clang-format {clang_format.VERSION}", [])
     offending: list[str] = []
     for name in files:
         content = subprocess.run(
@@ -258,23 +274,14 @@ def run_staged() -> tuple[int, list[str]]:
         )
         if proc.returncode != 0:
             offending.append(name)
-    if not offending:
-        return 0, [f"format: ok ({len(files)} staged files clean)"]
-    lines = [f"format: fail ({len(offending)}/{len(files)} staged files unformatted)"]
-    lines.append("run ./x format --fix, then git add them again")
-    lines += [f"  {name}" for name in offending]
-    return 1, lines
+    if offending:
+        return finish("fail", f"{len(offending)}/{len(files)} staged files unformatted", offending)
+    return finish("ok", f"{len(files)} staged files clean", [])
 
 
 def cmd_format(args: argparse.Namespace) -> int:
-    if args.staged:
-        rc, lines = run_staged()
-        common.write_json(
-            "format-staged",
-            {"command": "format", "status": "fail" if rc else "ok", "summary": lines},
-        )
-        common.emit_summary(lines)
-        return rc
-    rc, _payload, lines = run_format(fix=args.fix, skip_missing_on_windows=False)
+    rc, _payload, lines = (
+        run_staged() if args.staged else run_format(fix=args.fix, skip_missing_on_windows=False)
+    )
     common.emit_summary(lines)
     return rc

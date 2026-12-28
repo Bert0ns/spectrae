@@ -13,7 +13,9 @@ from xlib import common
 TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore"
 SCOPES = "core|ports|app|engine|audio|render|ui|desktop|android|triage|tools|skills"
 SUBJECT_RE = re.compile(rf"({TYPES})(\(({SCOPES})\))?!?: [a-z](.*[^.])?")
-SKIP_RE = re.compile(r'Merge (pull request #\d+ from |branch |remote-tracking branch )|Revert "')
+SKIP_RE = re.compile(r'Merge (pull request #\d+ from |branch |remote-tracking branch )|(Revert|Reapply) "')
+# `git rebase --autosquash` removes these before the push, so only the hook accepts them.
+AUTOSQUASH_RE = re.compile(r"\A((fixup|squash|amend)! )+")
 AI_TRAILER_RE = re.compile(
     r"Co-Authored-By:.*(claude|anthropic|gemini|openai|codex|copilot|cursor)", re.IGNORECASE
 )
@@ -59,10 +61,16 @@ def range_problems(revisions: str) -> list[str]:
 
 
 def file_problems(path: Path) -> list[str]:
-    """Checks the message git is about to commit, without its comments and `commit -v` diff."""
-    text = SCISSORS_RE.split(path.read_text(encoding="utf-8", errors="replace"), maxsplit=1)[0]
-    message = _git("stripspace", "--strip-comments", stdin=text)
-    return problems("commit", message) if message else []  # Git itself stops an empty message.
+    """Checks the message git is about to commit."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if os.environ.get("GIT_EDITOR") == ":":  # Set by git for -m and -F, which keep comments.
+        message = _git("stripspace", stdin=text)
+    else:
+        text = SCISSORS_RE.split(text, maxsplit=1)[0]  # Below it is the diff of `commit -v`.
+        message = _git("stripspace", "--strip-comments", stdin=text)
+    if not message:  # Git itself stops an empty message.
+        return []
+    return problems("commit", AUTOSQUASH_RE.sub("", message))
 
 
 def cmd_commits(args: argparse.Namespace) -> int:
@@ -75,11 +83,11 @@ def cmd_commits(args: argparse.Namespace) -> int:
             found = file_problems(Path(args.message_file))
     except (OSError, subprocess.CalledProcessError) as error:
         found = [f"cannot read the commits: {error}"]
-    common.write_json(
+    report = common.write_json(
         "commits",
         {"command": "commits", "status": "fail" if found else "ok", "problems": found},
     )
     prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else "  "
     lines = [f"commits: {'fail' if found else 'ok'} ({len(found)} problems)"]
-    common.emit_summary(lines + [prefix + problem for problem in found])
+    common.emit_summary(lines + common.cut_list([prefix + p for p in found], 9, report))
     return 1 if found else 0

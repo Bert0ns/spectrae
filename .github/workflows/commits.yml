@@ -22,6 +22,6 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           bad=0
-          ./x commits --title "$TITLE" || bad=1
+          ./x commits --title="$TITLE" || bad=1
           ./x commits --range "$BASE..$HEAD" || bad=1
           exit "$bad"

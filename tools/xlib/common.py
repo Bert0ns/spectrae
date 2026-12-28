@@ -38,6 +38,14 @@ def emit_summary(lines: list[str]) -> None:
         print(line)
 
 
+def cut_list(items: list[str], limit: int, report: Path) -> list[str]:
+    """At most `limit` lines; the last one says how many items are missing."""
+    if len(items) <= limit:
+        return items
+    kept = items[: limit - 1]
+    return [*kept, f"  ... and {len(items) - len(kept)} more (see {rel_path(report)})"]
+
+
 def tail_lines(text: str, limit: int = 4) -> list[str]:
     non_empty = [line.rstrip() for line in text.splitlines() if line.strip()]
     return non_empty[-limit:]

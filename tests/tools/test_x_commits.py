@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import http.client
 import io
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -13,7 +16,7 @@ from unittest import mock
 
 from xlib_path import REPO_ROOT  # noqa: F401  (puts tools/ on the path)
 
-from xlib import clang_format, commits
+from xlib import clang_format, commits, common, format_check
 
 
 class ProblemsTest(unittest.TestCase):
@@ -24,6 +27,7 @@ class ProblemsTest(unittest.TestCase):
             "docs: " + "a" * 66,  # 72 characters.
             "Merge branch 'master' into topic",
             'Revert "feat(ui): Something long"',
+            'Reapply "feat(ui): Something long"',
         ):
             self.assertEqual(commits.problems("commit", subject), [], subject)
 
@@ -57,6 +61,100 @@ class ProblemsTest(unittest.TestCase):
             self.assertEqual(commits.file_problems(path), [])
             path.write_text("# Only a comment\n", encoding="utf-8")
             self.assertEqual(commits.file_problems(path), [])
+
+    def test_message_from_the_command_line_keeps_its_comments(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"GIT_EDITOR": ":"}),
+        ):
+            path = Path(tmp) / "COMMIT_EDITMSG"
+            for message in (
+                "#1 Bad",
+                "docs: a\n\nx -- >8 --\n\nCo-Authored-By: Claude <a@example.com>",
+            ):
+                path.write_text(message, encoding="utf-8")
+                self.assertEqual(len(commits.file_problems(path)), 1, message)
+
+    def test_only_the_hook_accepts_autosquash_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "COMMIT_EDITMSG"
+            path.write_text("fixup! docs: add a thing\n", encoding="utf-8")
+            self.assertEqual(commits.file_problems(path), [])
+        self.assertEqual(len(commits.problems("commit", "fixup! docs: add a thing")), 1)
+
+
+class CommandTest(unittest.TestCase):
+    """What the commit-format job runs."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.lines: list[str] = []
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT")}
+        env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for role in ("AUTHOR", "COMMITTER"):
+            env |= {f"GIT_{role}_NAME": "test", f"GIT_{role}_EMAIL": "test@example.com"}
+        for patch in (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(common, "REPO_ROOT", self.repo),
+            mock.patch.object(common, "OUT_DIR", self.repo / "out"),
+            mock.patch.object(common, "emit_summary", side_effect=self.lines.extend),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.git("init", "-q", "-b", "master")
+        self.commit("Bad, but before the range")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+
+    def commit(self, message: str) -> None:
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def run_commits(self, **given: str) -> int:
+        self.lines.clear()
+        args = {"title": None, "range": None, "message_file": None} | given
+        return commits.cmd_commits(argparse.Namespace(**args))
+
+    def test_range_checks_every_commit_in_it(self) -> None:
+        self.git("tag", "base")
+        self.commit("docs: add a thing\n\nWhy.")
+        self.git("switch", "-q", "-c", "side", "base")
+        self.commit("fix(core): keep the caf\u00e9")
+        self.git("switch", "-q", "master")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "side")
+        self.assertEqual(self.run_commits(range="base..HEAD"), 0, self.lines)
+
+        self.commit("Bad")
+        self.commit("docs: b\n\nCo-Authored-By: Gemini <a@example.com>")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        self.assertEqual(self.run_commits(range="base..HEAD"), 1)
+        self.assertEqual(sum(line.startswith("::error::commit ") for line in self.lines), 2)
+
+    def test_says_how_many_problems_it_left_out(self) -> None:
+        self.git("tag", "base")
+        for _ in range(12):
+            self.commit("Bad")
+        self.assertEqual(self.run_commits(range="base..HEAD"), 1)
+        self.assertEqual(len(self.lines), 10)
+        self.assertIn("4 more", self.lines[-1])
+
+    def test_unknown_range_fails(self) -> None:
+        self.assertEqual(self.run_commits(range="nope..HEAD"), 1)
+
+    def test_title(self) -> None:
+        self.assertEqual(self.run_commits(title="docs: add a thing"), 0)
+        self.assertEqual(self.run_commits(title=""), 1)
+        self.assertEqual(self.run_commits(title="--help"), 1)
+
+    def test_being_offline_does_not_stop_a_commit(self) -> None:
+        (self.repo / "core").mkdir()
+        (self.repo / "core" / "a.cpp").write_text("int  x;\n", encoding="utf-8")
+        self.git("add", "core")
+        with mock.patch.object(clang_format, "find", return_value=None):
+            rc, payload, _lines = format_check.run_staged()
+        self.assertEqual((rc, payload["status"]), (0, "skipped"))
 
 
 class ClangFormatTest(unittest.TestCase):
@@ -93,6 +191,11 @@ class ClangFormatTest(unittest.TestCase):
         found = self.find(hashlib.sha256(self.wheel).hexdigest())
         self.assertEqual(found, str(clang_format.cached_path()))
         self.assertEqual(clang_format.cached_path().read_bytes(), b"binary")
+
+    def test_a_broken_download_gives_none(self) -> None:
+        for error in (OSError("offline"), http.client.IncompleteRead(b"")):
+            with mock.patch.object(clang_format.urllib.request, "urlopen", side_effect=error):
+                self.assertIsNone(clang_format.find())
 
     def test_rejects_a_wrong_checksum(self) -> None:
         self.assertIsNone(self.find("0" * 64))

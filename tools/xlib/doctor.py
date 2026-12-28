@@ -76,8 +76,10 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         "Install Android platform-tools (prefer Windows adb.exe from WSL)",
     )
 
-    formatter = clang_format.cached_path()
-    add_check("clang-format", False, formatter.is_file(), str(formatter), "./x setup")
+    formatter = clang_format.installed()
+    add_check(
+        "clang-format", False, formatter is not None, formatter or "not installed", "./x setup"
+    )
 
     hooks = {name: setup.hook_state(name) for name in setup.HOOKS}
     hooks_ok = all(state == "ok" for state in hooks.values())
