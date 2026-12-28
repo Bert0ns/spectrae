@@ -600,16 +600,16 @@ void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::
   }
 }
 
-void SoftwareOverlayRenderer::render_overlay(const UiState& state, const Viewport& viewport,
-                                             InputMode mode) {
-  const DrawList draw_list = compute_layout(state, viewport, mode, theme_).draw_list;
-  if (viewport.width == 0 || viewport.height == 0) {
+void SoftwareOverlayRenderer::render_overlay(const UiState& state, const LayoutResult& layout) {
+  const Viewport& viewport = layout.viewport;
+  if (!state.has_content() || viewport.width == 0 || viewport.height == 0) {
     return;
   }
   inputs_.animation = animation_values(state);
-  rasterize_draw_list(
-      target_, draw_list, static_cast<float>(target_.width) / static_cast<float>(viewport.width),
-      static_cast<float>(target_.height) / static_cast<float>(viewport.height), inputs_);
+  rasterize_draw_list(target_, layout.draw_list,
+                      static_cast<float>(target_.width) / static_cast<float>(viewport.width),
+                      static_cast<float>(target_.height) / static_cast<float>(viewport.height),
+                      inputs_);
 }
 
 } // namespace spectrae::ui

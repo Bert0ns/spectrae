@@ -350,7 +350,6 @@ struct GlOverlayRenderer::Impl {
   };
 
   ui::IImageProvider* images = nullptr;
-  ui::UiTheme theme;
   Stats stats;
 
   GLuint program = 0;
@@ -749,11 +748,9 @@ struct GlOverlayRenderer::Impl {
   }
 };
 
-GlOverlayRenderer::GlOverlayRenderer(ui::IImageProvider* images, const ui::UiTheme& theme)
-    : impl_(std::make_unique<Impl>()) {
+GlOverlayRenderer::GlOverlayRenderer(ui::IImageProvider* images) : impl_(std::make_unique<Impl>()) {
   Impl& r = *impl_;
   r.images = images;
-  r.theme = theme;
   {
     const std::string vertex_shader =
         std::format("#define SURFACE_COUNT {}\n", ui::kSurfaceCount) + kVertexShader;
@@ -807,14 +804,13 @@ void GlOverlayRenderer::set_frame(const Target& target, std::uint64_t revision) 
   impl_->revision = revision;
 }
 
-void GlOverlayRenderer::render_overlay(const ui::UiState& state, const ui::Viewport& viewport,
-                                       ui::InputMode mode) {
+void GlOverlayRenderer::render_overlay(const ui::UiState& state, const ui::LayoutResult& layout) {
   if (!state.has_content()) {
     return;
   }
-  std::tuple key{impl_->revision, viewport, mode};
+  std::tuple key{impl_->revision, layout.viewport, layout.input_mode};
   if (impl_->layout_key != key) {
-    set_draw_list(ui::compute_layout(state, viewport, mode, impl_->theme).draw_list);
+    set_draw_list(layout.draw_list);
     impl_->layout_key = std::move(key);
   }
   draw(ui::animation_values(state));

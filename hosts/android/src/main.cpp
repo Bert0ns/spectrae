@@ -969,8 +969,7 @@ void draw_overlay(App& app) {
   const shell::GlOverlayRenderer::Stats before = app.overlay->stats();
   const std::uint64_t decoded_before = app.thumbnails ? app.thumbnails->decoded() : 0U;
   app.overlay->set_frame({0, app.width, app.height}, app.controller.revision());
-  app.overlay->render_overlay(app.controller.state(), app.controller.viewport(),
-                              app.controller.input_mode());
+  app.overlay->render_overlay(app.controller.state(), app.controller.layout());
   const shell::GlOverlayRenderer::Stats& after = app.overlay->stats();
   android::FrameWork& work = app.frame_work;
   work.upload_ms = after.image_upload_ms - before.image_upload_ms;

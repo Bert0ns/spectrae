@@ -638,12 +638,13 @@ TEST_CASE("SoftwareOverlayRenderer takes images and animation values", "[ui][ras
   const ui::Viewport vp{"small", 640, 360, 1.0F, false};
   ui::UiState state;
   state.screen = ui::UiScreen::Controls;
+  const ui::LayoutResult layout = ui::compute_layout(state, vp, ui::InputMode::Pointer);
   RgbaImage plain = ui::make_solid_image(640, 360, kNone);
   RgbaImage with_inputs = plain;
-  ui::SoftwareOverlayRenderer(plain).render_overlay(state, vp, ui::InputMode::Pointer);
-  ui::SoftwareOverlayRenderer renderer(with_inputs, ui::default_dark_theme(), &images);
+  ui::SoftwareOverlayRenderer(plain).render_overlay(state, layout);
+  ui::SoftwareOverlayRenderer renderer(with_inputs, &images);
   state.ring_progress = 0.5F;
-  renderer.render_overlay(state, vp, ui::InputMode::Pointer);
+  renderer.render_overlay(state, layout);
   CHECK(ink(plain) > 0.0);
   CHECK(with_inputs.rgba == plain.rgba);
 }

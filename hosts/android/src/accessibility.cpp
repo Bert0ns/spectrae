@@ -190,7 +190,7 @@ HostRequest perform_accessibility_action(Controller& controller, std::string_vie
     return action == AccessibilityAction::Click ? controller.dispatch(ui::UiAction::ShowOverlay)
                                                 : HostRequest::None;
   }
-  const ui::LayoutResult layout = controller.layout();
+  const ui::LayoutResult& layout = controller.layout();
   if (widget_id == kLibraryGridId || widget_id == kLibraryChipsId || widget_id == kSettingsId) {
     if (!scroll) {
       return HostRequest::None;

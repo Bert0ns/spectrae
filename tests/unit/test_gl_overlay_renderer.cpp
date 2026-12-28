@@ -171,14 +171,15 @@ TEMPLATE_TEST_CASE_SIG("GlOverlayRenderer draws the gallery scenes like the soft
   const ui::InputMode mode = ui::default_input_mode(viewport);
   for (const ui::SceneSpec& scene : ui::default_scenes()) {
     RgbaImage expected = background;
-    ui::SoftwareOverlayRenderer(expected).render_overlay(scene.state, viewport, mode);
+    ui::SoftwareOverlayRenderer(expected).render_overlay(
+        scene.state, ui::compute_layout(scene.state, viewport, mode));
     for (const HeadlessGlApi api : {HeadlessGlApi::Gles30, HeadlessGlApi::GlCore33}) {
       INFO(viewport.name << " " << scene.id << " core33=" << (api == HeadlessGlApi::GlCore33));
       context(api);
       const Canvas canvas(background);
       GlOverlayRenderer renderer;
       renderer.set_frame(canvas.target(), 1);
-      renderer.render_overlay(scene.state, viewport, mode);
+      renderer.render_overlay(scene.state, ui::compute_layout(scene.state, viewport, mode));
       const Difference diff = compare(canvas.pixels().rgba, expected.rgba);
       INFO("worst at x=" << diff.worst_at % viewport.width
                          << " y=" << diff.worst_at / viewport.width);
@@ -282,7 +283,7 @@ TEST_CASE("A hidden overlay costs no draw call and no upload", "[render][overlay
   const ui::UiState hidden;
   for (std::uint64_t revision = 0; revision < 5U; ++revision) {
     renderer.set_frame(canvas.target(), revision);
-    renderer.render_overlay(hidden, viewport, ui::InputMode::Pointer);
+    renderer.render_overlay(hidden, ui::compute_layout(hidden, viewport, ui::InputMode::Pointer));
   }
   CHECK(renderer.stats().layouts == 0U);
   CHECK(renderer.stats().draw_calls == 0U);
@@ -300,7 +301,7 @@ TEST_CASE("Idle controls upload nothing after the first frame", "[render][overla
   state.title = "Sphere";
   const auto frame = [&](std::uint64_t revision, const ui::Viewport& size) {
     renderer.set_frame(canvas.target(), revision);
-    renderer.render_overlay(state, size, ui::InputMode::Touch);
+    renderer.render_overlay(state, ui::compute_layout(state, size, ui::InputMode::Touch));
   };
   frame(1, viewport);
   const GlOverlayRenderer::Stats first = renderer.stats();
@@ -371,9 +372,10 @@ TEST_CASE("The controls slide and fade like in the software renderer", "[render]
       INFO(viewport.name << " reveal " << reveal);
       state.reveals = ui::all_revealed(reveal);
       RgbaImage expected = background;
-      ui::SoftwareOverlayRenderer(expected).render_overlay(state, viewport, mode);
+      ui::SoftwareOverlayRenderer(expected).render_overlay(
+          state, ui::compute_layout(state, viewport, mode));
       canvas.reset();
-      renderer.render_overlay(state, viewport, mode);
+      renderer.render_overlay(state, ui::compute_layout(state, viewport, mode));
       const Difference diff = compare(canvas.pixels().rgba, expected.rgba);
       INFO("worst at x=" << diff.worst_at % viewport.width
                          << " y=" << diff.worst_at / viewport.width);
@@ -412,7 +414,7 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
       controller.tick(kFrame);
       const std::uint64_t draw_calls = renderer.stats().draw_calls;
       renderer.set_frame(canvas.target(), controller.revision());
-      renderer.render_overlay(state, viewport, ui::InputMode::Touch);
+      renderer.render_overlay(state, ui::compute_layout(state, viewport, ui::InputMode::Touch));
       CHECK(renderer.stats().draw_calls == draw_calls + (state.has_content() ? 1U : 0U));
       moving += state.has_content() && reveal < 1.0F ? 1 : 0;
     }
@@ -451,7 +453,7 @@ TEST_CASE(
   GlOverlayRenderer renderer;
   const auto draw = [&] {
     renderer.set_frame(canvas.target(), controller.revision());
-    renderer.render_overlay(state, viewport, mode);
+    renderer.render_overlay(state, ui::compute_layout(state, viewport, mode));
   };
   const auto settle = [&] {
     for (int i = 0; i < 3; ++i) {
@@ -483,7 +485,8 @@ TEST_CASE(
 
       // Both renderers agree on a frame with two surfaces on their way.
       RgbaImage expected = background;
-      ui::SoftwareOverlayRenderer(expected).render_overlay(state, viewport, mode);
+      ui::SoftwareOverlayRenderer(expected).render_overlay(
+          state, ui::compute_layout(state, viewport, mode));
       canvas.reset();
       draw();
       CHECK(compare(canvas.pixels().rgba, expected.rgba).worst <= 5);
@@ -640,7 +643,7 @@ TEST_CASE("A renderer built after the context was lost draws the same", "[render
   const auto draw = [&](GlOverlayRenderer& renderer) {
     const Canvas canvas(background);
     renderer.set_frame(canvas.target(), 7);
-    renderer.render_overlay(state, viewport, ui::InputMode::Touch);
+    renderer.render_overlay(state, ui::compute_layout(state, viewport, ui::InputMode::Touch));
     return canvas.pixels().rgba;
   };
 

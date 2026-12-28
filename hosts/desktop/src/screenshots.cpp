@@ -238,7 +238,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
     }
     if (controller.state().has_content()) {
       overlay.set_frame({output.target().framebuffer, w, h}, controller.revision());
-      overlay.render_overlay(controller.state(), shot.viewport, shot.input);
+      overlay.render_overlay(controller.state(), controller.layout());
     }
   }
   controller.bind_director(nullptr);

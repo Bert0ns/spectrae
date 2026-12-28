@@ -33,13 +33,13 @@ int overlay_ring_step(const ui::UiState& state) {
                           static_cast<float>(state.interval_seconds * kOverlayRingStepsPerSecond));
 }
 
-bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewport,
-                           std::uint64_t revision, ui::InputMode input_mode) {
-  std::tuple key{revision, viewport, input_mode};
+bool OverlayLayer::refresh(const ui::UiState& state, const ui::LayoutResult& layout,
+                           std::uint64_t revision) {
+  const ui::Viewport& viewport = layout.viewport;
+  std::tuple key{revision, viewport, layout.input_mode};
   const bool new_layout = layout_key_ != key;
   if (new_layout) {
-    draw_list_ = ui::compute_layout(state, viewport, input_mode).draw_list;
-    const std::vector<ui::DrawCmd>& commands = draw_list_.commands;
+    const std::vector<ui::DrawCmd>& commands = layout.draw_list.commands;
     has_ring_ = std::any_of(commands.begin(), commands.end(), [](const ui::DrawCmd& command) {
       return std::holds_alternative<ui::DrawArcCmd>(command);
     });
@@ -56,7 +56,7 @@ bool OverlayLayer::refresh(const ui::UiState& state, const ui::Viewport& viewpor
   const OverlayRasterSize size = overlay_raster_size(viewport);
   image_ = ui::make_solid_image(size.width, size.height, {0, 0, 0, 0});
   if (size.width > 0 && size.height > 0) {
-    ui::rasterize_draw_list(image_, draw_list_,
+    ui::rasterize_draw_list(image_, layout.draw_list,
                             static_cast<float>(size.width) / static_cast<float>(viewport.width),
                             static_cast<float>(size.height) / static_cast<float>(viewport.height),
                             {.images = nullptr, .animation = animation});

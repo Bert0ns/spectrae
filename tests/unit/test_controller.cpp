@@ -28,11 +28,14 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace spectrae;
@@ -1517,11 +1520,11 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
     const std::vector<std::uint8_t>& rgba = layer.image().rgba;
     return std::any_of(rgba.begin(), rgba.end(), [](std::uint8_t v) { return v != 0U; });
   };
-  CHECK(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
+  CHECK(layer.refresh(controller.state(), controller.layout(), controller.revision()));
   CHECK_FALSE(has_content());
 
   controller.handle_key(Key::H);
-  CHECK(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
+  CHECK(layer.refresh(controller.state(), controller.layout(), controller.revision()));
   CHECK(has_content());
   CHECK(layer.image().width == 1280);
   // Translucent panels preserve partial alpha (< 255) over the transparent overlay layer.
@@ -1533,18 +1536,21 @@ TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "
     }
   }
   CHECK(has_translucent_pixel);
-  CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision()));
+  CHECK_FALSE(layer.refresh(controller.state(), controller.layout(), controller.revision()));
 
   // Same size and revision, but a new density, input mode, or text scale re-rasterizes.
   ui::Viewport dense = controller.viewport();
   dense.density_scale = 2.0F;
-  CHECK(layer.refresh(controller.state(), dense, controller.revision()));
-  CHECK_FALSE(layer.refresh(controller.state(), dense, controller.revision()));
-  CHECK(layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
-  CHECK_FALSE(
-      layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
+  const auto refresh = [&](ui::InputMode mode) {
+    return layer.refresh(controller.state(), ui::compute_layout(controller.state(), dense, mode),
+                         controller.revision());
+  };
+  CHECK(refresh(ui::InputMode::Pointer));
+  CHECK_FALSE(refresh(ui::InputMode::Pointer));
+  CHECK(refresh(ui::InputMode::Touch));
+  CHECK_FALSE(refresh(ui::InputMode::Touch));
   dense.text_scale = 1.2F;
-  CHECK(layer.refresh(controller.state(), dense, controller.revision(), ui::InputMode::Touch));
+  CHECK(refresh(ui::InputMode::Touch));
 }
 
 TEST_CASE("the software overlay moves the ring four times per second", "[desktop]") {
@@ -1601,17 +1607,15 @@ TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit 
   REQUIRE(controller.state().overlay_visible());
 
   hosts::desktop::OverlayLayer layer;
-  REQUIRE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),
-                        ui::InputMode::Touch));
+  REQUIRE(layer.refresh(controller.state(), controller.layout(), controller.revision()));
   const ui::RgbaImage& small = layer.image();
   REQUIRE(small.width == 923U);
   REQUIRE(small.height == 1024U);
-  CHECK_FALSE(layer.refresh(controller.state(), controller.viewport(), controller.revision(),
-                            ui::InputMode::Touch));
+  CHECK_FALSE(layer.refresh(controller.state(), controller.layout(), controller.revision()));
 
   // The reference: the same overlay at full resolution.
   ui::RgbaImage full = ui::make_solid_image(fold.width, fold.height, {0, 0, 0, 0});
-  ui::SoftwareOverlayRenderer(full).render_overlay(controller.state(), fold, ui::InputMode::Touch);
+  ui::SoftwareOverlayRenderer(full).render_overlay(controller.state(), controller.layout());
 
   const float sx = static_cast<float>(small.width) / static_cast<float>(fold.width);
   const float sy = static_cast<float>(small.height) / static_cast<float>(fold.height);
@@ -4323,4 +4327,300 @@ TEST_CASE("without media control there are no music controls", "[desktop][music]
   controller.tick(0.1);
   CHECK_FALSE(controller.state().music_controls);
   CHECK(controller.dispatch(UiAction::NextSong) == HostRequest::None);
+}
+
+namespace {
+
+// What a reader of the layout sees, so that any stale part shows as a difference.
+std::string fingerprint(const ui::LayoutResult& layout) {
+  std::ostringstream out;
+  const auto rect = [&out](const ui::Rect& r) {
+    out << r.x << ',' << r.y << ',' << r.w << ',' << r.h << ' ';
+  };
+  const auto color = [&out](const ui::ColorRgba& c) {
+    out << int{c.r} << ',' << int{c.g} << ',' << int{c.b} << ',' << int{c.a} << ' ';
+  };
+  out << layout.viewport.width << 'x' << layout.viewport.height << ' '
+      << static_cast<int>(layout.input_mode) << static_cast<int>(layout.language)
+      << layout.focus_visible << layout.visual_covered << layout.focused_id << '\n';
+  rect(layout.drawer_rect);
+  rect(layout.library_scroll.grid_rect);
+  out << layout.library_scroll.scroll_offset << ' ' << layout.library_scroll.chips_scroll_offset
+      << ' ' << layout.library_scroll.filtered_count << ' ';
+  for (const float scroll : layout.library_scroll.tv_row_scroll) {
+    out << scroll << ' ';
+  }
+  rect(layout.settings_scroll.content_rect);
+  out << layout.settings_scroll.scroll_offset << ' ' << layout.settings_scroll.max_scroll << '\n';
+  for (const ui::WidgetBox& w : layout.widgets) {
+    out << w.id << w.visible << w.focusable << ' ';
+    rect(w.rect);
+  }
+  for (const ui::DrawCmd& command : layout.draw_list.commands) {
+    out << '\n' << command.index() << ' ' << int{ui::surface_of(command)} << ' ';
+    if (const auto* box = std::get_if<ui::DrawRectCmd>(&command)) {
+      rect(box->rect);
+      color(box->fill_rgba);
+      color(box->border_rgba);
+    } else if (const auto* text = std::get_if<ui::DrawTextCmd>(&command)) {
+      out << text->text << ' ' << text->x << ' ' << text->y << ' ';
+      color(text->color_rgba);
+    } else if (const auto* icon = std::get_if<ui::DrawIconCmd>(&command)) {
+      out << static_cast<int>(icon->icon) << ' ';
+      rect(icon->rect);
+      color(icon->tint_rgba);
+    } else if (const auto* image = std::get_if<ui::DrawImageCmd>(&command)) {
+      out << image->key << ' ';
+      rect(image->rect);
+    }
+  }
+  return out.str();
+}
+
+// layout() is what a layout computed now would be.
+void check_layout_is_fresh(const Controller& controller) {
+  CHECK(fingerprint(controller.layout()) ==
+        fingerprint(ui::compute_layout(controller.state(), controller.viewport(),
+                                       controller.input_mode())));
+}
+
+} // namespace
+
+TEST_CASE("one layout serves every reader until something changes", "[desktop][layout]") {
+  Rig rig;
+  Controller& controller = rig.controller;
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.tick(1.0);
+
+  const ui::LayoutResult* const first = &controller.layout();
+  const std::uint64_t revision = controller.revision();
+  // A touch down asks all of these.
+  controller.handle_pointer_motion(400.0F, 300.0F);
+  (void)controller.can_pull_drawer(400.0F, 300.0F);
+  (void)controller.is_point_in_settings_slider(400.0F, 300.0F);
+  (void)controller.is_point_in_settings(400.0F, 300.0F);
+  (void)controller.is_point_on_visual(400.0F, 300.0F);
+  controller.tick(0.01);
+  CHECK(controller.revision() == revision);
+  CHECK(&controller.layout() == first);
+
+  controller.dispatch(UiAction::ToggleSkipFlashing);
+  CHECK(controller.revision() != revision);
+  check_layout_is_fresh(controller);
+}
+
+TEST_CASE("the layout follows the viewport and the input mode", "[desktop][layout]") {
+  for (const UiScreen screen : {UiScreen::Controls, UiScreen::Library, UiScreen::Settings}) {
+    INFO("screen " << static_cast<int>(screen));
+    Rig rig(numbered_presets(60));
+    Controller& controller = rig.controller;
+    open(controller, screen);
+    const auto changes = [&controller](const auto& change) {
+      const std::string before = fingerprint(controller.layout());
+      change();
+      CHECK(fingerprint(controller.layout()) != before);
+      check_layout_is_fresh(controller);
+    };
+    ui::Viewport viewport = controller.viewport();
+    const auto set_viewport = [&] { controller.set_viewport(viewport); };
+    viewport.width = 1000;
+    changes(set_viewport);
+    viewport.density_scale = 1.25F;
+    changes(set_viewport);
+    viewport.text_scale = 1.3F;
+    changes(set_viewport);
+    viewport.insets = {.left = 60.0F, .top = 40.0F, .right = 60.0F, .bottom = 40.0F};
+    changes(set_viewport);
+    changes([&] { controller.set_input_mode(ui::InputMode::DPad); });
+    changes([&] { controller.set_input_mode(ui::InputMode::Touch); });
+    changes([&] { controller.set_language(ui::Language::Italian); });
+  }
+}
+
+TEST_CASE("the layout is never stale, whatever the input", "[desktop][layout]") {
+  const ui::Viewport viewport = GENERATE(ui::desktop_viewport(), ui::mobile_viewport(),
+                                         ui::landscape_phone_viewport(), ui::tv_viewport());
+  INFO(viewport.name);
+  std::vector<core::PresetMetadata> presets = numbered_presets(40);
+  presets[3].favorite = presets[9].favorite = true;
+  Rig rig(std::move(presets), 0.05);
+  contract::FakeMediaControl media;
+  Controller& controller = rig.controller;
+  controller.set_viewport(viewport);
+  controller.set_input_mode(ui::default_input_mode(viewport));
+  controller.set_media_control(&media);
+  controller.set_microphone_supported(true);
+  auto info = std::make_shared<ui::AppInfo>();
+  info->version = "1.0";
+  info->licenses.push_back({.title = ui::words::kAbout,
+                            .about = ui::words::kAbout,
+                            .text = std::make_shared<const ui::LongText>(std::string(9000, 'x'))});
+  controller.set_app_info(info);
+
+  constexpr std::array kScreens{UiScreen::Controls, UiScreen::Library, UiScreen::Mood,
+                                UiScreen::Settings, UiScreen::NoSound, UiScreen::SoundSource,
+                                UiScreen::About,    UiScreen::License, UiScreen::Settings,
+                                UiScreen::Library,  UiScreen::FirstRun};
+  std::minstd_rand random(251); // The same steps on every platform: only operator() is used.
+  const auto pick = [&random](std::size_t count) { return random() % count; };
+  std::set<UiScreen> seen;
+  for (int step = 0; step < 1500; ++step) {
+    const std::size_t action = pick(24);
+    const auto x = static_cast<float>(pick(viewport.width));
+    const auto y = static_cast<float>(pick(viewport.height));
+    INFO("step " << step << " action " << action);
+    switch (action) {
+    case 0:
+    case 1:
+    case 2: {
+      const UiScreen screen = kScreens[pick(kScreens.size())];
+      if (controller.state().screen == UiScreen::FirstRun && pick(4) == 0U) {
+        controller.dispatch(UiAction::CloseScreen); // Until then nothing else opens.
+      }
+      if (screen == UiScreen::License) {
+        controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::About}); // Its only way in.
+      }
+      controller.dispatch(UiAction::OpenScreen, {.screen = screen});
+      break;
+    }
+    case 3:
+      controller.handle_pointer_click(x, y);
+      break;
+    case 4:
+      controller.handle_pointer_motion(x, y);
+      break;
+    case 5:
+    case 6:
+    case 7:
+      controller.handle_key(static_cast<Key>(pick(static_cast<std::size_t>(Key::Z) + 1U)));
+      break;
+    case 8:
+      controller.scroll_by_wheel(static_cast<float>(pick(7)) - 3.0F);
+      break;
+    case 9:
+      controller.scroll_library_chips(static_cast<float>(pick(200)) - 100.0F);
+      break;
+    case 10: {
+      const std::vector<ui::WidgetBox>& widgets = controller.layout().widgets;
+      if (!widgets.empty()) {
+        const std::string id = widgets[pick(widgets.size())].id;
+        pick(2) == 0U ? controller.focus_widget(id) : void(controller.press_widget(id));
+      }
+      break;
+    }
+    case 11:
+      controller.set_fullscreen(pick(2) == 0U);
+      break;
+    case 12:
+      controller.set_language(pick(2) == 0U ? ui::Language::English : ui::Language::Italian);
+      break;
+    case 13:
+      controller.set_audio_label(pick(2) == 0U ? "AUDIO: MICROPHONE" : "AUDIO: DEVICE");
+      break;
+    case 14:
+      controller.set_audio_banner(pick(2) == 0U ? "" : "No device");
+      break;
+    case 15:
+      controller.set_audio_output_devices(std::vector<ui::AudioDeviceOption>(
+          pick(12), ui::AudioDeviceOption{.id = "d", .label = "Speakers"}));
+      break;
+    case 16:
+      controller.set_frame_stats(static_cast<float>(30U + pick(3)), 1.0F);
+      break;
+    case 17:
+      controller.set_audio_permission_granted(pick(2) == 0U);
+      break;
+    case 18:
+      controller.set_vsync_in_use(pick(2) == 0U);
+      break;
+    case 19:
+      controller.set_microphone_supported(pick(2) == 0U);
+      controller.set_import_supported(pick(2) == 0U);
+      break;
+    case 20:
+      controller.show_status_message(std::string(1U + pick(20), 'm'));
+      break;
+    case 21:
+      controller.grab_drawer();
+      controller.pull_drawer(static_cast<float>(pick(300)));
+      controller.release_drawer(pick(2) == 0U);
+      break;
+    case 22: {
+      ui::Viewport other = viewport;
+      other.width -= static_cast<std::uint32_t>(pick(3)) * 20U;
+      controller.set_viewport(other);
+      break;
+    }
+    default:
+      media.playing = pick(2) == 0U;
+      rig.session.tick({0, 640, 360});
+      controller.tick(0.05);
+      break;
+    }
+    seen.insert(controller.state().screen);
+    const std::string cached = fingerprint(controller.layout());
+    const std::string fresh = fingerprint(
+        ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode()));
+    REQUIRE(cached == fresh);
+    // Asked again without a change, it is the same object.
+    REQUIRE(&controller.layout() == &controller.layout());
+  }
+  CHECK(seen.size() == ui::kUiScreenCount);
+}
+
+TEST_CASE("a press that does nothing on the first-run screen still clears the focus ring at once",
+          "[desktop][layout]") {
+  const bool pointer = GENERATE(true, false);
+  INFO("pointer " << pointer);
+  Controller controller;
+  open(controller, UiScreen::FirstRun);
+  controller.handle_key(Key::Tab);
+  REQUIRE(controller.state().focus_visible);
+  const std::uint64_t revision = controller.revision();
+
+  if (pointer) {
+    controller.handle_pointer_click(2.0F, 2.0F); // Beside the buttons.
+  } else {
+    controller.press_widget("next"); // Of the controls, not of this screen.
+  }
+  CHECK(controller.state().screen == UiScreen::FirstRun);
+  CHECK_FALSE(controller.state().focus_visible);
+  CHECK(controller.revision() == revision + 1U);
+  // What one reader holds survives the next one.
+  const ui::LayoutResult* const first = &controller.layout();
+  CHECK(&controller.layout() == first);
+}
+
+TEST_CASE("the wheel moves half a row of the library and one row of a list", "[desktop][layout]") {
+  Rig rig(numbered_presets(200));
+  Controller& controller = rig.controller;
+  CHECK_FALSE(controller.scroll_by_wheel(-1.0F)); // Nothing open.
+  open(controller, UiScreen::Controls);
+  CHECK_FALSE(controller.scroll_by_wheel(-1.0F));
+
+  open(controller, UiScreen::Library);
+  controller.scroll_library(-1e6F);
+  CHECK_FALSE(controller.scroll_by_wheel(1.0F)); // At the top already.
+  CHECK(controller.scroll_by_wheel(-1.0F));
+  CHECK(controller.state().library_scroll_offset ==
+        Catch::Approx(controller.layout().library_scroll.row_stride * 0.5F));
+  CHECK(controller.scroll_by_wheel(1.0F));
+  CHECK(controller.state().library_scroll_offset == 0.0F);
+  CHECK_FALSE(controller.scroll_by_wheel(0.0F));
+
+  open(controller, UiScreen::Settings);
+  CHECK(controller.scroll_by_wheel(-1.0F));
+  CHECK(controller.state().settings_scroll_offset ==
+        Catch::Approx(controller.layout().settings_scroll.item_stride));
+  CHECK_FALSE(controller.scroll_by_wheel(std::numeric_limits<float>::quiet_NaN()));
+}
+
+TEST_CASE("leaving full screen changes the controls at once", "[desktop][layout]") {
+  Controller controller;
+  open(controller, UiScreen::Controls);
+  const std::uint64_t revision = controller.revision();
+  controller.set_fullscreen(!controller.state().fullscreen);
+  CHECK(controller.revision() == revision + 1U);
+  check_layout_is_fresh(controller);
 }

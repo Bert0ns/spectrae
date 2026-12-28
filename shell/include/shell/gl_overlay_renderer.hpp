@@ -3,7 +3,7 @@
 #include "ui/draw_list.hpp"
 #include "ui/i_image_provider.hpp"
 #include "ui/i_ui_overlay_renderer.hpp"
-#include "ui/theme.hpp"
+#include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
 #include <cstddef>
@@ -44,17 +44,16 @@ public:
   };
 
   // `images`, if given, must outlive the renderer.
-  explicit GlOverlayRenderer(ui::IImageProvider* images = nullptr,
-                             const ui::UiTheme& theme = ui::default_dark_theme());
+  explicit GlOverlayRenderer(ui::IImageProvider* images = nullptr);
   ~GlOverlayRenderer() override;
   GlOverlayRenderer(const GlOverlayRenderer&) = delete;
   GlOverlayRenderer& operator=(const GlOverlayRenderer&) = delete;
 
-  // Where the next draws go, and Controller::revision(): render_overlay() computes the
-  // layout only when the revision, the viewport, or the input mode differs from the last time.
+  // Where the next draws go, and Controller::revision(): render_overlay() reads the
+  // draw list of the layout only when the revision, the viewport, or the input mode differs from
+  // the last time.
   void set_frame(const Target& target, std::uint64_t revision);
-  void render_overlay(const ui::UiState& state, const ui::Viewport& viewport,
-                      ui::InputMode mode) override;
+  void render_overlay(const ui::UiState& state, const ui::LayoutResult& layout) override;
 
   // The two halves of render_overlay(): replace what is drawn, and draw it with the current values
   // of the animations. The list is stretched over the target.
