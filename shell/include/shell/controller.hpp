@@ -141,6 +141,9 @@ public:
   // visible controls on screen and never reveals hidden ones. The button under it is hovered, and
   // gets its tooltip after half a second.
   void handle_pointer_motion(float x, float y);
+  // Scrolls the open library or list by turns of a mouse wheel, positive away from the user (up).
+  // Returns true if the scroll offset actually changed.
+  bool scroll_by_wheel(float notches);
   // Scrolls the open library grid vertically by `delta_y` viewport pixels (positive scrolls down
   // to later visuals), clamping to the valid range and bumping `revision()` if the offset changes.
   // Returns true if the scroll offset actually changed.
@@ -234,9 +237,14 @@ public:
   [[nodiscard]] std::uint64_t revision() const {
     return revision_;
   }
-  [[nodiscard]] ui::LayoutResult layout() const;
+  // The layout of state(), for hit tests and renderers: computed on the first call after a change
+  // of revision(), viewport(), or input_mode(). The reference holds until the next call of a
+  // non-const function.
+  [[nodiscard]] const ui::LayoutResult& layout() const;
 
 private:
+  // layout() for code that still reads it after a change that may lay out again.
+  [[nodiscard]] std::shared_ptr<const ui::LayoutResult> hold_layout() const;
   HostRequest go_back();
   HostRequest press(std::string_view widget_id);
   void open_screen(ui::UiScreen screen);
@@ -340,6 +348,8 @@ private:
   ui::Viewport viewport_ = ui::desktop_viewport();
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;
+  mutable std::shared_ptr<const ui::LayoutResult> layout_; // The last one computed.
+  mutable std::optional<std::uint64_t> layout_revision_;   // Empty if `state_` was not synced.
 };
 
 } // namespace spectrae::shell

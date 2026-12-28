@@ -43,20 +43,18 @@ void rasterize_draw_list(RgbaImage& target, const DrawList& draw_list, float sca
 void blit_image(RgbaImage& dst, const RgbaImage& src, std::uint32_t dst_x, std::uint32_t dst_y);
 
 // Rasterizes the overlay into `target` (premultiplied alpha), which must outlive the renderer. The
-// layout is computed for `viewport`; a target of another size gets it scaled to fit, so hit tests
-// against the viewport layout still match what the target shows once stretched over the viewport.
+// layout is for its viewport; a target of another size gets it scaled to fit, so hit tests against
+// the layout still match what the target shows once stretched over the viewport.
 class SoftwareOverlayRenderer final : public IUiOverlayRenderer {
 public:
   // `images`, if given, must outlive the renderer.
-  explicit SoftwareOverlayRenderer(RgbaImage& target, UiTheme theme = default_dark_theme(),
-                                   IImageProvider* images = nullptr)
-      : target_(target), theme_(theme), inputs_{.images = images} {}
+  explicit SoftwareOverlayRenderer(RgbaImage& target, IImageProvider* images = nullptr)
+      : target_(target), inputs_{.images = images} {}
 
-  void render_overlay(const UiState& state, const Viewport& viewport, InputMode mode) override;
+  void render_overlay(const UiState& state, const LayoutResult& layout) override;
 
 private:
   RgbaImage& target_;
-  UiTheme theme_;
   DrawInputs inputs_;
 };
 

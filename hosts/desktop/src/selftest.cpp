@@ -160,7 +160,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio,
       frame = base;
       if (state.has_content()) {
         ui::SoftwareOverlayRenderer renderer(frame);
-        renderer.render_overlay(state, controller.viewport(), ui::InputMode::Pointer);
+        renderer.render_overlay(state, controller.layout());
       }
       composed_has_overlay = state.has_content() && frame.rgba != base.rgba;
       composed = look;
@@ -237,7 +237,7 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
     const ui::UiState& state = controller.state();
     if (state.has_content()) {
       overlay.set_frame({output.target().framebuffer, w, h}, controller.revision());
-      overlay.render_overlay(state, controller.viewport(), controller.input_mode());
+      overlay.render_overlay(state, controller.layout());
     }
     const bool drawn = overlay.stats().draw_calls > draw_calls;
     shell::GlCompositor::finish();

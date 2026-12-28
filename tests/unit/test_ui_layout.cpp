@@ -436,7 +436,9 @@ TEST_CASE("only the first run and the TV library cover the visual", "[ui][overla
   for (const auto& [screen, vp] :
        {std::pair{UiScreen::FirstRun, phone}, std::pair{UiScreen::Library, ui::tv_viewport()}}) {
     ui::RgbaImage image = ui::make_solid_image(vp.width, vp.height, {0, 0, 0, 0});
-    ui::SoftwareOverlayRenderer(image).render_overlay({.screen = screen}, vp, InputMode::Touch);
+    const UiState state{.screen = screen};
+    ui::SoftwareOverlayRenderer(image).render_overlay(
+        state, ui::compute_layout(state, vp, InputMode::Touch));
     bool opaque = true;
     for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
       opaque = opaque && image.rgba[i] == 255U;
@@ -616,10 +618,10 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
   ui::RgbaImage dark_frame = background;
   ui::RgbaImage custom_frame = background;
   ui::SoftwareOverlayRenderer dark_renderer(dark_frame);
-  ui::SoftwareOverlayRenderer custom_renderer(custom_frame, theme);
+  ui::SoftwareOverlayRenderer custom_renderer(custom_frame);
   ui::IUiOverlayRenderer& renderer = custom_renderer;
-  dark_renderer.render_overlay(state, vp, InputMode::DPad);
-  renderer.render_overlay(state, vp, InputMode::DPad);
+  dark_renderer.render_overlay(state, dark);
+  renderer.render_overlay(state, custom);
   const ui::AnimationValues playing{.change_progress = state.ring_progress};
   CHECK(dark_frame.rgba == ui::render_gallery_frame(background, dark, playing).rgba);
   CHECK(custom_frame.rgba == ui::render_gallery_frame(background, custom, playing).rgba);
@@ -627,7 +629,7 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
 
   // A hidden overlay leaves the visualizer frame untouched.
   const ui::RgbaImage before = custom_frame;
-  renderer.render_overlay(UiState{}, vp, InputMode::DPad);
+  renderer.render_overlay(UiState{}, custom);
   CHECK(custom_frame.rgba == before.rgba);
 }
 

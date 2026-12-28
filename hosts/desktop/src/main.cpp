@@ -241,22 +241,7 @@ public:
         controller_.handle_pointer_motion(-1.0F, -1.0F);
         break;
       case SDL_EVENT_MOUSE_WHEEL:
-        if (controller_.state().screen == ui::UiScreen::Library) {
-          const ui::LayoutResult layout = ui::compute_layout(
-              controller_.state(), controller_.viewport(), controller_.input_mode());
-          const float step = layout.library_scroll.row_stride > 0.0F
-                                 ? layout.library_scroll.row_stride * 0.5F
-                                 : 120.0F * window_size(window_).density;
-          controller_.scroll_library(-event.wheel.y * step);
-        } else if (event.wheel.y != 0.0F) { // Lists of rows and licenses; ignored elsewhere.
-          const ui::LayoutResult layout = ui::compute_layout(
-              controller_.state(), controller_.viewport(), controller_.input_mode());
-          const float density = window_size(window_).density;
-          const float step = layout.settings_scroll.item_stride > 0.0F
-                                 ? layout.settings_scroll.item_stride
-                                 : 64.0F * density;
-          controller_.scroll_settings(-event.wheel.y * step);
-        }
+        controller_.scroll_by_wheel(event.wheel.y);
         break;
       case SDL_EVENT_LOCALE_CHANGED:
         controller_.set_language(shell::system_language());
@@ -654,7 +639,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         gpu_timer.discard_in_flight();
         frame_cost.reset();
         frame_cost_ms = 0.0;
-        overlay.render_overlay(state, controller.viewport(), controller.input_mode());
+        overlay.render_overlay(state, controller.layout());
         SDL_GL_SwapWindow(window);
         if (telemetry) {
           telemetry->end_frame(director(), 0.0, std::nullopt, true);
@@ -703,7 +688,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
                                 size.width, size.height);
       // A screensaver shows the visual alone: whatever the controller has to say waits.
       if (state.has_content() && !options.screensaver) {
-        overlay.render_overlay(state, controller.viewport(), controller.input_mode());
+        overlay.render_overlay(state, controller.layout());
       }
       gpu_timer.end();
       if (controller.settings().frame_limit_fps != 0) {
@@ -835,8 +820,7 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
         SDL_RenderTexture(renderer, background, nullptr, nullptr);
       }
       if (controller.state().has_content() && !options.screensaver) {
-        if (overlay.refresh(controller.state(), controller.viewport(), controller.revision(),
-                            controller.input_mode())) {
+        if (overlay.refresh(controller.state(), controller.layout(), controller.revision())) {
           replace_texture(overlay_texture, overlay.image(), SDL_BLENDMODE_BLEND_PREMULTIPLIED);
         }
         SDL_RenderTexture(renderer, overlay_texture, nullptr, nullptr);

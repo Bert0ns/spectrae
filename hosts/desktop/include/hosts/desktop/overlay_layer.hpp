@@ -2,6 +2,7 @@
 
 #include "ui/draw_list.hpp"
 #include "ui/i_image_provider.hpp"
+#include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
 #include <cstdint>
@@ -39,9 +40,8 @@ inline constexpr int kOverlayRingStepsPerSecond = 4;
 // while the overlay is hidden.
 class OverlayLayer {
 public:
-  // Returns true when the pixels changed and must be re-uploaded.
-  bool refresh(const ui::UiState& state, const ui::Viewport& viewport, std::uint64_t revision,
-               ui::InputMode input_mode = ui::InputMode::Pointer);
+  // `layout` is the one of `state`. Returns true when the pixels changed and must be re-uploaded.
+  bool refresh(const ui::UiState& state, const ui::LayoutResult& layout, std::uint64_t revision);
 
   [[nodiscard]] const ui::RgbaImage& image() const {
     return image_;
@@ -50,7 +50,6 @@ public:
 private:
   ui::RgbaImage image_;
   std::optional<std::tuple<std::uint64_t, ui::Viewport, ui::InputMode>> layout_key_;
-  ui::DrawList draw_list_;
   bool has_ring_ = false;
   std::pair<int, ui::Reveals> drawn_; // The ring step first.
 };

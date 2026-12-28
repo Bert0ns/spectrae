@@ -586,7 +586,7 @@ HostRequest Controller::handle_key(Key key) {
   }
   if ((key == Key::Enter || key == Key::Space) &&
       (state_.focus_visible || input_mode_ == ui::InputMode::DPad)) {
-    return press(layout().focused_id);
+    return press(hold_layout()->focused_id);
   }
   if (key == Key::Enter && state_.screen == UiScreen::FirstRun) {
     return press("allow_and_start"); // The one main action, before any Tab.
@@ -622,6 +622,7 @@ HostRequest Controller::press(std::string_view widget_id) {
            message_left_ > ui::message_seconds(message) - kDoublePressSeconds;
   };
   if (widget_id == "hide" && pressed_twice(UiMessage::Hidden)) {
+    sync(); // The press took the focus ring away.
     return HostRequest::None;
   }
   if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(widget_id)) {
@@ -641,9 +642,11 @@ HostRequest Controller::press(std::string_view widget_id) {
             : ui::find_filtered_visual_index(state_.visuals, state_.library_filter, *filtered);
     if (actual && *actual < state_.visuals.size()) {
       if (state_.visuals[*actual].hidden) {
-        return pressed_twice(UiMessage::Restored)
-                   ? HostRequest::None
-                   : dispatch(UiAction::RestoreVisual, {.visual_id = state_.visuals[*actual].id});
+        if (pressed_twice(UiMessage::Restored)) {
+          sync();
+          return HostRequest::None;
+        }
+        return dispatch(UiAction::RestoreVisual, {.visual_id = state_.visuals[*actual].id});
       }
       return dispatch(UiAction::SelectPreset, {.visual_id = state_.visuals[*actual].id});
     }
@@ -673,10 +676,10 @@ HostRequest Controller::press(std::string_view widget_id) {
 }
 
 HostRequest Controller::handle_pointer_click(float x, float y) {
+  const std::shared_ptr<const ui::LayoutResult> current = hold_layout(); // As it is on screen.
   state_.focus_visible = false;
-  const ui::LayoutResult current = layout();
   // Later widgets draw on top, so search from the back.
-  for (auto it = current.widgets.rbegin(); it != current.widgets.rend(); ++it) {
+  for (auto it = current->widgets.rbegin(); it != current->widgets.rend(); ++it) {
     if (hit_widget(*it, x, y)) {
       if (it->id == "settings_bass_slider") {
         set_bass_slider_at(x);
@@ -704,7 +707,8 @@ HostRequest Controller::press_widget(std::string_view widget_id) {
 
 void Controller::focus_widget(std::string_view widget_id) {
   auto_hide_.restart();
-  const ui::LayoutResult current = layout();
+  const std::shared_ptr<const ui::LayoutResult> held = hold_layout();
+  const ui::LayoutResult& current = *held;
   const auto found = std::find_if(
       current.widgets.begin(), current.widgets.end(), [widget_id](const ui::WidgetBox& widget) {
         return widget.visible && widget.focusable && widget.id == widget_id;
@@ -738,7 +742,7 @@ void Controller::handle_pointer_motion(float x, float y) {
     sync();
     return;
   }
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   std::string id;
   for (auto it = current.widgets.rbegin(); it != current.widgets.rend(); ++it) {
     if (hit_widget(*it, x, y)) {
@@ -759,8 +763,34 @@ void Controller::hover(std::string id) {
   hover_seconds_ = 0.0;
 }
 
-ui::LayoutResult Controller::layout() const {
-  return ui::compute_layout(state_, viewport_, input_mode_);
+const ui::LayoutResult& Controller::layout() const {
+  return *hold_layout();
+}
+
+std::shared_ptr<const ui::LayoutResult> Controller::hold_layout() const {
+  // Between a change of `state_` and the sync() that reports it, the revision is still the old one.
+  const bool synced = same_overlay_content(last_synced_, state_,
+                                           last_synced_visuals_revision_ == visuals_revision_);
+  if (!synced || layout_revision_ != revision_ || layout_->input_mode != input_mode_ ||
+      layout_->viewport != viewport_) {
+    layout_ = std::make_shared<const ui::LayoutResult>(
+        ui::compute_layout(state_, viewport_, input_mode_));
+    layout_revision_ = synced ? std::optional(revision_) : std::nullopt;
+  }
+  return layout_;
+}
+
+bool Controller::scroll_by_wheel(float notches) {
+  if (state_.screen == UiScreen::Library) {
+    const float stride = layout().library_scroll.row_stride;
+    return scroll_library(-notches *
+                          (stride > 0.0F ? stride * 0.5F : 120.0F * viewport_.density_scale));
+  }
+  if (list_scroll_offset() == nullptr) {
+    return false;
+  }
+  const float stride = layout().settings_scroll.item_stride;
+  return scroll_settings(-notches * (stride > 0.0F ? stride : 64.0F * viewport_.density_scale));
 }
 
 bool Controller::scroll_library(float delta_y) {
@@ -830,7 +860,7 @@ bool Controller::is_point_in_settings_slider(float x, float y) const {
   if (state_.screen != UiScreen::Settings) {
     return false;
   }
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   const auto top = std::find_if(current.widgets.rbegin(), current.widgets.rend(),
                                 [x, y](const ui::WidgetBox& w) { return hit_widget(w, x, y); });
   return top != current.widgets.rend() && top->id == "settings_bass_slider";
@@ -866,7 +896,7 @@ bool Controller::is_point_in_library_chips(float x, float y) const {
 }
 
 bool Controller::can_pull_drawer(float x, float y) const {
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   if (!contains(current.drawer_rect, x, y)) {
     return false;
   }
@@ -925,7 +955,7 @@ void Controller::let_go_of_drawer() {
 }
 
 bool Controller::is_point_on_visual(float x, float y) const {
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   return !ui::covers_visual(state_.screen, viewport_) &&
          std::none_of(current.widgets.begin(), current.widgets.end(),
                       [x, y](const ui::WidgetBox& widget) { return hit_widget(widget, x, y); });
@@ -1261,7 +1291,7 @@ void Controller::reveal_library_chip(ui::LibraryFilter filter) {
     return;
   }
   const std::string target_id = ui::library_chip_id(filter);
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   const ui::LibraryScrollInfo& scroll = current.library_scroll;
   if (scroll.chips_max_scroll <= 0.0F) {
     state_.library_chip_scroll_offset = 0.0F;
@@ -1339,7 +1369,8 @@ void Controller::rebuild_library_cache(std::optional<ui::LibraryCounts> known_co
 
 void Controller::move_focus(ui::DPadKey direction) {
   auto_hide_.restart();
-  const ui::LayoutResult current = layout();
+  const std::shared_ptr<const ui::LayoutResult> held = hold_layout();
+  const ui::LayoutResult& current = *held;
   const std::optional<std::size_t> card = ui::library_card_index(current.focused_id);
   const std::size_t count = current.library_scroll.filtered_count;
   const std::size_t columns = current.library_scroll.columns;
@@ -1370,11 +1401,11 @@ void Controller::settle_tv_library() {
   if (!tv_library()) {
     return;
   }
-  const ui::LayoutResult current = layout();
+  const ui::LayoutResult& current = layout();
   if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current.focused_id)) {
     state_.tv_row_columns[static_cast<std::size_t>(card->row)] = card->column;
   }
-  const ui::LayoutResult settled = layout();
+  const ui::LayoutResult& settled = layout();
   for (std::size_t row = 0; row < ui::kTvRowCount; ++row) {
     if (settled.library_scroll.tv_row_present[row]) {
       state_.tv_row_scroll[row] = settled.library_scroll.tv_row_scroll[row];
@@ -1384,7 +1415,8 @@ void Controller::settle_tv_library() {
 
 void Controller::focus_next() {
   auto_hide_.restart();
-  const ui::LayoutResult current = layout();
+  const std::shared_ptr<const ui::LayoutResult> held = hold_layout();
+  const ui::LayoutResult& current = *held;
   std::vector<std::string_view> ids;
   for (const ui::WidgetBox& widget : current.widgets) {
     if (widget.visible && widget.focusable) {
@@ -1650,7 +1682,7 @@ float Controller::replace_drawers(UiScreen next) {
   if (viewport_.reduced_motion) {
     return 0.0F;
   }
-  const ui::DrawList list = layout().draw_list;
+  const ui::DrawList& list = layout().draw_list;
   float shown = 0.0F;
   for (std::size_t i = 0; i < ui::kUiScreenCount; ++i) {
     const auto panel = static_cast<ui::Surface>(i);
@@ -1792,7 +1824,7 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
     sync();
   } else if (float* const offset = list_scroll_offset(); changed && offset != nullptr) {
-    const ui::LayoutResult current = layout();
+    const ui::LayoutResult& current = layout();
     *offset = current.settings_scroll.scroll_offset;
     if (current.focus_visible) {
       state_.focused_id = current.focused_id;
@@ -1813,6 +1845,7 @@ void Controller::set_input_mode(ui::InputMode mode) {
 
 void Controller::set_fullscreen(bool fullscreen) {
   state_.fullscreen = fullscreen;
+  sync();
 }
 
 void Controller::set_audio_label(std::string label) {
@@ -1829,7 +1862,7 @@ void Controller::set_audio_output_devices(std::vector<ui::AudioDeviceOption> dev
   state_.audio_output_devices = std::move(devices);
   if (state_.screen == UiScreen::SoundSource) {
     // A shorter list may end above the old offset, or drop the row that had the focus.
-    const ui::LayoutResult current = layout();
+    const ui::LayoutResult& current = layout();
     state_.sound_source_scroll_offset = current.settings_scroll.scroll_offset;
     if (current.focus_visible) {
       state_.focused_id = current.focused_id;
