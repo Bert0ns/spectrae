@@ -27,7 +27,7 @@ Spectrae uses C++20 (`namespace spectrae`) in a strict ports-and-adapters layout
 
 | Module | Responsibility | Allowed internal dependencies |
 |---|---|---|
-| `core/` | Pure domain types: `AudioFeatures`, `Clock`, `Rng`, `PresetCatalog`, `Scheduler`, `RingBuffer`, `BassShelf`, `UserSettings`, and the JSON reader and writer | None |
+| `core/` | Pure domain types: `AudioFeatures`, `Clock`, `Rng`, `PresetCatalog`, `Scheduler`, `RingBuffer`, `BassShelf`, `UserSettings`, the JSON reader and writer, and the parser of the textures a `.milk` file samples | None |
 | `ports/` | Pure abstract interfaces: `IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `ISettingsStore`, `IMediaControl`, `IFrameSink`, `IClock`, `IRng` | `core/` |
 | `app/` | Application orchestration and use cases: `Session`, `Director`, adaptive resolution governor | `core/`, `ports/` |
 | `adapters/` | Concrete backends: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `media_android/`, `media_windows/`, `render_gl/`, `preset_manifest/`, `settings_json/` | `core/`, `ports/` (and no cross-adapter includes) |
