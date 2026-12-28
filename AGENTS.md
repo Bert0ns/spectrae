@@ -24,6 +24,14 @@ AI coding agents write most of this repo. Read this first.
 6. **Merge.** Only the user approves a merge. Approval covers the PRs or the batch they named, nothing later. Merge when every check passes and every review finding is fixed or answered. Squash-merge.
 7. **Clean up.** After the merge, delete the local and remote branch only if no active thread, worktree, or open PR uses it and its tip is the merged PR's head. Check with `gh pr list --state merged --head <branch> --json number,headRefOid`, because `git branch --merged` misses squash merges. Never delete `master`, unmerged work, or the main checkout's `.git/modules`, which the worktrees' submodules use.
 
+### Delegation and waiting
+
+- **Waiting:** never poll CI or another thread with `sleep`, loops, or repeated checks: every wake-up sends the whole context to the model again. In T3 Code, the thread that has to act on the PR pushes, calls `watch_pull_request`, and ends its turn. Delegates never watch: they report the PR URL, head SHA, and check state, then stop. Outside T3 Code, run one blocking `gh pr checks <n> --watch`.
+- **Waves:** start independent delegates together and act when all are done. Act on an early result only if it blocks or changes the others. Otherwise end the turn without re-reading state.
+- **Briefs and reports:** give a delegate the issue, the spec sections it needs, and one focused task. Report passed checks in a line, failures in detail.
+- **Fixes and rebases** go back to the author's thread, in the same worktree. Start a new thread only if the author ran out of quota or failed. Cancel delegates you replace or no longer need, so that none resumes later.
+- **Coordinators** write no code and run on a Senior model at low effort, in one thread per wave of work. Before it closes, write its decisions and discoveries in the parent issue.
+
 ## Architecture
 
 - Name: **Spectrae**. C++ namespace: `spectrae`. Android id: `io.github.bert0ns.spectrae`.
@@ -102,9 +110,10 @@ Run checks through `./x`. It prints at most 10 summary lines and writes full log
 | Command | Use it for |
 |---|---|
 | `./x doctor` | Verify toolchains and print fix commands |
-| `./x setup` | Once per clone: install the git hook that lets new worktrees reuse the main checkout's submodules |
+| `./x setup` | Once per clone, and again when `tools/githooks/` changes: install the git hooks and the pinned `clang-format`. The hooks check commits and let new worktrees reuse the main checkout's submodules |
 | `./x lint-deps` | Module includes and CMake links |
-| `./x format [--fix]` | Check or apply `clang-format` |
+| `./x format [--fix]` | Check or apply the pinned `clang-format` |
+| `./x commits --title <title>` | Check a PR title. `--range <a>..<b>` checks commits |
 | `./x build [--preset <name>] [--tag T]` | Build a preset of `CMakePresets.json` (`--tag` only for releases) |
 | `./x test [--filter <pattern>] [--preset <name>]` | Unit and contract tests |
 | `./x gallery` | Render the UI for desktop, mobile, and TV, and run layout lints |
@@ -120,17 +129,24 @@ Run checks through `./x`. It prints at most 10 summary lines and writes full log
 Before you open a PR:
 
 1. Read the whole diff and run `deslop`. Leave no new compiler warnings.
-2. Run `./x check`. A change to docs or `site/` alone needs only the tool tests: `python3 -m unittest discover -s tests/tools -p "test_*.py"`.
+2. Run `./x check` once, when the PR is ready: it holds up the builds of the other worktrees. After a review fix, run again only the commands it affects. After a rebase without conflicts, CI is enough; test a resolved conflict like any other change. A change to docs or `site/` alone needs only the tool tests: `python3 -m unittest discover -s tests/tools -p "test_*.py"`.
 3. Add what the change calls for:
    - `hosts/android/`, `adapters/audio_android/`, JNI, or shared C++ that Android builds: `./x android`.
    - `hosts/android/`, `adapters/audio_android/`, JNI, or a GPU backend: the `needs-hw` label and `./x hw phone`. Without a phone, say in the PR that it did not run.
    - Threads or the ring buffer: `setarch -R ./x build --preset linux-tsan`, then `setarch -R ./x test --preset linux-tsan` (without `setarch -R`, ThreadSanitizer can stop with `unexpected memory mapping`). Memory or parsing: the same with `linux-asan`, without `setarch`.
    - Engine steps, pacing, or anything timed per frame: `./x framerate`.
    - A visible UI change: `./x screenshots`. Look at each picture before committing it.
-4. Get a `code-review` ([who reviews](#model-routing)) and fix or answer every finding.
+4. Get a [review](#review) and fix or answer every finding.
 5. In the PR, say why, which checks ran with their results, which you skipped, and what nobody verified, such as a real device.
 
 CI runs `./x check` on Linux and Windows, builds the debug APK, and runs `commit-format`.
+
+### Review
+
+- A PR gets a `code-review`. A few lines that change no behavior need only a self-review, unless they touch threads, the ring buffer, JNI, or stored user data (settings, likes, hidden and imported visuals). Those, and any code PR with more than 500 added plus deleted lines (without generated files, fixtures, and `third_party/`), never merge without one.
+- The reviewer is a different model from the author, from another provider when possible, at least at the tier the change needed.
+- Start a fresh reviewer for each PR and never reuse it for another.
+- After substantial fixes, the same reviewer must check them again: send its findings and only the new diff. Repeat only while a serious finding is open. Verify small, tested fixes yourself.
 
 ## Skills
 
@@ -164,14 +180,14 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 - Give Gemini 4 Helium high simpler worker tasks than Sonnet 5.6 high.
 - After one failed attempt, move up one tier; work a Worker got wrong may go straight to Strong. Once a stronger model has settled the design, repetitive work goes back to Workers. If a model is out of quota, use another in the same tier.
 - Editing `docs/design.md` alone takes a Worker. A new design decision takes a Strong model.
-- **Reviewers:** a different model from the author, from another provider when possible, at least at the tier the change needed. A few lines that change no behavior need only a self-review. Delegate a re-check, to a Worker, only after substantial review changes; skip it for small, tested fixes.
 
 ## Commits and pull requests
 
-Every commit subject and PR title must pass `commit-format`: `type(scope): subject`, at most 72 characters, imperative, lowercase after the colon, no final period, `!` before `:` for breaking changes.
+Every commit subject and PR title must pass `commit-format`: `type(scope): subject`, at most 72 characters, imperative, lowercase after the colon, no final period, `!` before `:` for breaking changes. Start the subject with a verb, never a type name.
 
+- The hooks from `./x setup` check every commit. Never skip them with `--no-verify`. They do not see the PR title: run `./x commits --title "<title>"` before you open the PR.
 - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
-- Scopes: `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `desktop`, `android`, `triage`, `tools`, `skills`. Omit the scope for a repo-wide change; CI rejects others.
+- Scopes (listed in `tools/xlib/commits.py`): `core`, `ports`, `app`, `engine`, `audio`, `render`, `ui`, `desktop`, `android`, `triage`, `tools`, `skills`. Omit the scope for a repo-wide change; CI rejects others.
 - Body: explain why, follow the `unslop` rules, and cite the issue.
 - Never credit an AI agent in commits or PRs: no `Co-Authored-By` trailer (CI rejects it) and no "Generated with" line, even if your tool adds one.
 

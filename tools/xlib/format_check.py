@@ -6,13 +6,12 @@ import argparse
 import os
 import platform
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
-from xlib import common
+from xlib import clang_format, common
 
 FORMAT_ROOTS = ("core", "ports", "app", "adapters", "ui", "hosts", "tools", "tests")
 FORMAT_EXTENSIONS = {".hpp", ".h", ".cpp", ".cc", ".c"}
@@ -73,7 +72,7 @@ def run_format(
     sys_name = system_name if system_name is not None else platform.system()
     scan_root = root if root is not None else common.REPO_ROOT
     mode = "fix" if fix else "check"
-    clang_format_bin = shutil.which("clang-format")
+    clang_format_bin = clang_format.find()
 
     if clang_format_bin is None:
         if skip_missing_on_windows and sys_name == "Windows" and not fix:
@@ -96,11 +95,7 @@ def run_format(
                     f"report: {common.rel_path(report_path)}",
                 ],
             )
-        hint = (
-            "Install LLVM/clang-format and add it to PATH"
-            if sys_name == "Windows"
-            else "sudo apt install -y clang-format"
-        )
+        hint = f"connect to the internet: the first run downloads clang-format {clang_format.VERSION}"
         payload = {
             "command": "format",
             "status": "fail",
@@ -223,7 +218,63 @@ def run_format(
     return (0 if ok else 1), payload, lines
 
 
+def staged_files() -> list[str]:
+    proc = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        cwd=common.REPO_ROOT,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
+        check=True,
+    )
+    return [
+        name
+        for name in proc.stdout.split("\0")
+        if name.split("/", 1)[0] in FORMAT_ROOTS
+        and Path(name).suffix.lower() in FORMAT_EXTENSIONS
+        and not common.EXCLUDED_DIRS.intersection(Path(name).parts)
+    ]
+
+
+def run_staged() -> tuple[int, list[str]]:
+    """Checks what will be committed, which can differ from the files on disk."""
+    files = staged_files()
+    if not files:
+        return 0, ["format: ok (no staged C/C++ files)"]
+    clang_format_bin = clang_format.find()
+    if clang_format_bin is None:  # CI still checks. Being offline must not stop a commit.
+        return 0, [f"format: skipped (cannot download clang-format {clang_format.VERSION})"]
+    offending: list[str] = []
+    for name in files:
+        content = subprocess.run(
+            ["git", "show", f":{name}"], cwd=common.REPO_ROOT, stdout=subprocess.PIPE, check=True
+        ).stdout
+        proc = subprocess.run(
+            [clang_format_bin, "--dry-run", "--Werror", "--style=file", f"--assume-filename={name}"],
+            cwd=common.REPO_ROOT,
+            input=content,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode != 0:
+            offending.append(name)
+    if not offending:
+        return 0, [f"format: ok ({len(files)} staged files clean)"]
+    lines = [f"format: fail ({len(offending)}/{len(files)} staged files unformatted)"]
+    lines.append("run ./x format --fix, then git add them again")
+    lines += [f"  {name}" for name in offending]
+    return 1, lines
+
+
 def cmd_format(args: argparse.Namespace) -> int:
+    if args.staged:
+        rc, lines = run_staged()
+        common.write_json(
+            "format-staged",
+            {"command": "format", "status": "fail" if rc else "ok", "summary": lines},
+        )
+        common.emit_summary(lines)
+        return rc
     rc, _payload, lines = run_format(fix=args.fix, skip_missing_on_windows=False)
     common.emit_summary(lines)
     return rc

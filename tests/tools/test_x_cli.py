@@ -20,6 +20,7 @@ from xlib import (
     build,
     check,
     cli,
+    clang_format,
     common,
     doctor,
     format_check,
@@ -957,7 +958,7 @@ class XCliTest(unittest.TestCase):
 
             with (
                 mock.patch.object(common, "OUT_DIR", out_dir),
-                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(clang_format, "find", return_value="/usr/bin/clang-format"),
                 mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
                 rc, payload, lines = format_check.run_format(root=root, system_name="Linux")
@@ -992,7 +993,7 @@ class XCliTest(unittest.TestCase):
 
             with (
                 mock.patch.object(common, "OUT_DIR", out_dir),
-                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(clang_format, "find", return_value="/usr/bin/clang-format"),
                 mock.patch.object(
                     subprocess,
                     "run",
@@ -1016,7 +1017,7 @@ class XCliTest(unittest.TestCase):
             out_dir = Path(tmp) / "out"
             with (
                 mock.patch.object(common, "OUT_DIR", out_dir),
-                mock.patch.object(shutil, "which", return_value=None),
+                mock.patch.object(clang_format, "find", return_value=None),
             ):
                 rc_win, payload_win, lines_win = format_check.run_format(system_name="Windows")
                 rc_lin, payload_lin, lines_lin = format_check.run_format(system_name="Linux")
@@ -1050,7 +1051,7 @@ class XCliTest(unittest.TestCase):
 
             with (
                 mock.patch.object(common, "OUT_DIR", out_dir),
-                mock.patch.object(shutil, "which", return_value="/usr/bin/clang-format"),
+                mock.patch.object(clang_format, "find", return_value="/usr/bin/clang-format"),
                 mock.patch.object(subprocess, "run", side_effect=fake_run),
             ):
                 rc, payload, lines = format_check.run_format(fix=True, root=root, system_name="Linux")

@@ -8,6 +8,7 @@ from xlib import (
     android,
     build,
     check,
+    commits,
     common,
     doctor,
     format_check,
@@ -53,15 +54,25 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("doctor", help="Verify pinned toolchains and print fix hints")
-    sub.add_parser("setup", help="Install the git hook that speeds up new worktrees")
+    sub.add_parser("setup", help="Install the git hooks and the pinned clang-format")
 
     p_lint = sub.add_parser("lint-deps", help="Verify module dependency boundaries")
     p_lint.add_argument("--root", help="Optional root directory to scan (used by tests)")
 
     p_format = sub.add_parser("format", help="Verify or apply clang-format formatting")
-    p_format.add_argument(
+    format_mode = p_format.add_mutually_exclusive_group()
+    format_mode.add_argument(
         "--fix", action="store_true", help="Format C/C++ files in-place using .clang-format"
     )
+    format_mode.add_argument(
+        "--staged", action="store_true", help="Check only what is staged (pre-commit hook)"
+    )
+
+    p_commits = sub.add_parser("commits", help="Check commit subjects, a PR title, and co-authors")
+    commits_input = p_commits.add_mutually_exclusive_group(required=True)
+    commits_input.add_argument("--title", help="PR title")
+    commits_input.add_argument("--range", help="Commits, such as origin/master..HEAD")
+    commits_input.add_argument("--message-file", help="Commit message file (commit-msg hook)")
 
     sub.add_parser("check", help="Run the local PR verification gate")
 
@@ -176,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         "setup": setup.cmd_setup,
         "lint-deps": lint_deps.cmd_lint_deps,
         "format": format_check.cmd_format,
+        "commits": commits.cmd_commits,
         "check": check.cmd_check,
         "build": build.cmd_build,
         "test": test.cmd_test,
