@@ -26,6 +26,7 @@ constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
 constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
+constexpr double kCursorSeconds = 2.0;
 constexpr double kDoublePressSeconds = 0.4;
 // How much of the strip past a chip comes into view with it.
 constexpr float kChipPeekDp = 36.0F;
@@ -728,6 +729,7 @@ void DesktopController::set_screen_reader_active(bool active) {
 
 void DesktopController::handle_pointer_motion(float x, float y) {
   auto_hide_.restart();
+  pointer_awake_left_ = kCursorSeconds;
   if (input_mode_ != ui::InputMode::Pointer) {
     return;
   }
@@ -1719,6 +1721,7 @@ void DesktopController::tick(double dt_seconds) {
     state_.tooltip = hover_seconds_ >= kTooltipSeconds;
   }
   heart_left_ = std::max(heart_left_ - dt, 0.0);
+  pointer_awake_left_ = std::max(pointer_awake_left_ - dt, 0.0);
   message_left_ -= dt;
   if (message_ != UiMessage::None && message_left_ <= 0.0) {
     const double heart_left = heart_left_;
