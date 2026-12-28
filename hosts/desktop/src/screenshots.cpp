@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -195,8 +194,9 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
 
   core::UserSettings settings;
   settings.photosensitivity_accepted = settings.first_run_done = !shot.first_run;
-  const std::unique_ptr<Pipeline> pipeline = make_pipeline(
-      EngineKind::ProjectM, options, clock, shot.sound ? audio.source.get() : nullptr, 1, settings);
+  const std::unique_ptr<Pipeline> pipeline =
+      make_pipeline(EngineKind::ProjectM, options, {}, clock,
+                    shot.sound ? audio.source.get() : nullptr, 1, settings);
   app::Director& director = pipeline->session->director();
   for (const std::string_view liked : {"Crystal_Run", "molten_glass", "Curly_Que", "submarine"}) {
     director.set_favorite(id_of(director, liked), true);
@@ -250,9 +250,6 @@ int run(const fs::path& root, std::string_view filter, std::size_t index, std::s
   DesktopCliOptions options;
   options.selftest = true; // No imported visuals, and synthetic sound.
   options.manifest = root / "hosts/android/app/src/main/assets/presets/manifest.json";
-  options.prefs = root / std::format("out/screenshots/{}/preferences.json", index);
-  fs::create_directories(options.prefs->parent_path());
-  fs::remove(*options.prefs); // The likes of an earlier run.
   const adapters::render_gl::HeadlessEglContext context;
   std::size_t matched = 0;
   for (const Shot& shot : shots()) {

@@ -21,16 +21,6 @@ std::optional<std::uint32_t> parse_bounded_u32(std::string_view text, std::uint3
   return static_cast<std::uint32_t>(value);
 }
 
-std::filesystem::path preferences_path(const DesktopCliOptions& options,
-                                       const std::filesystem::path& manifest) {
-  return options.prefs.value_or(manifest.parent_path() / "preferences.json");
-}
-
-std::filesystem::path settings_path(const DesktopCliOptions& options,
-                                    const std::filesystem::path& manifest) {
-  return preferences_path(options, manifest).parent_path() / "settings.json";
-}
-
 namespace {
 
 // Windows starts a screensaver with /s, /p HWND, /p:HWND, /c, or /c:HWND, in either case and with

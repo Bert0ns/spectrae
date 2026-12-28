@@ -34,7 +34,7 @@ struct DesktopCliOptions {
   std::string audio;
   EngineChoice engine = EngineChoice::Auto;
   std::optional<std::filesystem::path> manifest;
-  // Favorite and ban flags; defaults to preferences.json next to the manifest.
+  // Favorite and ban flags; settings.json and imported/ go beside it (see user_data.hpp).
   std::optional<std::filesystem::path> prefs;
   // Directory the manifest's preset paths are relative to; defaults to the manifest's directory.
   std::optional<std::filesystem::path> presets_dir;
@@ -110,14 +110,6 @@ private:
 // A decimal integer in [min_value, max_value] with no sign, spaces, or trailing characters.
 [[nodiscard]] std::optional<std::uint32_t>
 parse_bounded_u32(std::string_view text, std::uint32_t min_value, std::uint32_t max_value);
-
-// Where likes and bans are stored: --prefs, otherwise preferences.json next to the manifest.
-[[nodiscard]] std::filesystem::path preferences_path(const DesktopCliOptions& options,
-                                                     const std::filesystem::path& manifest);
-
-// settings.json in the same directory.
-[[nodiscard]] std::filesystem::path settings_path(const DesktopCliOptions& options,
-                                                  const std::filesystem::path& manifest);
 
 [[nodiscard]] std::string_view engine_choice_name(EngineChoice choice);
 

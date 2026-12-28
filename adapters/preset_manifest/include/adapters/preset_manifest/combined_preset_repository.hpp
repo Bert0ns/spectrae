@@ -4,6 +4,7 @@
 #include "ports/i_preset_repository.hpp"
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -19,11 +20,13 @@ namespace spectrae::adapters::preset_manifest {
 // or hidden state.
 class CombinedPresetRepository final : public ports::IPresetRepository {
 public:
-  // `bundled` may be null, and both paths may be empty: no imports, nothing stored.
-  CombinedPresetRepository(std::unique_ptr<ports::IPresetRepository> bundled,
-                           std::filesystem::path imported_dir,
-                           std::filesystem::path preferences_path,
-                           std::vector<core::PresetMetadata> built_in = {});
+  enum class WithoutPreferencesFile { ForwardToBundled, KeepInMemory };
+
+  // `bundled` may be null. An empty imports path disables imports.
+  CombinedPresetRepository(
+      std::unique_ptr<ports::IPresetRepository> bundled, std::filesystem::path imported_dir,
+      std::filesystem::path preferences_path, std::vector<core::PresetMetadata> built_in = {},
+      WithoutPreferencesFile no_file = WithoutPreferencesFile::ForwardToBundled);
 
   [[nodiscard]] std::vector<core::PresetMetadata> list_presets() override;
   [[nodiscard]] std::optional<std::string> read_preset_text(std::string_view id) override;
@@ -39,10 +42,18 @@ public:
   }
 
 private:
+  struct PrefFlags {
+    bool favorite = false;
+    bool banned = false;
+  };
+  using PrefMap = std::map<std::string, PrefFlags, std::less<>>;
+  static PrefMap load_prefs_map(const std::filesystem::path& path);
+
   std::unique_ptr<ports::IPresetRepository> bundled_;
   std::filesystem::path imported_dir_;
   std::filesystem::path preferences_path_;
   std::vector<core::PresetMetadata> built_in_;
+  std::optional<PrefMap> memory_prefs_;
 };
 
 } // namespace spectrae::adapters::preset_manifest

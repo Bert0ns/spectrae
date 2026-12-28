@@ -1,9 +1,11 @@
 #include "hosts/desktop/build_version.hpp"
 #include "hosts/desktop/desktop_controller.hpp"
 #include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/transfer_message.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 
+#include "adapters/preset_manifest/preset_import_export.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
 #include "ports/i_clock.hpp"
 #include "ui/software_raster.hpp"
@@ -128,7 +130,7 @@ ui::Viewport selftest_viewport(const DesktopCliOptions& options) {
 void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestReport& report) {
   ports::FixedClock clock(kFrameSeconds);
   std::unique_ptr<Pipeline> pipeline =
-      make_pipeline(EngineKind::None, options, clock, audio.source.get(), kSelftestSeed);
+      make_pipeline(EngineKind::None, options, {}, clock, audio.source.get(), kSelftestSeed);
   DesktopController controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
@@ -191,8 +193,8 @@ using SelftestGlContext = adapters::render_gl::HeadlessEglContext;
 #endif
 
 // Throws GlUnavailable before touching `report` when the machine has no usable GL context.
-void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
-            SelftestReport& report) {
+void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineKind kind,
+            AudioSetup& audio, SelftestReport& report) {
   using adapters::render_gl::OffscreenFramebuffer;
 
   const SelftestGlContext context;
@@ -207,7 +209,7 @@ void run_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio
   GlOverlayRenderer overlay;
 
   std::unique_ptr<Pipeline> pipeline =
-      make_pipeline(kind, options, clock, audio.source.get(), kSelftestSeed);
+      make_pipeline(kind, options, data, clock, audio.source.get(), kSelftestSeed);
   DesktopController controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
@@ -274,11 +276,26 @@ int run_selftest(const DesktopCliOptions& options) {
     report.error = engine_error;
   } else {
     try {
+      std::optional<TemporaryDirectory> temporary;
+      UserDataPaths data;
+      if (!options.import_paths.empty()) {
+        const auto parent = std::filesystem::temp_directory_path();
+        std::error_code ec;
+        temporary.emplace(parent, "spectrae-selftest-", ec);
+        if (ec) {
+          throw std::runtime_error("could not create the selftest import directory: " +
+                                   ec.message());
+        }
+        data.imported_dir = temporary->path() / "imported";
+        const auto result =
+            adapters::preset_manifest::import_preset_paths(data.imported_dir, options.import_paths);
+        std::cout << "spectrae_desktop: " << import_message(result, ui::Language::English) << "\n";
+      }
       bool software = *kind == EngineKind::None;
 #if SPECTRAE_DESKTOP_HAS_GL
       if (!software) {
         try {
-          run_gl(options, *kind, audio, report);
+          run_gl(options, data, *kind, audio, report);
         } catch (const GlUnavailable& e) {
           // Windows CI runners have no OpenGL 3.3 driver. An explicitly requested engine still
           // fails.

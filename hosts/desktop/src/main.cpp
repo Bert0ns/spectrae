@@ -600,8 +600,8 @@ private:
 };
 
 // Throws GlUnavailable when the machine has no usable GL context.
-int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup& audio,
-                  SettingsKeeper& keeper, std::string initial_status) {
+int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineKind kind,
+                  AudioSetup& audio, SettingsKeeper& keeper, std::string initial_status) {
   const GlWindow gl(static_cast<int>(effective_window_width(options)),
                     static_cast<int>(effective_window_height(options)), window_flags(options));
   SDL_Window* window = gl.window();
@@ -640,9 +640,9 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
-    const std::filesystem::path imported_dir = resolve_imported_dir(options);
-    const std::vector<std::filesystem::path> texture_dirs = resolve_texture_dirs(options);
-    const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options);
+    const std::filesystem::path& imported_dir = data.imported_dir;
+    const std::vector<std::filesystem::path> texture_dirs = resolve_texture_dirs(options, data);
+    const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options, data);
     GlOverlayRenderer overlay(thumbnails.get());
     ThumbnailCapturer thumbnail_capturer(imported_dir);
     std::optional<WindowTelemetry> telemetry;
@@ -652,7 +652,7 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
     ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
     SteadyClock clock;
     const std::unique_ptr<Pipeline> pipeline =
-        make_pipeline(kind, options, clock, audio_source, seed, controller.settings());
+        make_pipeline(kind, options, data, clock, audio_source, seed, controller.settings());
     app::Director& director = pipeline->session->director();
     director.set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
       const std::string& label = preset.name.empty() ? preset.id : preset.name;
@@ -777,8 +777,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 #endif
 
 // No GL engine: the overlay over a frozen test pattern through SDL_Renderer.
-int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, SettingsKeeper& keeper,
-                        std::string initial_status) {
+int run_window_software(const DesktopCliOptions& options, const UserDataPaths& data,
+                        AudioSetup& audio, SettingsKeeper& keeper, std::string initial_status) {
   const int width = static_cast<int>(effective_window_width(options));
   const int height = static_cast<int>(effective_window_height(options));
   SDL_Window* window = nullptr;
@@ -836,7 +836,7 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
     };
     WindowLoop loop(window, options, controller, keeper, apply_vsync, &demo_audio, audio.label);
     std::unique_ptr<Pipeline> pipeline = make_pipeline(
-        EngineKind::None, options, clock, &demo_audio, random_seed(), controller.settings());
+        EngineKind::None, options, data, clock, &demo_audio, random_seed(), controller.settings());
     controller.bind_director(&pipeline->session->director());
 
     WindowSize size{};
@@ -883,11 +883,11 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
   return exit_code;
 }
 
-std::string run_cli_imports(const DesktopCliOptions& options) {
+std::string run_cli_imports(const DesktopCliOptions& options, const UserDataPaths& data) {
   if (options.import_paths.empty()) {
     return {};
   }
-  const std::filesystem::path imported_dir = resolve_imported_dir(options);
+  const std::filesystem::path& imported_dir = data.imported_dir;
   if (imported_dir.empty()) {
     std::cerr << "spectrae_desktop: no import directory available\n";
     return {};
@@ -901,13 +901,14 @@ std::string run_cli_imports(const DesktopCliOptions& options) {
 } // namespace
 
 int run_window(const DesktopCliOptions& options) {
-  std::string initial_status = run_cli_imports(options);
+  const UserDataPaths data = resolve_user_data(options);
+  std::string initial_status = run_cli_imports(options, data);
   AudioSetup audio = make_audio(options);
   if (!audio.error.empty()) {
     report_fatal(audio.error);
     return 2;
   }
-  SettingsKeeper keeper(make_settings_store(options));
+  SettingsKeeper keeper(make_settings_store(data));
   std::string engine_error;
   const std::optional<EngineKind> kind = resolve_engine(options.engine, engine_error);
   if (!kind) {
@@ -927,7 +928,7 @@ int run_window(const DesktopCliOptions& options) {
 #if SPECTRAE_DESKTOP_HAS_GL
   if (*kind != EngineKind::None) {
     try {
-      return finish(run_window_gl(options, *kind, audio, keeper, initial_status));
+      return finish(run_window_gl(options, data, *kind, audio, keeper, initial_status));
     } catch (const GlUnavailable& e) {
       if (options.engine != EngineChoice::Auto) {
         report_fatal(e.what());
@@ -939,7 +940,7 @@ int run_window(const DesktopCliOptions& options) {
     }
   }
 #endif
-  return finish(run_window_software(options, audio, keeper, initial_status));
+  return finish(run_window_software(options, data, audio, keeper, initial_status));
 }
 
 } // namespace spectrae::hosts::desktop
@@ -965,15 +966,6 @@ int main(int argc, char** argv) {
     return 0; // Screen Saver Settings shows its own picture in the preview.
   }
   if (parsed.options->selftest) {
-    if (!parsed.options->import_paths.empty()) {
-      const std::filesystem::path imported_dir = resolve_imported_dir(*parsed.options);
-      if (!imported_dir.empty()) {
-        const auto res = spectrae::adapters::preset_manifest::import_preset_paths(
-            imported_dir, parsed.options->import_paths);
-        std::cout << "spectrae_desktop: " << import_message(res, spectrae::ui::Language::English)
-                  << "\n";
-      }
-    }
     return run_selftest(*parsed.options);
   }
   try {

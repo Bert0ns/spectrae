@@ -56,6 +56,7 @@ if(TARGET spectrae_desktop_lib)
     unit/test_desktop_controller.cpp
     unit/test_engine_switch.cpp
     unit/test_settings_keeper.cpp
+    unit/test_user_data.cpp
   )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
 endif()
@@ -180,6 +181,21 @@ if(TARGET spectrae_desktop)
   )
   set_tests_properties(desktop_selftest PROPERTIES
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal;LP_NUM_THREADS=0"
+    TIMEOUT 120
+  )
+endif()
+
+if(TARGET spectrae_desktop AND SPECTRAE_ENABLE_HEADLESS_EGL AND SPECTRAE_ENABLE_PROJECTM
+    AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME packaged_desktop_storage
+    COMMAND "${CMAKE_COMMAND}"
+      "-DEXE=$<TARGET_FILE:spectrae_desktop>"
+      "-DPRESET=${PROJECT_SOURCE_DIR}/fixtures/presets/spectrae_beat_flash.milk"
+      "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/packaged_desktop_storage"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/packaged_desktop_storage.cmake"
+  )
+  set_tests_properties(packaged_desktop_storage PROPERTIES
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal;LP_NUM_THREADS=0;SDL_VIDEODRIVER=dummy"
     TIMEOUT 120
   )
 endif()
