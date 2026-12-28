@@ -1,4 +1,4 @@
-#include "hosts/desktop/thumbnail_capturer.hpp"
+#include "shell/thumbnail_capturer.hpp"
 
 #include "spectrae_gl/gl.hpp"
 
@@ -21,7 +21,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 namespace {
 
 namespace fs = std::filesystem;
@@ -367,4 +367,4 @@ void ThumbnailCapturer::reset_gl() {
   impl_->destroy_gl();
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

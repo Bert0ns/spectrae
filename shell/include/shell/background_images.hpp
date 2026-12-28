@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Decodes a JPEG or PNG file. nullopt for anything else and for images with a side above 2048.
 [[nodiscard]] std::optional<ui::RgbaImage> decode_image(std::span<const std::uint8_t> file);
@@ -80,4 +80,4 @@ private:
   std::thread thread_; // Last: it uses everything above.
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

@@ -53,7 +53,7 @@ endif()
 if(TARGET spectrae_desktop_lib)
   target_sources(spectrae_unit_tests PRIVATE
     unit/test_background_images.cpp
-    unit/test_desktop_controller.cpp
+    unit/test_controller.cpp
     unit/test_engine_switch.cpp
     unit/test_pending_dialogs.cpp
     unit/test_preferences_keeper.cpp
@@ -62,7 +62,7 @@ if(TARGET spectrae_desktop_lib)
     unit/test_visual_recovery.cpp
     unit/test_visual_transfers.cpp
   )
-  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
+  target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib spectrae_shell)
 endif()
 if(TARGET spectrae_android_lib)
   target_sources(spectrae_unit_tests PRIVATE
@@ -138,8 +138,8 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
   target_include_directories(spectrae_render_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(spectrae_render_tests PRIVATE
     spectrae_adapter_engine_native
-    spectrae_desktop_lib
-    spectrae_host_gl
+    spectrae_shell
+    spectrae_shell_gl
     spectrae_triage_lib
   )
 endif()

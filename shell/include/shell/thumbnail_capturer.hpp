@@ -8,7 +8,7 @@
 #include <optional>
 #include <string>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 struct CapturedThumbnail {
   std::string preset_id;
@@ -45,4 +45,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

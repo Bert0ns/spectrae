@@ -2,16 +2,16 @@
 
 #include "app/session.hpp"
 #include "core/user_settings.hpp"
-#include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
-#include "hosts/desktop/engine_switch.hpp"
-#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/user_data.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_settings_store.hpp"
 #include "ports/i_visualizer_engine.hpp"
+#include "shell/background_images.hpp"
+#include "shell/engine_switch.hpp"
+#include "shell/preferences_keeper.hpp"
 #include "ui/i_image_provider.hpp"
 #include "ui/ui_state.hpp"
 
@@ -43,7 +43,7 @@ struct Pipeline {
   std::unique_ptr<ports::IPresetRepository> repository;
   std::unique_ptr<ports::IVisualizerEngine> engine;
   std::unique_ptr<app::Session> session;
-  EngineSwitch* engine_switch = nullptr; // `engine` when `kind` is ProjectM, else null.
+  shell::EngineSwitch* engine_switch = nullptr; // `engine` when `kind` is ProjectM, else null.
 
   // The engine drawing now, and how often it changed.
   [[nodiscard]] EngineKind shown_kind() const {
@@ -64,8 +64,8 @@ struct Pipeline {
 [[nodiscard]] std::shared_ptr<const ui::AppInfo> make_app_info();
 
 // The thumbnails of the preset pack and imported visuals, or null without either.
-[[nodiscard]] std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options,
-                                                                const UserDataPaths& data);
+[[nodiscard]] std::unique_ptr<shell::BackgroundImages>
+make_thumbnails(const DesktopCliOptions& options, const UserDataPaths& data);
 
 // Directories searched for textures referenced by presets (bundled and imported).
 [[nodiscard]] std::vector<std::filesystem::path>
@@ -76,7 +76,8 @@ resolve_texture_dirs(const DesktopCliOptions& options, const UserDataPaths& data
 [[nodiscard]] std::unique_ptr<Pipeline>
 make_pipeline(EngineKind kind, const DesktopCliOptions& options, const UserDataPaths& data,
               ports::IClock& clock, ports::IAudioSource* audio, std::uint64_t seed,
-              const core::UserSettings& settings = {}, PreferencesKeeper* preferences = nullptr);
+              const core::UserSettings& settings = {},
+              shell::PreferencesKeeper* preferences = nullptr);
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;

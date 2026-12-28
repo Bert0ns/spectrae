@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hosts/desktop/desktop_controller.hpp"
+#include "shell/controller.hpp"
 
 #include <array>
 #include <cstddef>
@@ -206,22 +206,21 @@ private:
 // Applies a gesture to the overlay controller: a tap goes through the pointer hit test (show,
 // button, hide, or close), a double tap likes, and swipes change the preset or open the library.
 // Neither double taps nor swipes reveal hidden controls.
-desktop::HostRequest apply_gesture(desktop::DesktopController& controller, Gesture gesture,
-                                   TouchPoint at);
+shell::HostRequest apply_gesture(shell::Controller& controller, Gesture gesture, TouchPoint at);
 
-[[nodiscard]] TouchTarget touch_target(const desktop::DesktopController& controller, TouchPoint at);
+[[nodiscard]] TouchTarget touch_target(const shell::Controller& controller, TouchPoint at);
 
 // The host passes its finger events and frame times through these: they hit test, track, and apply.
-void touch_down(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t finger,
+void touch_down(shell::Controller& controller, TouchTracker& tracker, std::uint64_t finger,
                 TouchPoint at, std::uint64_t timestamp_ns, float density, bool from_system_edge);
-void touch_motion(desktop::DesktopController& controller, TouchTracker& tracker,
-                  std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns, float density);
-desktop::HostRequest touch_up(desktop::DesktopController& controller, TouchTracker& tracker,
-                              std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
-                              float density);
+void touch_motion(shell::Controller& controller, TouchTracker& tracker, std::uint64_t finger,
+                  TouchPoint at, std::uint64_t timestamp_ns, float density);
+shell::HostRequest touch_up(shell::Controller& controller, TouchTracker& tracker,
+                            std::uint64_t finger, TouchPoint at, std::uint64_t timestamp_ns,
+                            float density);
 // Android took the touch away, or the app leaves the screen: whatever was dragged goes back.
-void touch_cancel(desktop::DesktopController& controller, TouchTracker& tracker);
-void touch_tick(desktop::DesktopController& controller, TouchTracker& tracker, std::uint64_t now_ns,
+void touch_cancel(shell::Controller& controller, TouchTracker& tracker);
+void touch_tick(shell::Controller& controller, TouchTracker& tracker, std::uint64_t now_ns,
                 float density = 1.0F);
 
 } // namespace spectrae::hosts::android

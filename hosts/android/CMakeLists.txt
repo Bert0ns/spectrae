@@ -9,7 +9,7 @@ add_library(spectrae_android_lib STATIC
 )
 target_include_directories(spectrae_android_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spectrae_android_lib
-  PUBLIC spectrae_desktop_lib
+  PUBLIC spectrae_shell
   PRIVATE spectrae_warnings
 )
 
@@ -30,7 +30,7 @@ target_compile_definitions(spectrae_android PRIVATE
 )
 target_link_libraries(spectrae_android PRIVATE
   spectrae_android_lib
-  spectrae_host_gl
+  spectrae_shell_gl
   spectrae_adapter_engine_native
   spectrae_adapter_preset_manifest
   spectrae_adapter_render_gl

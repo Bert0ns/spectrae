@@ -1,5 +1,5 @@
-#include "hosts/desktop/engine_switch.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/engine_switch.hpp"
+#include "shell/host_support.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -15,7 +15,7 @@
 namespace spectrae {
 namespace {
 
-using hosts::desktop::EngineSwitch;
+using shell::EngineSwitch;
 
 struct Log {
   std::vector<std::string> loaded;
@@ -162,8 +162,8 @@ TEST_CASE("the metered engine passes calls through and times loads and frames",
   };
 
   Log log;
-  hosts::desktop::EngineWork work;
-  hosts::desktop::MeteredEngine engine(std::make_unique<SlowEngine>(log), work);
+  shell::EngineWork work;
+  shell::MeteredEngine engine(std::make_unique<SlowEngine>(log), work);
   CHECK(engine.capabilities().name == "slow");
   CHECK(engine.load_preset({"a", "a.milk"}, {}));
   CHECK(work.preset_loads == 1U);

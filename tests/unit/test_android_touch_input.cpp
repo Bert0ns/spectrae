@@ -1,8 +1,8 @@
 #include "app/session.hpp"
 #include "hosts/android/touch_input.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "ports/i_clock.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
 #include "ui/layout.hpp"
 #include "ui/long_text.hpp"
 
@@ -40,7 +40,7 @@ using hosts::android::touch_up;
 using hosts::android::TouchPoint;
 using hosts::android::TouchTarget;
 using hosts::android::TouchTracker;
-using hosts::desktop::DesktopController;
+using shell::Controller;
 
 namespace {
 
@@ -58,9 +58,9 @@ std::vector<core::PresetMetadata> test_presets() {
 struct Rig {
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository;
+  shell::BuiltinPresetRepository repository;
   app::Session session{clock, nullptr, &engine, &repository};
-  DesktopController controller;
+  Controller controller;
 
   explicit Rig(std::vector<core::PresetMetadata> presets = test_presets())
       : repository(std::move(presets)) {
@@ -77,7 +77,7 @@ struct Rig {
   }
 };
 
-TouchPoint widget_center(const DesktopController& controller, std::string_view id) {
+TouchPoint widget_center(const Controller& controller, std::string_view id) {
   const ui::LayoutResult layout =
       ui::compute_layout(controller.state(), controller.viewport(), ui::InputMode::Touch);
   for (const ui::WidgetBox& widget : layout.widgets) {
@@ -98,7 +98,7 @@ struct Fingers {
   void down(TouchPoint at, bool from_system_edge = false, std::uint64_t finger = 1) {
     touch_down(rig.controller, tracker, finger, at, now_ms * kMs, kDensity, from_system_edge);
   }
-  hosts::desktop::HostRequest up(TouchPoint at, std::uint64_t finger = 1) {
+  shell::HostRequest up(TouchPoint at, std::uint64_t finger = 1) {
     return touch_up(rig.controller, tracker, finger, at, now_ms * kMs, kDensity);
   }
   void move(TouchPoint at, std::uint64_t finger = 1) {
@@ -258,12 +258,12 @@ TEST_CASE("TouchTracker disambiguates library drag-scroll from card tap-to-selec
   }
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(many);
+  shell::BuiltinPresetRepository repository(many);
   app::Session session(clock, nullptr, &engine, &repository);
   session.start();
   session.tick({0, 1080, 2400});
 
-  DesktopController controller;
+  Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   controller.bind_director(&session.director());
@@ -492,7 +492,7 @@ TEST_CASE("buttons and the visual beside a panel react at once", "[android]") {
 
 TEST_CASE("a tap above the library's drawer closes it at once", "[android][library]") {
   Fingers f;
-  DesktopController& controller = f.rig.controller;
+  Controller& controller = f.rig.controller;
   controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
   const TouchPoint above{540.0F, 300.0F};
   const TouchPoint handle = widget_center(controller, "drawer_handle");
@@ -520,7 +520,7 @@ std::vector<core::PresetMetadata> many_presets() {
 
 // The library's drawer on a phone, open and at rest, with more visuals than fit. 1800 px high.
 struct DrawerFingers : Fingers {
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   std::string playing;
 
   explicit DrawerFingers(const ui::Viewport& viewport = ui::mobile_viewport())
@@ -855,7 +855,7 @@ TEST_CASE("Back while a finger holds the drawer closes it from there", "[android
   TouchPoint at = kGrid;
   f.down(at);
   f.drag_to(at, kGrid.y + kSlop + 400.0F);
-  f.controller.handle_key(hosts::desktop::Key::Escape);
+  f.controller.handle_key(shell::Key::Escape);
   CHECK(f.screen() == ui::UiScreen::Controls);
   CHECK(f.offset() == 400.0F);
   // Opened again at once, it comes up from there and the old stroke has no say.
@@ -1051,7 +1051,7 @@ TEST_CASE("every drawer closes with a fling, a tap above it, Close, and Back",
     }
     {
       SheetFingers f(screen);
-      f.controller.handle_key(hosts::desktop::Key::Escape);
+      f.controller.handle_key(shell::Key::Escape);
       CHECK(f.screen() == parent_of(screen));
     }
   }
@@ -1109,7 +1109,7 @@ TEST_CASE("gaps between the buttons belong to the panel, the visual around it ke
         ui::landscape_phone_viewport(), ui::foldable_viewport()}) {
     INFO(viewport.name);
     Fingers f;
-    DesktopController& controller = f.rig.controller;
+    Controller& controller = f.rig.controller;
     controller.set_viewport(viewport);
     controller.dispatch(ui::UiAction::ShowOverlay);
     controller.tick(1.0);

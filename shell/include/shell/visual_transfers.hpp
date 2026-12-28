@@ -3,7 +3,7 @@
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "app/director.hpp"
 #include "core/preset_catalog.hpp"
-#include "hosts/desktop/preferences_keeper.hpp"
+#include "shell/preferences_keeper.hpp"
 #include "ui/language.hpp"
 
 #include <atomic>
@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 struct TransferReport {
   std::string message; // For the user.
@@ -88,4 +88,4 @@ private:
   std::future<Outcome> running_;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

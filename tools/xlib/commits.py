@@ -11,7 +11,7 @@ from pathlib import Path
 from xlib import common
 
 TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore"
-SCOPES = "core|ports|app|engine|audio|render|ui|desktop|android|triage|tools|skills"
+SCOPES = "core|ports|app|engine|audio|render|ui|shell|desktop|android|triage|tools|skills"
 SUBJECT_RE = re.compile(rf"({TYPES})(\(({SCOPES})\))?!?: [a-z](.*[^.])?")
 SKIP_RE = re.compile(r'Merge (pull request #\d+ from |branch |remote-tracking branch )|(Revert|Reapply) "')
 # `git rebase --autosquash` removes these before the push, so only the hook accepts them.

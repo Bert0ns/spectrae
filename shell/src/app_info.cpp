@@ -1,10 +1,10 @@
-#include "hosts/desktop/app_info.hpp"
+#include "shell/app_info.hpp"
 
-#include "hosts/desktop/build_version.hpp"
+#include "shell/build_version.hpp"
 
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 std::shared_ptr<const ui::AppInfo> load_app_info(const LicenseReader& read) {
   const auto text = [](const std::optional<std::string>& file) {
@@ -27,4 +27,4 @@ std::shared_ptr<const ui::AppInfo> load_app_info(const LicenseReader& read) {
   return std::make_shared<const ui::AppInfo>(std::move(info));
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

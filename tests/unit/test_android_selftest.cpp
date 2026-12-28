@@ -1,7 +1,7 @@
 #include "app/director.hpp"
 #include "hosts/android/selftest.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
 
@@ -19,7 +19,7 @@ using hosts::android::parse_selftest_args;
 using hosts::android::Selftest;
 using hosts::android::SelftestArgs;
 using hosts::android::SelftestOptions;
-using hosts::desktop::DesktopController;
+using shell::Controller;
 
 namespace {
 
@@ -44,7 +44,7 @@ std::vector<std::uint8_t> solid(std::uint8_t value) {
 }
 
 // Runs a whole selftest at 60 FPS with sampled frames alternating between two grays.
-void drive(Selftest& test, DesktopController& controller, std::uint8_t a, std::uint8_t b) {
+void drive(Selftest& test, Controller& controller, std::uint8_t a, std::uint8_t b) {
   bool odd = false;
   while (!test.finished()) {
     test.before_frame(controller);
@@ -113,7 +113,7 @@ TEST_CASE("selftest args reject what an unattended run cannot do", "[android][se
 
 TEST_CASE("a healthy run shows and hides the overlay and passes", "[android][selftest]") {
   Selftest test(short_run());
-  DesktopController controller(true);
+  Controller controller(true);
   drive(test, controller, 40, 200);
 
   REQUIRE(test.frames() == 180U);
@@ -129,13 +129,13 @@ TEST_CASE("a healthy run shows and hides the overlay and passes", "[android][sel
 
 TEST_CASE("black and frozen output fail the run", "[android][selftest]") {
   Selftest black(short_run());
-  DesktopController first(true);
+  Controller first(true);
   drive(black, first, 0, 8);
   // The samples at frames 30 to 90 follow the scripted visual change within a second.
   REQUIRE(black.failures().front() == "all-black frames: 2 of 5 samples, first at frame 120");
 
   Selftest frozen(short_run());
-  DesktopController second(true);
+  Controller second(true);
   drive(frozen, second, 90, 90);
   REQUIRE(contains(frozen.failures().front(), "frozen output"));
 }
@@ -249,12 +249,12 @@ TEST_CASE("the script picks Spectrum bars and leaves it, and the engine switches
   std::vector<core::PresetMetadata> presets{
       {.id = "a", .name = "A", .path = "a.milk", .tier = core::PresetTier::TvSafe},
       {.id = "b", .name = "B", .path = "b.milk", .tier = core::PresetTier::TvSafe}};
-  presets.push_back(hosts::desktop::spectrum_bars_preset());
-  hosts::desktop::BuiltinPresetRepository repository(std::move(presets));
+  presets.push_back(shell::spectrum_bars_preset());
+  shell::BuiltinPresetRepository repository(std::move(presets));
   contract::NullVisualizerEngine engine;
   app::Director director(nullptr, &engine, &repository);
   REQUIRE(director.select_preset("a"));
-  DesktopController controller(true);
+  Controller controller(true);
   controller.bind_director(&director);
 
   Selftest test(short_run());
@@ -272,9 +272,9 @@ TEST_CASE("the script picks Spectrum bars and leaves it, and the engine switches
     controller.tick(kFrame);
     test.add_frame(kFrame, 4.0, controller.state().overlay_visible());
   }
-  const auto bars = std::find(played.begin(), played.end(), hosts::desktop::kSpectrumBarsId);
+  const auto bars = std::find(played.begin(), played.end(), shell::kSpectrumBarsId);
   REQUIRE(bars != played.end());
-  CHECK(played.back() != hosts::desktop::kSpectrumBarsId);
+  CHECK(played.back() != shell::kSpectrumBarsId);
   CHECK(test.failures().empty());
 
   hosts::android::SelftestDevice device;
@@ -300,7 +300,7 @@ TEST_CASE("audio counters separate underruns, silence, and signal", "[android][s
 TEST_CASE("the script walks every screen a person opens most and times each one",
           "[android][selftest]") {
   Selftest test(short_run());
-  DesktopController controller(true);
+  Controller controller(true);
   std::vector<spectrae::ui::UiScreen> seen;
   bool odd = false;
   while (!test.finished()) {
@@ -347,7 +347,7 @@ TEST_CASE("a dark start right after a scripted visual change does not fail the r
           "[android][selftest]") {
   const auto run = [](std::uint64_t black_frame) {
     Selftest test(short_run());
-    DesktopController controller(true);
+    Controller controller(true);
     bool odd = false;
     while (!test.finished()) {
       test.before_frame(controller);

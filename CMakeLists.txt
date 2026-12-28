@@ -360,7 +360,7 @@ if(SPECTRAE_BUILD_DESKTOP OR SPECTRAE_BUILD_ANDROID)
   unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
 endif()
 
-foreach(_module IN ITEMS core ports app adapters ui tools hosts)
+foreach(_module IN ITEMS core ports app adapters ui shell tools hosts)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_module}/CMakeLists.txt")
     add_subdirectory("${_module}")
   endif()

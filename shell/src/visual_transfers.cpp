@@ -1,6 +1,6 @@
-#include "hosts/desktop/visual_transfers.hpp"
+#include "shell/visual_transfers.hpp"
 
-#include "hosts/desktop/transfer_message.hpp"
+#include "shell/transfer_message.hpp"
 
 #include <chrono>
 #include <exception>
@@ -8,7 +8,7 @@
 #include <system_error>
 #include <utility>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 using adapters::preset_manifest::ExportResult;
 using adapters::preset_manifest::ImportResult;
@@ -137,4 +137,4 @@ std::optional<TransferReport> VisualTransfers::tick(app::Director& director,
   return report;
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

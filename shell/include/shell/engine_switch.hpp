@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 
 // Plays the app's own visuals (ids starting with "native:") next to the MilkDrop presets as one
 // engine, so the director and the UI treat them all alike. Loading a preset shows the engine that
@@ -55,4 +55,4 @@ private:
   bool returning_ = false;
 };
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

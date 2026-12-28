@@ -1,6 +1,6 @@
-#include "hosts/desktop/gl_overlay_renderer.hpp"
+#include "shell/gl_overlay_renderer.hpp"
 
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 #include "spectrae_gl/gl.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/icons.hpp"
@@ -23,7 +23,7 @@
 #include <variant>
 #include <vector>
 
-namespace spectrae::hosts::desktop {
+namespace spectrae::shell {
 namespace {
 
 // Every shape is one instance of a four-vertex strip, in pixels of the draw list from the top left.
@@ -897,4 +897,4 @@ void GlOverlayRenderer::draw(const ui::AnimationValues& animation) {
   check_gl("GlOverlayRenderer::draw");
 }
 
-} // namespace spectrae::hosts::desktop
+} // namespace spectrae::shell

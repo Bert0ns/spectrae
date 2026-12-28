@@ -1,6 +1,6 @@
 #include "hosts/android/selftest.hpp"
 
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include <algorithm>
 #include <array>
@@ -84,7 +84,7 @@ std::string event_list(std::uint32_t events) {
   std::string out;
   for (std::size_t i = 0; i < static_cast<std::size_t>(FrameEvent::Count); ++i) {
     if ((events >> i & 1U) != 0U) {
-      out += (out.empty() ? "" : ", ") + desktop::json_string(kCauseNames[i]);
+      out += (out.empty() ? "" : ", ") + shell::json_string(kCauseNames[i]);
     }
   }
   return "[" + out + "]";
@@ -183,8 +183,8 @@ double Selftest::progress() const {
   return std::min(by_frames, by_time);
 }
 
-void Selftest::before_frame(desktop::DesktopController& controller) {
-  using desktop::Key;
+void Selftest::before_frame(shell::Controller& controller) {
+  using shell::Key;
   const double at = progress();
   if (script_step_ == 0 && at >= 1.0 / 6.0) {
     controller.handle_key(Key::H);
@@ -208,7 +208,7 @@ void Selftest::before_frame(desktop::DesktopController& controller) {
   } else if (script_step_ == 5 && at >= 7.0 / 12.0) {
     // Picking a visual closes the library.
     controller.dispatch(ui::UiAction::SelectPreset,
-                        {.visual_id = std::string(desktop::kSpectrumBarsId)});
+                        {.visual_id = std::string(shell::kSpectrumBarsId)});
     if (controller.state().screen == ui::UiScreen::Library) { // Nothing to pick from.
       controller.handle_key(Key::Escape);
     } else {
@@ -216,7 +216,7 @@ void Selftest::before_frame(desktop::DesktopController& controller) {
     }
     ++script_step_;
   } else if (script_step_ == 6 && at >= 2.0 / 3.0) {
-    const bool bars = controller.state().visual_id == desktop::kSpectrumBarsId;
+    const bool bars = controller.state().visual_id == shell::kSpectrumBarsId;
     controller.handle_key(Key::Escape); // Hides the controls.
     controller.handle_key(Key::L);
     if (bars) {
@@ -386,15 +386,15 @@ std::vector<std::string> Selftest::failures(const std::string& error) const {
 }
 
 std::string Selftest::json(const SelftestDevice& device, const std::string& error) const {
-  using desktop::json_number;
-  using desktop::json_string;
-  const desktop::FramePercentiles frame = desktop::frame_percentiles(interval_ms_);
-  const desktop::FramePercentiles render = desktop::frame_percentiles(render_ms_);
+  using shell::json_number;
+  using shell::json_string;
+  const shell::FramePercentiles frame = shell::frame_percentiles(interval_ms_);
+  const shell::FramePercentiles render = shell::frame_percentiles(render_ms_);
   const std::vector<std::string> found = failures(error);
   const double samples = samples_;
 
   std::ostringstream os;
-  const auto percentiles = [&](const desktop::FramePercentiles& p) {
+  const auto percentiles = [&](const shell::FramePercentiles& p) {
     os << "{\"p50\": " << json_number(p.p50_ms) << ", \"p95\": " << json_number(p.p95_ms)
        << ", \"p99\": " << json_number(p.p99_ms) << "}";
   };
@@ -424,16 +424,16 @@ std::string Selftest::json(const SelftestDevice& device, const std::string& erro
   os << "  \"overlay\": {\"visible_frames\": " << overlay_visible_frames_
      << ", \"hidden_frames\": " << overlay_hidden_frames_
      << ", \"dropped_frames\": " << overlay_dropped_frames_ << ", \"frame_ms\": ";
-  percentiles(desktop::frame_percentiles(overlay_interval_ms_));
+  percentiles(shell::frame_percentiles(overlay_interval_ms_));
   os << ", \"render_ms\": ";
-  percentiles(desktop::frame_percentiles(overlay_render_ms_));
+  percentiles(shell::frame_percentiles(overlay_render_ms_));
   os << "},\n";
   os << "  \"screens\": {";
   for (std::size_t i = 0; i < screen_times_.size(); ++i) {
     os << (i == 0 ? "" : ", ") << json_string(kScreenNames[i])
        << ": {\"frames\": " << screen_times_[i].interval_ms.size()
        << ", \"dropped_frames\": " << screen_times_[i].dropped_frames << ", \"frame_ms\": ";
-    percentiles(desktop::frame_percentiles(screen_times_[i].interval_ms));
+    percentiles(shell::frame_percentiles(screen_times_[i].interval_ms));
     os << "}";
   }
   os << "},\n";

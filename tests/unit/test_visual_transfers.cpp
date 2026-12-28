@@ -1,13 +1,13 @@
-#include "hosts/desktop/visual_transfers.hpp"
+#include "shell/visual_transfers.hpp"
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "app/director.hpp"
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/user_data.hpp"
+#include "shell/host_support.hpp"
+#include "shell/preferences_keeper.hpp"
 #include "ui/language.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -42,8 +42,8 @@ namespace {
 namespace fs = std::filesystem;
 using adapters::preset_manifest::CombinedPresetRepository;
 using adapters::preset_manifest::load_imported_presets;
-using hosts::desktop::TransferReport;
-using hosts::desktop::VisualTransfers;
+using shell::TransferReport;
+using shell::VisualTransfers;
 
 constexpr std::string_view kMilk = "MILKDROP_PRESET_VERSION=201\n[preset00]\nfRating=3.0\n";
 constexpr auto kDeadline = std::chrono::seconds(20);
@@ -55,7 +55,7 @@ struct Library {
   fs::path imported_dir = tmp.path() / "imported";
   fs::path preferences = tmp.path() / "preferences.json";
   fs::path bundled = write("bundled.milk", std::string(kMilk) + "bundled=1\n");
-  hosts::desktop::PreferencesKeeper keeper{preferences};
+  shell::PreferencesKeeper keeper{preferences};
   std::unique_ptr<ports::IPresetRepository> repository = keeper.wrap(make_repository());
   app::Director director{nullptr, nullptr, repository.get()};
   std::optional<VisualTransfers> transfers{std::in_place, imported_dir, keeper,
@@ -69,7 +69,7 @@ struct Library {
 
   std::unique_ptr<CombinedPresetRepository> make_repository() const {
     return std::make_unique<CombinedPresetRepository>(
-        std::make_unique<hosts::desktop::BuiltinPresetRepository>(std::vector<core::PresetMetadata>{
+        std::make_unique<shell::BuiltinPresetRepository>(std::vector<core::PresetMetadata>{
             {.id = "bundled", .name = "Bundled", .path = bundled.string()}}),
         imported_dir, preferences);
   }

@@ -1,9 +1,9 @@
-#include "hosts/desktop/build_version.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
-#include "hosts/desktop/transfer_message.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
+#include "shell/build_version.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
+#include "shell/transfer_message.hpp"
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "adapters/render_gl/image_buffer.hpp"
@@ -13,8 +13,8 @@
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "gl_window.hpp"
-#include "hosts/desktop/gl_compositor.hpp"
-#include "hosts/desktop/gl_overlay_renderer.hpp"
+#include "shell/gl_compositor.hpp"
+#include "shell/gl_overlay_renderer.hpp"
 #if defined(_WIN32)
 #include "sdl_session.hpp"
 #else
@@ -47,7 +47,7 @@ using Ms = std::chrono::duration<double, std::milli>;
 // Drives scripted input over the run and records what the overlay did on each frame.
 class Script {
 public:
-  Script(DesktopController& controller, SelftestReport& report, bool expect_fullscreen)
+  Script(shell::Controller& controller, shell::SelftestReport& report, bool expect_fullscreen)
       : controller_(controller), report_(report) {
     const ui::UiState& initial = controller.state();
     report.starts_pure_fullscreen =
@@ -59,22 +59,23 @@ public:
     const std::uint32_t n = report_.frames_requested;
     const auto at = [&](std::uint32_t num, std::uint32_t den) { return index == n * num / den; };
     if (at(1, 3)) {
-      controller_.handle_key(Key::H);
-      controller_.handle_key(Key::Right);
+      controller_.handle_key(shell::Key::H);
+      controller_.handle_key(shell::Key::Right);
     }
     if (at(1, 2)) {
-      controller_.handle_key(Key::D);
-      controller_.handle_key(Key::V);
+      controller_.handle_key(shell::Key::D);
+      controller_.handle_key(shell::Key::V);
     }
     if (at(2, 3)) {
-      controller_.handle_key(Key::Escape); // Closes the library.
-      controller_.handle_key(Key::Escape); // Hides the controls.
-      controller_.handle_key(Key::L);
+      controller_.handle_key(shell::Key::Escape); // Closes the library.
+      controller_.handle_key(shell::Key::Escape); // Hides the controls.
+      controller_.handle_key(shell::Key::L);
     }
     if (at(5, 6)) {
       // Like a pick in the library, then hides the controls that shows.
-      controller_.dispatch(ui::UiAction::SelectPreset, {.visual_id = std::string(kSpectrumBarsId)});
-      controller_.handle_key(Key::Escape);
+      controller_.dispatch(ui::UiAction::SelectPreset,
+                           {.visual_id = std::string(shell::kSpectrumBarsId)});
+      controller_.handle_key(shell::Key::Escape);
     }
     controller_.tick(kFrameSeconds);
   }
@@ -92,17 +93,18 @@ public:
   }
 
   void finish(const Pipeline& pipeline) {
-    report_.timing = frame_percentiles(frame_ms_);
+    report_.timing = shell::frame_percentiles(frame_ms_);
     report_.final_scale = pipeline.session->director().latest_resolution().scale;
     report_.presets_loaded = pipeline.session->stats().presets_loaded;
     report_.engine_switches = static_cast<std::uint32_t>(pipeline.engine_switches());
-    report_.escape_quits_when_hidden = !controller_.state().overlay_visible() &&
-                                       controller_.handle_key(Key::Escape) == HostRequest::Quit;
+    report_.escape_quits_when_hidden =
+        !controller_.state().overlay_visible() &&
+        controller_.handle_key(shell::Key::Escape) == shell::HostRequest::Quit;
   }
 
 private:
-  DesktopController& controller_;
-  SelftestReport& report_;
+  shell::Controller& controller_;
+  shell::SelftestReport& report_;
   std::vector<double> frame_ms_;
 };
 
@@ -127,11 +129,12 @@ ui::Viewport selftest_viewport(const DesktopCliOptions& options) {
 
 // No GL engine (--engine none, or Windows without a GPU driver): Session and the overlay over a
 // test pattern.
-void run_software(const DesktopCliOptions& options, AudioSetup& audio, SelftestReport& report) {
+void run_software(const DesktopCliOptions& options, AudioSetup& audio,
+                  shell::SelftestReport& report) {
   ports::FixedClock clock(kFrameSeconds);
   std::unique_ptr<Pipeline> pipeline =
       make_pipeline(EngineKind::None, options, {}, clock, audio.source.get(), kSelftestSeed);
-  DesktopController controller(options.fullscreen);
+  shell::Controller controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
@@ -194,7 +197,7 @@ using SelftestGlContext = adapters::render_gl::HeadlessEglContext;
 
 // Throws GlUnavailable before touching `report` when the machine has no usable GL context.
 void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineKind kind,
-            AudioSetup& audio, SelftestReport& report) {
+            AudioSetup& audio, shell::SelftestReport& report) {
   using adapters::render_gl::OffscreenFramebuffer;
 
   const SelftestGlContext context;
@@ -206,11 +209,11 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
   // The "swapchain" the window would present, and the engine's adaptive-scale target.
   OffscreenFramebuffer output(w, h);
   OffscreenFramebuffer internal(w, h);
-  GlOverlayRenderer overlay;
+  shell::GlOverlayRenderer overlay;
 
   std::unique_ptr<Pipeline> pipeline =
       make_pipeline(kind, options, data, clock, audio.source.get(), kSelftestSeed);
-  DesktopController controller(options.fullscreen);
+  shell::Controller controller(options.fullscreen);
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
@@ -227,8 +230,8 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
     } else {
       pipeline->session->tick({internal.target().framebuffer, w, h}, last_ms);
       const app::Dimensions dims = pipeline->session->director().internal_dimensions(w, h);
-      GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height,
-                         output.target().framebuffer, w, h);
+      shell::GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height,
+                                output.target().framebuffer, w, h);
     }
     const std::uint64_t draw_calls = overlay.stats().draw_calls;
     const ui::UiState& state = controller.state();
@@ -237,7 +240,7 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
       overlay.render_overlay(state, controller.viewport(), controller.input_mode());
     }
     const bool drawn = overlay.stats().draw_calls > draw_calls;
-    GlCompositor::finish();
+    shell::GlCompositor::finish();
     const double ms = Ms(std::chrono::steady_clock::now() - start).count();
     last_ms = covered ? 0.0 : ms;
     adapters::render_gl::ImageBuffer pixels = output.read_pixels();
@@ -258,8 +261,8 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
 } // namespace
 
 int run_selftest(const DesktopCliOptions& options) {
-  SelftestReport report;
-  report.version = build_version();
+  shell::SelftestReport report;
+  report.version = shell::build_version();
   report.width = options.width;
   report.height = options.height;
   report.frames_requested = options.frames;
@@ -289,7 +292,8 @@ int run_selftest(const DesktopCliOptions& options) {
         data.imported_dir = temporary->path() / "imported";
         const auto result =
             adapters::preset_manifest::import_preset_paths(data.imported_dir, options.import_paths);
-        std::cout << "spectrae_desktop: " << import_message(result, ui::Language::English) << "\n";
+        std::cout << "spectrae_desktop: " << shell::import_message(result, ui::Language::English)
+                  << "\n";
       }
       bool software = *kind == EngineKind::None;
 #if SPECTRAE_DESKTOP_HAS_GL
@@ -316,13 +320,13 @@ int run_selftest(const DesktopCliOptions& options) {
     }
   }
 
-  const bool passed = evaluate_selftest(report);
+  const bool passed = shell::evaluate_selftest(report);
   std::error_code ec;
   if (options.out.has_parent_path()) {
     std::filesystem::create_directories(options.out.parent_path(), ec);
   }
   std::ofstream file(options.out);
-  file << selftest_json(report);
+  file << shell::selftest_json(report);
   if (!file) {
     std::cerr << "spectrae_desktop: cannot write " << options.out.string() << "\n";
     return 1;

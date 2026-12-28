@@ -1,11 +1,11 @@
 #include "app/session.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
-#include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
-#include "hosts/desktop/settings_keeper.hpp"
 #include "ports/i_clock.hpp"
 #include "ports/i_settings_store.hpp"
+#include "shell/controller.hpp"
+#include "shell/host_support.hpp"
+#include "shell/settings_keeper.hpp"
 #include "ui/layout.hpp"
 #include "ui/layout_lint.hpp"
 #include "ui/software_raster.hpp"
@@ -36,10 +36,10 @@
 #include <vector>
 
 using namespace spectrae;
-using hosts::desktop::DesktopController;
-using hosts::desktop::HostRequest;
-using hosts::desktop::Key;
-using hosts::desktop::KeyBinding;
+using shell::Controller;
+using shell::HostRequest;
+using shell::Key;
+using shell::KeyBinding;
 using ui::UiAction;
 using ui::UiMessage;
 using ui::UiScreen;
@@ -70,9 +70,9 @@ std::vector<core::PresetMetadata> numbered_presets(int count) {
 struct Rig {
   ports::FixedClock clock;
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository;
+  shell::BuiltinPresetRepository repository;
   app::Session session{clock, nullptr, &engine, &repository};
-  DesktopController controller;
+  Controller controller;
 
   explicit Rig(std::vector<core::PresetMetadata> presets = test_presets(),
                double step_seconds = 1.0)
@@ -100,7 +100,7 @@ struct Rig {
   }
 };
 
-ui::Rect widget_rect(const DesktopController& controller, std::string_view id) {
+ui::Rect widget_rect(const Controller& controller, std::string_view id) {
   const ui::LayoutResult layout =
       ui::compute_layout(controller.state(), controller.viewport(), controller.input_mode());
   for (const ui::WidgetBox& widget : layout.widgets) {
@@ -112,13 +112,13 @@ ui::Rect widget_rect(const DesktopController& controller, std::string_view id) {
   return {};
 }
 
-HostRequest click(DesktopController& controller, std::string_view id) {
+HostRequest click(Controller& controller, std::string_view id) {
   const ui::Rect rect = widget_rect(controller, id);
   return controller.handle_pointer_click(rect.x + rect.w / 2.0F, rect.y + rect.h / 2.0F);
 }
 
 // Clicks the part of a library chip that is in view.
-HostRequest click_chip(DesktopController& controller, std::string_view id) {
+HostRequest click_chip(Controller& controller, std::string_view id) {
   const ui::Rect chip = widget_rect(controller, id);
   const ui::Rect strip = controller.layout().library_scroll.chips_rect;
   const float left = std::max(chip.x, strip.x);
@@ -127,7 +127,7 @@ HostRequest click_chip(DesktopController& controller, std::string_view id) {
   return controller.handle_pointer_click((left + right) / 2.0F, chip.y + chip.h / 2.0F);
 }
 
-void open(DesktopController& controller, UiScreen screen) {
+void open(Controller& controller, UiScreen screen) {
   controller.dispatch(UiAction::OpenScreen, {.screen = screen});
   REQUIRE(controller.state().screen == screen);
 }
@@ -142,19 +142,19 @@ hosts::desktop::CliParseResult parse(std::initializer_list<std::string_view> arg
 
 } // namespace
 
-TEST_CASE("desktop controller starts as the pure full-screen visualization", "[desktop]") {
-  const DesktopController controller;
+TEST_CASE("controller starts as the pure full-screen visualization", "[desktop]") {
+  const Controller controller;
   CHECK(controller.state().fullscreen);
   CHECK(controller.state().screen == UiScreen::None);
   CHECK_FALSE(controller.state().has_content());
 
-  const DesktopController windowed(false);
+  const Controller windowed(false);
   CHECK_FALSE(windowed.state().fullscreen);
   CHECK_FALSE(windowed.state().has_content());
 }
 
 TEST_CASE("desktop keys map to UiActions and host commands", "[desktop]") {
-  using hosts::desktop::binding_for;
+  using shell::binding_for;
   const auto ui_action = [](Key key) {
     const KeyBinding binding = binding_for(key);
     REQUIRE(binding.kind == KeyBinding::Kind::Ui);
@@ -191,7 +191,7 @@ TEST_CASE("Back closes the sheet, then the controls, then the app", "[desktop][s
   for (const UiScreen sheet : kSheets) {
     for (const bool from_controls : {false, true}) {
       INFO("sheet=" << static_cast<int>(sheet) << " from_controls=" << from_controls);
-      DesktopController controller;
+      Controller controller;
       if (from_controls) {
         controller.handle_key(Key::Space);
         REQUIRE(controller.state().screen == UiScreen::Controls);
@@ -206,7 +206,7 @@ TEST_CASE("Back closes the sheet, then the controls, then the app", "[desktop][s
   }
 
   // Q quits whatever is on screen.
-  DesktopController controller;
+  Controller controller;
   open(controller, UiScreen::Library);
   CHECK(controller.handle_key(Key::Q) == HostRequest::Quit);
 }
@@ -220,7 +220,7 @@ TEST_CASE("sheets opened from Settings return there, and other sheets do not",
     INFO("sheet=" << static_cast<int>(sheet));
     const bool returns =
         sheet == UiScreen::Mood || sheet == UiScreen::SoundSource || sheet == UiScreen::About;
-    DesktopController controller;
+    Controller controller;
     open(controller, UiScreen::Settings);
     open(controller, sheet);
     controller.handle_key(Key::Escape);
@@ -232,7 +232,7 @@ TEST_CASE("sheets opened from Settings return there, and other sheets do not",
   }
 
   // One level only: from a sheet over Settings to another sheet, and out.
-  DesktopController controller;
+  Controller controller;
   open(controller, UiScreen::Settings);
   open(controller, UiScreen::About);
   open(controller, UiScreen::Mood);
@@ -250,7 +250,7 @@ TEST_CASE("sheets opened from Settings return there, and other sheets do not",
 }
 
 TEST_CASE("the key of an open sheet closes it", "[desktop][screens]") {
-  DesktopController controller;
+  Controller controller;
   for (const auto& [key, screen] :
        {std::pair{Key::D, UiScreen::Library}, std::pair{Key::M, UiScreen::Mood},
         std::pair{Key::S, UiScreen::Settings}}) {
@@ -264,7 +264,7 @@ TEST_CASE("the key of an open sheet closes it", "[desktop][screens]") {
 TEST_CASE("the first-run screen only lets the user accept, resize, or leave",
           "[desktop][screens]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   open(controller, UiScreen::FirstRun);
   const std::string playing = rig.current_id();
   for (const Key key : {Key::H, Key::Space, Key::N, Key::P, Key::L, Key::V, Key::B, Key::Z, Key::D,
@@ -296,7 +296,7 @@ TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
   for (const bool tv : {false, true}) {
     INFO("tv=" << tv);
     const double timeout = tv ? 8.0 : 5.0;
-    DesktopController controller;
+    Controller controller;
     controller.set_viewport(tv ? ui::tv_viewport() : ui::desktop_viewport());
     controller.handle_key(Key::Space);
     controller.tick(timeout - 0.1);
@@ -311,7 +311,7 @@ TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
   }
 
   // H toggles, Space only shows.
-  DesktopController controller;
+  Controller controller;
   controller.handle_key(Key::H);
   CHECK(controller.state().screen == UiScreen::Controls);
   controller.handle_key(Key::Space);
@@ -321,7 +321,7 @@ TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
 }
 
 TEST_CASE("in full screen a mouse move shows the cursor for 2 seconds", "[desktop][overlay]") {
-  DesktopController controller;
+  Controller controller;
   CHECK_FALSE(controller.cursor_visible());
 
   controller.handle_pointer_motion(1.0F, 1.0F);
@@ -339,7 +339,7 @@ TEST_CASE("in full screen a mouse move shows the cursor for 2 seconds", "[deskto
 TEST_CASE("the cursor stays with the controls, an Undo, and out of full screen",
           "[desktop][overlay]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.handle_key(Key::Tab);
   controller.tick(
       3.0); // Longer than a mouse move keeps the cursor, shorter than the controls stay.
@@ -382,7 +382,7 @@ TEST_CASE("an open sheet stays, pauses the schedule, and restarts auto-hide on c
 }
 
 TEST_CASE("the fullscreen keys ask the host to act", "[desktop]") {
-  DesktopController controller;
+  Controller controller;
   CHECK(controller.handle_key(Key::F) == HostRequest::ApplyFullscreen);
   CHECK_FALSE(controller.state().fullscreen);
   CHECK(controller.handle_key(Key::F11) == HostRequest::ApplyFullscreen);
@@ -434,7 +434,7 @@ TEST_CASE("preset keys drive the director without revealing the controls", "[des
 
 TEST_CASE("messages show one at a time, for their own time", "[desktop][messages]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.dispatch(UiAction::LikeOnly);
@@ -473,7 +473,7 @@ TEST_CASE("messages show one at a time, for their own time", "[desktop][messages
 
 TEST_CASE("hiding a visual leaves Settings and offers Undo", "[desktop][messages]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::string hidden = rig.current_id();
   const std::string name = rig.director().current_preset()->name;
@@ -505,7 +505,7 @@ TEST_CASE("hiding a visual leaves Settings and offers Undo", "[desktop][messages
 TEST_CASE("Undo goes back to the hidden visual after more changes, and outlives the controls",
           "[desktop][messages]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.handle_key(Key::Space);
   const std::string hidden = rig.current_id();
@@ -547,7 +547,7 @@ TEST_CASE("Undo goes back to the hidden visual after more changes, and outlives 
 TEST_CASE("a clean screen shows no message or heart without the controls, except Undo",
           "[desktop][messages]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_settings({.keep_screen_clean = true});
 
@@ -574,7 +574,7 @@ TEST_CASE("the pool and the pace apply at once and reach the settings", "[deskto
   presets[1].avg_motion = 0.03F;  // Flow.
   presets[2].avg_motion = 0.03F;
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   open(controller, UiScreen::Mood);
 
@@ -612,11 +612,11 @@ std::vector<core::PresetMetadata> presets_and_bars() {
   for (core::PresetMetadata& preset : presets) {
     preset.flashes_per_second = 0.0F;
   }
-  presets.push_back(hosts::desktop::spectrum_bars_preset());
+  presets.push_back(shell::spectrum_bars_preset());
   return presets;
 }
 
-const std::string kBars(hosts::desktop::kSpectrumBarsId);
+const std::string kBars(shell::kSpectrumBarsId);
 
 const ui::VisualItem* card(const ui::UiState& state, std::string_view id) {
   const auto it = std::find_if(state.visuals.begin(), state.visuals.end(),
@@ -628,7 +628,7 @@ const ui::VisualItem* card(const ui::UiState& state, std::string_view id) {
 
 TEST_CASE("Spectrum bars is a visual of the library like any other", "[desktop][spectrum]") {
   Rig rig(presets_and_bars());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   app::Director& director = rig.director();
   REQUIRE(director.select_preset("a"));
@@ -678,10 +678,10 @@ TEST_CASE("Spectrum bars is a visual of the library like any other", "[desktop][
 TEST_CASE("Spectrum bars can be liked and plays in the Liked pool and its mood",
           "[desktop][spectrum]") {
   Rig rig(presets_and_bars());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   app::Director& director = rig.director();
-  const core::Mood mood = core::mood_of(hosts::desktop::spectrum_bars_preset());
+  const core::Mood mood = core::mood_of(shell::spectrum_bars_preset());
   REQUIRE(mood != core::Mood::Wild);
 
   controller.dispatch(
@@ -712,7 +712,7 @@ TEST_CASE("Spectrum bars can be liked and plays in the Liked pool and its mood",
 
 TEST_CASE("hiding, Undo, and Restore all work on Spectrum bars", "[desktop][spectrum]") {
   Rig rig(presets_and_bars());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   REQUIRE(rig.director().select_preset(kBars));
 
@@ -742,13 +742,13 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
           "[desktop][spectrum]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repository(presets_and_bars());
+  shell::BuiltinPresetRepository repository(presets_and_bars());
   app::Session session(clock, nullptr, &engine, &repository, nullptr, nullptr,
                        {.last_resort_id = kBars});
   app::Director& director = session.director();
   session.start();
   session.tick({0, 640, 360});
-  DesktopController controller;
+  Controller controller;
   controller.bind_director(&director);
   const ui::UiState& state = controller.state();
   const auto playing = [&director] {
@@ -791,7 +791,7 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
 TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
           "[desktop][spectrum][settings]") {
   Rig rig(presets_and_bars());
-  DesktopController controller;
+  Controller controller;
   core::UserSettings settings;
   settings.open_on_spectrum_bars = true;
   controller.set_settings(settings);
@@ -814,7 +814,7 @@ TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
 TEST_CASE("Export liked explains itself while Restore all can be undone",
           "[desktop][settings][messages]") {
   Rig rig(presets_and_bars());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.handle_key(Key::B);
   open(controller, UiScreen::Settings);
   controller.dispatch(UiAction::UnhideAll);
@@ -839,7 +839,7 @@ TEST_CASE("the library lists the playable visuals in stable catalog order", "[de
   presets[1].thumbnail = "thumbs/b.webp";
   presets[1].avg_motion = 0.5F;
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.handle_key(Key::H);
   CHECK(state.visuals.empty()); // Not read before the library opens.
@@ -890,7 +890,7 @@ TEST_CASE("the library lists the playable visuals in stable catalog order", "[de
 
 TEST_CASE("clicks show the controls, press buttons, and hide or close beside them", "[desktop]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   CHECK(controller.handle_pointer_click(640.0F, 360.0F) == HostRequest::None);
@@ -951,7 +951,7 @@ TEST_CASE("clicks show the controls, press buttons, and hide or close beside the
 
 TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desktop][focus]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.handle_key(Key::Tab); // Hidden: only shows the controls.
@@ -989,7 +989,7 @@ TEST_CASE("the keyboard moves the focus with Tab and presses with Enter", "[desk
 
 TEST_CASE("Space presses the focused button like Enter", "[desktop][focus]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.handle_key(Key::Space); // Hidden: only shows the controls.
@@ -1016,7 +1016,7 @@ TEST_CASE("Space presses the focused button like Enter", "[desktop][focus]") {
 }
 
 TEST_CASE("Space leaves the first run alone until something has the focus", "[desktop][focus]") {
-  DesktopController controller;
+  Controller controller;
   controller.show_first_run_if_needed();
   CHECK(controller.handle_key(Key::Space) == HostRequest::None);
   CHECK(controller.state().screen == UiScreen::FirstRun);
@@ -1032,7 +1032,7 @@ TEST_CASE("Space leaves the first run alone until something has the focus", "[de
 
 TEST_CASE("Listening to scrolls by wheel and keeps the focused row in view", "[desktop][audio]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   std::vector<ui::AudioDeviceOption> devices;
   for (int i = 1; i <= 15; ++i) {
     devices.push_back({.id = std::to_string(i), .label = "Output " + std::to_string(i)});
@@ -1112,13 +1112,13 @@ TEST_CASE("Listening to scrolls by wheel and keeps the focused row in view", "[d
 }
 
 TEST_CASE("only a host with a microphone offers it", "[desktop][audio]") {
-  const auto offers = [](const DesktopController& controller, std::string_view id) {
+  const auto offers = [](const Controller& controller, std::string_view id) {
     const ui::LayoutResult layout = controller.layout();
     return std::any_of(layout.widgets.begin(), layout.widgets.end(),
                        [id](const ui::WidgetBox& widget) { return widget.id == id; });
   };
 
-  DesktopController without;
+  Controller without;
   open(without, UiScreen::NoSound);
   CHECK_FALSE(offers(without, "use_microphone"));
   CHECK(offers(without, "got_it"));
@@ -1127,7 +1127,7 @@ TEST_CASE("only a host with a microphone offers it", "[desktop][audio]") {
   CHECK(offers(without, "sound_device_0"));
   CHECK(offers(without, "sound_demo_beat"));
 
-  DesktopController with;
+  Controller with;
   const std::uint64_t before = with.revision();
   with.set_microphone_supported(true);
   CHECK(with.revision() > before);
@@ -1138,7 +1138,7 @@ TEST_CASE("only a host with a microphone offers it", "[desktop][audio]") {
 }
 
 TEST_CASE("A host that cannot import opens no dialog", "[desktop][settings]") {
-  DesktopController controller;
+  Controller controller;
   controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::Settings});
   CHECK(controller.dispatch(UiAction::ImportVisuals) == HostRequest::ImportVisuals);
 
@@ -1149,7 +1149,7 @@ TEST_CASE("A host that cannot import opens no dialog", "[desktop][settings]") {
 }
 
 TEST_CASE("Listening to marks and names the capture the host reports", "[desktop][audio]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
   controller.set_microphone_supported(true);
@@ -1208,7 +1208,7 @@ TEST_CASE("Listening to marks and names the capture the host reports", "[desktop
 
 TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
   Rig rig(numbered_presets(35));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::string playing = rig.current_id();
   controller.handle_key(Key::Down);
@@ -1257,7 +1257,7 @@ TEST_CASE("arrows walk and scroll an open library", "[desktop][focus]") {
 TEST_CASE("on a remote, arrows move the focus in the controls and OK takes Undo",
           "[desktop][focus]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_viewport(ui::tv_viewport());
   controller.set_input_mode(ui::InputMode::DPad);
@@ -1298,7 +1298,7 @@ TEST_CASE("the library scrolls within its range, opens at current, and filters w
   presets[2].favorite = true;
   presets[5].favorite = true;
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   // Scrolling a closed library is a no-op.
@@ -1379,7 +1379,7 @@ TEST_CASE("scrolling a 10,000-entry filtered library reuses its cache without re
     presets[i].favorite = (i % 2U == 0U);
   }
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.handle_key(Key::D);
@@ -1432,7 +1432,7 @@ TEST_CASE("scrolling a 10,000-entry filtered library reuses its cache without re
 
 TEST_CASE("Tab keeps a newly focused library chip or card scrolled into view", "[desktop][focus]") {
   Rig rig(numbered_presets(35));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   REQUIRE(rig.director().select_preset("p34"));
   controller.handle_key(Key::D);
@@ -1465,7 +1465,7 @@ TEST_CASE("Tab keeps a newly focused library chip or card scrolled into view", "
 
 TEST_CASE("the revision changes only with what is drawn", "[desktop]") {
   Rig rig(test_presets(), 0.25);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::uint64_t start = controller.revision();
   controller.tick(1.0 / 60.0);
@@ -1509,7 +1509,7 @@ TEST_CASE("the revision changes only with what is drawn", "[desktop]") {
 }
 
 TEST_CASE("overlay layer draws only when visible and re-rasterizes on change", "[desktop]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_viewport(ui::desktop_viewport());
   hosts::desktop::OverlayLayer layer;
 
@@ -1593,7 +1593,7 @@ TEST_CASE("overlay raster shrinks only for dense viewports past the long-edge ca
 TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit tests",
           "[desktop]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::Viewport fold{"android", 1968, 2184, 2.625F, false};
   controller.set_viewport(fold);
   controller.set_input_mode(ui::InputMode::Touch);
@@ -1655,7 +1655,7 @@ TEST_CASE("scaled overlay raster lines up with the full-viewport layout and hit 
 
 TEST_CASE("frame stats only bump the revision when the printed readout changes", "[desktop]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_settings({.show_performance = true});
   controller.handle_key(Key::H);
   controller.set_frame_stats(59.6F, 0.75F);
@@ -1681,7 +1681,7 @@ TEST_CASE("every screen slides in and out over 220 ms, at once with reduced moti
                                    UiScreen::Settings, UiScreen::SoundSource);
   INFO("reduced=" << reduced << " screen=" << static_cast<int>(screen));
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const float& reveal = state.reveals[ui::panel_surface(screen)];
   ui::Viewport viewport = ui::mobile_viewport();
@@ -1727,7 +1727,7 @@ TEST_CASE("every screen slides in and out over 220 ms, at once with reduced moti
 TEST_CASE("surfaces ease out on the way out too, and turning back never jumps",
           "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const float& controls = state.reveals[kControlsPanel];
   const float& library = state.reveals[ui::panel_surface(UiScreen::Library)];
@@ -1779,7 +1779,7 @@ TEST_CASE("surfaces ease out on the way out too, and turning back never jumps",
 TEST_CASE("a new screen takes input, focus and the visual's cover from its first frame",
           "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
@@ -1821,7 +1821,7 @@ TEST_CASE("a new screen takes input, focus and the visual's cover from its first
 
 TEST_CASE("one drawer takes the place of another at the same upper edge", "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
@@ -1923,7 +1923,7 @@ TEST_CASE("one drawer takes the place of another at the same upper edge", "[desk
 
 TEST_CASE("unfolding keeps the visuals in view although the columns change", "[desktop][library]") {
   Rig rig(numbered_presets(200));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Library);
@@ -1943,7 +1943,7 @@ TEST_CASE("unfolding keeps the visuals in view although the columns change", "[d
 TEST_CASE("the visual goes on behind the library's drawer, which Back slides down",
           "[desktop][motion][library]") {
   Rig rig(numbered_presets(40));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const ui::Surface drawer = ui::panel_surface(UiScreen::Library);
   controller.set_viewport(ui::mobile_viewport());
@@ -1977,7 +1977,7 @@ TEST_CASE("the visual goes on behind the library's drawer, which Back slides dow
 }
 
 TEST_CASE("the first-run warning covers the visual at once", "[desktop][motion]") {
-  DesktopController controller;
+  Controller controller;
   controller.show_first_run_if_needed();
   REQUIRE(controller.state().screen == UiScreen::FirstRun);
   CHECK(controller.state().reveals[ui::panel_surface(UiScreen::FirstRun)] == 1.0F);
@@ -1990,7 +1990,7 @@ TEST_CASE("messages fade in and out where they are", "[desktop][motion]") {
   const bool reduced = GENERATE(false, true);
   INFO("reduced=" << reduced);
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   ui::Viewport viewport = ui::desktop_viewport();
   viewport.reduced_motion = reduced;
@@ -2036,7 +2036,7 @@ TEST_CASE("messages fade in and out where they are", "[desktop][motion]") {
 
 TEST_CASE("a new window size or reduced motion ends every motion", "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.handle_key(Key::H);
   ui::Viewport viewport = controller.viewport();
@@ -2073,7 +2073,7 @@ TEST_CASE("a new window size or reduced motion ends every motion", "[desktop][mo
 TEST_CASE("a message that the clean screen drops leaves nothing behind there",
           "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_settings({.keep_screen_clean = true});
   controller.handle_key(Key::H);
@@ -2093,7 +2093,7 @@ TEST_CASE("a message that the clean screen drops leaves nothing behind there",
 TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing it",
           "[desktop][motion]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.handle_key(Key::H);
   controller.tick(1.0);
   const ui::Rect next = widget_rect(controller, "next");
@@ -2107,7 +2107,7 @@ TEST_CASE("a tap on a leaving panel brings the controls back instead of pressing
 
 TEST_CASE("a click on a gap in the bar is not a click on the visual", "[desktop]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.handle_key(Key::H);
   const ui::Rect bar = widget_rect(controller, "transport_dock");
   const ui::Rect like = widget_rect(controller, "favorite");
@@ -2131,7 +2131,7 @@ TEST_CASE("a click on a gap in the bar is not a click on the visual", "[desktop]
 TEST_CASE("a resting pointer hovers a button and gets its tooltip after half a second",
           "[desktop][tooltip]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.handle_key(Key::H);
   controller.tick(1.0);
@@ -2168,7 +2168,7 @@ TEST_CASE("a resting pointer hovers a button and gets its tooltip after half a s
 TEST_CASE("leaving a button that went away with its message clears the hover",
           "[desktop][tooltip]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.handle_key(Key::B);
   const ui::Rect undo = widget_rect(controller, "undo");
   controller.handle_pointer_motion(undo.x + undo.w / 2.0F, undo.y + undo.h / 2.0F);
@@ -2185,7 +2185,7 @@ TEST_CASE("leaving a button that went away with its message clears the hover",
 
 TEST_CASE("the buttons of the controls open their sheets", "[desktop]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   for (const auto& [id, screen] :
        {std::pair{"mood", UiScreen::Mood}, std::pair{"more", UiScreen::Settings},
@@ -2205,7 +2205,7 @@ TEST_CASE("the buttons of the controls open their sheets", "[desktop]") {
 }
 
 TEST_CASE("frame cost is the larger of tick CPU time and the newest GPU time", "[desktop]") {
-  hosts::desktop::FrameCostTracker cost;
+  shell::FrameCostTracker cost;
   CHECK(cost.cost_ms(3.0) == 3.0);
   CHECK(cost.cost_ms(std::numeric_limits<double>::quiet_NaN()) == 0.0);
 
@@ -2228,7 +2228,7 @@ TEST_CASE("frame cost is the larger of tick CPU time and the newest GPU time", "
 
 TEST_CASE("GPU query ring skips frames when full and drains discarded results unused",
           "[desktop]") {
-  hosts::desktop::GpuQueryRing ring(2);
+  shell::GpuQueryRing ring(2);
   CHECK_FALSE(ring.next_to_collect().has_value());
   CHECK(ring.begin() == std::optional<std::size_t>{0});
   CHECK_FALSE(ring.begin().has_value());           // Already open.
@@ -2266,8 +2266,8 @@ float lowest_simulated_scale(bool discard_on_scale_change) {
   constexpr int kLatency = 3;
   constexpr std::size_t kSlots = 4; // GpuFrameTimer::kQueriesInFlight
   app::AdaptiveResolutionGovernor governor;
-  hosts::desktop::GpuQueryRing ring(kSlots);
-  hosts::desktop::FrameCostTracker cost;
+  shell::GpuQueryRing ring(kSlots);
+  shell::FrameCostTracker cost;
   std::array<double, kSlots> result_ms{};
   std::array<int, kSlots> ready_at{};
   double frame_cost_ms = 0.0;
@@ -2316,7 +2316,7 @@ TEST_CASE("discarding in-flight GPU results on a scale change prevents a cascadi
 TEST_CASE("SteadyClock clamps stalls to one 0.25s step with no catch-up burst", "[desktop]") {
   using namespace std::chrono;
   const steady_clock::time_point t0 = steady_clock::now();
-  hosts::desktop::SteadyClock clock(t0);
+  shell::SteadyClock clock(t0);
 
   const core::FrameTime f1 = clock.tick_at(t0 + milliseconds(16));
   CHECK(f1.delta_seconds == Catch::Approx(0.016));
@@ -2474,13 +2474,12 @@ TEST_CASE("a screensaver ignores the first pointer position and small moves", "[
 }
 
 TEST_CASE("selftest report evaluation and JSON", "[desktop]") {
-  using hosts::desktop::SelftestReport;
-  const hosts::desktop::FramePercentiles p =
-      hosts::desktop::frame_percentiles({5.0, 1.0, 3.0, 2.0, 4.0});
+  using shell::SelftestReport;
+  const shell::FramePercentiles p = shell::frame_percentiles({5.0, 1.0, 3.0, 2.0, 4.0});
   CHECK(p.p50_ms == 3.0);
   CHECK(p.p95_ms == 5.0);
   CHECK(p.p99_ms == 5.0);
-  CHECK(hosts::desktop::frame_percentiles({}).p50_ms == 0.0);
+  CHECK(shell::frame_percentiles({}).p50_ms == 0.0);
 
   SelftestReport good;
   good.engine = "native";
@@ -2495,8 +2494,8 @@ TEST_CASE("selftest report evaluation and JSON", "[desktop]") {
   good.non_black_frames = 30;
   good.starts_pure_fullscreen = true;
   good.escape_quits_when_hidden = true;
-  CHECK(hosts::desktop::evaluate_selftest(good));
-  const std::string json = hosts::desktop::selftest_json(good);
+  CHECK(shell::evaluate_selftest(good));
+  const std::string json = shell::selftest_json(good);
   for (const char* key :
        {"\"status\": \"pass\"", "\"engine\"", "\"frames_rendered\": 30", "\"p50_ms\"", "\"p95_ms\"",
         "\"p99_ms\"", "\"final_scale\"", "\"overlay_hidden_frames\": 20",
@@ -2507,29 +2506,29 @@ TEST_CASE("selftest report evaluation and JSON", "[desktop]") {
 
   SelftestReport black = good;
   black.non_black_frames = 0;
-  CHECK_FALSE(hosts::desktop::evaluate_selftest(black));
+  CHECK_FALSE(shell::evaluate_selftest(black));
 
   SelftestReport nan = good;
   nan.timing.p95_ms = std::numeric_limits<double>::quiet_NaN();
-  CHECK_FALSE(hosts::desktop::evaluate_selftest(nan));
-  CHECK(hosts::desktop::selftest_json(nan).find("\"p95_ms\": null") != std::string::npos);
+  CHECK_FALSE(shell::evaluate_selftest(nan));
+  CHECK(shell::selftest_json(nan).find("\"p95_ms\": null") != std::string::npos);
 
   SelftestReport empty = good;
   empty.frames_rendered = 0;
-  CHECK_FALSE(hosts::desktop::evaluate_selftest(empty));
+  CHECK_FALSE(shell::evaluate_selftest(empty));
 
   SelftestReport never_shown = good;
   never_shown.overlay_visible_frames = 0;
   never_shown.overlay_drawn_frames = 0;
-  CHECK_FALSE(hosts::desktop::evaluate_selftest(never_shown));
+  CHECK_FALSE(shell::evaluate_selftest(never_shown));
 }
 
 TEST_CASE("window telemetry skips the warmup and reports FPS, GPU time, and audio", "[desktop]") {
-  hosts::desktop::WindowReport report;
-  for (std::uint64_t i = 0; i < hosts::desktop::WindowReport::kWarmupFrames; ++i) {
+  shell::WindowReport report;
+  for (std::uint64_t i = 0; i < shell::WindowReport::kWarmupFrames; ++i) {
     report.add_frame(500.0, 400.0, 300.0); // Shader compilation.
   }
-  CHECK(hosts::desktop::window_json(report).find("\"fps\": 0.000") != std::string::npos);
+  CHECK(shell::window_json(report).find("\"fps\": 0.000") != std::string::npos);
   for (int i = 0; i < 10; ++i) {
     // A frame whose GPU result has not arrived yet adds no sample.
     report.add_frame(8.0, 2.0, i % 2 == 0 ? std::optional(1.5) : std::nullopt);
@@ -2537,7 +2536,7 @@ TEST_CASE("window telemetry skips the warmup and reports FPS, GPU time, and audi
   report.audio_banner = "A \"banner\"";
   report.audio_samples = 8;
   report.audio_nonzero_samples = 6;
-  const std::string json = hosts::desktop::window_json(report);
+  const std::string json = shell::window_json(report);
   for (const char* expected :
        {"\"frames_rendered\": 40", "\"fps\": 125.000",
         "\"frame_ms\": {\"samples\": 10, \"p50\": 8.000, \"p95\": 8.000, \"p99\": 8.000}",
@@ -2554,7 +2553,7 @@ TEST_CASE("metered audio passes samples through and measures the signal", "[desk
   clip.channels = 2;
   clip.samples = {0.0F, 0.25F, -0.5F, 0.0F};
   ports::MemoryAudioSource inner(clip, "clip");
-  hosts::desktop::MeteredAudioSource meter(inner);
+  shell::MeteredAudioSource meter(inner);
   CHECK(meter.info().name == "clip");
   std::array<float, 8> out{9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F};
   CHECK(meter.read(out) == 4);
@@ -2570,18 +2569,17 @@ TEST_CASE("looping audio replays its clip and resolving repository fixes paths",
   clip.sample_rate = 48000;
   clip.channels = 2;
   clip.samples = {0.1F, 0.1F, 0.2F, 0.2F, 0.3F, 0.3F};
-  hosts::desktop::LoopingAudioSource source(
-      std::make_unique<ports::MemoryAudioSource>(clip, "clip"));
+  shell::LoopingAudioSource source(std::make_unique<ports::MemoryAudioSource>(clip, "clip"));
   std::array<float, 10> out{};
   CHECK(source.read(out) == 10);
   CHECK(out[6] == 0.1F); // Wrapped back to the first frame.
   CHECK(source.info().name == "clip");
 
-  const core::WavData synthetic = hosts::desktop::make_synthetic_audio(1.0);
+  const core::WavData synthetic = shell::make_synthetic_audio(1.0);
   CHECK(synthetic.frame_count() == 48000);
 
-  auto inner = std::make_unique<hosts::desktop::BuiltinPresetRepository>(test_presets());
-  hosts::desktop::PathResolvingRepository resolving(std::move(inner), "presets");
+  auto inner = std::make_unique<shell::BuiltinPresetRepository>(test_presets());
+  shell::PathResolvingRepository resolving(std::move(inner), "presets");
   const std::vector<core::PresetMetadata> presets = resolving.list_presets();
   REQUIRE(presets.size() == 3);
   CHECK(std::filesystem::path(presets[0].path) == std::filesystem::path("presets") / "a.milk");
@@ -2593,11 +2591,11 @@ TEST_CASE("a preset pack next to the executable is found", "[desktop]") {
   fs::remove_all(dir);
   fs::create_directories(dir / "presets");
 
-  CHECK_FALSE(hosts::desktop::bundled_manifest(dir).has_value());
-  CHECK_FALSE(hosts::desktop::bundled_manifest({}).has_value());
+  CHECK_FALSE(shell::bundled_manifest(dir).has_value());
+  CHECK_FALSE(shell::bundled_manifest({}).has_value());
 
   std::ofstream(dir / "presets" / "manifest.json") << "{}";
-  CHECK(hosts::desktop::bundled_manifest(dir) == dir / "presets" / "manifest.json");
+  CHECK(shell::bundled_manifest(dir) == dir / "presets" / "manifest.json");
   fs::remove_all(dir);
 }
 
@@ -2638,7 +2636,7 @@ TEST_CASE("What plays next chooses thumbnails with fallback and applies every cl
        .flashes_per_second = 5.0F},
   };
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   open(controller, UiScreen::Mood);
@@ -2716,7 +2714,7 @@ TEST_CASE("What plays next empty mood changes nothing and shows No visuals in th
       {.id = "calm1", .name = "Calm", .path = "c1.milk", .avg_motion = 0.01F},
   };
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   open(controller, UiScreen::Mood);
 
   click(controller, "mood_wild");
@@ -2730,7 +2728,7 @@ TEST_CASE("What plays next empty mood changes nothing and shows No visuals in th
 TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
           "[desktop][settings]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.handle_key(Key::Space);
@@ -2784,7 +2782,7 @@ std::vector<core::PresetMetadata> three_of_eight_hidden() {
 TEST_CASE("Restore all says how many came back, and Undo hides exactly those again",
           "[desktop][settings][messages]") {
   Rig rig(three_of_eight_hidden());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::set<std::string> before{"p1", "p4", "p6"};
   controller.set_viewport(ui::mobile_viewport());
@@ -2853,7 +2851,7 @@ TEST_CASE("Restore all says how many came back, and Undo hides exactly those aga
 TEST_CASE("a press on a hidden visual restores it without playing it, with Undo",
           "[desktop][library][hidden]") {
   Rig rig(three_of_eight_hidden());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const std::string playing = rig.current_id();
   open(controller, UiScreen::Library);
@@ -2900,7 +2898,7 @@ TEST_CASE("a press on a hidden visual restores it without playing it, with Undo"
 
 TEST_CASE("the keyboard restores hidden visuals one after the other", "[desktop][focus][hidden]") {
   Rig rig(three_of_eight_hidden());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   const auto focus = [&controller] { return controller.layout().focused_id; };
   open(controller, UiScreen::Library);
@@ -2935,7 +2933,7 @@ TEST_CASE("the keyboard restores hidden visuals one after the other", "[desktop]
 TEST_CASE("a double tap on Never show this preset again hides one visual",
           "[desktop][messages][hidden]") {
   Rig rig(numbered_presets(8));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.dispatch(UiAction::ShowOverlay);
   click(controller, "hide");
   controller.tick(0.1);
@@ -2970,7 +2968,7 @@ TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
 
   {
     Rig first(presets);
-    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    shell::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
     first.controller.set_settings(keeper.settings());
     open(first.controller, UiScreen::Mood);
     click(first.controller, "mood_calm");
@@ -2981,8 +2979,8 @@ TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
 
   {
     Rig restarted(presets);
-    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
-    hosts::desktop::apply_settings(restarted.director(), keeper.settings());
+    shell::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    shell::apply_settings(restarted.director(), keeper.settings());
     restarted.controller.set_settings(keeper.settings());
     open(restarted.controller, UiScreen::Mood);
     CHECK(restarted.director().pool() == core::PlaybackPool::Calm);
@@ -3006,8 +3004,8 @@ TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
   persisted.auto_advance_seconds = 45;
   {
     Rig custom(presets);
-    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
-    hosts::desktop::apply_settings(custom.director(), keeper.settings());
+    shell::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    shell::apply_settings(custom.director(), keeper.settings());
     custom.controller.set_settings(keeper.settings());
     open(custom.controller, UiScreen::Mood);
     CHECK(custom.director().auto_advance_seconds() == 45.0);
@@ -3027,11 +3025,11 @@ TEST_CASE("first-run shows once, covers rendering, and persists acceptance",
           "[desktop][first_run]") {
   ports::FixedClock clock(1.0 / 60.0);
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repo(test_presets());
+  shell::BuiltinPresetRepository repo(test_presets());
   app::Session session(clock, nullptr, &engine, &repo);
   session.start();
 
-  DesktopController controller;
+  Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
   controller.bind_director(&session.director());
@@ -3057,7 +3055,7 @@ TEST_CASE("first-run shows once, covers rendering, and persists acceptance",
   CHECK(controller.state().screen == UiScreen::None);
 
   // On desktop, Start accepts without requesting microphone permission.
-  DesktopController desktop;
+  Controller desktop;
   desktop.set_input_mode(ui::InputMode::Pointer);
   desktop.set_viewport(ui::desktop_viewport());
   desktop.show_first_run_if_needed();
@@ -3078,11 +3076,11 @@ TEST_CASE("skip flashing switch on first-run affects the first visual picked",
   };
   ports::FixedClock clock(1.0 / 60.0);
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repo(presets);
+  shell::BuiltinPresetRepository repo(presets);
   app::Session session(clock, nullptr, &engine, &repo);
   session.start();
 
-  DesktopController controller;
+  Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
   controller.bind_director(&session.director());
@@ -3101,7 +3099,7 @@ TEST_CASE("skip flashing switch on first-run affects the first visual picked",
 
 TEST_CASE("demo beat starts without permission, is not stored, and can be exited",
           "[desktop][first_run]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
   controller.set_no_sound_enabled(true);
@@ -3129,7 +3127,7 @@ TEST_CASE("demo beat starts without permission, is not stored, and can be exited
   silent.channels = 2;
   silent.samples.assign(4800, 0.0F);
   ports::MemoryAudioSource live(silent, "silent");
-  hosts::desktop::DemoAudioSource mux(&live, 1.0);
+  shell::DemoAudioSource mux(&live, 1.0);
   std::array<float, 1920> buf{};
   mux.read(buf);
   CHECK(std::all_of(buf.begin(), buf.end(), [](float s) { return s == 0.0F; }));
@@ -3144,7 +3142,7 @@ TEST_CASE("demo beat starts without permission, is not stored, and can be exited
 
 TEST_CASE("denied permission opens no-sound with Allow access, granting clears it",
           "[desktop][no_sound]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
   controller.set_no_sound_enabled(true);
@@ -3169,11 +3167,11 @@ TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sou
   ports::MemoryAudioSource silence(clip, "silence");
   ports::FixedClock clock(0.1);
   contract::NullVisualizerEngine engine;
-  hosts::desktop::BuiltinPresetRepository repo(test_presets());
+  shell::BuiltinPresetRepository repo(test_presets());
   app::Session session(clock, &silence, &engine, &repo);
   session.start();
 
-  DesktopController controller;
+  Controller controller;
   controller.bind_director(&session.director());
   controller.set_no_sound_enabled(true);
 
@@ -3198,7 +3196,7 @@ TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sou
   CHECK(controller.state().screen == UiScreen::NoSound);
 
   // Sound arriving auto-closes the sheet.
-  const core::WavData loud = hosts::desktop::make_synthetic_audio(1.0);
+  const core::WavData loud = shell::make_synthetic_audio(1.0);
   ports::MemoryAudioSource music(loud, "music");
   app::Session music_session(clock, &music, &engine, &repo);
   music_session.start();
@@ -3214,7 +3212,7 @@ TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sou
 }
 
 TEST_CASE("Use microphone dismisses no-sound and leaves demo mode", "[desktop][no_sound]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_no_sound_enabled(true);
   controller.set_demo_mode(true);
   open(controller, UiScreen::NoSound);
@@ -3223,7 +3221,7 @@ TEST_CASE("Use microphone dismisses no-sound and leaves demo mode", "[desktop][n
   CHECK(controller.state().screen == UiScreen::None);
 
   // Got it dismisses the sheet and prevents the silence timer from opening it again.
-  DesktopController second;
+  Controller second;
   second.set_no_sound_enabled(true);
   open(second, UiScreen::NoSound);
   CHECK(second.dispatch(UiAction::DismissNoSound) == HostRequest::None);
@@ -3234,7 +3232,7 @@ TEST_CASE("Use microphone dismisses no-sound and leaves demo mode", "[desktop][n
 
 TEST_CASE("clicking the skip-flashing switch pill on first-run toggles the setting",
           "[desktop][first_run]") {
-  DesktopController controller;
+  Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.show_first_run_if_needed();
   REQUIRE(controller.state().screen == UiScreen::FirstRun);
@@ -3304,7 +3302,7 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
   };
   {
     Rig rig(safe_presets);
-    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    shell::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
     rig.controller.set_settings(keeper.settings());
     rig.controller.set_viewport(ui::mobile_viewport());
     rig.controller.set_input_mode(ui::InputMode::Touch);
@@ -3369,8 +3367,8 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
   // Simulate restart: settings survive and apply live.
   {
     Rig restarted;
-    hosts::desktop::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
-    hosts::desktop::apply_settings(restarted.director(), keeper.settings());
+    shell::SettingsKeeper keeper(std::make_unique<MemoryStore>(persisted));
+    shell::apply_settings(restarted.director(), keeper.settings());
     restarted.controller.set_settings(keeper.settings());
     CHECK(restarted.controller.settings().skip_flashing);
     CHECK(restarted.director().skip_flashing());
@@ -3384,7 +3382,7 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
 TEST_CASE("Settings Listening to switches sources, handles missing permission, and keeps scroll",
           "[desktop][settings]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_viewport(ui::landscape_phone_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Settings);
@@ -3424,15 +3422,15 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
                                            it->rect.y + it->rect.h * 0.5F);
   };
   const core::UserSettings before = controller.settings();
-  CHECK(tap_id("sound_microphone") == hosts::desktop::HostRequest::UseMicrophone);
+  CHECK(tap_id("sound_microphone") == shell::HostRequest::UseMicrophone);
   CHECK(controller.settings() == before); // The microphone lasts for this run only.
   CHECK_FALSE(controller.demo_mode());
 
-  CHECK(tap_id("sound_demo_beat") == hosts::desktop::HostRequest::StartDemoBeat);
+  CHECK(tap_id("sound_demo_beat") == shell::HostRequest::StartDemoBeat);
   CHECK(controller.demo_mode());
   CHECK(controller.state().screen == UiScreen::SoundSource);
 
-  CHECK(tap_id("sound_device_0") == hosts::desktop::HostRequest::UseDevice);
+  CHECK(tap_id("sound_device_0") == shell::HostRequest::UseDevice);
   CHECK_FALSE(controller.demo_mode());
 
   // Closing SoundSource returns to Settings.
@@ -3451,7 +3449,7 @@ TEST_CASE("Settings Listening to switches sources, handles missing permission, a
   CHECK(allow_it->label == "Allow");
   CHECK(controller.handle_pointer_click(allow_it->rect.x + allow_it->rect.w * 0.5F,
                                         allow_it->rect.y + allow_it->rect.h * 0.5F) ==
-        hosts::desktop::HostRequest::AllowAudioAccess);
+        shell::HostRequest::AllowAudioAccess);
   CHECK(controller.state().screen == UiScreen::Settings);
 
   // Re-opening Settings from Controls resets scroll offset to 0.
@@ -3791,7 +3789,7 @@ TEST_CASE("the TV library scrolls its rows and keeps the focus in view", "[deskt
 
 TEST_CASE("the bass slider does not react under a message", "[desktop][settings][messages]") {
   Rig rig(three_of_eight_hidden());
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   ui::Viewport split = ui::mobile_viewport();
   split.height = 600; // Split screen: the slider starts below the message.
   controller.set_viewport(split);
@@ -3885,7 +3883,7 @@ std::vector<core::PresetMetadata> mooded_presets(int count) {
   return presets;
 }
 
-bool chip_selected(const DesktopController& controller, ui::LibraryFilter filter) {
+bool chip_selected(const Controller& controller, ui::LibraryFilter filter) {
   const std::string id = ui::library_chip_id(filter);
   for (const ui::WidgetBox& w : controller.layout().widgets) {
     if (w.id == id) {
@@ -3897,7 +3895,7 @@ bool chip_selected(const DesktopController& controller, ui::LibraryFilter filter
 }
 
 // The only chip that is selected, or the test fails.
-void check_only_selected(const DesktopController& controller, ui::LibraryFilter filter) {
+void check_only_selected(const Controller& controller, ui::LibraryFilter filter) {
   for (const ui::LibraryFilter other :
        {ui::LibraryFilter::All, ui::LibraryFilter::Liked, ui::LibraryFilter::Calm,
         ui::LibraryFilter::Flow, ui::LibraryFilter::Wild, ui::LibraryFilter::Hidden}) {
@@ -3908,7 +3906,7 @@ void check_only_selected(const DesktopController& controller, ui::LibraryFilter 
 
 TEST_CASE("the frame limit applies at once by click and by keyboard", "[desktop][settings]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
   open(controller, UiScreen::Settings);
@@ -3940,7 +3938,7 @@ TEST_CASE("the frame limit applies at once by click and by keyboard", "[desktop]
 
 TEST_CASE("the V-sync row says what the driver does", "[desktop][settings]") {
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_viewport(ui::desktop_viewport());
   open(controller, UiScreen::Settings);
   const auto has = [&controller](std::string_view id) {
@@ -4004,7 +4002,7 @@ TEST_CASE("opening the library selects the chip of the pool that plays", "[deskt
     for (const Case& c : cases) {
       INFO(viewport.name << " " << ui::library_filter_label(c.filter, ui::Language::English));
       Rig rig(mooded_presets(36));
-      DesktopController& controller = rig.controller;
+      Controller& controller = rig.controller;
       const ui::UiState& state = controller.state();
       controller.set_viewport(viewport);
       rig.director().set_favorite("p4", true);
@@ -4025,7 +4023,7 @@ TEST_CASE("opening the library selects the chip of the pool that plays", "[deskt
 TEST_CASE("the library opens on the chip scrolled into view and the playing visual in the list",
           "[desktop][library]") {
   Rig rig(mooded_presets(60));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::narrow_phone_viewport());
@@ -4072,7 +4070,7 @@ TEST_CASE("the library opens with a whole row at the top and the playing visual 
   constexpr std::size_t kVisuals = 60;
   for (const Case& c : cases) {
     Rig rig(numbered_presets(kVisuals));
-    DesktopController& controller = rig.controller;
+    Controller& controller = rig.controller;
     controller.set_input_mode(c.input);
     controller.set_viewport(c.viewport);
     for (const std::size_t playing : {std::size_t{0}, std::size_t{29}, kVisuals - 1U}) {
@@ -4102,7 +4100,7 @@ TEST_CASE("the library opens with a whole row at the top and the playing visual 
 
 TEST_CASE("reopening the library follows the pool as it changed", "[desktop][library]") {
   Rig rig(mooded_presets(12));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
 
   controller.handle_key(Key::D);
@@ -4136,7 +4134,7 @@ TEST_CASE("a pool without visuals opens the library on All", "[desktop][library]
     preset.avg_motion = 0.001F;
   }
   Rig rig(presets);
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   REQUIRE(rig.director().set_pool(core::PlaybackPool::Calm));
   rig.director().set_favorite("p1", true);
@@ -4160,7 +4158,7 @@ TEST_CASE("a pool without visuals opens the library on All", "[desktop][library]
 
 TEST_CASE("the TV library keeps its rows whatever the pool", "[desktop][library]") {
   Rig rig(mooded_presets(12));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   controller.set_viewport(ui::tv_viewport());
   controller.set_input_mode(ui::InputMode::DPad);
@@ -4180,7 +4178,7 @@ TEST_CASE("the TV library keeps its rows whatever the pool", "[desktop][library]
 
 TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]") {
   Rig rig(mooded_presets(12));
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   rig.director().set_favorite("p4", true);
   controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
@@ -4216,7 +4214,7 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     CAPTURE(with_last_resort);
     ports::FixedClock clock(1.0);
     contract::NullVisualizerEngine engine;
-    hosts::desktop::BuiltinPresetRepository repository(presets_and_bars());
+    shell::BuiltinPresetRepository repository(presets_and_bars());
     app::DirectorConfig config;
     if (with_last_resort) {
       config.last_resort_id = kBars;
@@ -4225,7 +4223,7 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     app::Director& director = session.director();
     session.start();
     session.tick({0, 640, 360});
-    DesktopController controller;
+    Controller controller;
     controller.set_viewport(ui::mobile_viewport());
     controller.set_input_mode(ui::InputMode::Touch);
     controller.bind_director(&director);
@@ -4261,7 +4259,7 @@ TEST_CASE("the music controls send their command and keep the panel open", "[des
   using ports::MediaCommand;
   contract::FakeMediaControl media;
   Rig rig;
-  DesktopController& controller = rig.controller;
+  Controller& controller = rig.controller;
   controller.set_media_control(&media);
   controller.dispatch(UiAction::ShowOverlay);
   const std::string visual = rig.current_id();
@@ -4282,7 +4280,7 @@ TEST_CASE("the music controls send their command and keep the panel open", "[des
 
 TEST_CASE("the play button follows the player at a low rate", "[desktop][music]") {
   contract::FakeMediaControl media;
-  DesktopController controller;
+  Controller controller;
   controller.set_media_control(&media);
   controller.tick(1.0);
   CHECK(media.reads == 0); // Nothing shows the answer.
@@ -4320,7 +4318,7 @@ TEST_CASE("the play button follows the player at a low rate", "[desktop][music]"
 }
 
 TEST_CASE("without media control there are no music controls", "[desktop][music]") {
-  DesktopController controller;
+  Controller controller;
   controller.dispatch(UiAction::ShowOverlay);
   controller.tick(0.1);
   CHECK_FALSE(controller.state().music_controls);

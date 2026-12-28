@@ -104,6 +104,85 @@ class LintDepsTest(unittest.TestCase):
             self.assertEqual(len(violations), 1)
             self.assertEqual(violations[0]["rule"], "no-cross-adapter")
 
+    def _rules(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, content in files.items():
+                self._write(root, rel, content)
+            return [v["rule"] for v in lint_deps.scan_dependencies(root)]
+
+    def test_allows_shell_dependencies_and_hosts_using_shell(self) -> None:
+        self.assertEqual(
+            self._rules(
+                {
+                    "shell/src/a.cpp": '#include "core/a.hpp"\n#include "ports/a.hpp"\n'
+                    '#include "app/a.hpp"\n#include "ui/a.hpp"\n'
+                    '#include "adapters/preset_manifest/a.hpp"\n#include "spectrae_gl/gl.hpp"\n',
+                    "shell/CMakeLists.txt": "target_link_libraries(spectrae_shell PUBLIC "
+                    "spectrae_core spectrae_ui spectrae_adapter_preset_manifest)\n"
+                    "target_link_libraries(spectrae_shell_gl PRIVATE spectrae_shell spectrae_gl_api)\n",
+                    "hosts/android/src/a.cpp": '#include "shell/a.hpp"\n#include "hosts/android/b.hpp"\n',
+                    "hosts/android/CMakeLists.txt": "target_link_libraries(spectrae_android PRIVATE "
+                    "spectrae_android_lib spectrae_shell_gl spectrae_audio_android)\n",
+                    "hosts/desktop/src/a.cpp": '#include "shell/a.hpp"\n#include "hosts/desktop/b.hpp"\n',
+                }
+            ),
+            [],
+        )
+
+    def test_rejects_hosts_using_each_other(self) -> None:
+        for host, other in (("android", "desktop"), ("desktop", "android")):
+            with self.subTest(host=host):
+                self.assertEqual(
+                    self._rules({f"hosts/{host}/src/a.cpp": f'#include "hosts/{other}/b.hpp"\n'}),
+                    ["no-cross-host"],
+                )
+                self.assertEqual(
+                    self._rules(
+                        {
+                            f"hosts/{host}/CMakeLists.txt": f"target_link_libraries(spectrae_{host} "
+                            f"PRIVATE spectrae_{other}_lib)\n"
+                        }
+                    ),
+                    ["cmake-boundary"],
+                )
+
+    def test_rejects_shell_outside_the_hosts(self) -> None:
+        for module in ("core", "ports", "app", "adapters", "ui", "tools"):
+            with self.subTest(module=module):
+                self.assertCountEqual(
+                    self._rules(
+                        {
+                            f"{module}/x/a.cpp": '#include "shell/controller.hpp"\n',
+                            f"{module}/x/CMakeLists.txt": "target_link_libraries(spectrae_x "
+                            "PRIVATE spectrae_shell)\n",
+                        }
+                    ),
+                    ["cmake-boundary", "module-boundary"],
+                )
+
+    def test_rejects_shell_using_hosts_or_other_adapters(self) -> None:
+        self.assertEqual(
+            self._rules(
+                {
+                    "shell/src/a.cpp": '#include "hosts/desktop/desktop_cli.hpp"\n'
+                    '#include "adapters/settings_json/settings_json_store.hpp"\n'
+                }
+            ),
+            ["module-boundary", "shell-adapter"],
+        )
+        for target in ("desktop_lib", "adapter_settings_json", "audio_pulse", "media_windows"):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    self._rules(
+                        {
+                            "shell/CMakeLists.txt": "target_link_libraries(spectrae_shell "
+                            f"PRIVATE spectrae_{target})\n"
+                        }
+                    ),
+                    ["cmake-boundary"],
+                )
+
     def test_rejects_projectm_headers_outside_engine_projectm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

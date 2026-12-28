@@ -1,8 +1,8 @@
 #include "adapters/render_gl/headless_egl.hpp"
 #include "adapters/render_gl/offscreen_framebuffer.hpp"
 #include "core/preset_catalog.hpp"
-#include "hosts/desktop/background_images.hpp"
-#include "hosts/desktop/thumbnail_capturer.hpp"
+#include "shell/background_images.hpp"
+#include "shell/thumbnail_capturer.hpp"
 #include "spectrae_gl/gl.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -56,14 +56,14 @@ TEST_CASE("ThumbnailCapturer captures 400x225 JPEG via non-blocking PBO frames l
   imported.path = (tmp.path / "presets" / "test_visual_12345678.milk").string();
   imported.imported = true;
 
-  spectrae::hosts::desktop::ThumbnailCapturer capturer(tmp.path);
+  spectrae::shell::ThumbnailCapturer capturer(tmp.path);
 
   // First 2.5 s: no capture yet.
   CHECK(!capturer.tick(&imported, 0.0, fbo.target().framebuffer, 640, 360).has_value());
   CHECK(!capturer.tick(&imported, 2.5, fbo.target().framebuffer, 640, 360).has_value());
 
   // Cross 3.0 s: triggers PBO readback, collected kReadbackDelayFrames later.
-  std::optional<spectrae::hosts::desktop::CapturedThumbnail> captured;
+  std::optional<spectrae::shell::CapturedThumbnail> captured;
   for (int i = 0; i < 40 && !captured.has_value(); ++i) {
     captured = capturer.tick(&imported, 0.6, fbo.target().framebuffer, 640, 360);
     if (!captured.has_value()) {
@@ -79,11 +79,11 @@ TEST_CASE("ThumbnailCapturer captures 400x225 JPEG via non-blocking PBO frames l
   std::ifstream in(jpg_path, std::ios::binary);
   const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
-  const auto decoded = spectrae::hosts::desktop::decode_image(
+  const auto decoded = spectrae::shell::decode_image(
       {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
   REQUIRE(decoded.has_value());
-  CHECK(decoded->width == spectrae::hosts::desktop::ThumbnailCapturer::kWidth);
-  CHECK(decoded->height == spectrae::hosts::desktop::ThumbnailCapturer::kHeight);
+  CHECK(decoded->width == spectrae::shell::ThumbnailCapturer::kWidth);
+  CHECK(decoded->height == spectrae::shell::ThumbnailCapturer::kHeight);
   // Center pixel should be close to our warm orange clear color.
   const std::size_t center =
       (std::size_t{decoded->height / 2} * decoded->width + decoded->width / 2) * 4U;

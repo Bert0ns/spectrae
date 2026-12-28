@@ -1,7 +1,7 @@
 #include "hosts/android/accessibility.hpp"
-#include "hosts/desktop/app_info.hpp"
-#include "hosts/desktop/build_version.hpp"
-#include "hosts/desktop/desktop_controller.hpp"
+#include "shell/app_info.hpp"
+#include "shell/build_version.hpp"
+#include "shell/controller.hpp"
 #include "ui/layout.hpp"
 #include "ui/layout_lint.hpp"
 #include "ui/long_text.hpp"
@@ -19,9 +19,9 @@
 #include <vector>
 
 using namespace spectrae;
-using hosts::desktop::DesktopController;
-using hosts::desktop::HostRequest;
-using hosts::desktop::Key;
+using shell::Controller;
+using shell::HostRequest;
+using shell::Key;
 using ui::LongText;
 using ui::TextStyle;
 using ui::UiAction;
@@ -50,12 +50,12 @@ std::size_t license_lines(const ui::LayoutResult& layout) {
 }
 
 struct About {
-  DesktopController controller;
+  Controller controller;
 
   explicit About(const ui::Viewport& viewport = ui::mobile_viewport()) {
     controller.set_viewport(viewport);
     controller.set_input_mode(ui::default_input_mode(viewport));
-    controller.set_app_info(hosts::desktop::load_app_info(shipped_license));
+    controller.set_app_info(shell::load_app_info(shipped_license));
     controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::Settings});
     controller.press_widget("settings_about");
     REQUIRE(controller.state().screen == UiScreen::About);
@@ -124,21 +124,21 @@ TEST_CASE("a long text wraps every word into the width and keeps the result", "[
 }
 
 TEST_CASE("the app info names the build and degrades without license files", "[desktop][about]") {
-  CHECK_FALSE(hosts::desktop::build_version().empty());
-  const auto found = hosts::desktop::load_app_info(shipped_license);
-  CHECK(found->version == hosts::desktop::build_version());
+  CHECK_FALSE(shell::build_version().empty());
+  const auto found = shell::load_app_info(shipped_license);
+  CHECK(found->version == shell::build_version());
   REQUIRE(found->licenses.size() == 3U);
   CHECK(std::all_of(found->licenses.begin(), found->licenses.end(),
                     [](const auto& license) { return license.text != nullptr; }));
 
   // The desktop archives call the AGPL LICENSE.
-  const auto archive = hosts::desktop::load_app_info([](std::string_view name) {
+  const auto archive = shell::load_app_info([](std::string_view name) {
     return name == "LICENSE" ? std::optional<std::string>("AGPL") : std::nullopt;
   });
   CHECK(archive->licenses[0].text != nullptr);
   CHECK(archive->licenses[1].text == nullptr);
 
-  DesktopController controller;
+  Controller controller;
   controller.set_app_info(archive);
   controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::About});
   const ui::LayoutResult layout = controller.layout();
@@ -153,7 +153,7 @@ TEST_CASE("the app info names the build and degrades without license files", "[d
 
 TEST_CASE("Back leads from a license to About, Settings, and the controls", "[desktop][about]") {
   About about(ui::landscape_phone_viewport());
-  DesktopController& controller = about.controller;
+  Controller& controller = about.controller;
   controller.scroll_settings(100000.0F);
   const float offset = controller.state().about_scroll_offset;
   REQUIRE(offset > 0.0F);
@@ -205,7 +205,7 @@ TEST_CASE("Privacy policy asks the host for the browser and shows the address",
 
 TEST_CASE("a remote reaches all of About and scrolls a license", "[desktop][about]") {
   About about(ui::tv_viewport());
-  DesktopController& controller = about.controller;
+  Controller& controller = about.controller;
   CHECK(controller.layout().focused_id == "about_source");
   controller.handle_key(Key::Down);
   CHECK(controller.layout().focused_id == "about_privacy");
@@ -245,7 +245,7 @@ TEST_CASE("a remote reaches all of About and scrolls a license", "[desktop][abou
 TEST_CASE("a license lays out only the lines in view and stays at the same words",
           "[desktop][about]") {
   About about;
-  DesktopController& controller = about.controller;
+  Controller& controller = about.controller;
   controller.press_widget("about_license_0");
   REQUIRE(controller.state().screen == UiScreen::License);
   const LongText& text = *controller.state().app_info->licenses[0].text;
@@ -279,7 +279,7 @@ TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[androi
   using hosts::android::AccessibilityNode;
   using hosts::android::AccessibilityRole;
   About about;
-  DesktopController& controller = about.controller;
+  Controller& controller = about.controller;
   const auto labels = [&](AccessibilityRole role) {
     std::vector<std::string> found;
     for (const AccessibilityNode& node : accessibility_nodes(controller.layout())) {
@@ -295,8 +295,8 @@ TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[androi
   CHECK(std::any_of(texts.begin(), texts.end(), [](const std::string& text) {
     return text.starts_with("Copyright \xC2\xA9 2026 "); // UTF-8 with every compiler.
   }));
-  CHECK(std::count(texts.begin(), texts.end(),
-                   "Version " + std::string(hosts::desktop::build_version())) == 1);
+  CHECK(std::count(texts.begin(), texts.end(), "Version " + std::string(shell::build_version())) ==
+        1);
   const std::vector<std::string> buttons = labels(AccessibilityRole::Button);
   CHECK(std::count(buttons.begin(), buttons.end(),
                    "Source code, github.com/Bert0ns/spectrae, Open") == 1);

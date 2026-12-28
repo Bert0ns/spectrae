@@ -2,7 +2,7 @@
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
-#include "hosts/desktop/host_support.hpp"
+#include "shell/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -221,8 +221,8 @@ TEST_CASE("preferences without a file stay in the repository for the run", "[des
   built_in.id = "built-in";
   const auto make_repo = [&] {
     return CombinedPresetRepository(
-        std::make_unique<hosts::desktop::BuiltinPresetRepository>(std::vector{bundled}), {}, {},
-        {built_in}, in_memory);
+        std::make_unique<shell::BuiltinPresetRepository>(std::vector{bundled}), {}, {}, {built_in},
+        in_memory);
   };
 
   auto repo = make_repo();

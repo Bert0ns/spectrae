@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hosts/desktop/desktop_controller.hpp"
+#include "shell/controller.hpp"
 #include "ui/layout.hpp"
 
 #include <atomic>
@@ -75,9 +75,9 @@ struct AccessibilityNode {
 
 // Applies a screen reader action to the node `widget_id` through the controller, the same UiAction
 // path a tap, a D-pad focus move, or a drag takes. Unknown ids and unsupported actions do nothing.
-desktop::HostRequest perform_accessibility_action(desktop::DesktopController& controller,
-                                                  std::string_view widget_id,
-                                                  AccessibilityAction action);
+shell::HostRequest perform_accessibility_action(shell::Controller& controller,
+                                                std::string_view widget_id,
+                                                AccessibilityAction action);
 
 // Connects the UI on SDL's thread with Android's accessibility framework on the UI thread. While no
 // screen reader is active, update() and apply_actions() return at once and nothing is laid out.
@@ -101,10 +101,10 @@ public:
   // SDL's thread, once per frame: tells the controller whether a screen reader runs, applies the
   // queued actions, and refreshes the nodes when the overlay changed. The host handles the
   // returned requests and tells the UI thread about the update when it is not empty.
-  std::vector<desktop::HostRequest> apply_actions(desktop::DesktopController& controller);
-  Update update(desktop::DesktopController& controller);
+  std::vector<shell::HostRequest> apply_actions(shell::Controller& controller);
+  Update update(shell::Controller& controller);
 
-  // SDL's thread, when the app starts or quits: forgets everything tied to one DesktopController
+  // SDL's thread, when the app starts or quits: forgets everything tied to one Controller
   // (the nodes, queued actions, and what was last reported), so the next controller starts fresh.
   // Keeps active(): the screen reader outlives SDL's app instance, and its next update() hands
   // the new controller set_screen_reader_active(true).
