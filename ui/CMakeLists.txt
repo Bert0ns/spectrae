@@ -58,7 +58,6 @@ target_link_libraries(spectrae_ui
   PUBLIC
     spectrae_core
     spectrae_ports
-    spectrae_app
   PRIVATE
     spectrae_warnings
 )

@@ -31,7 +31,7 @@ Spectrae uses C++20 (`namespace spectrae`) in a strict ports-and-adapters layout
 | `ports/` | Pure abstract interfaces: `IAudioSource`, `IVisualizerEngine`, `IPresetRepository`, `ISettingsStore`, `IMediaControl`, `IFrameSink`, `IClock`, `IRng` | `core/` |
 | `app/` | Application orchestration and use cases: `Session`, `Director`, adaptive resolution governor | `core/`, `ports/` |
 | `adapters/` | Concrete backends: `engine_projectm/`, `engine_native/`, `audio_pulse/`, `audio_wasapi/`, `audio_android/`, `media_android/`, `media_windows/`, `render_gl/`, `preset_manifest/`, `settings_json/` | `core/`, `ports/` (and no cross-adapter includes) |
-| `ui/` | Pure UI state, actions, themed overlay layout and renderer interface, D-pad focus model, and headless gallery scenes | `core/`, `ports/`, `app/` |
+| `ui/` | Pure UI state, actions, themed overlay layout and renderer interface, D-pad focus model, and headless gallery scenes | `core/`, `ports/` |
 | `hosts/` | Composition roots (`desktop/`, `android/`): window lifecycle, SDL3 loop, JNI wiring, concrete adapter assembly | Any module |
 | `tools/` | Offline CLI tools (`gallery/`, `react/`, `triage/`, `pack/`, `golden/`) | `core/`, `ports/`, `app/`, `adapters/`, `ui/` |
 | `tests/` | Unit tests (`unit/`), shared adapter contract suites (`contract/`), and headless visual tests (`golden/`) | Target under test plus test doubles |

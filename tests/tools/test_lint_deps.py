@@ -35,7 +35,7 @@ class LintDepsTest(unittest.TestCase):
             self._write(
                 root,
                 "ui/overlay.cpp",
-                '#include "app/session.hpp"\n#include "ports/engine.hpp"\n',
+                '#include "core/clock.hpp"\n#include "ports/engine.hpp"\n',
             )
             self._write(
                 root,
@@ -72,6 +72,14 @@ class LintDepsTest(unittest.TestCase):
                 "ui/bad.cpp",
                 '#include "adapters/render_gl/image_buffer.hpp"\n',
             )
+            violations = lint_deps.scan_dependencies(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0]["rule"], "module-boundary")
+
+    def test_rejects_ui_depending_on_app(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root, "ui/bad.cpp", '#include "app/session.hpp"\n')
             violations = lint_deps.scan_dependencies(root)
             self.assertEqual(len(violations), 1)
             self.assertEqual(violations[0]["rule"], "module-boundary")

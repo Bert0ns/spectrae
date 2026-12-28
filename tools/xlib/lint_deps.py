@@ -16,7 +16,7 @@ ALLOWED_DEPS: dict[str, set[str]] = {
     "ports": {"core"},
     "app": {"core", "ports"},
     "adapters": {"core", "ports"},
-    "ui": {"core", "ports", "app"},
+    "ui": {"core", "ports"},
     "tools": {"core", "ports", "app", "adapters", "ui"},
     "hosts": {"core", "ports", "app", "adapters", "ui"},
 }
