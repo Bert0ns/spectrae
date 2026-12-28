@@ -80,7 +80,8 @@ bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visua
     return a.app_info == b.app_info && a.pool == b.pool &&
            a.interval_seconds == b.interval_seconds && a.hidden_count == b.hidden_count &&
            a.liked_count == b.liked_count && a.exportable_count == b.exportable_count &&
-           a.skip_flashing == b.skip_flashing && a.keep_screen_clean == b.keep_screen_clean &&
+           a.import_supported == b.import_supported && a.skip_flashing == b.skip_flashing &&
+           a.keep_screen_clean == b.keep_screen_clean &&
            a.bass_reaction_percent == b.bass_reaction_percent && a.demo_mode == b.demo_mode &&
            a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices &&
            a.audio_permission_missing == b.audio_permission_missing &&
@@ -470,6 +471,14 @@ void DesktopController::set_no_sound_enabled(bool enabled) {
 void DesktopController::set_microphone_supported(bool supported) {
   if (supported != state_.microphone_supported) {
     state_.microphone_supported = supported;
+    ++revision_;
+    sync();
+  }
+}
+
+void DesktopController::set_import_supported(bool supported) {
+  if (supported != state_.import_supported) {
+    state_.import_supported = supported;
     ++revision_;
     sync();
   }
@@ -1487,7 +1496,9 @@ HostRequest DesktopController::dispatch(UiAction action, const ui::UiActionArgs&
     restore_hidden();
     break;
   case UiAction::ImportVisuals:
-    request = HostRequest::ImportVisuals;
+    if (state_.import_supported) {
+      request = HostRequest::ImportVisuals;
+    }
     break;
   case UiAction::ExportLiked:
     if (director_ != nullptr && director_->exportable_count() > 0U) {

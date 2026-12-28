@@ -1099,6 +1099,17 @@ TEST_CASE("only a host with a microphone offers it", "[desktop][audio]") {
   CHECK(offers(with, "sound_microphone"));
 }
 
+TEST_CASE("A host that cannot import opens no dialog", "[desktop][settings]") {
+  DesktopController controller;
+  controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::Settings});
+  CHECK(controller.dispatch(UiAction::ImportVisuals) == HostRequest::ImportVisuals);
+
+  const std::uint64_t before = controller.revision();
+  controller.set_import_supported(false);
+  CHECK(controller.revision() > before);
+  CHECK(controller.dispatch(UiAction::ImportVisuals) == HostRequest::None);
+}
+
 TEST_CASE("Listening to marks and names the capture the host reports", "[desktop][audio]") {
   DesktopController controller;
   controller.set_input_mode(ui::InputMode::Touch);

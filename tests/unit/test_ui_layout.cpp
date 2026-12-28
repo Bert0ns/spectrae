@@ -98,7 +98,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 68);
+  REQUIRE(scenes.size() == 70);
   REQUIRE(viewports.size() == 9);
 
   for (const SceneSpec& scene : scenes) {
@@ -2334,6 +2334,16 @@ TEST_CASE("Settings rows with nothing to act on say why and have no button",
       CHECK(none_hidden.has_value() == vp.is_tv);
       CHECK((!vp.is_tv || none_hidden->label == "None hidden"));
       CHECK(ui::lint_layout(nothing).passed());
+
+      CHECK(widget(nothing, "settings_add_visuals").has_value());
+      CHECK(widget(nothing, "settings_add_visuals_subtitle")->label == ".milk files or a .zip");
+
+      state.import_supported = false;
+      const LayoutResult no_import = controls_on(vp, state);
+      CHECK_FALSE(widget(no_import, "settings_add_visuals").has_value());
+      CHECK(widget(no_import, "settings_add_visuals_subtitle")->label == "Works only with OpenGL");
+      CHECK(ui::lint_layout(no_import).passed());
+      state.import_supported = true;
 
       state.liked_count = 1; // Only Spectrum bars.
       const LayoutResult built_in = controls_on(vp, state);

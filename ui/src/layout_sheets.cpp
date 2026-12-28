@@ -1616,7 +1616,9 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
 
     push_section("settings_section_visuals", f.tr(words::kYourVisuals));
     push_button_row("settings_add_visuals", f.tr(words::kAddVisuals),
-                    std::string(f.tr(words::kAddVisualsAbout)), f.tr(words::kAdd));
+                    std::string(f.tr(state.import_supported ? words::kAddVisualsAbout
+                                                            : words::kAddVisualsNoOpenGl)),
+                    state.import_supported ? f.tr(words::kAdd) : "");
     push_divider();
     const bool can_export = state.exportable_count > 0U;
     push_button_row("settings_export_liked", f.tr(words::kExportLiked),

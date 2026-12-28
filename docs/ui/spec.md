@@ -356,7 +356,7 @@ For 8 seconds after each start, or until the first key, after the first-run scre
 | Playback | What plays next | Change: opens the mood sheet | Everything, every 20 s |
 | | Skip flashing visuals | Switch; `Leaves out most fast, strobing ones` | Off |
 | | Keep the screen clean | Switch | Off |
-| Your visuals | Add visuals | `.milk` files or a `.zip` | |
+| Your visuals | Add visuals | `.milk` files or a `.zip`. No button in a desktop window without OpenGL: `Works only with OpenGL` | |
 | | Export liked | One `.zip`. No button while there is nothing to export: `Nothing liked yet`, or `Built-in visuals have no file` | |
 | | Hidden visuals | TV only, where the Library has no chips. Restore all, with a count; offers Undo. No button at `None hidden` | |
 | Advanced | Performance readout | Switch: `120 fps, scale 1.00, system sound` at the top left | Off |

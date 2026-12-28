@@ -633,6 +633,16 @@ std::vector<SceneSpec> default_scenes() {
           .dpad_sequence = {},
       },
       SceneSpec{
+          .id = "settings_no_import",
+          .description = "Settings without OpenGL: Add visuals says why it has no button",
+          .state = UiState{.screen = UiScreen::Settings,
+                           .import_supported = false,
+                           .settings_scroll_offset = 100000.0F,
+                           .app_info = app_info,
+                           .focused_id = "settings_about"},
+          .dpad_sequence = {},
+      },
+      SceneSpec{
           .id = "focus_bass_slider",
           .description = "Settings: the bass slider focused",
           .state = UiState{.screen = UiScreen::Settings,
@@ -656,7 +666,7 @@ std::vector<SceneSpec> default_scenes() {
     }
   }
   // The screens with the most words again in Italian, whose texts are about a quarter longer.
-  constexpr std::array<std::string_view, 12> kItalian{
+  constexpr std::array<std::string_view, 13> kItalian{
       "controls",
       "hide_focused",
       "library_first_page",
@@ -664,6 +674,7 @@ std::vector<SceneSpec> default_scenes() {
       "mood_calm_custom_pace",
       "settings_top",
       "settings_scrolled",
+      "settings_no_import",
       "about",
       "sound_source",
       "first_run",
