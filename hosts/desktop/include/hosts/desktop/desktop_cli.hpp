@@ -63,8 +63,9 @@ inline constexpr std::uint32_t kMaxDimension = 16384;
 inline constexpr std::uint32_t kDefaultWindowWidth = 1280;
 inline constexpr std::uint32_t kDefaultWindowHeight = 720;
 
-// A screensaver quits when the pointer moves this far, in logical pixels, from where it was first
-// seen. Smaller moves are the jitter of a mouse on a desk, or the motion event a new window gets.
+// A screensaver quits when the pointer moves this far, in SDL window coordinates, from where it was
+// first seen. Smaller moves are the jitter of a mouse on a desk, or the motion event a new window
+// gets.
 inline constexpr float kScreensaverMotionQuitPx = 8.0F;
 
 // Decides when a screensaver quits on pointer motion.
@@ -81,6 +82,11 @@ public:
     const float dx = x - x0_;
     const float dy = y - y0_;
     return dx * dx + dy * dy >= kScreensaverMotionQuitPx * kScreensaverMotionQuitPx;
+  }
+
+  // The next position becomes the new anchor.
+  void reset() noexcept {
+    anchored_ = false;
   }
 
 private:

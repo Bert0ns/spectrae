@@ -2401,6 +2401,8 @@ TEST_CASE("desktop CLI screensaver modes", "[desktop][cli]") {
     CHECK_FALSE(settings.options->fullscreen);
   }
   CHECK_FALSE(parse({"/p"}).options);
+  CHECK_FALSE(parse({"/p:"}).options);
+  CHECK_FALSE(parse({"/c:"}).options);
   CHECK_FALSE(parse({"/s:1"}).options);
   CHECK_FALSE(parse({"/x"}).options);
   CHECK_FALSE(parse({"/screensaver"}).options);
@@ -2414,6 +2416,11 @@ TEST_CASE("a screensaver ignores the first pointer position and small moves", "[
   CHECK_FALSE(motion.moved(496.0F, 297.0F));
   CHECK(motion.moved(508.0F, 300.0F));
   CHECK(motion.moved(500.0F, 290.0F));
+
+  motion.reset(); // The window grew: the same pointer has new coordinates.
+  CHECK_FALSE(motion.moved(820.0F, 480.0F));
+  CHECK_FALSE(motion.moved(823.0F, 480.0F));
+  CHECK(motion.moved(830.0F, 480.0F));
 }
 
 TEST_CASE("selftest report evaluation and JSON", "[desktop]") {

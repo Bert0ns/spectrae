@@ -449,6 +449,15 @@ private:
       return true;
     case SDL_EVENT_MOUSE_MOTION:
       return motion_.moved(event.motion.x, event.motion.y);
+    // Motion is relative to the window: when it moves or grows into full screen, a still pointer
+    // gets new coordinates.
+    case SDL_EVENT_WINDOW_MOVED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+      motion_.reset();
+      return false;
     default:
       return false;
     }
@@ -850,7 +859,9 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
         pipeline->session->tick({0, size.width, size.height});
       }
       SDL_RenderClear(renderer);
-      SDL_RenderTexture(renderer, background, nullptr, nullptr);
+      if (!options.screensaver) { // A still pattern for hours would burn into some screens.
+        SDL_RenderTexture(renderer, background, nullptr, nullptr);
+      }
       if (controller.state().has_content() && !options.screensaver) {
         if (overlay.refresh(controller.state(), controller.viewport(), controller.revision(),
                             controller.input_mode())) {
@@ -903,7 +914,7 @@ int run_window(const DesktopCliOptions& options) {
     report_fatal(engine_error);
     return 2;
   }
-  SdlSession sdl;
+  SdlSession sdl(options.screensaver);
   if (!sdl.ok) {
     return fail("SDL_Init(VIDEO)");
   }
