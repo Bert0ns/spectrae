@@ -84,7 +84,7 @@ jobs:
           key: ci-linux
           max-size: 300M
           # Pull requests read the objects of master and store none of their own.
-          save: true
+          save: ${{ github.ref == 'refs/heads/master' }}
       - name: Verify toolchain
         run: ./x doctor
       - name: Run local check gate
@@ -144,7 +144,7 @@ jobs:
           key: ci-windows
           max-size: 300M
           # Pull requests read the objects of master and store none of their own.
-          save: true
+          save: ${{ github.ref == 'refs/heads/master' }}
       - name: Run C++20 build and check gate on Windows
         shell: pwsh
         run: |
@@ -219,7 +219,7 @@ jobs:
           key: ci-android
           max-size: 300M
           # Pull requests read the objects of master and store none of their own.
-          save: true
+          save: ${{ github.ref == 'refs/heads/master' }}
       # Google's Maven repository sometimes does not answer, so try a second time.
       - name: Build and check the debug APK
         run: ./x android || { sleep 30; ./x android; }

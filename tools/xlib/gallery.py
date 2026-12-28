@@ -17,6 +17,7 @@ def run_gallery(
     ensure_build: bool = True,
     out_dir: Path | None = None,
     system_name: str | None = None,
+    lint_only: bool = False,
 ) -> tuple[int, dict[str, Any], list[str]]:
     sys_name = system_name if system_name is not None else platform.system()
     build_dir, config = build.load_preset_info(preset)
@@ -59,7 +60,9 @@ def run_gallery(
             ],
         )
 
-    gallery_out_dir = out_dir if out_dir is not None else (common.OUT_DIR / "gallery")
+    # Apart from the pictures, so a manifest never describes those of an earlier run.
+    default_out_dir = common.OUT_DIR / ("gallery_lint" if lint_only else "gallery")
+    gallery_out_dir = out_dir if out_dir is not None else default_out_dir
     manifest_path = gallery_out_dir / "manifest.json"
     if manifest_path.is_file():
         manifest_path.unlink()
@@ -71,6 +74,7 @@ def run_gallery(
         common.rel_path(gallery_out_dir),
         "--jobs",
         str(procutil.default_jobs()),
+        *(["--lint-only"] if lint_only else []),
     ]
     proc = subprocess.run(
         cmd,
@@ -119,7 +123,7 @@ def run_gallery(
 
     lines = [
         f"gallery: {status} ({summary})",
-        f"contact_sheet: {contact_sheet}",
+        f"contact_sheet: {contact_sheet or 'none, ./x gallery draws the pictures'}",
         f"manifest: {common.rel_path(manifest_path)}",
         f"report: {common.rel_path(report_path)}",
         f"log: {common.rel_path(log_path)}",

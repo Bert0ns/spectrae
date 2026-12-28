@@ -34,6 +34,7 @@ namespace ui = spectrae::ui;
 struct CliOptions {
   std::filesystem::path out_dir = "out/gallery";
   unsigned jobs = 1;
+  bool lint_only = false; // Writes the manifest with the lints, and no picture.
 };
 
 struct GalleryEntry {
@@ -52,6 +53,8 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
         throw std::invalid_argument("missing value for --out-dir");
       }
       opts.out_dir = argv[++i];
+    } else if (arg == "--lint-only") {
+      opts.lint_only = true;
     } else if (arg == "--jobs") {
       const std::string_view value = i + 1 < argc ? argv[++i] : "";
       const auto [end, error] =
@@ -60,7 +63,7 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
         throw std::invalid_argument("--jobs needs a number above 0");
       }
     } else if (arg == "--help" || arg == "-h") {
-      std::cout << "Usage: spectrae_gallery [--out-dir DIR] [--jobs N]\n";
+      std::cout << "Usage: spectrae_gallery [--out-dir DIR] [--jobs N] [--lint-only]\n";
       return false;
     } else {
       throw std::invalid_argument("unknown argument: " + std::string(arg));
@@ -520,8 +523,10 @@ int main(int argc, char** argv) {
     const std::vector<ui::Viewport> viewports = ui::default_viewports();
     GalleryImageProvider gallery_images;
     std::vector<ui::RgbaImage> backgrounds;
-    for (const ui::Viewport& vp : viewports) {
-      backgrounds.push_back(ui::make_test_pattern(vp.width, vp.height));
+    if (!opts.lint_only) {
+      for (const ui::Viewport& vp : viewports) {
+        backgrounds.push_back(ui::make_test_pattern(vp.width, vp.height));
+      }
     }
     std::vector<GalleryEntry> entries(scenes.size() * viewports.size());
 
@@ -532,6 +537,15 @@ int main(int argc, char** argv) {
       const std::vector<ui::SceneSpec> own_scenes = ui::default_scenes();
       for (std::size_t i = next++; i < entries.size(); i = next++) {
         const std::size_t v = i % viewports.size();
+        if (opts.lint_only) {
+          const ui::SceneSpec& scene = own_scenes[i / viewports.size()];
+          entries[i] = GalleryEntry{.scene = scene,
+                                    .viewport = viewports[v],
+                                    .eval = ui::evaluate_scene(scene, viewports[v]),
+                                    .image_path = {},
+                                    .thumbnail = {}};
+          continue;
+        }
         entries[i] = render_entry(own_scenes[i / viewports.size()], viewports[v], backgrounds[v],
                                   gallery_images, opts.out_dir);
       }
@@ -549,10 +563,13 @@ int main(int argc, char** argv) {
       total_violations += entry.eval.lint.violations.size();
     }
 
-    const ui::RgbaImage sheet = build_contact_sheet(scenes, viewports, entries);
-    const std::filesystem::path sheet_path = opts.out_dir / "contact_sheet.png";
-    if (!write_png_file(sheet_path, to_image_buffer(sheet))) {
-      throw std::runtime_error("failed to write contact sheet PNG: " + sheet_path.string());
+    std::filesystem::path sheet_path; // Empty without pictures.
+    if (!opts.lint_only) {
+      sheet_path = opts.out_dir / "contact_sheet.png";
+      const ui::RgbaImage sheet = build_contact_sheet(scenes, viewports, entries);
+      if (!write_png_file(sheet_path, to_image_buffer(sheet))) {
+        throw std::runtime_error("failed to write contact sheet PNG: " + sheet_path.string());
+      }
     }
 
     const std::filesystem::path manifest_path = opts.out_dir / "manifest.json";

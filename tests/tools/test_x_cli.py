@@ -450,6 +450,41 @@ class XCliTest(unittest.TestCase):
             self.assertLessEqual(len(lines), 10)
             self.assertIn("gallery: ok", lines[0])
 
+    def test_run_gallery_lint_only_leaves_the_pictures_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp) / "build"
+            gallery_bin = build_dir / "tools" / "spectrae_gallery"
+            gallery_bin.parent.mkdir(parents=True)
+            gallery_bin.write_text("", encoding="utf-8")
+            out_dir = Path(tmp) / "out"
+            pictures = out_dir / "gallery" / "manifest.json"
+            pictures.parent.mkdir(parents=True)
+            pictures.write_text("pictures", encoding="utf-8")
+            recorded_cmd: list[str] = []
+
+            def fake_run(cmd, **_kwargs):
+                recorded_cmd.extend(cmd)
+                manifest = out_dir / "gallery_lint" / "manifest.json"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(
+                    '{"status": "ok", "entry_count": 15, "contact_sheet": ""}', encoding="utf-8"
+                )
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok\n")
+
+            with (
+                mock.patch.object(common, "OUT_DIR", out_dir),
+                mock.patch.object(build, "load_preset_info", return_value=(build_dir, None)),
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+            ):
+                rc, _payload, lines = gallery.run_gallery(
+                    "linux-debug", system_name="Linux", lint_only=True
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(recorded_cmd[-1], "--lint-only")
+            self.assertIn("contact_sheet: none", lines[1])
+            self.assertEqual(pictures.read_text(encoding="utf-8"), "pictures")
+
     def test_run_gallery_ignores_stale_manifest_when_binary_fails_without_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

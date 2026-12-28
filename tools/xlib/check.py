@@ -60,8 +60,10 @@ def cmd_check(_args: argparse.Namespace) -> int:
             react_run = pool.submit(react.run_react, preset, ensure_build=False)
             test_rc, test_payload, test_lines = test.run_test(preset, None)
             react_rc, react_payload, react_lines = react_run.result()
+            # Only the lints: nothing here compares the pictures, and the rendering tests already
+            # draw every scene.
             gallery_rc, gallery_payload, gallery_lines = gallery.run_gallery(
-                preset, ensure_build=False
+                preset, ensure_build=False, lint_only=True
             )
             add("test", test_payload["status"], test_payload["summary"])
             add("react", react_payload["status"], react_payload["summary"])
