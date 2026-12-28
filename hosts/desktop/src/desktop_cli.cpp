@@ -31,6 +31,31 @@ std::filesystem::path settings_path(const DesktopCliOptions& options,
   return preferences_path(options, manifest).parent_path() / "settings.json";
 }
 
+namespace {
+
+// Windows starts a screensaver with /s, /p HWND, /p:HWND, /c, or /c:HWND, in either case and with
+// - or /. Returns the letter, lower case, and whether a :value followed it.
+std::optional<char> screensaver_switch(std::string_view arg, bool& has_value) {
+  if (arg.size() < 2 || (arg[0] != '/' && arg[0] != '-')) {
+    return std::nullopt;
+  }
+  const char letter = static_cast<char>(arg[1] | 0x20); // ASCII lower case.
+  if (letter != 's' && letter != 'p' && letter != 'c') {
+    return std::nullopt;
+  }
+  if (arg.size() == 2) {
+    has_value = false;
+    return letter;
+  }
+  if (arg[2] == ':' && arg.size() > 3) {
+    has_value = true;
+    return letter;
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
 std::string_view engine_choice_name(EngineChoice choice) {
   switch (choice) {
   case EngineChoice::Auto:
@@ -46,7 +71,8 @@ std::string_view engine_choice_name(EngineChoice choice) {
 }
 
 std::string usage_text() {
-  return "usage: spectrae_desktop [--windowed|--fullscreen] [--width W] [--height H]\n"
+  return "usage: spectrae_desktop [--windowed|--fullscreen|--screensaver] [--width W] [--height "
+         "H]\n"
          "                        [--engine auto|native|projectm|none] [--audio live|synthetic|"
          "PATH.wav]\n"
          "                        [--manifest PATH] [--prefs PATH] [--presets-dir DIR]\n"
@@ -54,6 +80,7 @@ std::string usage_text() {
          "       spectrae_desktop --selftest [--frames N] [--width W] [--height H] [--out PATH]\n"
          "                        [--screenshot PATH.png] [--engine ...] [--audio ...]\n"
          "                        [--manifest PATH]\n"
+         "       spectrae_desktop /s | /p HWND | /c   (as a Windows screensaver, Spectrae.scr)\n"
          "\n"
          "keys: F/F11 fullscreen, H toggle overlay, Space/Tab/click show overlay,\n"
          "      Tab moves the focus, Enter/Space press it, Right/N next, Left/P previous,\n"
@@ -86,10 +113,28 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
       return true;
     };
 
-    if (arg == "-h" || arg == "--help") {
+    bool switch_value = false;
+    if (const std::optional<char> letter = screensaver_switch(arg, switch_value)) {
+      if (*letter == 's') {
+        if (switch_value) {
+          return fail(std::format("unknown argument: {}", arg));
+        }
+        opts.screensaver = true;
+      } else if (*letter == 'p') {
+        // The window handle to draw the preview into: given, but not used yet.
+        if (!switch_value && !value()) {
+          return fail("/p needs a window handle");
+        }
+        opts.screensaver_preview = true;
+      } else {
+        opts.fullscreen = false; // Settings: the app in a window.
+      }
+    } else if (arg == "-h" || arg == "--help") {
       opts.show_help = true;
     } else if (arg == "--selftest") {
       opts.selftest = true;
+    } else if (arg == "--screensaver") {
+      opts.screensaver = true;
     } else if (arg == "--windowed") {
       opts.fullscreen = false;
     } else if (arg == "--fullscreen") {
@@ -154,6 +199,12 @@ CliParseResult parse_cli(std::span<const std::string_view> args) {
 
   if ((opts.prefs || opts.presets_dir) && !opts.manifest) {
     return fail("--prefs and --presets-dir need --manifest");
+  }
+  if (opts.screensaver && opts.selftest) {
+    return fail("--screensaver does not go with --selftest");
+  }
+  if (opts.screensaver) {
+    opts.fullscreen = true;
   }
   return CliParseResult{opts, {}};
 }

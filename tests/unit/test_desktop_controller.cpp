@@ -2373,6 +2373,56 @@ TEST_CASE("desktop CLI rejects malformed and out-of-range values", "[desktop][cl
   CHECK_FALSE(hosts::desktop::parse_bounded_u32("17", 16, 16));
 }
 
+TEST_CASE("desktop CLI screensaver modes", "[desktop][cli]") {
+  const auto defaults = parse({});
+  REQUIRE(defaults.options);
+  CHECK_FALSE(defaults.options->screensaver);
+  CHECK_FALSE(defaults.options->screensaver_preview);
+
+  for (const std::string_view arg : {"--screensaver", "/s", "/S", "-s"}) {
+    INFO("arg: " << arg);
+    const auto saver = parse({"--windowed", arg});
+    REQUIRE(saver.options);
+    CHECK(saver.options->screensaver);
+    CHECK(saver.options->fullscreen);
+  }
+  for (const auto& args :
+       {std::vector<std::string_view>{"/p", "1234"}, std::vector<std::string_view>{"/P:1234"}}) {
+    const hosts::desktop::CliParseResult preview = hosts::desktop::parse_cli(args);
+    REQUIRE(preview.options);
+    CHECK(preview.options->screensaver_preview);
+    CHECK_FALSE(preview.options->screensaver);
+  }
+  for (const std::string_view arg : {"/c", "/C:1234", "-c"}) {
+    INFO("arg: " << arg);
+    const auto settings = parse({arg});
+    REQUIRE(settings.options);
+    CHECK_FALSE(settings.options->screensaver);
+    CHECK_FALSE(settings.options->fullscreen);
+  }
+  CHECK_FALSE(parse({"/p"}).options);
+  CHECK_FALSE(parse({"/p:"}).options);
+  CHECK_FALSE(parse({"/c:"}).options);
+  CHECK_FALSE(parse({"/s:1"}).options);
+  CHECK_FALSE(parse({"/x"}).options);
+  CHECK_FALSE(parse({"/screensaver"}).options);
+  CHECK_FALSE(parse({"--screensaver", "--selftest"}).options);
+}
+
+TEST_CASE("a screensaver ignores the first pointer position and small moves", "[desktop]") {
+  hosts::desktop::ScreensaverMotion motion;
+  CHECK_FALSE(motion.moved(500.0F, 300.0F));
+  CHECK_FALSE(motion.moved(504.0F, 303.0F));
+  CHECK_FALSE(motion.moved(496.0F, 297.0F));
+  CHECK(motion.moved(508.0F, 300.0F));
+  CHECK(motion.moved(500.0F, 290.0F));
+
+  motion.reset(); // The window grew: the same pointer has new coordinates.
+  CHECK_FALSE(motion.moved(820.0F, 480.0F));
+  CHECK_FALSE(motion.moved(823.0F, 480.0F));
+  CHECK(motion.moved(830.0F, 480.0F));
+}
+
 TEST_CASE("selftest report evaluation and JSON", "[desktop]") {
   using hosts::desktop::SelftestReport;
   const hosts::desktop::FramePercentiles p =

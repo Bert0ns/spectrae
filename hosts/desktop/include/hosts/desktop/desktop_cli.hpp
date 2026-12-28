@@ -46,6 +46,10 @@ struct DesktopCliOptions {
   // One or more .milk files or .zip archives to import on startup (for headless/CLI testing).
   std::vector<std::filesystem::path> import_paths;
   bool fullscreen = true;
+  // --screensaver or Windows /s: full screen, no controls, and the first input quits.
+  bool screensaver = false;
+  // Windows /p HWND: the preview in Screen Saver Settings. The host draws nothing and exits.
+  bool screensaver_preview = false;
 };
 
 struct CliParseResult {
@@ -58,6 +62,38 @@ inline constexpr std::uint32_t kMinDimension = 16;
 inline constexpr std::uint32_t kMaxDimension = 16384;
 inline constexpr std::uint32_t kDefaultWindowWidth = 1280;
 inline constexpr std::uint32_t kDefaultWindowHeight = 720;
+
+// A screensaver quits when the pointer moves this far, in SDL window coordinates, from where it was
+// first seen. Smaller moves are the jitter of a mouse on a desk, or the motion event a new window
+// gets.
+inline constexpr float kScreensaverMotionQuitPx = 8.0F;
+
+// Decides when a screensaver quits on pointer motion.
+class ScreensaverMotion {
+public:
+  // Returns true when the pointer is far enough from its first position to quit.
+  [[nodiscard]] bool moved(float x, float y) noexcept {
+    if (!anchored_) {
+      anchored_ = true;
+      x0_ = x;
+      y0_ = y;
+      return false;
+    }
+    const float dx = x - x0_;
+    const float dy = y - y0_;
+    return dx * dx + dy * dy >= kScreensaverMotionQuitPx * kScreensaverMotionQuitPx;
+  }
+
+  // The next position becomes the new anchor.
+  void reset() noexcept {
+    anchored_ = false;
+  }
+
+private:
+  bool anchored_ = false;
+  float x0_ = 0.0F;
+  float y0_ = 0.0F;
+};
 
 [[nodiscard]] inline std::uint32_t effective_window_width(const DesktopCliOptions& options) {
   return options.width_given ? options.width : kDefaultWindowWidth;

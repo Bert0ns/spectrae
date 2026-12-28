@@ -228,6 +228,9 @@ public:
   bool pump() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+      if (options_.screensaver && quits_screensaver(event)) {
+        return false;
+      }
       HostRequest request = HostRequest::None;
       switch (event.type) {
       case SDL_EVENT_QUIT:
@@ -400,7 +403,8 @@ public:
                                           .insets = size.insets});
     const ui::UiState& state = controller_.state();
     const bool show_cursor =
-        state.overlay_visible() || ui::offers_undo(state.message) || !state.fullscreen;
+        !options_.screensaver &&
+        (state.overlay_visible() || ui::offers_undo(state.message) || !state.fullscreen);
     if (show_cursor != cursor_visible_) {
       if (show_cursor) {
         SDL_ShowCursor();
@@ -436,6 +440,29 @@ public:
   }
 
 private:
+  // Any key, button, or wheel, or a real move of the pointer.
+  bool quits_screensaver(const SDL_Event& event) {
+    switch (event.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+      return true;
+    case SDL_EVENT_MOUSE_MOTION:
+      return motion_.moved(event.motion.x, event.motion.y);
+    // Motion is relative to the window: when it moves or grows into full screen, a still pointer
+    // gets new coordinates.
+    case SDL_EVENT_WINDOW_MOVED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+      motion_.reset();
+      return false;
+    default:
+      return false;
+    }
+  }
+
   // 0 when unknown.
   [[nodiscard]] double refresh_hz() const {
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
@@ -453,6 +480,7 @@ private:
   DemoAudioSource* demo_audio_ = nullptr;
   std::string live_audio_label_;
   bool dragging_slider_ = false;
+  ScreensaverMotion motion_;
   std::chrono::steady_clock::time_point last_frame_ = std::chrono::steady_clock::now();
   double last_dt_ = 0.0;
   double smoothed_fps_ = 60.0;
@@ -593,11 +621,11 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
 #ifdef _WIN32
     controller.set_media_control(&media);
 #endif
-    if (!options.selftest && !options.frames_given) {
+    if (!options.selftest && !options.frames_given && !options.screensaver) {
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
     }
-    if (!initial_status.empty()) {
+    if (!initial_status.empty() && !options.screensaver) {
       controller.show_status_message(std::move(initial_status));
     }
     DemoAudioSource demo_audio(audio.source.get());
@@ -708,7 +736,8 @@ int run_window_gl(const DesktopCliOptions& options, EngineKind kind, AudioSetup&
       }
       GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,
                          size.height);
-      if (state.has_content()) {
+      // A screensaver shows the visual alone: whatever the controller has to say waits.
+      if (state.has_content() && !options.screensaver) {
         overlay.render_overlay(state, controller.viewport(), controller.input_mode());
       }
       gpu_timer.end();
@@ -791,11 +820,11 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
 #ifdef _WIN32
     controller.set_media_control(&media);
 #endif
-    if (!options.selftest && !options.frames_given) {
+    if (!options.selftest && !options.frames_given && !options.screensaver) {
       controller.show_first_run_if_needed();
       controller.set_no_sound_enabled(true);
     }
-    if (!initial_status.empty()) {
+    if (!initial_status.empty() && !options.screensaver) {
       controller.show_status_message(std::move(initial_status));
     }
     DemoAudioSource demo_audio(audio.source.get());
@@ -830,8 +859,10 @@ int run_window_software(const DesktopCliOptions& options, AudioSetup& audio, Set
         pipeline->session->tick({0, size.width, size.height});
       }
       SDL_RenderClear(renderer);
-      SDL_RenderTexture(renderer, background, nullptr, nullptr);
-      if (controller.state().has_content()) {
+      if (!options.screensaver) { // A still pattern for hours would burn into some screens.
+        SDL_RenderTexture(renderer, background, nullptr, nullptr);
+      }
+      if (controller.state().has_content() && !options.screensaver) {
         if (overlay.refresh(controller.state(), controller.viewport(), controller.revision(),
                             controller.input_mode())) {
           replace_texture(overlay_texture, overlay.image(), SDL_BLENDMODE_BLEND_PREMULTIPLIED);
@@ -883,7 +914,7 @@ int run_window(const DesktopCliOptions& options) {
     report_fatal(engine_error);
     return 2;
   }
-  SdlSession sdl;
+  SdlSession sdl(options.screensaver);
   if (!sdl.ok) {
     return fail("SDL_Init(VIDEO)");
   }
@@ -929,6 +960,9 @@ int main(int argc, char** argv) {
   if (parsed.options->show_help) {
     std::cout << usage_text();
     return 0;
+  }
+  if (parsed.options->screensaver_preview) {
+    return 0; // Screen Saver Settings shows its own picture in the preview.
   }
   if (parsed.options->selftest) {
     if (!parsed.options->import_paths.empty()) {
