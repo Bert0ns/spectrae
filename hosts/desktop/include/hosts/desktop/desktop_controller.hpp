@@ -217,6 +217,12 @@ public:
   [[nodiscard]] ui::InputMode input_mode() const {
     return input_mode_;
   }
+  // Whether a host with a mouse shows its cursor: in full screen only with the controls, with an
+  // Undo offered, or for 2 seconds after the pointer moved.
+  [[nodiscard]] bool cursor_visible() const {
+    return !state_.fullscreen || state_.overlay_visible() || ui::offers_undo(state_.message) ||
+           pointer_awake_left_ > 0.0;
+  }
   // True while an opaque full-screen screen hides the visual, so not while it is still coming in.
   // The host then calls Session::tick_covered() and measures no frame cost.
   [[nodiscard]] bool visual_covered() const {
@@ -295,6 +301,7 @@ private:
   std::uint64_t message_serial_ = 0;
   double message_left_ = 0.0;
   double heart_left_ = 0.0;
+  double pointer_awake_left_ = 0.0;       // Since the last move, for cursor_visible().
   std::string undo_id_;                   // The visual Undo brings back.
   std::vector<std::string> restored_ids_; // What Undo of Restore all hides again.
   // The slide and fade of one surface.

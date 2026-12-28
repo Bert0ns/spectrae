@@ -331,8 +331,7 @@ public:
     return true;
   }
 
-  // Advances overlay timing, updates the viewport, and shows the cursor only with something to
-  // click.
+  // Advances overlay timing, updates the viewport, and shows or hides the cursor.
   WindowSize begin_frame() {
     const auto now = std::chrono::steady_clock::now();
     const double dt = std::clamp(std::chrono::duration<double>(now - last_frame_).count(), 0.0,
@@ -362,10 +361,7 @@ public:
                                           .height = size.height,
                                           .density_scale = size.density,
                                           .insets = size.insets});
-    const ui::UiState& state = controller_.state();
-    const bool show_cursor =
-        !options_.screensaver &&
-        (state.overlay_visible() || ui::offers_undo(state.message) || !state.fullscreen);
+    const bool show_cursor = !options_.screensaver && controller_.cursor_visible();
     if (show_cursor != cursor_visible_) {
       if (show_cursor) {
         SDL_ShowCursor();

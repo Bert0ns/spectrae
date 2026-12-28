@@ -320,6 +320,44 @@ TEST_CASE("the controls hide after 5 seconds, 8 on TV", "[desktop][overlay]") {
   CHECK(controller.state().screen == UiScreen::None);
 }
 
+TEST_CASE("in full screen a mouse move shows the cursor for 2 seconds", "[desktop][overlay]") {
+  DesktopController controller;
+  CHECK_FALSE(controller.cursor_visible());
+
+  controller.handle_pointer_motion(1.0F, 1.0F);
+  CHECK(controller.cursor_visible());
+  CHECK_FALSE(controller.state().overlay_visible());
+
+  controller.tick(1.5);
+  controller.handle_pointer_motion(2.0F, 2.0F); // Counts again from the last movement.
+  controller.tick(1.5);
+  CHECK(controller.cursor_visible());
+  controller.tick(0.5);
+  CHECK_FALSE(controller.cursor_visible());
+}
+
+TEST_CASE("the cursor stays with the controls, an Undo, and out of full screen",
+          "[desktop][overlay]") {
+  Rig rig;
+  DesktopController& controller = rig.controller;
+  controller.handle_key(Key::Tab);
+  controller.tick(
+      3.0); // Longer than a mouse move keeps the cursor, shorter than the controls stay.
+  REQUIRE(controller.state().screen == UiScreen::Controls);
+  CHECK(controller.cursor_visible());
+
+  controller.handle_key(Key::Escape);
+  CHECK_FALSE(controller.cursor_visible());
+  controller.handle_key(Key::B);
+  REQUIRE(ui::offers_undo(controller.state().message));
+  controller.tick(3.0);
+  CHECK(controller.cursor_visible());
+
+  controller.set_fullscreen(false);
+  controller.tick(60.0);
+  CHECK(controller.cursor_visible());
+}
+
 TEST_CASE("an open sheet stays, pauses the schedule, and restarts auto-hide on closing",
           "[desktop][overlay]") {
   for (const UiScreen sheet : kSheets) {
