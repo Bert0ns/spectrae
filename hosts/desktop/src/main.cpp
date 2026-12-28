@@ -901,6 +901,7 @@ std::string run_cli_imports(const DesktopCliOptions& options) {
 } // namespace
 
 int run_window(const DesktopCliOptions& options) {
+  adopt_packaged_data(options); // Before --import creates imported/ there.
   std::string initial_status = run_cli_imports(options);
   AudioSetup audio = make_audio(options);
   if (!audio.error.empty()) {
@@ -965,15 +966,7 @@ int main(int argc, char** argv) {
     return 0; // Screen Saver Settings shows its own picture in the preview.
   }
   if (parsed.options->selftest) {
-    if (!parsed.options->import_paths.empty()) {
-      const std::filesystem::path imported_dir = resolve_imported_dir(*parsed.options);
-      if (!imported_dir.empty()) {
-        const auto res = spectrae::adapters::preset_manifest::import_preset_paths(
-            imported_dir, parsed.options->import_paths);
-        std::cout << "spectrae_desktop: " << import_message(res, spectrae::ui::Language::English)
-                  << "\n";
-      }
-    }
+    run_cli_imports(*parsed.options);
     return run_selftest(*parsed.options);
   }
   try {

@@ -52,10 +52,14 @@ struct Pipeline {
   }
 };
 
-// The settings file beside preferences.json, or null when the presets have no manifest (the
-// fixtures of a source build), where likes are not stored either.
+// The settings file beside preferences.json, or null when nothing is stored (a source build playing
+// the fixtures).
 [[nodiscard]] std::unique_ptr<ports::ISettingsStore>
 make_settings_store(const DesktopCliOptions& options);
+
+// Earlier releases kept the user's data next to the executable: copies it to the user's folder,
+// when this run stores there. Call it before anything reads or writes that folder.
+void adopt_packaged_data(const DesktopCliOptions& options);
 
 // The version and license texts for About: from licenses/ next to the executable (releases, and the
 // Windows build), else from the source tree.

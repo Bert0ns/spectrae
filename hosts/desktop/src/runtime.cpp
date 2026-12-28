@@ -7,6 +7,7 @@
 #include "hosts/desktop/background_images.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
+#include "hosts/desktop/user_data.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/engine_native/native_shader_engine.hpp"
@@ -74,19 +75,23 @@ std::optional<std::filesystem::path> active_manifest(const DesktopCliOptions& op
   return options.manifest ? options.manifest : packaged_manifest();
 }
 
-std::filesystem::path imported_dir_for(const DesktopCliOptions& options,
-                                       const std::optional<std::filesystem::path>& manifest) {
-  if (manifest) {
-    return preferences_path(options, *manifest).parent_path() / "imported";
+// The user's data folder when this run stores there, else empty. Empty too when SDL cannot name it,
+// which leaves the data beside the manifest. SDL creates the folder, hence the check first.
+std::filesystem::path user_dir(const DesktopCliOptions& options) {
+  if (!uses_user_folder(options, packaged_manifest().has_value())) {
+    return {};
   }
-  if (!options.selftest || !options.import_paths.empty()) {
-    if (char* pref = SDL_GetPrefPath("Spectrae", "Spectrae")) {
-      std::filesystem::path dir(std::u8string(reinterpret_cast<const char8_t*>(pref)));
-      SDL_free(pref);
-      return dir / "imported";
-    }
+  char* pref = SDL_GetPrefPath("Spectrae", "Spectrae"); // UTF-8
+  if (pref == nullptr) {
+    return {};
   }
-  return {};
+  const std::filesystem::path dir(std::u8string(reinterpret_cast<const char8_t*>(pref)));
+  SDL_free(pref);
+  return dir;
+}
+
+UserDataPaths data_paths(const DesktopCliOptions& options) {
+  return user_data_paths(options, active_manifest(options), user_dir(options));
 }
 
 std::unique_ptr<ports::IPresetRepository>
@@ -100,35 +105,28 @@ make_repository(EngineKind kind, const DesktopCliOptions& options,
     // The likes and hidden visuals of the same file as with projectM.
     std::filesystem::path stored;
     if (kind == EngineKind::Native && !options.selftest) {
-      if (manifest) {
-        stored = preferences_path(options, *manifest);
-      } else if (const auto imported = imported_dir_for(options, manifest); !imported.empty()) {
-        stored = imported.parent_path() / "preferences.json";
-      }
+      stored = data_paths(options).preferences;
     }
     return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
         nullptr, std::filesystem::path{}, stored, native_builtin_presets());
   }
   std::unique_ptr<ports::IPresetRepository> bundled;
-  std::filesystem::path prefs;
+  const UserDataPaths data = data_paths(options);
   if (!manifest) {
     bundled = std::make_unique<BuiltinPresetRepository>(milk_presets_in(fixture_presets_dir()));
   } else {
     const std::filesystem::path manifest_dir = manifest_dir_of(*manifest);
-    prefs = preferences_path(options, *manifest);
     bundled = std::make_unique<PathResolvingRepository>(
-        std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest, prefs),
+        std::make_unique<adapters::preset_manifest::PresetManifestRepository>(*manifest,
+                                                                              data.preferences),
         options.presets_dir.value_or(manifest_dir));
   }
-  std::filesystem::path imported_dir = imported_dir_for(options, manifest);
+  std::filesystem::path imported_dir = data.imported_dir;
   if (options.selftest && options.import_paths.empty()) {
     imported_dir.clear();
   }
-  if (prefs.empty() && !imported_dir.empty()) {
-    prefs = imported_dir.parent_path() / "preferences.json";
-  }
   return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
-      std::move(bundled), imported_dir, prefs, std::vector{spectrum_bars_preset()});
+      std::move(bundled), imported_dir, data.preferences, std::vector{spectrum_bars_preset()});
 }
 
 std::unique_ptr<ports::IVisualizerEngine>
@@ -155,7 +153,7 @@ make_engine(EngineKind kind, [[maybe_unused]] const DesktopCliOptions& options,
         config.texture_search_paths.push_back(textures.string());
       }
     }
-    const std::filesystem::path imported_dir = imported_dir_for(options, manifest);
+    const std::filesystem::path imported_dir = data_paths(options).imported_dir;
     if (!imported_dir.empty()) {
       config.texture_search_paths.push_back((imported_dir / "textures").string());
     }
@@ -226,17 +224,26 @@ std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error
 }
 
 std::unique_ptr<ports::ISettingsStore> make_settings_store(const DesktopCliOptions& options) {
-  const std::optional<std::filesystem::path> manifest =
-      options.manifest ? options.manifest : packaged_manifest();
-  if (!manifest) {
+  const std::filesystem::path path = data_paths(options).settings;
+  if (path.empty()) {
     return nullptr;
   }
-  return std::make_unique<adapters::settings_json::SettingsJsonStore>(
-      settings_path(options, *manifest));
+  return std::make_unique<adapters::settings_json::SettingsJsonStore>(path);
+}
+
+void adopt_packaged_data(const DesktopCliOptions& options) {
+  const std::filesystem::path to = user_dir(options);
+  if (to.empty()) {
+    return;
+  }
+  const std::filesystem::path from = manifest_dir_of(*packaged_manifest());
+  for (const std::string& name : copy_user_data(from, to)) {
+    std::cerr << "spectrae_desktop: could not copy " << name << " to the user data folder\n";
+  }
 }
 
 std::filesystem::path resolve_imported_dir(const DesktopCliOptions& options) {
-  return imported_dir_for(options, active_manifest(options));
+  return data_paths(options).imported_dir;
 }
 
 std::vector<std::filesystem::path> resolve_texture_dirs(const DesktopCliOptions& options) {
@@ -245,7 +252,7 @@ std::vector<std::filesystem::path> resolve_texture_dirs(const DesktopCliOptions&
   if (manifest) {
     dirs.push_back(options.presets_dir.value_or(manifest_dir_of(*manifest)) / "textures");
   }
-  const std::filesystem::path imported = imported_dir_for(options, manifest);
+  const std::filesystem::path imported = data_paths(options).imported_dir;
   if (!imported.empty()) {
     dirs.push_back(imported / "textures");
   }
@@ -271,7 +278,7 @@ std::shared_ptr<const ui::AppInfo> make_app_info() {
 std::unique_ptr<BackgroundImages> make_thumbnails(const DesktopCliOptions& options) {
   const std::optional<std::filesystem::path> manifest = active_manifest(options);
   std::vector<std::filesystem::path> dirs;
-  const std::filesystem::path imported = imported_dir_for(options, manifest);
+  const std::filesystem::path imported = data_paths(options).imported_dir;
   if (!imported.empty()) {
     dirs.push_back(imported);
   }

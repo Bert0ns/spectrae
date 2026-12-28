@@ -4,7 +4,6 @@
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
-#include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/host_support.hpp"
 #include "ports/i_settings_store.hpp"
 
@@ -158,18 +157,6 @@ TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
   settings.pool = core::PlaybackPool::Liked; // Nothing is liked.
   hosts::desktop::apply_settings(director, settings);
   CHECK(director.pool() == core::PlaybackPool::Wild);
-}
-
-TEST_CASE("settings.json sits next to preferences.json", "[desktop][cli][settings]") {
-  using hosts::desktop::preferences_path;
-  using hosts::desktop::settings_path;
-  hosts::desktop::DesktopCliOptions options;
-  const std::filesystem::path manifest = std::filesystem::path("pack") / "manifest.json";
-  CHECK(preferences_path(options, manifest) == std::filesystem::path("pack") / "preferences.json");
-  CHECK(settings_path(options, manifest) == std::filesystem::path("pack") / "settings.json");
-  CHECK(settings_path(options, "manifest.json") == std::filesystem::path("settings.json"));
-  options.prefs = std::filesystem::path("home") / "likes.json";
-  CHECK(settings_path(options, manifest) == std::filesystem::path("home") / "settings.json");
 }
 
 core::PresetMetadata measured(const std::string& id, float motion, float flashes) {
