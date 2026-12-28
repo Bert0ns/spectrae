@@ -1592,6 +1592,57 @@ TEST_CASE("short viewports spend their height on content", "[ui][layout][lint]")
         widget(narrow, "close")->rect.y + widget(narrow, "close")->rect.h);
 }
 
+TEST_CASE("with a mouse every library chip is in view", "[ui][layout][library]") {
+  UiState state = library_state(numbered_visuals(500, "V"));
+  state.library_chip_scroll_offset = 1000.0F; // Left from a touch strip: nothing scrolls here.
+  const std::array viewports{ui::desktop_viewport(), Viewport{"window", 700, 420, 1.0F, false},
+                             Viewport{"narrow", 420, 800, 1.0F, false}};
+  for (const Viewport& vp : viewports) {
+    for (const ui::Language language : {ui::Language::English, ui::Language::Italian}) {
+      INFO(vp.name << (language == ui::Language::Italian ? " Italian" : " English"));
+      state.language = language;
+      const LayoutResult layout = ui::compute_layout(state, vp, InputMode::Pointer);
+      CHECK(ui::lint_layout(layout).passed());
+      const ui::LibraryScrollInfo& scroll = layout.library_scroll;
+      CHECK(scroll.chips_max_scroll == 0.0F);
+      CHECK(scroll.grid_rect.y >= scroll.chips_rect.y + scroll.chips_rect.h);
+      std::vector<ui::Rect> chips;
+      for (const char* id : {"library_chip_all", "library_chip_liked", "library_chip_calm",
+                             "library_chip_flow", "library_chip_wild", "library_chip_hidden"}) {
+        INFO(id);
+        const ui::Rect chip = widget(layout, id)->rect;
+        CHECK(chip.x >= scroll.chips_rect.x);
+        CHECK(chip.x + chip.w <= scroll.chips_rect.x + scroll.chips_rect.w);
+        CHECK(chip.y >= scroll.chips_rect.y);
+        CHECK(chip.y + chip.h <= scroll.chips_rect.y + scroll.chips_rect.h + 0.01F);
+        for (const ui::Rect& other : chips) {
+          CHECK((chip.y >= other.y + other.h || chip.x >= other.x + other.w));
+        }
+        chips.push_back(chip);
+      }
+      REQUIRE(chips.back().y > chips.front().y);
+
+      // Up and Down go through the rows of chips, between Close and the cards.
+      const std::array<DPadKey, 1> up{DPadKey::Up};
+      const std::array<DPadKey, 1> down{DPadKey::Down};
+      std::string id = "library_chip_all";
+      CHECK(ui::apply_dpad_sequence(layout, id, up) == "close");
+      float y = chips.front().y;
+      while (y < chips.back().y) {
+        id = ui::apply_dpad_sequence(layout, id, down);
+        REQUIRE(id.starts_with("library_chip_"));
+        REQUIRE(widget(layout, id)->rect.y > y);
+        y = widget(layout, id)->rect.y;
+      }
+      const std::string card = ui::apply_dpad_sequence(layout, id, down);
+      CHECK(card == "library_card_0");
+      const std::string back = ui::apply_dpad_sequence(layout, card, up);
+      REQUIRE(back.starts_with("library_chip_"));
+      CHECK(widget(layout, back)->rect.y == y);
+    }
+  }
+}
+
 TEST_CASE("Stay shows the elapsed time, or an outlined button while on", "[ui][layout]") {
   UiState state = ui::default_scenes().front().state;
   const Viewport phone = ui::mobile_viewport();

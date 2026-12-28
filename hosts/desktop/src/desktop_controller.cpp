@@ -1227,10 +1227,14 @@ void DesktopController::scroll_library_to_current() {
     state_.library_scroll_offset = 0.0F;
     return;
   }
+  // As close to the middle as a whole row at the top allows. The playing row still fits below the
+  // rows above it, because they take at most the room that is left beside it.
   const std::size_t row = *pos / scroll.columns;
-  const float row_top = static_cast<float>(row) * scroll.row_stride;
-  const float target = row_top - (scroll.grid_rect.h - scroll.row_height) * 0.5F;
-  state_.library_scroll_offset = std::clamp(target, 0.0F, scroll.max_scroll);
+  const float spare_rows =
+      std::max(0.0F, scroll.grid_rect.h - scroll.row_height) / scroll.row_stride;
+  const std::size_t above = std::min(row, static_cast<std::size_t>(std::lround(spare_rows * 0.5F)));
+  state_.library_scroll_offset =
+      std::min(static_cast<float>(row - above) * scroll.row_stride, scroll.max_scroll);
 }
 
 // The Library opens on the chip of the pool that is playing. A pool whose list is empty (no
@@ -1267,7 +1271,7 @@ void DesktopController::reveal_library_chip(ui::LibraryFilter filter) {
     if (w.id != target_id) {
       continue;
     }
-    // The next chip shows beside it, so that a mouse without a wheel gets to all of them.
+    // The next chip shows beside it, to show that the strip goes on.
     const float peek = std::clamp((scroll.chips_rect.w - w.rect.w) * 0.5F, 0.0F,
                                   kChipPeekDp * viewport_.density_scale);
     const float left = scroll.chips_rect.x + peek;

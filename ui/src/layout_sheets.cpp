@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -912,19 +913,42 @@ Rect layout_library(Frame& f) {
   const float title_w = std::ceil(measure_text(title_style, sheet_title(state), f.text));
   const float inline_x = content_x + title_w + header_gap;
   const float inline_w = content_x + inner_w - f.px(48.0F) - header_gap - inline_x;
-  const bool inline_chips = compact && inline_w >= f.px(kMinInlineChipsWidthDp);
+  // A mouse cannot drag the strip: there the chips wrap below the title instead.
+  const bool wrap_chips = f.pointer();
+  const bool inline_chips = compact && !wrap_chips && inline_w >= f.px(kMinInlineChipsWidthDp);
   const float row_h = std::max(header_h, inline_chips ? chip_h : 0.0F);
   const float header_bottom = sheet.y + pad_top + row_h;
   const float chips_x = inline_chips ? inline_x : content_x;
   const float chips_w = inline_chips ? inline_w : inner_w;
   const float chips_y =
       inline_chips ? sheet.y + pad_top + (row_h - chip_h) * 0.5F : header_bottom + section_gap;
-  const bool show_chips = sheet.y + sheet.h >= chips_y + chip_h;
-  const Rect chips_rect{chips_x, chips_y, chips_w, show_chips ? chip_h : 0.0F};
-  const float chips_max_scroll = show_chips ? std::max(0.0F, chips_content_w - chips_w) : 0.0F;
+  // Where each chip is in the strip before it scrolls.
+  std::array<Rect, kLibraryFilters.size()> chip_rects{};
+  std::array<std::size_t, kLibraryFilters.size()> chip_rows{};
+  std::size_t last_chip_row = 0;
+  float chip_x = chips_x;
+  float chip_y = chips_y;
+  for (std::size_t i = 0; i < chip_rects.size(); ++i) {
+    if (wrap_chips && i > 0U && chip_x + chip_widths[i] > chips_x + chips_w) {
+      chip_x = chips_x;
+      chip_y += chip_h + chip_gap;
+      ++last_chip_row;
+    }
+    chip_rects[i] = {chip_x, chip_y, chip_widths[i], chip_h};
+    chip_rows[i] = last_chip_row;
+    chip_x += chip_widths[i] + chip_gap;
+  }
+  const float chips_bottom = chip_y + chip_h;
+  const bool show_chips = sheet.y + sheet.h >= chips_bottom;
+  const Rect chips_rect{chips_x, chips_y, chips_w, show_chips ? chips_bottom - chips_y : 0.0F};
+  const float chips_max_scroll =
+      show_chips && !wrap_chips ? std::max(0.0F, chips_content_w - chips_w) : 0.0F;
   const float raw_chip_scroll =
       std::isfinite(state.library_chip_scroll_offset) ? state.library_chip_scroll_offset : 0.0F;
   const float chip_scroll = std::clamp(raw_chip_scroll, 0.0F, chips_max_scroll);
+  for (Rect& rect : chip_rects) {
+    rect.x -= chip_scroll;
+  }
 
   // 16:9 card metrics.
   const float col_gap = f.px(12.0F);
@@ -942,7 +966,7 @@ Rect layout_library(Frame& f) {
   const float row_stride = card_h + row_gap;
 
   const float below_chips =
-      show_chips && !inline_chips ? chips_y + chip_h + grid_top_gap : header_bottom + section_gap;
+      show_chips && !inline_chips ? chips_bottom + grid_top_gap : header_bottom + section_gap;
   // Restore all stays above the hidden visuals while they scroll.
   const Rect restore_rect{content_x, below_chips, inner_w, chip_h};
   const bool restore_all = state.library_filter == LibraryFilter::Hidden && filtered_count > 0U &&
@@ -979,17 +1003,15 @@ Rect layout_library(Frame& f) {
   std::vector<std::string> chip_ids;
   if (show_chips) {
     chip_ids.reserve(kLibraryFilters.size());
-    float cx = chips_x - chip_scroll;
     for (std::size_t i = 0; i < kLibraryFilters.size(); ++i) {
       const LibraryFilter filter = kLibraryFilters[i];
       const bool selected = filter == state.library_filter;
       std::string id = library_chip_id(filter);
-      const float cw = chip_widths[i];
       WidgetBox chip =
           button_box(id,
                      words::kChipCount.in(state.language, counts.count_for(filter),
                                           library_filter_label(filter, state.language)),
-                     {cx, chips_y, cw, chip_h}, f.theme.ink, chip_h * 0.5F);
+                     chip_rects[i], f.theme.ink, chip_h * 0.5F);
       chip.bg_rgba = f.theme.raised;
       if (selected) {
         mark_on(f, chip);
@@ -998,12 +1020,12 @@ Rect layout_library(Frame& f) {
       chip.text_density = f.text;
       chip.center_text = true;
       chip.text_width_px = measure_text(chip_style, chip_labels[i], f.text);
-      chip.available_text_width_px = std::max(chip.text_width_px, cw - 2.0F * chip_pad_x);
+      chip.available_text_width_px =
+          std::max(chip.text_width_px, chip_widths[i] - 2.0F * chip_pad_x);
       chip.label = chip_labels[i];
       chip.clip_rect = chips_rect;
       f.add(std::move(chip));
       chip_ids.push_back(std::move(id));
-      cx += cw + chip_gap;
     }
   }
   if (inline_close) {
@@ -1250,34 +1272,29 @@ Rect layout_library(Frame& f) {
     return content_x + static_cast<float>(col) * (card_w + col_gap) + card_w * 0.5F;
   };
   const auto chip_center_x = [&](std::size_t i) {
-    float cx = chips_x - chip_scroll;
-    for (std::size_t j = 0; j < i; ++j) {
-      cx += chip_widths[j] + chip_gap;
-    }
-    return cx + chip_widths[i] * 0.5F;
+    return chip_rects[i].x + chip_rects[i].w * 0.5F;
   };
-  const auto nearest_chip = [&](float x) -> std::string {
-    if (chip_ids.empty()) {
-      return "close";
-    }
-    std::size_t best = 0;
-    float best_dist = std::abs(chip_center_x(0) - x);
-    for (std::size_t i = 1; i < chip_ids.size(); ++i) {
+  // The chip of `row` closest to `x`, or Close when no chips are shown.
+  const auto nearest_chip = [&](float x, std::size_t row) -> std::string {
+    std::string best = "close";
+    float best_dist = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < chip_ids.size(); ++i) {
       const float dist = std::abs(chip_center_x(i) - x);
-      if (dist < best_dist) {
+      if (chip_rows[i] == row && dist < best_dist) {
         best_dist = dist;
-        best = i;
+        best = chip_ids[i];
       }
     }
-    return chip_ids[best];
+    return best;
   };
 
   for (std::size_t i = 0; i < chip_ids.size(); ++i) {
+    const float cx = chip_center_x(i);
+    const std::size_t chip_row = chip_rows[i];
     std::string down = chip_down_fallback;
-    if (restore_all) {
-      // Every chip leads to it.
-    } else {
-      const float cx = chip_center_x(i);
+    if (chip_row < last_chip_row) {
+      down = nearest_chip(cx, chip_row + 1U);
+    } else if (!restore_all) { // Every chip above Restore all leads to it.
       float nearest = 0.0F;
       for (std::size_t col = 0; col < columns && visible_row_offset + col < laid_out_cards.size();
            ++col) {
@@ -1290,7 +1307,9 @@ Rect layout_library(Frame& f) {
     }
     links.push_back(FocusLink{
         .from = chip_ids[i],
-        .up = chips_beside_close ? "" : "close",
+        .up = chips_beside_close ? ""
+              : chip_row > 0U    ? nearest_chip(cx, chip_row - 1U)
+                                 : "close",
         .down = std::move(down),
         .left = chips_beside_close && i == 0U
                     ? "close"
@@ -1306,7 +1325,7 @@ Rect layout_library(Frame& f) {
     const std::size_t col = idx % columns;
     FocusLink link{.from = laid_out_cards[i].second};
     if (i < columns) {
-      link.up = restore_all ? restore_id : nearest_chip(card_center_x(col));
+      link.up = restore_all ? restore_id : nearest_chip(card_center_x(col), last_chip_row);
     } else {
       link.up = laid_out_cards[i - columns].second;
     }
