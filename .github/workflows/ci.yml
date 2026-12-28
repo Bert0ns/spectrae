@@ -47,7 +47,8 @@ jobs:
           code=true
           if [ "$EVENT" = pull_request ]; then
             # HEAD is the merge commit of the pull request, and its first parent is the base.
-            files=$(git diff --name-only HEAD^1 HEAD)
+            # Without --no-renames a source file moved into docs/ would show only its new path.
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD)
             grep -qvE '^(docs|site|\.agents)/|^[^/]+\.md$|^skills-lock\.json$' <<< "$files" || code=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"

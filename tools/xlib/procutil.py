@@ -57,7 +57,7 @@ def build_env(
     env.setdefault("CCACHE_BASEDIR", str(repo_root))
     # WSL appends the Windows PATH. CMake looks for headers and libraries next to every entry, and
     # through /mnt/ that takes most of a minute in a new build tree.
-    if platform.system() == "Linux" and "PATH" in env:
+    if "microsoft" in platform.release().lower() and "PATH" in env:
         entries = env["PATH"].split(os.pathsep)
         env["PATH"] = os.pathsep.join(e for e in entries if not e.startswith("/mnt/"))
     return env

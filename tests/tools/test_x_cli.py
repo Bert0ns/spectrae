@@ -92,10 +92,11 @@ class XCliTest(unittest.TestCase):
 
     def test_build_env_leaves_out_the_windows_path_of_wsl(self) -> None:
         path = os.pathsep.join(["/usr/bin", "/mnt/c/Windows/System32", "/home/me/bin"])
-        with mock.patch.object(platform, "system", return_value="Linux"):
+        with mock.patch.object(platform, "release", return_value="6.18.58.1-microsoft-standard-WSL2"):
             env = procutil.build_env(Path("/repo"), {"PATH": path})
         self.assertEqual(env["PATH"], os.pathsep.join(["/usr/bin", "/home/me/bin"]))
-        with mock.patch.object(platform, "system", return_value="Windows"):
+        # Elsewhere /mnt may hold a disk with the tools on it.
+        with mock.patch.object(platform, "release", return_value="6.8.0-31-generic"):
             env = procutil.build_env(Path("/repo"), {"PATH": path})
         self.assertEqual(env["PATH"], path)
 
