@@ -1442,6 +1442,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   if (state_.screen == UiScreen::FirstRun && action != UiAction::CloseScreen &&
       action != UiAction::ToggleFullscreen && action != UiAction::ToggleSkipFlashing &&
       action != UiAction::AcceptFirstRun && action != UiAction::StartDemoBeat) {
+    sync(); // The press that got here took the focus ring away.
     return HostRequest::None;
   }
   HostRequest request = HostRequest::None;

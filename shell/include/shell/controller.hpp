@@ -239,7 +239,7 @@ public:
   }
   // The layout of state(), for hit tests and renderers: computed on the first call after a change
   // of revision(), viewport(), or input_mode(). The reference holds until the next call of a
-  // non-const function.
+  // non-const function, which is why each of those ends with sync() if it changed `state_`.
   [[nodiscard]] const ui::LayoutResult& layout() const;
 
 private:

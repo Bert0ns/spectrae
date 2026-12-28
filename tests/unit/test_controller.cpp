@@ -4461,7 +4461,7 @@ TEST_CASE("the layout is never stale, whatever the input", "[desktop][layout]") 
   constexpr std::array kScreens{UiScreen::Controls, UiScreen::Library, UiScreen::Mood,
                                 UiScreen::Settings, UiScreen::NoSound, UiScreen::SoundSource,
                                 UiScreen::About,    UiScreen::License, UiScreen::Settings,
-                                UiScreen::Library};
+                                UiScreen::Library,  UiScreen::FirstRun};
   std::minstd_rand random(251); // The same steps on every platform: only operator() is used.
   const auto pick = [&random](std::size_t count) { return random() % count; };
   std::set<UiScreen> seen;
@@ -4473,9 +4473,17 @@ TEST_CASE("the layout is never stale, whatever the input", "[desktop][layout]") 
     switch (action) {
     case 0:
     case 1:
-    case 2:
-      controller.dispatch(UiAction::OpenScreen, {.screen = kScreens[pick(kScreens.size())]});
+    case 2: {
+      const UiScreen screen = kScreens[pick(kScreens.size())];
+      if (controller.state().screen == UiScreen::FirstRun && pick(4) == 0U) {
+        controller.dispatch(UiAction::CloseScreen); // Until then nothing else opens.
+      }
+      if (screen == UiScreen::License) {
+        controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::About}); // Its only way in.
+      }
+      controller.dispatch(UiAction::OpenScreen, {.screen = screen});
       break;
+    }
     case 3:
       controller.handle_pointer_click(x, y);
       break;
@@ -4558,7 +4566,30 @@ TEST_CASE("the layout is never stale, whatever the input", "[desktop][layout]") 
     // Asked again without a change, it is the same object.
     REQUIRE(&controller.layout() == &controller.layout());
   }
-  CHECK(seen.size() >= 9U);
+  CHECK(seen.size() == ui::kUiScreenCount);
+}
+
+TEST_CASE("a press that does nothing on the first-run screen still clears the focus ring at once",
+          "[desktop][layout]") {
+  const bool pointer = GENERATE(true, false);
+  INFO("pointer " << pointer);
+  Controller controller;
+  open(controller, UiScreen::FirstRun);
+  controller.handle_key(Key::Tab);
+  REQUIRE(controller.state().focus_visible);
+  const std::uint64_t revision = controller.revision();
+
+  if (pointer) {
+    controller.handle_pointer_click(2.0F, 2.0F); // Beside the buttons.
+  } else {
+    controller.press_widget("next"); // Of the controls, not of this screen.
+  }
+  CHECK(controller.state().screen == UiScreen::FirstRun);
+  CHECK_FALSE(controller.state().focus_visible);
+  CHECK(controller.revision() == revision + 1U);
+  // What one reader holds survives the next one.
+  const ui::LayoutResult* const first = &controller.layout();
+  CHECK(&controller.layout() == first);
 }
 
 TEST_CASE("the wheel moves half a row of the library and one row of a list", "[desktop][layout]") {
