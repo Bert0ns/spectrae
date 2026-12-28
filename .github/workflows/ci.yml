@@ -14,8 +14,50 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces. Runs of master and of a release never
+# share a group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # The runners have 4 cores and nothing else to do; ./x leaves two free by default.
+  SPECTRAE_JOBS: 4
+  # Only for ccache: the NDK is installed anew on every run, which changes its timestamps.
+  CCACHE_COMPILERCHECK: content
+
 jobs:
+  # A pull request that only touches documentation or the website cannot change a build: it runs the
+  # tests of those files here and skips the rest.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 2
+      - name: Look for changes outside the documentation
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the merge commit of the pull request, and its first parent is the base.
+            files=$(git diff --name-only HEAD^1 HEAD)
+            grep -qvE '^(docs|site|\.agents)/|^[^/]+\.md$|^skills-lock\.json$' <<< "$files" || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+      - name: Test the documentation and the website
+        if: steps.diff.outputs.code == 'false'
+        run: python3 -m unittest discover -s tests/tools -p "test_*.py"
+
   linux:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,6 +77,13 @@ jobs:
           key: ${{ runner.os }}-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-deps-
+      - name: Cache compiled objects
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: ci-linux
+          max-size: 300M
+          # Pull requests read the objects of master and store none of their own.
+          save: true
       - name: Verify toolchain
         run: ./x doctor
       - name: Run local check gate
@@ -53,7 +102,7 @@ jobs:
             fi
           done
       - name: Upload check artifacts
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: out-linux
@@ -61,6 +110,8 @@ jobs:
           if-no-files-found: ignore
 
   windows:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -86,6 +137,13 @@ jobs:
           key: ${{ runner.os }}-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-deps-
+      - name: Cache compiled objects
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: ci-windows
+          max-size: 300M
+          # Pull requests read the objects of master and store none of their own.
+          save: true
       - name: Run C++20 build and check gate on Windows
         shell: pwsh
         run: |
@@ -117,7 +175,7 @@ jobs:
             }
           }
       - name: Upload check artifacts
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: out-windows
@@ -125,6 +183,8 @@ jobs:
           if-no-files-found: ignore
 
   android:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -152,6 +212,13 @@ jobs:
           key: ${{ runner.os }}-android-${{ hashFiles('CMakeLists.txt', 'hosts/android/**/*.gradle.kts', 'hosts/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-android-
+      - name: Cache compiled objects
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: ci-android
+          max-size: 300M
+          # Pull requests read the objects of master and store none of their own.
+          save: true
       # Google's Maven repository sometimes does not answer, so try a second time.
       - name: Build and check the debug APK
         run: ./x android || { sleep 30; ./x android; }
