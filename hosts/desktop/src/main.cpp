@@ -14,6 +14,7 @@
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/transfer_message.hpp"
 #include "hosts/desktop/visual_recovery.hpp"
+#include "hosts/desktop/visual_transfers.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 #include "sdl_session.hpp"
@@ -601,11 +602,11 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
-    const std::filesystem::path& imported_dir = data.imported_dir;
-    const std::vector<std::filesystem::path> texture_dirs = resolve_texture_dirs(options, data);
+    VisualTransfers transfers(data.imported_dir, data.preferences,
+                              resolve_texture_dirs(options, data));
     const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options, data);
     GlOverlayRenderer overlay(thumbnails.get());
-    ThumbnailCapturer thumbnail_capturer(imported_dir);
+    ThumbnailCapturer thumbnail_capturer(data.imported_dir);
     std::optional<WindowTelemetry> telemetry;
     if (options.out_given) {
       telemetry.emplace(gl, audio);
@@ -636,23 +637,15 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         break;
       }
       const WindowSize next_size = loop.begin_frame();
-      if (const std::vector<std::filesystem::path> imports = loop.dialogs().take_imports();
-          !imports.empty() && !imported_dir.empty()) {
-        const auto res = adapters::preset_manifest::import_preset_paths(
-            imported_dir, imports, {}, director().catalog().presets());
-        director().reload_presets();
-        for (const std::string& fav_id : res.favorite_ids) {
-          director().set_favorite(fav_id, true);
-        }
-        controller.show_status_message(import_message(res, controller.state().language));
+      transfers.import_paths(loop.dialogs().take_imports());
+      if (std::optional<std::filesystem::path> export_path = loop.dialogs().take_export()) {
+        transfers.export_to_path(std::move(*export_path));
       }
-      if (const std::optional<std::filesystem::path> export_path = loop.dialogs().take_export()) {
-        const auto res = adapters::preset_manifest::export_liked_to_file(
-            director().catalog().presets(), texture_dirs, *export_path);
-        if (!res.ok) {
-          std::cerr << "spectrae_desktop: export failed: " << res.error << "\n";
+      if (const auto done = transfers.tick(director(), controller.state().language)) {
+        if (!done->error.empty()) {
+          log_warning("import or export failed: " + done->error);
         }
-        controller.show_status_message(export_message(res, controller.state().language));
+        controller.show_status_message(done->message);
       }
       if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
@@ -701,12 +694,14 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
               .count();
       const app::Dimensions dims = director().internal_dimensions(size.width, size.height);
-      if (const auto captured =
-              thumbnail_capturer.tick(director().current_preset(), loop.last_dt(),
-                                      internal.target().framebuffer, dims.width, dims.height)) {
-        director().set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
-        if (thumbnails) {
-          thumbnails->invalidate(captured->thumbnail_rel_path);
+      if (!transfers.importing()) {
+        if (const auto captured =
+                thumbnail_capturer.tick(director().current_preset(), loop.last_dt(),
+                                        internal.target().framebuffer, dims.width, dims.height)) {
+          director().set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
+          if (thumbnails) {
+            thumbnails->invalidate(captured->thumbnail_rel_path);
+          }
         }
       }
       GlCompositor::blit(internal.target().framebuffer, dims.width, dims.height, 0, size.width,

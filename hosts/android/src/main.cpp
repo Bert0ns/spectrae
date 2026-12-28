@@ -31,8 +31,8 @@
 #include "hosts/desktop/settings_keeper.hpp"
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/thumbnail_capturer.hpp"
-#include "hosts/desktop/transfer_message.hpp"
 #include "hosts/desktop/visual_recovery.hpp"
+#include "hosts/desktop/visual_transfers.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_visualizer_engine.hpp"
@@ -72,6 +72,8 @@ namespace {
 
 using spectrae::adapters::audio_android::AndroidAudioSource;
 using spectrae::adapters::audio_android::AndroidCaptureMode;
+using spectrae::adapters::preset_manifest::ImportFile;
+using spectrae::adapters::preset_manifest::OwnedFd;
 namespace desktop = spectrae::hosts::desktop;
 namespace android = spectrae::hosts::android;
 
@@ -111,32 +113,15 @@ std::atomic<std::uint64_t> g_audio_permission_seq{0};
 // no screen reader is on.
 android::AccessibilityBridge g_accessibility;
 
-struct PendingImportFd {
-  int fd = -1;
-  std::string name;
-};
-
 // SAF file descriptors handed over from SpectraeActivity, drained on the render thread.
 std::mutex g_transfer_mutex;
-std::vector<PendingImportFd> g_pending_imports;
-int g_pending_export_fd = -1;
+std::vector<ImportFile> g_pending_imports;
+OwnedFd g_pending_export_fd;
 
 void drain_pending_transfer_fds() {
-  std::vector<PendingImportFd> imports;
-  int export_fd = -1;
-  {
-    const std::lock_guard lock(g_transfer_mutex);
-    imports.swap(g_pending_imports);
-    export_fd = std::exchange(g_pending_export_fd, -1);
-  }
-  for (const PendingImportFd& item : imports) {
-    if (item.fd >= 0) {
-      ::close(item.fd);
-    }
-  }
-  if (export_fd >= 0) {
-    ::close(export_fd);
-  }
+  const std::lock_guard lock(g_transfer_mutex);
+  g_pending_imports.clear();
+  g_pending_export_fd = OwnedFd{};
 }
 
 void close_jni_fd_array(JNIEnv* env, jintArray fds_arr, jsize count) {
@@ -428,6 +413,7 @@ struct App {
   std::unique_ptr<desktop::BackgroundImages> thumbnails; // Null without a pack.
   std::filesystem::path preferences_path;
   std::filesystem::path imported_dir;
+  std::unique_ptr<desktop::VisualTransfers> transfers; // Created by start_transfers().
   std::unique_ptr<desktop::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
   bool has_active_engine = false;
   EngineKind active_engine = EngineKind::Native;
@@ -575,6 +561,18 @@ void prepare_preset_pack(App& app) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: preset pack unavailable: %s",
                 app.pack.error.c_str());
   }
+}
+
+void start_transfers(App& app) {
+  std::vector<std::filesystem::path> texture_dirs;
+  if (!app.pack.textures_dir.empty()) {
+    texture_dirs.push_back(app.pack.textures_dir);
+  }
+  if (!app.imported_dir.empty()) {
+    texture_dirs.push_back(app.imported_dir / "textures");
+  }
+  app.transfers = std::make_unique<desktop::VisualTransfers>(app.imported_dir, app.preferences_path,
+                                                             std::move(texture_dirs));
 }
 
 // settings.json next to preferences.json. Selftest runs never read or write it.
@@ -996,7 +994,7 @@ void render_visual(App& app, double dt) {
   const double tick_ms = static_cast<double>(SDL_GetTicksNS() - tick_start) * 1e-6;
   const spectrae::app::Dimensions dims =
       app.session().director().internal_dimensions(app.width, app.height);
-  if (app.thumbnail_capturer) {
+  if (app.thumbnail_capturer && !app.transfers->importing()) {
     if (const auto captured =
             app.thumbnail_capturer->tick(app.session().director().current_preset(), dt,
                                          target.framebuffer, dims.width, dims.height)) {
@@ -1050,6 +1048,29 @@ void limit_frame_rate(App& app) {
   }
 }
 
+// Hands the files chosen in the system's pickers to the background thread, and shows what is done.
+void run_transfers(App& app) {
+  std::vector<ImportFile> imports;
+  OwnedFd export_fd;
+  {
+    const std::lock_guard lock(g_transfer_mutex);
+    imports.swap(g_pending_imports);
+    export_fd = std::move(g_pending_export_fd);
+  }
+  app.transfers->import_files(std::move(imports));
+  if (export_fd.get() >= 0) {
+    app.transfers->export_to_fd(std::move(export_fd));
+  }
+  if (const auto done =
+          app.transfers->tick(app.session().director(), app.controller.state().language)) {
+    if (!done->error.empty()) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: import or export failed: %s",
+                  done->error.c_str());
+    }
+    app.controller.show_status_message(done->message);
+  }
+}
+
 SDL_AppResult render_frame(App& app) {
   const auto frame_start = std::chrono::steady_clock::now();
   const desktop::EngineWork engine_before = app.engine_work;
@@ -1100,60 +1121,7 @@ SDL_AppResult render_frame(App& app) {
     }
   }
   android::touch_tick(app.controller, app.touch, now, app.density);
-  {
-    std::vector<PendingImportFd> pending_imports;
-    int pending_export = -1;
-    {
-      const std::lock_guard lock(g_transfer_mutex);
-      pending_imports.swap(g_pending_imports);
-      pending_export = std::exchange(g_pending_export_fd, -1);
-    }
-    if (!pending_imports.empty()) {
-      if (app.imported_dir.empty()) {
-        for (const PendingImportFd& item : pending_imports) {
-          if (item.fd >= 0) {
-            ::close(item.fd);
-          }
-        }
-      } else {
-        spectrae::app::Director& dir = app.session().director();
-        const std::span<const spectrae::core::PresetMetadata> existing = dir.catalog().presets();
-        spectrae::adapters::preset_manifest::ImportResult total;
-        for (const PendingImportFd& item : pending_imports) {
-          const auto part = spectrae::adapters::preset_manifest::import_preset_fd(
-              app.imported_dir, item.fd, item.name, {}, existing);
-          total.added += part.added;
-          total.duplicates += part.duplicates;
-          total.failed += part.failed;
-          total.textures_added += part.textures_added;
-          total.favorite_ids.insert(total.favorite_ids.end(), part.favorite_ids.begin(),
-                                    part.favorite_ids.end());
-        }
-        dir.reload_presets();
-        for (const std::string& fav_id : total.favorite_ids) {
-          dir.set_favorite(fav_id, true);
-        }
-        app.controller.show_status_message(
-            desktop::import_message(total, app.controller.state().language));
-      }
-    }
-    if (pending_export >= 0) {
-      std::vector<std::filesystem::path> tex_dirs;
-      if (!app.pack.textures_dir.empty()) {
-        tex_dirs.push_back(app.pack.textures_dir);
-      }
-      if (!app.imported_dir.empty()) {
-        tex_dirs.push_back(app.imported_dir / "textures");
-      }
-      const auto res = spectrae::adapters::preset_manifest::export_liked_to_fd(
-          app.session().director().catalog().presets(), tex_dirs, pending_export);
-      if (!res.ok) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: export failed: %s", res.error.c_str());
-      }
-      app.controller.show_status_message(
-          desktop::export_message(res, app.controller.state().language));
-    }
-  }
+  run_transfers(app);
   app.controller.tick(dt);
   if (!app.selftest) {
     const android::AccessibilityBridge::Update update = g_accessibility.update(app.controller);
@@ -1337,7 +1305,7 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env
     close_jni_fd_array(env, fds_arr, count);
     return;
   }
-  std::vector<PendingImportFd> batch;
+  std::vector<ImportFile> batch;
   batch.reserve(static_cast<std::size_t>(count));
   for (jsize i = 0; i < count; ++i) {
     auto jname = unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names_arr, i)));
@@ -1351,12 +1319,12 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env
       }
       env->DeleteLocalRef(jname);
     }
-    batch.push_back(PendingImportFd{.fd = static_cast<int>(fds[i]), .name = std::move(name)});
+    batch.push_back(ImportFile{.fd = OwnedFd(static_cast<int>(fds[i])), .name = std::move(name)});
   }
   env->ReleaseIntArrayElements(fds_arr, fds, JNI_ABORT);
 
   const std::lock_guard lock(g_transfer_mutex);
-  for (PendingImportFd& item : batch) {
+  for (ImportFile& item : batch) {
     g_pending_imports.push_back(std::move(item));
   }
 }
@@ -1364,10 +1332,7 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnExportFile(JNIEnv*, jclass, jint fd) {
   const std::lock_guard lock(g_transfer_mutex);
-  if (g_pending_export_fd >= 0) {
-    ::close(g_pending_export_fd);
-  }
-  g_pending_export_fd = static_cast<int>(fd);
+  g_pending_export_fd = OwnedFd(static_cast<int>(fd));
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
@@ -1418,6 +1383,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     SDL_Log("spectrae: television=%d", app->television ? 1 : 0);
     refresh_viewport(*app);
     prepare_preset_pack(*app);
+    start_transfers(*app);
     create_gl_objects(*app);
     SDL_Log("spectrae: GPU frame timer %s",
             app->gpu_timer->supported() ? "on (GL_EXT_disjoint_timer_query)" : "off (CPU only)");

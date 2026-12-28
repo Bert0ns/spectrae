@@ -24,6 +24,10 @@
 #include <system_error>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -455,6 +459,50 @@ TEST_CASE("preset export enforces ImportLimits and reports skipped presets", "[i
   const ImportResult imp = import_preset_bytes(reimport_dir, "liked.zip", zip_bytes, tight);
   CHECK(imp.added == 1U);
   CHECK(imp.failed == 0U);
+}
+
+TEST_CASE("the total size limit is shared by paths and counts per file for descriptors",
+          "[import]") {
+  TempDir tmp;
+  const std::vector<fs::path> paths{tmp.path / "a.milk", tmp.path / "b.milk"};
+  write_bytes(paths[0], kSampleMilkA);
+  write_bytes(paths[1], kSampleMilkB);
+  ImportLimits tight;
+  tight.max_total_bytes = kSampleMilkA.size();
+  const ImportResult by_path = import_preset_paths(tmp.path / "paths", paths, tight);
+  CHECK(by_path.added == 1U);
+  CHECK(by_path.failed == 1U);
+
+#if !defined(_WIN32)
+  const auto open_all = [&paths] {
+    std::vector<ImportFile> files;
+    for (const fs::path& path : paths) {
+      files.push_back({OwnedFd(::open(path.c_str(), O_RDONLY)), path.filename().string()});
+    }
+    files.push_back({OwnedFd{}, "none.milk"});
+    return files;
+  };
+  const ImportResult by_fd = import_preset_fds(tmp.path / "fds", open_all(), tight);
+  CHECK(by_fd.added == 2U);
+  CHECK(by_fd.failed == 1U); // The one without a descriptor.
+
+  tight.max_file_bytes = kSampleMilkB.size();
+  const ImportResult too_big = import_preset_fds(tmp.path / "big", open_all(), tight);
+  CHECK(too_big.added == 1U);
+  CHECK(too_big.failed == 2U);
+#endif
+}
+
+TEST_CASE("a cancelled import adds nothing more", "[import]") {
+  TempDir tmp;
+  const fs::path milk_file = tmp.path / "a.milk";
+  write_bytes(milk_file, kSampleMilkA);
+  const std::atomic<bool> cancel{true};
+  const ImportResult result = import_preset_paths(
+      tmp.path / "imported", std::span<const fs::path>(&milk_file, 1), {}, {}, &cancel);
+  CHECK(result.added == 0U);
+  CHECK(result.failed == 0U);
+  CHECK_FALSE(fs::exists(tmp.path / "imported"));
 }
 
 TEST_CASE("imported manifest rejects unsafe thumbnail paths", "[import]") {

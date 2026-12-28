@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +28,7 @@
 
 #if !defined(_WIN32)
 #include <cerrno>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -288,6 +290,54 @@ read_file_bounded(const fs::path& path, std::size_t max_bytes, std::string& erro
   return buf;
 }
 
+bool is_set(const std::atomic<bool>* cancel) {
+  return cancel != nullptr && cancel->load(std::memory_order_relaxed);
+}
+
+std::size_t max_bytes_of(const fs::path& name, const ImportLimits& limits) {
+  return is_zip_extension(to_lower_ascii(name.extension().string())) ? limits.max_zip_bytes
+                                                                     : limits.max_file_bytes;
+}
+
+#if !defined(_WIN32)
+std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max_bytes,
+                                                         const std::atomic<bool>* cancel,
+                                                         std::string& error) {
+  constexpr int kCancelCheckMs = 50;
+  if (fd < 0) {
+    error = "invalid file descriptor";
+    return std::nullopt;
+  }
+  std::vector<std::uint8_t> bytes;
+  std::array<std::uint8_t, 16384> chunk{};
+  while (!is_set(cancel)) {
+    // A document provider may hand over a pipe that it fills from the network.
+    pollfd ready{.fd = fd, .events = POLLIN, .revents = 0};
+    if (::poll(&ready, 1, kCancelCheckMs) <= 0) {
+      continue;
+    }
+    const ssize_t n = ::read(fd, chunk.data(), chunk.size());
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      error = "read error";
+      return std::nullopt;
+    }
+    if (n == 0) {
+      return bytes;
+    }
+    if (bytes.size() + static_cast<std::size_t>(n) > max_bytes) {
+      error = "exceeds size limit";
+      return std::nullopt;
+    }
+    bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + n);
+  }
+  error = "cancelled";
+  return std::nullopt;
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Imported manifest persistence
 // ---------------------------------------------------------------------------
@@ -470,8 +520,9 @@ parse_exported_zip_manifest(std::span<const std::uint8_t> bytes) {
 class ImportSession {
 public:
   ImportSession(const fs::path& imported_dir, const ImportLimits& limits,
-                std::span<const core::PresetMetadata> existing_presets = {})
-      : imported_dir_(imported_dir), limits_(limits),
+                std::span<const core::PresetMetadata> existing_presets,
+                const std::atomic<bool>* cancel)
+      : imported_dir_(imported_dir), limits_(limits), cancel_(cancel),
         records_(read_imported_manifest(imported_dir)) {
     for (const ImportedRecord& r : records_) {
       if (!r.sha256.empty()) {
@@ -480,6 +531,9 @@ public:
       seen_ids_.insert(r.id);
     }
     for (const core::PresetMetadata& preset : existing_presets) {
+      if (is_set(cancel_)) {
+        return; // Nothing is imported any more, so no duplicate gets through.
+      }
       if (preset.imported || preset.path.empty()) {
         continue;
       }
@@ -630,6 +684,9 @@ public:
 
     std::vector<ExtractedEntry> extracted;
     for (mz_uint i = 0; i < num_files; ++i) {
+      if (is_set(cancel_)) {
+        return;
+      }
       mz_zip_archive_file_stat stat{};
       if (!mz_zip_reader_file_stat(&guard.zip, i, &stat)) {
         ++result.failed;
@@ -739,6 +796,9 @@ public:
     }
 
     for (const ExtractedEntry& e : extracted) {
+      if (is_set(cancel_)) {
+        return;
+      }
       if (e.kind == ExtractedEntry::Kind::Milk) {
         const auto it = zip_manifest.find(e.normalized_path);
         const ZipManifestMeta* meta = it != zip_manifest.end() ? &it->second : nullptr;
@@ -770,6 +830,11 @@ public:
     result.errors.push_back(std::string(display_name) + ": unsupported file type");
   }
 
+  // The files after this count towards a total size limit of their own.
+  void start_new_total() {
+    total_bytes_ = 0;
+  }
+
   bool commit() {
     if (!dirty_) {
       return true;
@@ -780,6 +845,7 @@ public:
 private:
   fs::path imported_dir_;
   ImportLimits limits_;
+  const std::atomic<bool>* cancel_;
   std::vector<ImportedRecord> records_;
   std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
@@ -916,7 +982,8 @@ std::vector<std::string> extract_texture_references(std::string_view milk_text) 
 
 ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const fs::path> paths,
                                  const ImportLimits& limits,
-                                 std::span<const core::PresetMetadata> existing_presets) {
+                                 std::span<const core::PresetMetadata> existing_presets,
+                                 const std::atomic<bool>* cancel) {
   ImportResult result;
   if (paths.empty()) {
     return result;
@@ -927,13 +994,14 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
     return result;
   }
 
-  ImportSession session(imported_dir, limits, existing_presets);
+  ImportSession session(imported_dir, limits, existing_presets, cancel);
   for (const fs::path& path : paths) {
+    if (is_set(cancel)) {
+      break;
+    }
     const std::string display = path.filename().string();
-    const std::string ext = to_lower_ascii(path.extension().string());
-    const std::size_t cap = is_zip_extension(ext) ? limits.max_zip_bytes : limits.max_file_bytes;
     std::string err;
-    const auto bytes = read_file_bounded(path, cap, err);
+    const auto bytes = read_file_bounded(path, max_bytes_of(path, limits), err);
     if (!bytes) {
       ++result.failed;
       result.errors.push_back(display + ": " + err);
@@ -951,7 +1019,7 @@ ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view 
                                  std::span<const std::uint8_t> bytes, const ImportLimits& limits,
                                  std::span<const core::PresetMetadata> existing_presets) {
   ImportResult result;
-  ImportSession session(imported_dir, limits, existing_presets);
+  ImportSession session(imported_dir, limits, existing_presets, nullptr);
   session.import_bytes(display_name, bytes, result);
   if (!session.commit()) {
     result.errors.push_back("failed to write imported manifest");
@@ -960,50 +1028,37 @@ ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view 
 }
 
 #if !defined(_WIN32)
-ImportResult import_preset_fd(const fs::path& imported_dir, int fd, std::string_view display_name,
-                              const ImportLimits& limits,
-                              std::span<const core::PresetMetadata> existing_presets) {
-  struct FdCloser {
-    int fd = -1;
-    ~FdCloser() {
-      if (fd >= 0) {
-        ::close(fd);
-      }
-    }
-  } closer{fd};
-
-  ImportResult result;
-  if (fd < 0) {
-    ++result.failed;
-    result.errors.push_back(std::string(display_name) + ": invalid file descriptor");
-    return result;
+OwnedFd::~OwnedFd() {
+  if (fd_ >= 0) {
+    ::close(fd_);
   }
+}
 
-  const std::string ext = to_lower_ascii(fs::path(display_name).extension().string());
-  const std::size_t cap = is_zip_extension(ext) ? limits.max_zip_bytes : limits.max_file_bytes;
-  std::vector<std::uint8_t> bytes;
-  std::array<std::uint8_t, 16384> chunk{};
-  for (;;) {
-    const ssize_t n = ::read(fd, chunk.data(), chunk.size());
-    if (n < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      ++result.failed;
-      result.errors.push_back(std::string(display_name) + ": read error");
-      return result;
-    }
-    if (n == 0) {
+ImportResult import_preset_fds(const fs::path& imported_dir, std::vector<ImportFile> files,
+                               const ImportLimits& limits,
+                               std::span<const core::PresetMetadata> existing_presets,
+                               const std::atomic<bool>* cancel) {
+  ImportResult result;
+  ImportSession session(imported_dir, limits, existing_presets, cancel);
+  for (ImportFile& file : files) {
+    const OwnedFd fd = std::move(file.fd);
+    std::string err;
+    const auto bytes = read_fd_bounded(fd.get(), max_bytes_of(file.name, limits), cancel, err);
+    if (is_set(cancel)) {
       break;
     }
-    if (bytes.size() + static_cast<std::size_t>(n) > cap) {
+    if (!bytes) {
       ++result.failed;
-      result.errors.push_back(std::string(display_name) + ": exceeds size limit");
-      return result;
+      result.errors.push_back(file.name + ": " + err);
+      continue;
     }
-    bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + n);
+    session.start_new_total();
+    session.import_bytes(file.name, *bytes, result);
   }
-  return import_preset_bytes(imported_dir, display_name, bytes, limits, existing_presets);
+  if (!session.commit()) {
+    result.errors.push_back("failed to write imported manifest");
+  }
+  return result;
 }
 #endif
 
@@ -1235,19 +1290,10 @@ ExportResult export_liked_to_file(std::span<const core::PresetMetadata> presets,
 
 #if !defined(_WIN32)
 ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
-                                std::span<const fs::path> texture_search_dirs, int fd,
+                                std::span<const fs::path> texture_search_dirs, OwnedFd fd,
                                 const ImportLimits& limits) {
-  struct FdCloser {
-    int fd = -1;
-    ~FdCloser() {
-      if (fd >= 0) {
-        ::close(fd);
-      }
-    }
-  } closer{fd};
-
   ExportResult result;
-  if (fd < 0) {
+  if (fd.get() < 0) {
     result.error = "invalid file descriptor";
     return result;
   }
@@ -1258,7 +1304,7 @@ ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
   }
   std::size_t written = 0;
   while (written < zip_bytes.size()) {
-    const ssize_t n = ::write(fd, zip_bytes.data() + written, zip_bytes.size() - written);
+    const ssize_t n = ::write(fd.get(), zip_bytes.data() + written, zip_bytes.size() - written);
     if (n < 0) {
       if (errno == EINTR) {
         continue;
