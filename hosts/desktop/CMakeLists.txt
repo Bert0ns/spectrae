@@ -12,6 +12,7 @@ add_library(spectrae_desktop_lib STATIC
   src/settings_keeper.cpp
   src/transfer_message.cpp
   src/user_data.cpp
+  src/visual_recovery.cpp
 )
 target_include_directories(spectrae_desktop_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(spectrae_desktop_lib SYSTEM PRIVATE "${stb_image_SOURCE_DIR}")

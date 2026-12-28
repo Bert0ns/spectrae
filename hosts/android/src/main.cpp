@@ -32,6 +32,7 @@
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/thumbnail_capturer.hpp"
 #include "hosts/desktop/transfer_message.hpp"
+#include "hosts/desktop/visual_recovery.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_preset_repository.hpp"
 #include "ports/i_visualizer_engine.hpp"
@@ -907,50 +908,19 @@ void log_stats(App& app) {
 }
 
 void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
-  try {
-    app.session().tick({target.framebuffer, app.width, app.height}, app.frame_cost_ms);
-    // On first run no preset was picked yet, so nothing is wrong.
-    if (app.active_engine == EngineKind::ProjectM &&
-        app.controller.state().screen != spectrae::ui::UiScreen::FirstRun &&
-        app.session().director().current_preset() == nullptr) {
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                  "spectrae: ProjectMEngine has no active preset; falling back to native engine");
-      fall_back_to_native(app);
-      app.session().tick({target.framebuffer, app.width, app.height}, 0.0);
-    }
+  const spectrae::ports::RenderTarget output{target.framebuffer, app.width, app.height};
+  // A selftest has to report a visual that fails, not play on without it.
+  if (app.selftest || app.active_engine != EngineKind::ProjectM) {
+    app.session().tick(output, app.frame_cost_ms);
     return;
-  } catch (const std::exception& e) {
-    if (app.active_engine != EngineKind::ProjectM) {
-      throw;
-    }
-    const spectrae::core::PresetMetadata* current = app.session().director().current_preset();
-    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s render failed (preset=%s): %s",
-                engine_log_name(app.active().shown_engine()),
-                current != nullptr ? current->id.c_str() : "-", e.what());
-    // Skip the failing preset in memory for this session only; never persist a permanent ban
-    // on a transient GL/render error. If the next one fails too, Spectrum bars plays until the next
-    // change. Fall back to NativeShaderEngine alone if that does not work either.
-    try {
-      if (current != nullptr && app.session().director().skip_broken_current() &&
-          app.session().director().current_preset() != nullptr) {
-        app.session().tick({target.framebuffer, app.width, app.height}, 0.0);
-        return;
-      }
-    } catch (const std::exception& retry_err) {
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: ProjectMEngine recovery failed: %s",
-                  retry_err.what());
-      try {
-        if (app.session().director().select_preset(desktop::kSpectrumBarsId)) {
-          app.session().tick({target.framebuffer, app.width, app.height}, 0.0);
-          return;
-        }
-      } catch (const std::exception& bars_err) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: Spectrum bars failed: %s",
-                    bars_err.what());
-      }
-    }
+  }
+  const auto log_warning = [](const std::string& text) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s", text.c_str());
+  };
+  if (!desktop::tick_with_recovery(app.session(), output, app.frame_cost_ms, log_warning)) {
+    log_warning("falling back to NativeShaderEngine until the next start");
     fall_back_to_native(app);
-    app.session().tick({target.framebuffer, app.width, app.height}, 0.0);
+    app.session().tick(output);
   }
 }
 

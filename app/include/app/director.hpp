@@ -94,10 +94,11 @@ public:
   std::size_t reload_presets();
   // Updates a preset's thumbnail path in the catalog and persists it if the repository supports it.
   bool set_preset_thumbnail(std::string_view id, std::string thumbnail);
-  // Optional callback invoked when a preset fails to load (marked broken in memory, never deleted).
+  // Optional callback invoked when a preset fails to load or render (marked broken in memory, never
+  // deleted).
   void set_on_preset_broken(std::function<void(const core::PresetMetadata&)> callback);
   // Marks the current preset broken in memory for this session only (does not persist via
-  // IPresetRepository::save_preference) and advances to the next playable preset.
+  // IPresetRepository::save_preference) and cuts to the next playable preset.
   bool skip_broken_current();
   bool toggle_lock();
 
@@ -144,6 +145,8 @@ private:
   std::optional<double> block_seconds(const core::FrameTime& time);
   std::size_t consume_audio(double seconds);
   bool save_preference(std::string_view id);
+  // next_preset() without the blend, which would keep the current preset on screen for its length.
+  bool cut_to_next();
   // When the scheduler has nothing left to play, switches to the last resort, or to no preset.
   // step() picks again as soon as a preset may play.
   void leave_stopped_preset();
