@@ -31,6 +31,29 @@ std::function<void(const core::PresetMetadata&)> broken_visual_message(Controlle
   };
 }
 
+namespace {
+
+const char* start_failure_message(EngineKind kind) {
+  switch (kind) {
+  case EngineKind::None:
+    return "visualizer session failed to start";
+  case EngineKind::Native:
+    return "NativeShaderEngine failed to load any built-in preset";
+  case EngineKind::ProjectM:
+    return "ProjectMEngine failed to start";
+  }
+  return "visualizer session failed to start";
+}
+
+} // namespace
+
+EngineStack::EngineStack(Build build, Hooks hooks)
+    : build_(std::move(build)), hooks_(std::move(hooks)) {
+  if (hooks_.log_warning == nullptr) {
+    hooks_.log_warning = [](const std::string& /*text*/) {};
+  }
+}
+
 bool EngineStack::build_stack(EngineKind kind) {
   stop();
   std::optional<EngineStackParts> parts = build_(kind);
@@ -46,7 +69,7 @@ bool EngineStack::build_stack(EngineKind kind) {
     stack->engine_switch = both.get();
     stack->engine = std::move(both);
   }
-  if (parts->work != nullptr) {
+  if (parts->work != nullptr && stack->engine != nullptr) {
     stack->engine = std::make_unique<MeteredEngine>(std::move(stack->engine), *parts->work);
   }
   stack->session = std::make_unique<app::Session>(*parts->clock, parts->audio, stack->engine.get(),
@@ -75,9 +98,7 @@ void EngineStack::announce_director() {
 
 void EngineStack::start(EngineKind kind) {
   if (!build_stack(kind)) {
-    throw std::runtime_error(kind == EngineKind::ProjectM
-                                 ? "ProjectMEngine failed to start"
-                                 : "NativeShaderEngine failed to load any built-in preset");
+    throw std::runtime_error(start_failure_message(kind));
   }
   announce_director();
 }

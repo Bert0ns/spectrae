@@ -73,7 +73,7 @@ public:
   };
 
   explicit EngineStack(Build build) : EngineStack(std::move(build), Hooks{}) {}
-  EngineStack(Build build, Hooks hooks) : build_(std::move(build)), hooks_(std::move(hooks)) {}
+  EngineStack(Build build, Hooks hooks);
 
   // Replaces the running stack, if any. Throws when the new one cannot be built or has nothing to
   // play; none runs then.

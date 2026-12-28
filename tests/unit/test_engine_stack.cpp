@@ -139,9 +139,10 @@ struct StackRig {
     parts.repository = std::make_unique<FakeRepository>(std::move(presets), events);
     if (kind == EngineKind::ProjectM) {
       parts.engine = engine("projectm", projectm);
+      parts.native = engine("native", native);
+    } else if (kind == EngineKind::Native) {
+      parts.engine = engine("native", native);
     }
-    auto& own = kind == EngineKind::ProjectM ? parts.native : parts.engine;
-    own = engine("native", native);
     parts.work = &work;
     parts.pick_first = pick_first;
     // The session owns this callback, so it tells when the session goes.
@@ -305,6 +306,35 @@ TEST_CASE("a failure of the native engine alone ends the run", "[desktop][engine
   rig.stack.start(EngineKind::Native);
   CHECK_THROWS_WITH(rig.tick(), "GL: draw failed");
   CHECK(rig.stack.running()); // The host can still export what is liked.
+}
+
+TEST_CASE("a stack without a GL engine runs and reports start failures",
+          "[desktop][engine-stack]") {
+  SECTION("runs with metering set and no engine") {
+    StackRig rig;
+    rig.stack.start(EngineKind::None);
+    CHECK(rig.stack.running());
+    CHECK(rig.stack.kind() == EngineKind::None);
+    CHECK(rig.stack.shown_kind() == EngineKind::None);
+    rig.tick();
+    CHECK(rig.stack.session().stats().frames_rendered == 1U);
+    CHECK(rig.work.preset_loads == 0U);
+    CHECK(rig.stack.engine_switches() == 0U);
+  }
+  SECTION("throws a distinct message when build returns nullopt") {
+    EngineStack stack([](EngineKind /*kind*/) { return std::nullopt; }, {.log_warning = nullptr});
+    CHECK_THROWS_WITH(stack.start(EngineKind::None), "visualizer session failed to start");
+    CHECK_FALSE(stack.running());
+  }
+  SECTION("a null log_warning hook is ignored") {
+    EngineStack stack(
+        [](EngineKind /*kind*/) -> std::optional<EngineStackParts> {
+          throw std::runtime_error("boom");
+        },
+        {.log_warning = nullptr});
+    CHECK_FALSE(stack.try_start_projectm());
+    CHECK_FALSE(stack.running());
+  }
 }
 
 TEST_CASE("a visual that cannot load is named on screen", "[desktop][engine-stack]") {
