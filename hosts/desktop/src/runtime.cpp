@@ -6,7 +6,6 @@
 #include "shell/app_info.hpp"
 #include "shell/background_images.hpp"
 #include "shell/host_support.hpp"
-#include "shell/settings_keeper.hpp"
 
 #if SPECTRAE_DESKTOP_HAS_GL
 #include "adapters/engine_native/native_shader_engine.hpp"
@@ -30,6 +29,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace spectrae::hosts::desktop {
@@ -161,18 +161,6 @@ bool engine_built(EngineKind kind) {
   return false;
 }
 
-std::string_view engine_kind_name(EngineKind kind) {
-  switch (kind) {
-  case EngineKind::None:
-    return "none";
-  case EngineKind::Native:
-    return "native";
-  case EngineKind::ProjectM:
-    return "projectm";
-  }
-  return "none";
-}
-
 std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error) {
   switch (choice) {
   case EngineChoice::Auto:
@@ -272,36 +260,30 @@ std::unique_ptr<shell::BackgroundImages> make_thumbnails(const DesktopCliOptions
   return std::make_unique<shell::BackgroundImages>(shell::image_files_in(std::move(dirs)));
 }
 
-std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions& options,
-                                        const UserDataPaths& data, ports::IClock& clock,
-                                        ports::IAudioSource* audio, std::uint64_t seed,
-                                        const core::UserSettings& settings,
-                                        shell::PreferencesKeeper* preferences) {
-  auto pipeline = std::make_unique<Pipeline>();
-  pipeline->kind = kind;
+shell::EngineStackParts make_stack_parts(EngineKind kind, const DesktopCliOptions& options,
+                                         const UserDataPaths& data, ports::IClock& clock,
+                                         ports::IAudioSource* audio, std::uint64_t seed,
+                                         const core::UserSettings& settings,
+                                         shell::PreferencesKeeper* preferences) {
+  shell::EngineStackParts parts;
   const std::optional<std::filesystem::path> manifest = active_manifest(options);
   if (manifest && !options.manifest && kind == EngineKind::ProjectM) {
     std::cerr << "spectrae_desktop: playing the bundled preset pack\n";
   }
-  pipeline->repository = make_repository(kind, options, data, manifest);
+  parts.clock = &clock;
+  parts.audio = audio;
+  parts.repository = make_repository(kind, options, data, manifest);
   if (preferences != nullptr) {
-    pipeline->repository = preferences->wrap(std::move(pipeline->repository));
+    parts.repository = preferences->wrap(std::move(parts.repository));
   }
-  pipeline->engine = make_engine(kind, options, data, manifest);
+  parts.engine = make_engine(kind, options, data, manifest);
   if (kind == EngineKind::ProjectM) {
-    auto both = std::make_unique<shell::EngineSwitch>(
-        std::move(pipeline->engine), make_engine(EngineKind::Native, options, data, manifest));
-    pipeline->engine_switch = both.get();
-    pipeline->engine = std::move(both);
+    parts.native = make_engine(EngineKind::Native, options, data, manifest);
   }
-  app::DirectorConfig config;
-  config.seed = seed;
-  config.last_resort_id = shell::kSpectrumBarsId;
-  pipeline->session = std::make_unique<app::Session>(
-      clock, audio, pipeline->engine.get(), pipeline->repository.get(), nullptr, nullptr, config);
-  pipeline->session->start();
-  shell::apply_settings(pipeline->session->director(), settings);
-  return pipeline;
+  parts.director.seed = seed;
+  parts.director.last_resort_id = shell::kSpectrumBarsId;
+  parts.settings = settings;
+  return parts;
 }
 
 AudioSetup make_audio(const DesktopCliOptions& options) {

@@ -1,16 +1,13 @@
 #pragma once
 
-#include "app/session.hpp"
 #include "core/user_settings.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
 #include "hosts/desktop/user_data.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_clock.hpp"
-#include "ports/i_preset_repository.hpp"
 #include "ports/i_settings_store.hpp"
-#include "ports/i_visualizer_engine.hpp"
 #include "shell/background_images.hpp"
-#include "shell/engine_switch.hpp"
+#include "shell/engine_stack.hpp"
 #include "shell/preferences_keeper.hpp"
 #include "ui/i_image_provider.hpp"
 #include "ui/ui_state.hpp"
@@ -20,39 +17,16 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace spectrae::hosts::desktop {
 
-enum class EngineKind : std::uint8_t {
-  None, // No GL engine; the host shows a frozen test pattern behind the overlay.
-  Native,
-  ProjectM, // With Spectrum bars next to the MilkDrop presets.
-};
+using shell::EngineKind;
 
 [[nodiscard]] bool engine_built(EngineKind kind);
-[[nodiscard]] std::string_view engine_kind_name(EngineKind kind);
 // Auto picks projectM, then the native engine, then None. Returns nullopt (and sets `error`) when
 // the requested engine is not built.
 [[nodiscard]] std::optional<EngineKind> resolve_engine(EngineChoice choice, std::string& error);
-// One visualizer stack. Build and destroy it with the GL context current: engines own GL objects.
-// Members are declared so the session goes first, then the engine, then the presets.
-struct Pipeline {
-  EngineKind kind = EngineKind::None;
-  std::unique_ptr<ports::IPresetRepository> repository;
-  std::unique_ptr<ports::IVisualizerEngine> engine;
-  std::unique_ptr<app::Session> session;
-  shell::EngineSwitch* engine_switch = nullptr; // `engine` when `kind` is ProjectM, else null.
-
-  // The engine drawing now, and how often it changed.
-  [[nodiscard]] EngineKind shown_kind() const {
-    return engine_switch != nullptr && engine_switch->native_shown() ? EngineKind::Native : kind;
-  }
-  [[nodiscard]] std::uint64_t engine_switches() const {
-    return engine_switch != nullptr ? engine_switch->switches() : 0U;
-  }
-};
 
 // Resolves writable paths once and copies legacy data before anything opens those paths.
 [[nodiscard]] UserDataPaths resolve_user_data(const DesktopCliOptions& options);
@@ -71,13 +45,13 @@ make_thumbnails(const DesktopCliOptions& options, const UserDataPaths& data);
 [[nodiscard]] std::vector<std::filesystem::path>
 resolve_texture_dirs(const DesktopCliOptions& options, const UserDataPaths& data);
 
-// Likes and hidden visuals are saved through `preferences`, which must outlive the pipeline. Throws
-// std::runtime_error when the engine cannot be created.
-[[nodiscard]] std::unique_ptr<Pipeline>
-make_pipeline(EngineKind kind, const DesktopCliOptions& options, const UserDataPaths& data,
-              ports::IClock& clock, ports::IAudioSource* audio, std::uint64_t seed,
-              const core::UserSettings& settings = {},
-              shell::PreferencesKeeper* preferences = nullptr);
+// What shell::EngineStack builds a stack of `kind` from. Likes and hidden visuals are saved through
+// `preferences`. Throws std::runtime_error when the engine cannot be created.
+[[nodiscard]] shell::EngineStackParts
+make_stack_parts(EngineKind kind, const DesktopCliOptions& options, const UserDataPaths& data,
+                 ports::IClock& clock, ports::IAudioSource* audio, std::uint64_t seed,
+                 const core::UserSettings& settings = {},
+                 shell::PreferencesKeeper* preferences = nullptr);
 
 struct AudioSetup {
   std::unique_ptr<ports::IAudioSource> source;

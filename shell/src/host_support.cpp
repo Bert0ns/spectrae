@@ -239,6 +239,13 @@ void FrameCostTracker::reset() {
   gpu_ms_ = 0.0;
 }
 
+double smoothed_fps(double fps, double delta_seconds) {
+  // Two frames in the same tick would give a huge instantaneous rate; cap it.
+  constexpr double kMaxInstantFps = 1000.0;
+  return delta_seconds > 0.0 ? fps * 0.9 + std::min(1.0 / delta_seconds, kMaxInstantFps) * 0.1
+                             : fps;
+}
+
 std::optional<std::size_t> GpuQueryRing::begin() {
   if (slots_ == 0 || active_ || issued_ - collected_ >= slots_) {
     return std::nullopt;

@@ -219,6 +219,10 @@ private:
   double gpu_ms_ = 0.0;
 };
 
+// The frame rate of the performance readout after a frame that took `delta_seconds`; 0 (a pause)
+// changes nothing.
+[[nodiscard]] double smoothed_fps(double fps, double delta_seconds);
+
 // GpuFrameTimer's ring of timer queries without the GL calls, so the bookkeeping is testable:
 // which slot the next frame uses, which slot to read next, and whether its result still counts.
 class GpuQueryRing {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shell/host_support.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -50,6 +52,33 @@ public:
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+};
+
+// What a presented frame costs, as input for the governor in the next tick. It never waits for the
+// GPU: GPU time comes from timer queries read frames later, CPU time from the engine tick. Needs a
+// current GLES 3.0 or OpenGL 3.3 Core context.
+class FrameCostMeter {
+public:
+  // Before the first GL command of the frame. Returns the GPU time that arrived, if any.
+  std::optional<double> begin_frame();
+  // After the last one, before the swap. `sleeps` says that a frame limiter follows.
+  void end_frame(double tick_ms, bool sleeps);
+  // The frames measured so far no longer describe the GPU work ahead (new engine or render scale,
+  // a covered visual, a resume): the governor never sees them. Heavy ones, fed to a new scale's
+  // window, would trigger a second, cascading step-down.
+  void discard();
+
+  [[nodiscard]] double cost_ms() const {
+    return cost_ms_;
+  }
+  [[nodiscard]] bool measures_gpu() const {
+    return timer_.supported();
+  }
+
+private:
+  GpuFrameTimer timer_;
+  FrameCostTracker tracker_;
+  double cost_ms_ = 0.0;
 };
 
 } // namespace spectrae::shell

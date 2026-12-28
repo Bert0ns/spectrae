@@ -5,6 +5,7 @@ add_library(spectrae_shell STATIC
   src/app_info.cpp
   src/background_images.cpp
   src/controller.cpp
+  src/engine_stack.cpp
   src/engine_switch.cpp
   src/host_support.cpp
   src/preferences_keeper.cpp

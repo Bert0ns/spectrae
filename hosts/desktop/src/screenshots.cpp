@@ -194,10 +194,12 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
 
   core::UserSettings settings;
   settings.photosensitivity_accepted = settings.first_run_done = !shot.first_run;
-  const std::unique_ptr<Pipeline> pipeline =
-      make_pipeline(EngineKind::ProjectM, options, {}, clock,
-                    shot.sound ? audio.source.get() : nullptr, 1, settings);
-  app::Director& director = pipeline->session->director();
+  shell::EngineStack stack([&](EngineKind kind) {
+    return make_stack_parts(kind, options, {}, clock, shot.sound ? audio.source.get() : nullptr, 1,
+                            settings);
+  });
+  stack.start(EngineKind::ProjectM);
+  app::Director& director = stack.session().director();
   for (const std::string_view liked : {"Crystal_Run", "molten_glass", "Curly_Que", "submarine"}) {
     director.set_favorite(id_of(director, liked), true);
   }
@@ -217,7 +219,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
     director.select_preset(id_of(director, shot.visual));
     // Again as a hard cut: the blend starts from projectM's own idle picture and takes 3 seconds.
     const core::PresetMetadata& preset = *director.current_preset();
-    if (!pipeline->engine->load_preset({preset.id, preset.path}, {})) {
+    if (!stack.engine().load_preset({preset.id, preset.path}, {})) {
       throw std::runtime_error("cannot load " + preset.id);
     }
   }
@@ -229,9 +231,9 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
     }
     controller.tick(1.0 / kFps);
     if (controller.visual_covered()) {
-      pipeline->session->tick_covered();
+      stack.session().tick_covered();
     } else {
-      pipeline->session->tick({internal.target().framebuffer, w, h});
+      stack.session().tick({internal.target().framebuffer, w, h});
       const app::Dimensions drawn = director.internal_dimensions(w, h);
       shell::GlCompositor::blit(internal.target().framebuffer, drawn.width, drawn.height,
                                 output.target().framebuffer, w, h);

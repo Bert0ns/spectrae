@@ -28,7 +28,7 @@
 #include "shell/app_info.hpp"
 #include "shell/background_images.hpp"
 #include "shell/controller.hpp"
-#include "shell/engine_switch.hpp"
+#include "shell/engine_stack.hpp"
 #include "shell/gl_compositor.hpp"
 #include "shell/gl_overlay_renderer.hpp"
 #include "shell/host_support.hpp"
@@ -36,7 +36,6 @@
 #include "shell/settings_keeper.hpp"
 #include "shell/system_language.hpp"
 #include "shell/thumbnail_capturer.hpp"
-#include "shell/visual_recovery.hpp"
 #include "shell/visual_transfers.hpp"
 
 #if SPECTRAE_ANDROID_HAS_PROJECTM
@@ -57,7 +56,6 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
-#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -76,6 +74,7 @@ using spectrae::adapters::audio_android::AndroidAudioSource;
 using spectrae::adapters::audio_android::AndroidCaptureMode;
 using spectrae::adapters::preset_manifest::ImportFile;
 using spectrae::adapters::preset_manifest::OwnedFd;
+using spectrae::shell::EngineKind;
 namespace shell = spectrae::shell;
 namespace android = spectrae::hosts::android;
 
@@ -86,23 +85,12 @@ constexpr double kOverlayStatsSeconds = 1.0;
 constexpr double kLogStatsSeconds = 5.0;
 // Longer frame gaps (the app was paused) do not advance the overlay timer or the FPS estimate.
 constexpr double kMaxFrameSeconds = 0.25;
-constexpr double kMaxInstantFps = 1000.0;
 // A fixed preset order, so every selftest run renders the same thing.
 constexpr std::uint64_t kSelftestSeed = 39;
 constexpr std::string_view kBundledPackAssetPrefix = "presets";
 
-// What a pipeline is built on.
-enum class EngineKind : std::uint8_t {
-  ProjectM, // With Spectrum bars next to the MilkDrop presets.
-  Native,   // The fallback when projectM cannot start: only the app's own visuals.
-};
-
 const char* engine_log_name(EngineKind kind) {
   return kind == EngineKind::ProjectM ? "ProjectMEngine" : "NativeShaderEngine";
-}
-
-const char* engine_report_name(EngineKind kind) {
-  return kind == EngineKind::ProjectM ? "projectm" : "native";
 }
 
 // Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
@@ -408,24 +396,13 @@ public:
   android::Selftest* selftest = nullptr; // Tallies what the renderer hears.
 };
 
-// One engine stack. Members are declared so the session goes first, then the engine, then the
-// presets.
-struct EnginePipeline {
-  shell::SteadyClock clock;
-  std::unique_ptr<spectrae::ports::IPresetRepository> repository;
-  std::unique_ptr<spectrae::ports::IVisualizerEngine> engine;
-  std::unique_ptr<spectrae::app::Session> session;
-  shell::EngineSwitch* engine_switch = nullptr; // `engine` with projectM, else null.
+struct App;
+std::optional<shell::EngineStackParts> stack_parts(App& app, EngineKind kind);
+void show_director(App& app, spectrae::app::Director* director);
 
-  // The engine drawing now.
-  [[nodiscard]] EngineKind shown_engine() const {
-    return engine_switch != nullptr && !engine_switch->native_shown() ? EngineKind::ProjectM
-                                                                      : EngineKind::Native;
-  }
-  [[nodiscard]] std::uint64_t engine_switches() const {
-    return engine_switch != nullptr ? engine_switch->switches() : 0U;
-  }
-};
+void log_warning(const std::string& text) {
+  SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s", text.c_str());
+}
 
 struct App {
   SDL_Window* window = nullptr;
@@ -451,22 +428,20 @@ struct App {
   std::unique_ptr<shell::PreferencesKeeper> preferences; // Outlives every engine stack.
   std::unique_ptr<shell::VisualTransfers> transfers;     // Created by start_transfers().
   std::unique_ptr<shell::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
-  bool has_active_engine = false;
-  EngineKind active_engine = EngineKind::Native;
-  std::uint64_t prior_engine_switches = 0; // Of the stacks freed so far, like the next one.
-  std::uint64_t prior_presets_loaded = 0;
+  shell::EngineWork engine_work;                 // Of every engine stack, for the selftest.
+  android::FrameWork frame_work;                 // Of the frame being rendered, for the selftest.
 
-  shell::EngineWork engine_work; // Of every engine stack, for the selftest.
-  android::FrameWork frame_work; // Of the frame being rendered, for the selftest.
-
-  // GL objects: built and destroyed with the context current. Only one engine stack exists at a
-  // time, except while a failed projectM one is replaced.
+  // GL objects: built and destroyed with the context current.
   std::unique_ptr<shell::GlOverlayRenderer> overlay;
-  std::unique_ptr<shell::GpuFrameTimer> gpu_timer;
+  std::unique_ptr<shell::FrameCostMeter> frame_cost;
   std::unique_ptr<shell::ThumbnailCapturer> thumbnail_capturer;
   std::unique_ptr<spectrae::adapters::render_gl::OffscreenFramebuffer> internal;
-  std::unique_ptr<EnginePipeline> projectm;
-  std::unique_ptr<EnginePipeline> native;
+  std::optional<shell::SteadyClock> stack_clock; // Starts again with every engine stack.
+  shell::EngineStack stack{
+      [this](EngineKind kind) { return stack_parts(*this, kind); },
+      {.on_director = [this](spectrae::app::Director* director) { show_director(*this, director); },
+       .log_warning = &log_warning,
+       .native_name = "NativeShaderEngine"}};
   std::unique_ptr<android::SelftestDriver> selftest; // Null outside `./x hw phone` runs.
 
   std::uint32_t width = 0;
@@ -475,9 +450,6 @@ struct App {
   bool paused = false;
   bool context_lost = false;
 
-  // Governor input for the next tick: never measured with glFinish, which would stall the GPU.
-  shell::FrameCostTracker frame_cost;
-  double frame_cost_ms = 0.0;
   std::uint64_t last_frame_ns = 0;
   std::uint64_t last_present_ns = 0; // When the last swap returned.
   double smoothed_fps = 60.0;
@@ -486,57 +458,17 @@ struct App {
   double log_age = 0.0;
   std::uint64_t frames = 0;
 
-  // Frames measured so far no longer describe the GPU work ahead (new engine or render scale, or a
-  // resume from the background): drop them so the governor never sees them.
-  void discard_frame_cost() {
-    if (gpu_timer) {
-      gpu_timer->discard_in_flight();
-    }
-    frame_cost.reset();
-    frame_cost_ms = 0.0;
-  }
-
-  [[nodiscard]] EnginePipeline& active() {
-    return *(active_engine == EngineKind::ProjectM ? projectm : native);
-  }
-  [[nodiscard]] spectrae::app::Session& session() {
-    return *active().session;
-  }
-
-  [[nodiscard]] std::uint64_t presets_loaded() const {
-    std::uint64_t total = prior_presets_loaded;
-    for (const EnginePipeline* pipeline : {projectm.get(), native.get()}) {
-      if (pipeline != nullptr) {
-        total += pipeline->session->stats().presets_loaded;
-      }
-    }
-    return total;
-  }
-
-  [[nodiscard]] std::uint64_t engine_switches() const {
-    return prior_engine_switches + (projectm ? projectm->engine_switches() : 0U);
-  }
-
-  // Frees one engine stack; the caller activates (and binds) another before the next frame.
-  void drop_pipeline(std::unique_ptr<EnginePipeline>& pipeline) {
-    if (!pipeline) {
-      return;
-    }
-    controller.bind_director(nullptr);
-    prior_presets_loaded += pipeline->session->stats().presets_loaded;
-    prior_engine_switches += pipeline->engine_switches();
-    pipeline.reset();
+  [[nodiscard]] spectrae::app::Session& session() const {
+    return stack.session();
   }
 
   void release_gl() {
     if (selftest) {
       selftest->release_gl();
     }
-    drop_pipeline(projectm);
-    drop_pipeline(native);
-    has_active_engine = false;
+    stack.stop();
     thumbnail_capturer.reset();
-    gpu_timer.reset();
+    frame_cost.reset();
     internal.reset();
     overlay.reset();
   }
@@ -647,151 +579,103 @@ spectrae::app::DirectorConfig director_config(const App& app, std::uint64_t seed
   return config;
 }
 
-// Shows an engine stack that is already built.
-void show_pipeline(App& app, EngineKind kind) {
-  app.active_engine = kind;
-  app.controller.bind_director(&app.session().director());
-  // GPU results still in flight measured the other engine.
-  app.discard_frame_cost();
+std::filesystem::path stored_preferences(const App& app) {
+  return app.selftest ? std::filesystem::path{} : app.preferences_path;
 }
 
-bool start_native_pipeline(App& app) {
-  if (!app.native) {
-    auto pipeline = std::make_unique<EnginePipeline>();
-    // The likes and hidden visuals of the same file, so a run without projectM keeps them.
-    pipeline->repository = app.preferences->wrap(
-        std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
-            nullptr, std::filesystem::path{},
-            app.selftest ? std::filesystem::path{} : app.preferences_path,
-            shell::native_builtin_presets()));
-    pipeline->engine = std::make_unique<shell::MeteredEngine>(
-        std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>(), app.engine_work);
-    pipeline->session = std::make_unique<spectrae::app::Session>(
-        pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
-        nullptr, nullptr, director_config(app, app.selftest ? kSelftestSeed : random_seed()));
-    shell::apply_settings(pipeline->session->director(), app.controller.settings());
-    if (!pipeline->session->start()) {
-      return false;
-    }
-    if (app.controller.state().screen != spectrae::ui::UiScreen::FirstRun &&
-        !pipeline->session->director().next_preset() &&
-        pipeline->session->director().current_preset() == nullptr) {
-      return false;
-    }
-    app.native = std::move(pipeline);
-  }
-  show_pipeline(app, EngineKind::Native);
-  SDL_Log("spectrae: active engine NativeShaderEngine");
-  return true;
+// What both kinds of stack start from. Selftest runs never read or write the user's files.
+shell::EngineStackParts common_parts(App& app, std::uint64_t seed) {
+  shell::EngineStackParts parts;
+  parts.clock = &app.stack_clock.emplace();
+  parts.audio = &app.demo_audio;
+  parts.work = &app.engine_work;
+  parts.director = director_config(app, seed);
+  parts.settings = app.controller.settings();
+  // On first run, the first preset waits until the warning is accepted.
+  parts.pick_first = app.controller.state().screen != spectrae::ui::UiScreen::FirstRun;
+  return parts;
 }
 
-// Builds the projectM stack unless it is there already, without showing it.
-bool build_projectm_pipeline(App& app) {
+shell::EngineStackParts native_parts(App& app, std::uint64_t seed) {
+  shell::EngineStackParts parts = common_parts(app, seed);
+  // The likes and hidden visuals of the same file, so a run without projectM keeps them.
+  parts.repository = app.preferences->wrap(
+      std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
+          nullptr, std::filesystem::path{}, stored_preferences(app),
+          shell::native_builtin_presets()));
+  parts.engine = std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>();
+  return parts;
+}
+
+std::optional<shell::EngineStackParts> projectm_parts([[maybe_unused]] App& app,
+                                                      [[maybe_unused]] std::uint64_t seed) {
 #if SPECTRAE_ANDROID_HAS_PROJECTM
-  if (app.projectm) {
-    return true;
-  }
   if (!app.pack.ok) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                 "spectrae: ProjectMEngine unavailable (no extracted pack)");
-    return false;
+    return std::nullopt;
   }
-  try {
-    auto pipeline = std::make_unique<EnginePipeline>();
-    const std::uint64_t seed = app.selftest ? kSelftestSeed : random_seed();
-    // Selftest runs never read or mutate the user's preferences.json.
-    const std::filesystem::path prefs =
-        app.selftest ? std::filesystem::path{} : app.preferences_path;
-    auto manifest_repo =
-        std::make_unique<spectrae::adapters::preset_manifest::PresetManifestRepository>(
-            app.pack.manifest_path, prefs);
-    std::unique_ptr<spectrae::ports::IPresetRepository> bundled =
-        std::make_unique<shell::PathResolvingRepository>(std::move(manifest_repo),
-                                                         app.pack.pack_dir);
-    pipeline->repository = app.preferences->wrap(
-        std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
-            std::move(bundled), app.selftest ? std::filesystem::path{} : app.imported_dir, prefs,
-            std::vector{shell::spectrum_bars_preset()}));
+  shell::EngineStackParts parts = common_parts(app, seed);
+  const std::filesystem::path prefs = stored_preferences(app);
+  auto manifest_repo =
+      std::make_unique<spectrae::adapters::preset_manifest::PresetManifestRepository>(
+          app.pack.manifest_path, prefs);
+  std::unique_ptr<spectrae::ports::IPresetRepository> bundled =
+      std::make_unique<shell::PathResolvingRepository>(std::move(manifest_repo), app.pack.pack_dir);
+  parts.repository = app.preferences->wrap(
+      std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
+          std::move(bundled), app.selftest ? std::filesystem::path{} : app.imported_dir, prefs,
+          std::vector{shell::spectrum_bars_preset()}));
 
-    spectrae::adapters::engine_projectm::ProjectMConfig pm_config;
-    pm_config.rng_seed = static_cast<std::uint32_t>(seed);
-    if (!app.pack.textures_dir.empty()) {
-      pm_config.texture_search_paths.push_back(app.pack.textures_dir.string());
-    }
-    if (!app.selftest && !app.imported_dir.empty()) {
-      pm_config.texture_search_paths.push_back((app.imported_dir / "textures").string());
-    }
-    pm_config.on_preset_error = [](std::string_view preset, std::string_view reason) {
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: projectM preset failed (%.*s): %.*s",
-                  static_cast<int>(preset.size()), preset.data(), static_cast<int>(reason.size()),
-                  reason.data());
-    };
-    auto engine = std::make_unique<shell::EngineSwitch>(
-        std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>(pm_config),
-        std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>());
-    pipeline->engine_switch = engine.get();
-    pipeline->engine = std::make_unique<shell::MeteredEngine>(std::move(engine), app.engine_work);
-    pipeline->session = std::make_unique<spectrae::app::Session>(
-        pipeline->clock, &app.demo_audio, pipeline->engine.get(), pipeline->repository.get(),
-        nullptr, nullptr, director_config(app, seed));
-    shell::apply_settings(pipeline->session->director(), app.controller.settings());
-    spectrae::app::Director& director = pipeline->session->director();
-    director.set_on_preset_broken([&app](const spectrae::core::PresetMetadata& preset) {
-      const std::string& label = preset.name.empty() ? preset.id : preset.name;
-      app.controller.show_status_message(
-          spectrae::ui::words::kCouldNotLoad.in(app.controller.state().language, {label}));
-    });
-    // With every preset hidden or skipped the stack is fine: Spectrum bars plays then.
-    // On first run, defer picking the first preset until the warning is accepted.
-    const bool first_run = app.controller.state().screen == spectrae::ui::UiScreen::FirstRun;
-    if (!pipeline->session->start() ||
-        (!first_run && !director.next_preset() && director.current_preset() == nullptr)) {
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                  "spectrae: ProjectMEngine could not load any preset from pack");
-      return false;
-    }
-    app.projectm = std::move(pipeline);
-    return true;
-  } catch (const std::exception& e) {
-    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: ProjectMEngine init failed: %s", e.what());
-    return false;
+  spectrae::adapters::engine_projectm::ProjectMConfig pm_config;
+  pm_config.rng_seed = static_cast<std::uint32_t>(seed);
+  if (!app.pack.textures_dir.empty()) {
+    pm_config.texture_search_paths.push_back(app.pack.textures_dir.string());
   }
+  if (!app.selftest && !app.imported_dir.empty()) {
+    pm_config.texture_search_paths.push_back((app.imported_dir / "textures").string());
+  }
+  pm_config.on_preset_error = [](std::string_view preset, std::string_view reason) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: projectM preset failed (%.*s): %.*s",
+                static_cast<int>(preset.size()), preset.data(), static_cast<int>(reason.size()),
+                reason.data());
+  };
+  parts.engine = std::make_unique<spectrae::adapters::engine_projectm::ProjectMEngine>(pm_config);
+  parts.native = std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>();
+  parts.on_preset_broken = shell::broken_visual_message(app.controller);
+  return parts;
 #else
-  (void)app;
-  return false;
+  return std::nullopt;
 #endif
 }
 
-bool start_projectm_pipeline(App& app) {
-  if (!build_projectm_pipeline(app)) {
-    return false;
+std::optional<shell::EngineStackParts> stack_parts(App& app, EngineKind kind) {
+  const std::uint64_t seed = app.selftest ? kSelftestSeed : random_seed();
+  return kind == EngineKind::ProjectM ? projectm_parts(app, seed) : native_parts(app, seed);
+}
+
+void show_director(App& app, spectrae::app::Director* director) {
+  app.controller.bind_director(director);
+  if (director == nullptr) {
+    return;
   }
-  show_pipeline(app, EngineKind::ProjectM);
-  const spectrae::core::PresetMetadata* current = app.session().director().current_preset();
+  // GPU results still in flight measured the other engine.
+  app.frame_cost->discard();
+  if (app.stack.kind() == EngineKind::Native) {
+    SDL_Log("spectrae: active engine NativeShaderEngine");
+    return;
+  }
+  const spectrae::core::PresetMetadata* current = director->current_preset();
   SDL_Log("spectrae: active engine ProjectMEngine (pack=%s, preset=%s)", app.pack.version.c_str(),
           current != nullptr ? current->id.c_str() : "-");
-  return true;
 }
 
-void activate_engine_with_fallback(App& app, EngineKind desired) {
-  if (desired != EngineKind::ProjectM || !start_projectm_pipeline(app)) {
-    if (desired == EngineKind::ProjectM) {
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                  "spectrae: falling back from ProjectMEngine to NativeShaderEngine");
-    }
-    if (!start_native_pipeline(app)) {
-      throw std::runtime_error("NativeShaderEngine failed to load any built-in preset");
-    }
+void start_engine(App& app, EngineKind kind) {
+  if (kind == EngineKind::ProjectM) {
+    app.stack.start_projectm_or_native();
+  } else {
+    app.stack.start(kind);
   }
-  app.has_active_engine = true;
-}
-
-// The projectM stack failed while rendering and could not recover: free it, and show the native
-// engine until the next start.
-void fall_back_to_native(App& app) {
-  app.drop_pipeline(app.projectm);
-  ++app.prior_engine_switches;
-  activate_engine_with_fallback(app, EngineKind::Native);
 }
 
 void refresh_viewport(App& app) {
@@ -915,11 +799,7 @@ void handle_host_request(App& app, shell::HostRequest request) {
     break;
   case shell::HostRequest::OpenSourceCode:
   case shell::HostRequest::OpenPrivacyPolicy:
-    if (!SDL_OpenURL(request == shell::HostRequest::OpenSourceCode
-                         ? spectrae::ui::kSourceUrl.data()
-                         : spectrae::ui::kPrivacyPolicyUrl.data())) {
-      app.controller.show_status_message(spectrae::ui::words::kNoBrowser);
-    }
+    shell::open_about_page(app.controller, request, &SDL_OpenURL);
     break;
   case shell::HostRequest::None:
   case shell::HostRequest::Quit:
@@ -936,7 +816,7 @@ void log_stats(App& app) {
       source != nullptr ? source->stats() : spectrae::adapters::audio_android::AndroidAudioStats{};
   SDL_Log("spectrae: %s frames=%llu fps=%.1f viewport=%ux%u scale=%.2f "
           "preset=%s overlay=%d audio=\"%s\" banner=\"%s\" pushed=%llu read=%llu",
-          engine_log_name(app.active().shown_engine()),
+          engine_log_name(app.stack.shown_kind()),
           static_cast<unsigned long long>(stats.frames_rendered), app.smoothed_fps, app.width,
           app.height, static_cast<double>(stats.current_scale),
           preset != nullptr ? preset->id.c_str() : "-",
@@ -947,20 +827,13 @@ void log_stats(App& app) {
           static_cast<unsigned long long>(audio.read_frames));
 }
 
-void tick_with_fallback(App& app, const spectrae::ports::RenderTarget& target) {
+void tick_engine(App& app, const spectrae::ports::RenderTarget& target) {
   const spectrae::ports::RenderTarget output{target.framebuffer, app.width, app.height};
   // A selftest has to report a visual that fails, not play on without it.
-  if (app.selftest || app.active_engine != EngineKind::ProjectM) {
-    app.session().tick(output, app.frame_cost_ms);
-    return;
-  }
-  const auto log_warning = [](const std::string& text) {
-    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s", text.c_str());
-  };
-  if (!shell::tick_with_recovery(app.session(), output, app.frame_cost_ms, log_warning)) {
-    log_warning("falling back to NativeShaderEngine until the next start");
-    fall_back_to_native(app);
-    app.session().tick(output);
+  if (app.selftest) {
+    app.session().tick(output, app.frame_cost->cost_ms());
+  } else {
+    app.stack.tick(output, app.frame_cost->cost_ms());
   }
 }
 
@@ -985,7 +858,7 @@ void draw_overlay(App& app) {
 // Everything that needs only the context and the viewport; the engines come after it.
 void create_gl_objects(App& app) {
   app.overlay = std::make_unique<shell::GlOverlayRenderer>(app.thumbnails.get());
-  app.gpu_timer = std::make_unique<shell::GpuFrameTimer>();
+  app.frame_cost = std::make_unique<shell::FrameCostMeter>();
   if (!app.selftest && !app.imported_dir.empty()) {
     app.thumbnail_capturer = std::make_unique<shell::ThumbnailCapturer>(app.imported_dir);
   }
@@ -997,23 +870,19 @@ void create_gl_objects(App& app) {
 // current by now, and every GL object of the old one is gone.
 void rebuild_after_lost_context(App& app) {
   SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: GL context lost, rebuilding");
-  const EngineKind engine = app.active_engine;
+  const EngineKind engine = app.stack.kind();
   std::string saved_preset_id;
-  bool saved_locked = false;
-  if (app.has_active_engine) {
-    const spectrae::app::Director& director = app.session().director();
-    if (const spectrae::core::PresetMetadata* current = director.current_preset()) {
-      saved_preset_id = current->id;
-    }
-    saved_locked = director.is_locked();
+  if (const spectrae::core::PresetMetadata* current = app.session().director().current_preset()) {
+    saved_preset_id = current->id;
   }
+  const bool saved_locked = app.session().director().is_locked();
   app.release_gl();
   while (glGetError() != GL_NO_ERROR) { // Deleting a program the new context does not know.
   }
   app.gl = SDL_GL_GetCurrentContext();
   create_gl_objects(app);
-  activate_engine_with_fallback(app, engine);
-  if (app.active_engine == engine && app.has_active_engine) {
+  start_engine(app, engine);
+  if (app.stack.kind() == engine) {
     spectrae::app::Director& director = app.session().director();
     const bool restored = !saved_preset_id.empty() && director.select_preset(saved_preset_id);
     if (saved_locked && (restored || saved_preset_id.empty()) && !director.is_locked()) {
@@ -1024,14 +893,12 @@ void rebuild_after_lost_context(App& app) {
 
 // One engine frame on the swapchain, measured for the governor, with the overlay on top.
 void render_visual(App& app, double dt) {
-  // No glFinish: GPU time comes from timer queries read frames later, CPU time from the tick.
-  app.frame_cost.add_gpu_sample(app.gpu_timer->poll());
-  app.gpu_timer->begin();
+  app.frame_cost->begin_frame();
   const float scale_before = app.session().director().latest_resolution().scale;
-  const std::uint64_t switches_before = app.engine_switches();
+  const std::uint64_t switches_before = app.stack.engine_switches();
   const spectrae::ports::RenderTarget target = app.internal->target();
   const std::uint64_t tick_start = SDL_GetTicksNS();
-  tick_with_fallback(app, target);
+  tick_engine(app, target);
   const double tick_ms = static_cast<double>(SDL_GetTicksNS() - tick_start) * 1e-6;
   const spectrae::app::Dimensions dims =
       app.session().director().internal_dimensions(app.width, app.height);
@@ -1056,18 +923,10 @@ void render_visual(App& app, double dt) {
   if (app.controller.state().has_content()) {
     draw_overlay(app);
   }
-  app.gpu_timer->end();
-  if (app.controller.settings().frame_limit_fps != 0) {
-    // The query's end must reach the GPU before the limiter sleeps, or the sleep counts as GPU
-    // time. Presenting usually flushes, but not on every driver.
-    glFlush();
-  }
-  app.frame_cost_ms = app.frame_cost.cost_ms(tick_ms);
-  if (app.engine_switches() != switches_before ||
+  app.frame_cost->end_frame(tick_ms, app.controller.settings().frame_limit_fps != 0);
+  if (app.stack.engine_switches() != switches_before ||
       app.session().director().latest_resolution().scale != scale_before) {
-    // Frames still in flight ran at the old scale (or on the engine before a switch): fed to
-    // the new scale's governor window, heavy ones would trigger a second, cascading step-down.
-    app.discard_frame_cost();
+    app.frame_cost->discard();
   }
 }
 
@@ -1131,10 +990,7 @@ SDL_AppResult render_frame(App& app) {
   if (dt > kMaxFrameSeconds) {
     dt = 0.0;
   }
-  if (dt > 0.0) {
-    // Two frames in the same tick would give a huge instantaneous rate; cap it.
-    app.smoothed_fps = app.smoothed_fps * 0.9 + std::min(1.0 / dt, kMaxInstantFps) * 0.1;
-  }
+  app.smoothed_fps = shell::smoothed_fps(app.smoothed_fps, dt);
   if (const std::uint64_t seq = g_audio_permission_seq.load(std::memory_order_acquire);
       seq != app.seen_permission_seq) {
     app.seen_permission_seq = seq;
@@ -1183,7 +1039,7 @@ SDL_AppResult render_frame(App& app) {
   if (app.controller.visual_covered()) {
     // The overlay is opaque: no engine frame, and nothing for the governor to learn from.
     app.session().tick_covered();
-    app.discard_frame_cost();
+    app.frame_cost->discard();
     draw_overlay(app);
   } else {
     render_visual(app, dt);
@@ -1212,17 +1068,17 @@ SDL_AppResult render_frame(App& app) {
     work.load_ms = app.engine_work.load_ms - engine_before.load_ms;
     work.engine_ms = app.engine_work.render_ms - engine_before.render_ms;
     work.screen = app.controller.state().screen;
-    work.engine_switches = app.engine_switches();
+    work.engine_switches = app.stack.engine_switches();
     work.scale = static_cast<double>(app.session().director().latest_resolution().scale);
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(app.window));
     const bool quit = app.selftest->end_frame(
         {.director = app.session().director(),
          .audio = g_audio.load(std::memory_order_acquire),
-         .engine = engine_report_name(app.active().shown_engine()),
-         .engine_switches = app.engine_switches(),
+         .engine = shell::engine_kind_name(app.stack.shown_kind()),
+         .engine_switches = app.stack.engine_switches(),
          .interval_seconds = interval,
-         .render_ms = app.frame_cost_ms,
-         .presets_loaded = app.presets_loaded(),
+         .render_ms = app.frame_cost->cost_ms(),
+         .presets_loaded = app.stack.presets_loaded(),
          .width = app.width,
          .height = app.height,
          .display_hz = mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0,
@@ -1435,8 +1291,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     prepare_preset_pack(*app);
     start_transfers(*app);
     create_gl_objects(*app);
-    SDL_Log("spectrae: GPU frame timer %s",
-            app->gpu_timer->supported() ? "on (GL_EXT_disjoint_timer_query)" : "off (CPU only)");
+    SDL_Log("spectrae: GPU frame timer %s", app->frame_cost->measures_gpu()
+                                                ? "on (GL_EXT_disjoint_timer_query)"
+                                                : "off (CPU only)");
     app->audio.selftest = app->selftest ? &app->selftest->test() : nullptr;
     app->controller.set_input_mode(app->television ? spectrae::ui::InputMode::DPad
                                                    : spectrae::ui::InputMode::Touch);
@@ -1462,14 +1319,13 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     const std::string_view selftest_engine =
         app->selftest ? std::string_view(app->selftest->test().options().engine) : "auto";
     if (selftest_engine == "native") {
-      activate_engine_with_fallback(*app, EngineKind::Native);
+      start_engine(*app, EngineKind::Native);
     } else if (selftest_engine == "projectm") {
-      if (!start_projectm_pipeline(*app)) {
+      if (!app->stack.try_start_projectm()) {
         throw std::runtime_error("ProjectMEngine unavailable for --engine projectm");
       }
-      app->has_active_engine = true;
     } else {
-      activate_engine_with_fallback(*app, EngineKind::ProjectM);
+      start_engine(*app, EngineKind::ProjectM);
     }
     refresh_audio_status(*app);
   } catch (const std::exception& e) {
@@ -1514,7 +1370,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     app.insets_stale = true;
     app.last_frame_ns = SDL_GetTicksNS();
     app.last_present_ns = app.last_frame_ns;
-    app.discard_frame_cost();
+    app.frame_cost->discard();
     break;
   case SDL_EVENT_LOCALE_CHANGED:
     app.controller.set_language(shell::system_language());
@@ -1597,11 +1453,8 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   PendingTransfers chosen = close_pending_transfers();
   auto* app = static_cast<App*>(appstate);
   // The stack that knows what is liked: none after a failed start or a failed engine.
-  const EnginePipeline* stack = nullptr;
-  if (app != nullptr) {
-    stack = app->projectm ? app->projectm.get() : app->native.get();
-  }
-  if (chosen.export_fd.get() >= 0 && stack == nullptr) {
+  const bool has_stack = app != nullptr && app->stack.running();
+  if (chosen.export_fd.get() >= 0 && !has_stack) {
     discard_export(chosen.export_document);
   }
   if (app == nullptr) {
@@ -1612,9 +1465,9 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   g_accessibility.reset();
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
-  if (chosen.export_fd.get() >= 0 && stack != nullptr) {
+  if (chosen.export_fd.get() >= 0 && has_stack) {
     app->transfers->export_to_fd(std::move(chosen.export_fd),
-                                 stack->session->director().catalog().presets());
+                                 app->session().director().catalog().presets());
   }
   app->transfers.reset(); // Finishes the exports.
   flush_settings(*app);
