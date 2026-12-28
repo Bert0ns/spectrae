@@ -57,6 +57,7 @@ if(TARGET spectrae_desktop_lib)
     unit/test_engine_switch.cpp
     unit/test_settings_keeper.cpp
     unit/test_user_data.cpp
+    unit/test_visual_recovery.cpp
   )
   target_link_libraries(spectrae_unit_tests PRIVATE spectrae_desktop_lib)
 endif()

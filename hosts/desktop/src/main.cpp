@@ -12,6 +12,7 @@
 #include "hosts/desktop/settings_keeper.hpp"
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/transfer_message.hpp"
+#include "hosts/desktop/visual_recovery.hpp"
 #include "modes.hpp"
 #include "runtime.hpp"
 #include "sdl_session.hpp"
@@ -599,6 +600,10 @@ private:
   std::chrono::steady_clock::time_point last_swap_ = std::chrono::steady_clock::now();
 };
 
+void log_warning(const std::string& text) {
+  std::cerr << "spectrae_desktop: " << text << "\n";
+}
+
 // Throws GlUnavailable when the machine has no usable GL context.
 int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineKind kind,
                   AudioSetup& audio, SettingsKeeper& keeper, std::string initial_status) {
@@ -651,15 +656,21 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     }
     ports::IAudioSource* const audio_source = telemetry ? telemetry->audio() : &demo_audio;
     SteadyClock clock;
-    const std::unique_ptr<Pipeline> pipeline =
-        make_pipeline(kind, options, data, clock, audio_source, seed, controller.settings());
-    app::Director& director = pipeline->session->director();
-    director.set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
-      const std::string& label = preset.name.empty() ? preset.id : preset.name;
-      controller.show_status_message(
-          ui::words::kCouldNotLoad.in(controller.state().language, {label}));
-    });
-    controller.bind_director(&director);
+    std::unique_ptr<Pipeline> pipeline;
+    const auto director = [&pipeline]() -> app::Director& { return pipeline->session->director(); };
+    const auto show_pipeline = [&](EngineKind shown) {
+      controller.bind_director(nullptr);
+      pipeline.reset();
+      pipeline =
+          make_pipeline(shown, options, data, clock, audio_source, seed, controller.settings());
+      director().set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
+        const std::string& label = preset.name.empty() ? preset.id : preset.name;
+        controller.show_status_message(
+            ui::words::kCouldNotLoad.in(controller.state().language, {label}));
+      });
+      controller.bind_director(&director());
+    };
+    show_pipeline(kind);
 
     double frame_cost_ms = 0.0;
     bool running = true;
@@ -672,16 +683,16 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       if (const std::vector<std::filesystem::path> imports = loop.take_pending_imports();
           !imports.empty() && !imported_dir.empty()) {
         const auto res = adapters::preset_manifest::import_preset_paths(
-            imported_dir, imports, {}, director.catalog().presets());
-        director.reload_presets();
+            imported_dir, imports, {}, director().catalog().presets());
+        director().reload_presets();
         for (const std::string& fav_id : res.favorite_ids) {
-          director.set_favorite(fav_id, true);
+          director().set_favorite(fav_id, true);
         }
         controller.show_status_message(import_message(res, controller.state().language));
       }
       if (const std::optional<std::filesystem::path> export_path = loop.take_pending_export()) {
         const auto res = adapters::preset_manifest::export_liked_to_file(
-            director.catalog().presets(), texture_dirs, *export_path);
+            director().catalog().presets(), texture_dirs, *export_path);
         if (!res.ok) {
           std::cerr << "spectrae_desktop: export failed: " << res.error << "\n";
         }
@@ -703,9 +714,9 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         overlay.render_overlay(state, controller.viewport(), controller.input_mode());
         SDL_GL_SwapWindow(window);
         if (telemetry) {
-          telemetry->end_frame(director, 0.0, std::nullopt, true);
+          telemetry->end_frame(director(), 0.0, std::nullopt, true);
         }
-        loop.end_frame(director.latest_resolution().scale);
+        loop.end_frame(director().latest_resolution().scale);
         continue;
       }
 
@@ -714,22 +725,30 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       frame_cost.add_gpu_sample(gpu_ms);
       gpu_timer.begin();
       const std::uint64_t switches_before = pipeline->engine_switches();
-      const float scale_before = director.latest_resolution().scale;
+      const float scale_before = director().latest_resolution().scale;
       // NVIDIA's threaded Windows driver waits for vsync in the first call that synchronizes with
       // its worker thread, which used to be inside the tick. On an idle GPU the governor then saw a
       // whole refresh period as frame cost and sank to the lowest scale. Take the wait here.
       (void)glGetError();
       const auto tick_start = std::chrono::steady_clock::now();
-      pipeline->session->tick({internal.target().framebuffer, size.width, size.height},
-                              frame_cost_ms);
+      const ports::RenderTarget target{internal.target().framebuffer, size.width, size.height};
+      bool engine_replaced = false;
+      if (pipeline->kind != EngineKind::ProjectM) {
+        pipeline->session->tick(target, frame_cost_ms);
+      } else if (!tick_with_recovery(*pipeline->session, target, frame_cost_ms, &log_warning)) {
+        log_warning("falling back to the native engine until the next start");
+        show_pipeline(EngineKind::Native);
+        pipeline->session->tick(target);
+        engine_replaced = true;
+      }
       const double tick_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start)
               .count();
-      const app::Dimensions dims = director.internal_dimensions(size.width, size.height);
+      const app::Dimensions dims = director().internal_dimensions(size.width, size.height);
       if (const auto captured =
-              thumbnail_capturer.tick(director.current_preset(), loop.last_dt(),
+              thumbnail_capturer.tick(director().current_preset(), loop.last_dt(),
                                       internal.target().framebuffer, dims.width, dims.height)) {
-        director.set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
+        director().set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
         if (thumbnails) {
           thumbnails->invalidate(captured->thumbnail_rel_path);
         }
@@ -747,8 +766,9 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         glFlush();
       }
       frame_cost_ms = frame_cost.cost_ms(tick_ms);
-      const float scale = director.latest_resolution().scale;
-      if (scale != scale_before || pipeline->engine_switches() != switches_before) {
+      const float scale = director().latest_resolution().scale;
+      if (engine_replaced || scale != scale_before ||
+          pipeline->engine_switches() != switches_before) {
         // Frames still in flight ran at the old scale or on the other engine: fed to the new
         // scale's governor window, heavy ones would trigger a second, cascading step-down.
         gpu_timer.discard_in_flight();
@@ -760,7 +780,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       }
       SDL_GL_SwapWindow(window);
       if (telemetry) {
-        telemetry->end_frame(director, tick_ms, gpu_ms, state.overlay_visible());
+        telemetry->end_frame(director(), tick_ms, gpu_ms, state.overlay_visible());
       }
       loop.end_frame(scale);
     }

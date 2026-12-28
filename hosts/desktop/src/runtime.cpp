@@ -277,12 +277,9 @@ std::unique_ptr<Pipeline> make_pipeline(EngineKind kind, const DesktopCliOptions
                                         const core::UserSettings& settings) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->kind = kind;
-  std::optional<std::filesystem::path> manifest = options.manifest;
-  if (!manifest && kind == EngineKind::ProjectM) {
-    manifest = packaged_manifest();
-    if (manifest) {
-      std::cerr << "spectrae_desktop: playing the bundled preset pack\n";
-    }
+  const std::optional<std::filesystem::path> manifest = active_manifest(options);
+  if (manifest && !options.manifest && kind == EngineKind::ProjectM) {
+    std::cerr << "spectrae_desktop: playing the bundled preset pack\n";
   }
   pipeline->repository = make_repository(kind, options, data, manifest);
   pipeline->engine = make_engine(kind, options, data, manifest);

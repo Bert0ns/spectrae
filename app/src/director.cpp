@@ -168,6 +168,18 @@ bool Director::next_preset() {
   return false;
 }
 
+bool Director::cut_to_next() {
+  std::optional<core::PresetChange> change = scheduler_.next();
+  if (change) {
+    change->transition_seconds = 0.0;
+    if (apply_preset_change(*change)) {
+      return true;
+    }
+  }
+  leave_stopped_preset();
+  return false;
+}
+
 bool Director::previous_preset() {
   const std::optional<core::PresetChange> change = scheduler_.previous();
   if (!change) {
@@ -301,7 +313,10 @@ bool Director::skip_broken_current() {
     return false;
   }
   catalog_.set_broken(preset->id, true);
-  if (!next_preset() && !scheduler_.current().empty()) {
+  if (on_preset_broken_) {
+    on_preset_broken_(*preset);
+  }
+  if (!cut_to_next() && !scheduler_.current().empty()) {
     active_preset_id_.clear();
   }
   return current_preset() != nullptr; // True for the last resort too.
@@ -335,12 +350,7 @@ void Director::set_skip_flashing(bool skip) {
   if (!skip || preset == nullptr || !core::is_flashing(*preset)) {
     return;
   }
-  // A blend would keep the flashing preset on screen for its whole length.
-  if (std::optional<core::PresetChange> change = scheduler_.next()) {
-    change->transition_seconds = 0.0;
-    apply_preset_change(*change);
-  }
-  leave_stopped_preset();
+  cut_to_next();
 }
 
 bool Director::skip_flashing() const {
