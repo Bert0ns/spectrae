@@ -24,9 +24,8 @@ struct ImageBuffer {
 // dimensions overflow, or rgba.size() != width * height * 4.
 [[nodiscard]] double mean_abs_diff(const ImageBuffer& a, const ImageBuffer& b);
 
-// Encodes an 8-bit RGBA PNG with uncompressed (stored) DEFLATE blocks. Throws
-// std::invalid_argument if the image is empty, dimensions overflow PNG limits, or
-// rgba.size() != width * height * 4.
+// Encodes an 8-bit RGBA PNG, compressed for speed rather than size. Throws std::invalid_argument if
+// the image is empty, a side is longer than 65535 pixels, or rgba.size() != width * height * 4.
 [[nodiscard]] std::vector<std::uint8_t> encode_png(const ImageBuffer& image);
 
 // Returns false if the file cannot be written.

@@ -51,7 +51,7 @@ def run_test(preset: str, test_filter: str | None = None) -> tuple[int, dict[str
         "--output-on-failure",
         "--no-tests=error",
         "--parallel",
-        str(min(4, procutil.default_jobs())),
+        str(procutil.default_jobs()),
         # Names a hung test instead of waiting for CTest's default of 25 minutes.
         "--timeout",
         "300",

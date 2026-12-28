@@ -2,8 +2,10 @@ add_executable(spectrae_gallery
   gallery/main.cpp
 )
 
+find_package(Threads REQUIRED)
 target_link_libraries(spectrae_gallery
   PRIVATE
+    Threads::Threads
     spectrae_ui
     spectrae_core
     spectrae_ports
@@ -11,6 +13,7 @@ target_link_libraries(spectrae_gallery
     spectrae_adapter_render_gl
     spectrae_warnings
 )
+spectrae_optimize_debug(spectrae_gallery)
 
 add_library(spectrae_react_lib STATIC
   react/react_analysis.cpp

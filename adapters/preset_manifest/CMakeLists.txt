@@ -5,6 +5,7 @@ if(MSVC)
 else()
   target_compile_options(spectrae_miniz PRIVATE -w)
 endif()
+spectrae_optimize_debug(spectrae_miniz)
 
 add_library(spectrae_adapter_preset_manifest STATIC
   src/combined_preset_repository.cpp

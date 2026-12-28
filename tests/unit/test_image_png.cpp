@@ -2,6 +2,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <miniz.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -69,35 +70,36 @@ std::vector<Chunk> parse_chunks(std::span<const std::uint8_t> png) {
   return chunks;
 }
 
-// Inflates a zlib stream made only of stored blocks and checks its Adler-32.
-std::vector<std::uint8_t> inflate_stored(std::span<const std::uint8_t> zlib) {
-  REQUIRE(zlib.size() >= 6);
-  REQUIRE((zlib[0] & 0x0FU) == 8); // CM = deflate.
-  REQUIRE(((std::uint32_t{zlib[0]} << 8U) | zlib[1]) % 31 == 0);
-  std::vector<std::uint8_t> out;
-  std::size_t pos = 2;
-  bool final_block = false;
-  while (!final_block) {
-    REQUIRE(pos + 5 <= zlib.size());
-    final_block = (zlib[pos] & 1U) != 0;
-    REQUIRE((zlib[pos] >> 1U) == 0); // BTYPE = stored.
-    const std::size_t len = zlib[pos + 1] | (std::size_t{zlib[pos + 2]} << 8U);
-    const std::size_t nlen = zlib[pos + 3] | (std::size_t{zlib[pos + 4]} << 8U);
-    REQUIRE((len ^ nlen) == 0xFFFF);
-    REQUIRE(pos + 5 + len <= zlib.size());
-    out.insert(out.end(), zlib.begin() + static_cast<std::ptrdiff_t>(pos + 5),
-               zlib.begin() + static_cast<std::ptrdiff_t>(pos + 5 + len));
-    pos += 5 + len;
-  }
-  REQUIRE(pos + 4 == zlib.size());
-  std::uint32_t a = 1;
-  std::uint32_t b = 0;
-  for (const std::uint8_t byte : out) {
-    a = (a + byte) % 65521U;
-    b = (b + a) % 65521U;
-  }
-  REQUIRE(read_be32(zlib, pos) == ((b << 16U) | a));
+// Inflates a zlib stream of exactly `size` bytes; miniz checks its Adler-32.
+std::vector<std::uint8_t> inflate(std::span<const std::uint8_t> zlib, std::size_t size) {
+  std::vector<std::uint8_t> out(size);
+  auto written = static_cast<mz_ulong>(out.size());
+  REQUIRE(mz_uncompress(out.data(), &written, zlib.data(), static_cast<mz_ulong>(zlib.size())) ==
+          MZ_OK);
+  REQUIRE(written == size);
   return out;
+}
+
+std::vector<std::uint8_t> image_data(std::span<const std::uint8_t> png) {
+  std::vector<std::uint8_t> zlib;
+  for (const Chunk& chunk : parse_chunks(png)) {
+    if (chunk.type == "IDAT") {
+      zlib.insert(zlib.end(), chunk.data.begin(), chunk.data.end());
+    }
+  }
+  return zlib;
+}
+
+// Each row is a filter byte (0 = None) followed by the RGBA pixels, top row first.
+std::vector<std::uint8_t> unfiltered_rows(const ImageBuffer& img) {
+  std::vector<std::uint8_t> rows;
+  const auto row_bytes = static_cast<std::ptrdiff_t>(img.width) * 4;
+  for (std::uint32_t y = 0; y < img.height; ++y) {
+    rows.push_back(0);
+    const auto row = img.rgba.begin() + static_cast<std::ptrdiff_t>(y) * row_bytes;
+    rows.insert(rows.end(), row, row + row_bytes);
+  }
+  return rows;
 }
 
 TEST_CASE("ImageBuffer metrics", "[render][image]") {
@@ -176,35 +178,29 @@ TEST_CASE("encode_png writes a valid RGBA8 PNG", "[render][image][png]") {
   CHECK(ihdr[11] == 0); // Filter.
   CHECK(ihdr[12] == 0); // No interlace.
 
-  std::vector<std::uint8_t> zlib;
-  for (const Chunk& chunk : chunks) {
-    if (chunk.type == "IDAT") {
-      zlib.insert(zlib.end(), chunk.data.begin(), chunk.data.end());
-    }
-  }
-  const std::vector<std::uint8_t> raw = inflate_stored(zlib);
-
-  // Each row is a filter byte (0 = None) followed by the RGBA pixels, top row first.
-  std::vector<std::uint8_t> expected;
-  for (std::uint32_t y = 0; y < img.height; ++y) {
-    expected.push_back(0);
-    const auto row = img.rgba.begin() + static_cast<std::ptrdiff_t>(y * img.width * 4);
-    expected.insert(expected.end(), row, row + static_cast<std::ptrdiff_t>(img.width * 4));
-  }
-  CHECK(raw == expected);
+  const std::vector<std::uint8_t> expected = unfiltered_rows(img);
+  CHECK(inflate(image_data(png), expected.size()) == expected);
 }
 
-TEST_CASE("encode_png splits large images into several stored blocks", "[render][image][png]") {
-  // 200 * 100 * 4 + 100 filter bytes = 80100 bytes, more than one 65535-byte stored block.
-  const ImageBuffer img = solid(200, 100, 1, 2, 3);
-  const std::vector<std::uint8_t> png = adapters::render_gl::encode_png(img);
-  std::vector<std::uint8_t> zlib;
-  for (const Chunk& chunk : parse_chunks(png)) {
-    if (chunk.type == "IDAT") {
-      zlib.insert(zlib.end(), chunk.data.begin(), chunk.data.end());
-    }
+TEST_CASE("encode_png compresses large images without losing a pixel", "[render][image][png]") {
+  // A flat half and a noisy half, larger than deflate's 32 KiB window.
+  ImageBuffer img = solid(200, 100, 1, 2, 3);
+  std::uint32_t noise = 1;
+  for (std::size_t i = img.rgba.size() / 2; i < img.rgba.size(); ++i) {
+    noise = noise * 1664525U + 1013904223U;
+    img.rgba[i] = static_cast<std::uint8_t>(noise >> 24U);
   }
-  CHECK(inflate_stored(zlib).size() == 80100);
+  const std::vector<std::uint8_t> png = adapters::render_gl::encode_png(img);
+  const std::vector<std::uint8_t> expected = unfiltered_rows(img);
+  CHECK(inflate(image_data(png), expected.size()) == expected);
+  CHECK(png.size() < expected.size() * 2 / 3);
+}
+
+TEST_CASE("encode_png takes sides of up to 65535 pixels", "[render][image][png]") {
+  const std::vector<std::uint8_t> png = adapters::render_gl::encode_png(solid(65535, 1, 1, 2, 3));
+  CHECK(read_be32(parse_chunks(png).front().data, 0) == 65535);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(solid(65536, 1, 1, 2, 3)), std::invalid_argument);
+  CHECK_THROWS_AS(adapters::render_gl::encode_png(solid(1, 65536, 1, 2, 3)), std::invalid_argument);
 }
 
 TEST_CASE("encode_png rejects a buffer whose size does not match its dimensions",

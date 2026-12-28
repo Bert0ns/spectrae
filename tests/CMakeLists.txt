@@ -118,8 +118,10 @@ target_link_libraries(spectrae_render_tests PRIVATE
   spectrae_warnings
   spectrae_adapter_render_gl
   spectrae_react_lib
+  spectrae_miniz
   Catch2::Catch2WithMain
 )
+spectrae_optimize_debug(spectrae_render_tests)
 if(SPECTRAE_HAS_GL)
   target_sources(spectrae_render_tests PRIVATE unit/test_gl_api.cpp)
   target_link_libraries(spectrae_render_tests PRIVATE spectrae_gl_api)
@@ -138,8 +140,10 @@ if(SPECTRAE_ENABLE_HEADLESS_EGL)
     spectrae_triage_lib
   )
 endif()
+# Two rasterizer threads per test: by default each test starts one per core, and CTest already runs
+# one test per core.
 catch_discover_tests(spectrae_render_tests
-  PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal"
+  PROPERTIES ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_LOG_LEVEL=fatal;LP_NUM_THREADS=2"
 )
 
 # libprojectM tests render real .milk fixtures on llvmpipe (on Windows, on the GPU through the

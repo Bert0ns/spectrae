@@ -55,6 +55,11 @@ def build_env(
     if "CCACHE_HASHDIR" not in env:
         env.setdefault("CCACHE_NOHASHDIR", "1")
     env.setdefault("CCACHE_BASEDIR", str(repo_root))
+    # WSL appends the Windows PATH. CMake looks for headers and libraries next to every entry, and
+    # through /mnt/ that takes most of a minute in a new build tree.
+    if "microsoft" in platform.release().lower() and "PATH" in env:
+        entries = env["PATH"].split(os.pathsep)
+        env["PATH"] = os.pathsep.join(e for e in entries if not e.startswith("/mnt/"))
     return env
 
 

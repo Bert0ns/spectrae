@@ -343,8 +343,9 @@ TEST_CASE("Software rasterizer renders deterministic non-flat frames", "[ui][ras
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const SceneEvaluation eval = ui::evaluate_scene(scenes.front(), ui::desktop_viewport());
 
-  const ui::RgbaImage frame_a = ui::render_gallery_frame(eval.layout);
-  const ui::RgbaImage frame_b = ui::render_gallery_frame(eval.layout);
+  const ui::RgbaImage background = ui::make_test_pattern(1280, 720);
+  const ui::RgbaImage frame_a = ui::render_gallery_frame(background, eval.layout);
+  const ui::RgbaImage frame_b = ui::render_gallery_frame(background, eval.layout);
 
   REQUIRE(frame_a.width == 1280);
   REQUIRE(frame_a.height == 720);
@@ -611,16 +612,17 @@ TEST_CASE("A custom UiTheme restyles layout and software rendering", "[ui][theme
            r.border_rgba.r == 0;
   }));
 
-  ui::RgbaImage dark_frame = ui::make_test_pattern(vp.width, vp.height);
-  ui::RgbaImage custom_frame = dark_frame;
+  const ui::RgbaImage background = ui::make_test_pattern(vp.width, vp.height);
+  ui::RgbaImage dark_frame = background;
+  ui::RgbaImage custom_frame = background;
   ui::SoftwareOverlayRenderer dark_renderer(dark_frame);
   ui::SoftwareOverlayRenderer custom_renderer(custom_frame, theme);
   ui::IUiOverlayRenderer& renderer = custom_renderer;
   dark_renderer.render_overlay(state, vp, InputMode::DPad);
   renderer.render_overlay(state, vp, InputMode::DPad);
   const ui::AnimationValues playing{.change_progress = state.ring_progress};
-  CHECK(dark_frame.rgba == ui::render_gallery_frame(dark, playing).rgba);
-  CHECK(custom_frame.rgba == ui::render_gallery_frame(custom, playing).rgba);
+  CHECK(dark_frame.rgba == ui::render_gallery_frame(background, dark, playing).rgba);
+  CHECK(custom_frame.rgba == ui::render_gallery_frame(background, custom, playing).rgba);
   CHECK(custom_frame.rgba != dark_frame.rgba);
 
   // A hidden overlay leaves the visualizer frame untouched.
