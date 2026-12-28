@@ -8,20 +8,26 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -300,20 +306,56 @@ std::size_t max_bytes_of(const fs::path& name, const ImportLimits& limits) {
 }
 
 #if !defined(_WIN32)
+constexpr auto kCancelCheck = std::chrono::milliseconds(50);
+
+// Runs `work(abandoned)` on a thread of its own and waits for it. A document provider can block a
+// read or a write for as long as it likes, whatever poll() said. So once `cancel` is set, this
+// waits only `grace` longer, then returns nothing and leaves the thread to end by itself. `work`
+// must own all it uses.
+template <typename Work>
+auto run_apart(Work work, const std::atomic<bool>* cancel, std::chrono::milliseconds grace)
+    -> std::optional<std::invoke_result_t<Work&, const std::atomic<bool>&>> {
+  struct State {
+    std::promise<std::invoke_result_t<Work&, const std::atomic<bool>&>> promise;
+    std::atomic<bool> abandoned{false};
+  };
+  const auto state = std::make_shared<State>();
+  auto future = state->promise.get_future();
+  std::thread([state, work = std::move(work)]() mutable {
+    try {
+      state->promise.set_value(work(state->abandoned));
+    } catch (...) {
+      state->promise.set_exception(std::current_exception());
+    }
+  }).detach();
+  while (future.wait_for(kCancelCheck) != std::future_status::ready) {
+    if (is_set(cancel)) {
+      state->abandoned = true;
+      if (future.wait_for(grace) != std::future_status::ready) {
+        return std::nullopt;
+      }
+    }
+  }
+  return future.get();
+}
+
+struct FdContent {
+  std::optional<std::vector<std::uint8_t>> bytes;
+  std::string error;
+};
+
 std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max_bytes,
-                                                         const std::atomic<bool>* cancel,
+                                                         const std::atomic<bool>& cancel,
                                                          std::string& error) {
-  constexpr int kCancelCheckMs = 50;
   if (fd < 0) {
     error = "invalid file descriptor";
     return std::nullopt;
   }
   std::vector<std::uint8_t> bytes;
   std::array<std::uint8_t, 16384> chunk{};
-  while (!is_set(cancel)) {
-    // A document provider may hand over a pipe that it fills from the network.
+  while (!cancel) {
     pollfd ready{.fd = fd, .events = POLLIN, .revents = 0};
-    if (::poll(&ready, 1, kCancelCheckMs) <= 0) {
+    if (::poll(&ready, 1, static_cast<int>(kCancelCheck.count())) <= 0) {
       continue;
     }
     const ssize_t n = ::read(fd, chunk.data(), chunk.size());
@@ -335,6 +377,31 @@ std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max
   }
   error = "cancelled";
   return std::nullopt;
+}
+
+// Nothing when cancelled. Closes the file, unless its provider blocks: then once that answers.
+std::optional<FdContent> read_fd_apart(OwnedFd fd, std::size_t max_bytes,
+                                       const std::atomic<bool>* cancel) {
+  return run_apart(
+      [fd = std::move(fd), max_bytes](const std::atomic<bool>& abandoned) mutable {
+        const OwnedFd owned = std::move(fd);
+        FdContent content;
+        content.bytes = read_fd_bounded(owned.get(), max_bytes, abandoned, content.error);
+        return content;
+      },
+      cancel, 4 * kCancelCheck);
+}
+
+std::string write_fd(int fd, std::span<const std::uint8_t> bytes) {
+  while (!bytes.empty()) {
+    const ssize_t n = ::write(fd, bytes.data(), bytes.size());
+    if (n >= 0) {
+      bytes = bytes.subspan(static_cast<std::size_t>(n));
+    } else if (errno != EINTR) {
+      return "failed to write export ZIP";
+    }
+  }
+  return {};
 }
 #endif
 
@@ -523,7 +590,7 @@ public:
                 std::span<const core::PresetMetadata> existing_presets,
                 const std::atomic<bool>* cancel)
       : imported_dir_(imported_dir), limits_(limits), cancel_(cancel),
-        records_(read_imported_manifest(imported_dir)) {
+        records_(read_imported_manifest(imported_dir)), stored_records_(records_.size()) {
     for (const ImportedRecord& r : records_) {
       if (!r.sha256.empty()) {
         seen_hashes_.emplace(r.sha256, r.id);
@@ -544,6 +611,13 @@ public:
       }
     }
   }
+
+  // Nothing that is not in the manifest stays behind, whatever ends the import.
+  ~ImportSession() {
+    remove_uncommitted();
+  }
+  ImportSession(const ImportSession&) = delete;
+  ImportSession& operator=(const ImportSession&) = delete;
 
   void add_milk(std::string_view display_name, std::span<const std::uint8_t> bytes,
                 const ZipManifestMeta* manifest_meta, ImportResult& result) {
@@ -578,7 +652,7 @@ public:
     }
     const std::string rel_path = "presets/" + unique_stem + ".milk";
 
-    if (!write_file_atomic(imported_dir_ / fs::path(rel_path), bytes)) {
+    if (!write_new(imported_dir_ / fs::path(rel_path), bytes)) {
       ++result.failed;
       result.errors.push_back(std::string(display_name) + ": failed to write preset file");
       return;
@@ -630,7 +704,7 @@ public:
     }
     const std::string stem = sanitize_ascii_stem(p.stem().string(), 64U);
     const fs::path dest = imported_dir_ / "textures" / (stem + ext);
-    if (!write_file_atomic(dest, bytes)) {
+    if (!write_new(dest, bytes)) {
       ++result.failed;
       result.errors.push_back(std::string(filename) + ": failed to write texture");
       return;
@@ -795,10 +869,8 @@ public:
       }
     }
 
+    // Not cancelled from here on: a visual must not end up in the manifest without its textures.
     for (const ExtractedEntry& e : extracted) {
-      if (is_set(cancel_)) {
-        return;
-      }
       if (e.kind == ExtractedEntry::Kind::Milk) {
         const auto it = zip_manifest.find(e.normalized_path);
         const ZipManifestMeta* meta = it != zip_manifest.end() ? &it->second : nullptr;
@@ -835,18 +907,46 @@ public:
     total_bytes_ = 0;
   }
 
-  bool commit() {
-    if (!dirty_) {
-      return true;
+  // Publishes the import. If that fails, nothing of it stays, and `result` says so.
+  void commit(ImportResult& result) {
+    if (!dirty_ || write_imported_manifest(imported_dir_, records_)) {
+      uncommitted_.clear();
+      return;
     }
-    return write_imported_manifest(imported_dir_, records_);
+    remove_uncommitted();
+    result.errors.push_back("failed to write imported manifest");
+    result.failed += std::exchange(result.added, 0U);
+    result.textures_added = 0;
+    std::erase_if(result.favorite_ids, [this](const std::string& id) {
+      return std::any_of(records_.begin() + static_cast<std::ptrdiff_t>(stored_records_),
+                         records_.end(), [&id](const ImportedRecord& r) { return r.id == id; });
+    });
   }
 
 private:
+  bool write_new(const fs::path& path, std::span<const std::uint8_t> bytes) {
+    std::error_code ec;
+    const bool replaces = fs::exists(path, ec);
+    if (!replaces) {
+      uncommitted_.push_back(path);
+    }
+    return write_file_atomic(path, bytes);
+  }
+
+  void remove_uncommitted() {
+    for (const fs::path& path : uncommitted_) {
+      std::error_code ec;
+      fs::remove(path, ec);
+    }
+    uncommitted_.clear();
+  }
+
   fs::path imported_dir_;
   ImportLimits limits_;
   const std::atomic<bool>* cancel_;
   std::vector<ImportedRecord> records_;
+  std::size_t stored_records_;        // How many of them were there before this import.
+  std::vector<fs::path> uncommitted_; // New files that the manifest does not cover yet.
   std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
   std::size_t total_bytes_ = 0;
@@ -1009,9 +1109,7 @@ ImportResult import_preset_paths(const fs::path& imported_dir, std::span<const f
     }
     session.import_bytes(display, *bytes, result);
   }
-  if (!session.commit()) {
-    result.errors.push_back("failed to write imported manifest");
-  }
+  session.commit(result);
   return result;
 }
 
@@ -1021,9 +1119,7 @@ ImportResult import_preset_bytes(const fs::path& imported_dir, std::string_view 
   ImportResult result;
   ImportSession session(imported_dir, limits, existing_presets, nullptr);
   session.import_bytes(display_name, bytes, result);
-  if (!session.commit()) {
-    result.errors.push_back("failed to write imported manifest");
-  }
+  session.commit(result);
   return result;
 }
 
@@ -1041,23 +1137,19 @@ ImportResult import_preset_fds(const fs::path& imported_dir, std::vector<ImportF
   ImportResult result;
   ImportSession session(imported_dir, limits, existing_presets, cancel);
   for (ImportFile& file : files) {
-    const OwnedFd fd = std::move(file.fd);
-    std::string err;
-    const auto bytes = read_fd_bounded(fd.get(), max_bytes_of(file.name, limits), cancel, err);
-    if (is_set(cancel)) {
+    const auto content = read_fd_apart(std::move(file.fd), max_bytes_of(file.name, limits), cancel);
+    if (is_set(cancel) || !content) {
       break;
     }
-    if (!bytes) {
+    if (!content->bytes) {
       ++result.failed;
-      result.errors.push_back(file.name + ": " + err);
+      result.errors.push_back(file.name + ": " + content->error);
       continue;
     }
     session.start_new_total();
-    session.import_bytes(file.name, *bytes, result);
+    session.import_bytes(file.name, *content->bytes, result);
   }
-  if (!session.commit()) {
-    result.errors.push_back("failed to write imported manifest");
-  }
+  session.commit(result);
   return result;
 }
 #endif
@@ -1291,7 +1383,8 @@ ExportResult export_liked_to_file(std::span<const core::PresetMetadata> presets,
 #if !defined(_WIN32)
 ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
                                 std::span<const fs::path> texture_search_dirs, OwnedFd fd,
-                                const ImportLimits& limits) {
+                                const ImportLimits& limits, const std::atomic<bool>* closing) {
+  constexpr auto kLongestQuitDelay = std::chrono::seconds(2);
   ExportResult result;
   if (fd.get() < 0) {
     result.error = "invalid file descriptor";
@@ -1302,19 +1395,14 @@ ExportResult export_liked_to_fd(std::span<const core::PresetMetadata> presets,
   if (!result.ok) {
     return result;
   }
-  std::size_t written = 0;
-  while (written < zip_bytes.size()) {
-    const ssize_t n = ::write(fd.get(), zip_bytes.data() + written, zip_bytes.size() - written);
-    if (n < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      result.ok = false;
-      result.error = "failed to write export ZIP";
-      return result;
-    }
-    written += static_cast<std::size_t>(n);
-  }
+  const auto error = run_apart(
+      [fd = std::move(fd), bytes = std::move(zip_bytes)](const std::atomic<bool>&) mutable {
+        const OwnedFd owned = std::move(fd);
+        return write_fd(owned.get(), bytes);
+      },
+      closing, kLongestQuitDelay);
+  result.error = error.value_or("the file is still being written");
+  result.ok = result.error.empty();
   return result;
 }
 #endif

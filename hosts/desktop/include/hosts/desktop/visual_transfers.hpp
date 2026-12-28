@@ -3,6 +3,7 @@
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "app/director.hpp"
 #include "core/preset_catalog.hpp"
+#include "hosts/desktop/preferences_keeper.hpp"
 #include "ui/language.hpp"
 
 #include <atomic>
@@ -28,11 +29,11 @@ struct TransferReport {
 // from the render thread.
 class VisualTransfers {
 public:
-  // Without `imported_dir` nothing is imported. `preferences` may be empty.
-  VisualTransfers(std::filesystem::path imported_dir, std::filesystem::path preferences,
+  // Without `imported_dir` nothing is imported. `preferences` must outlive this.
+  VisualTransfers(std::filesystem::path imported_dir, PreferencesKeeper& preferences,
                   std::vector<std::filesystem::path> texture_dirs);
-  // Cuts a running import short, keeping what it has imported, but finishes a running export: a cut
-  // would leave half a file. Drops what has not started.
+  // Cuts a running import short, keeping what it has imported, and drops those that wait. Finishes
+  // every export: the file exists since the user chose it, and would stay empty or half written.
   ~VisualTransfers();
 
   VisualTransfers(const VisualTransfers&) = delete;
@@ -42,10 +43,13 @@ public:
 
   // Files passed together are one import.
   void import_paths(std::vector<std::filesystem::path> paths);
-  void export_to_path(std::filesystem::path path);
+  // `catalog` is what to export if the app closes before the export starts. Else it exports the
+  // catalog of that moment, with the visuals of the imports before it.
+  void export_to_path(std::filesystem::path path, std::vector<core::PresetMetadata> catalog);
 #if !defined(_WIN32)
   void import_files(std::vector<adapters::preset_manifest::ImportFile> files);
-  void export_to_fd(adapters::preset_manifest::OwnedFd fd);
+  void export_to_fd(adapters::preset_manifest::OwnedFd fd,
+                    std::vector<core::PresetMetadata> catalog);
 #endif
 
   // While true, the background thread owns the manifest of the imported visuals: save no thumbnail.
@@ -69,13 +73,14 @@ private:
   struct Job {
     std::function<Result(Catalog)> run;
     Result failed; // The result when `run` throws or no thread is available.
+    std::vector<core::PresetMetadata> catalog; // Only of an export.
   };
 
-  [[nodiscard]] Outcome run(const Job& job, Catalog catalog) const;
+  [[nodiscard]] Outcome run(const Job& job, Catalog catalog);
   void start_next(const app::Director& director);
 
   std::filesystem::path imported_dir_;
-  std::filesystem::path preferences_;
+  PreferencesKeeper& preferences_;
   std::vector<std::filesystem::path> texture_dirs_;
   std::atomic<bool> cancel_{false};
   bool importing_ = false;

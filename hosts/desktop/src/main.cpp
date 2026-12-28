@@ -10,6 +10,7 @@
 #include "hosts/desktop/host_support.hpp"
 #include "hosts/desktop/overlay_layer.hpp"
 #include "hosts/desktop/pending_dialogs.hpp"
+#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/transfer_message.hpp"
@@ -602,8 +603,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     adapters::render_gl::OffscreenFramebuffer internal(size.width, size.height);
     GpuFrameTimer gpu_timer;
     FrameCostTracker frame_cost;
-    VisualTransfers transfers(data.imported_dir, data.preferences,
-                              resolve_texture_dirs(options, data));
+    PreferencesKeeper preferences(data.preferences);
+    VisualTransfers transfers(data.imported_dir, preferences, resolve_texture_dirs(options, data));
     const std::unique_ptr<BackgroundImages> thumbnails = make_thumbnails(options, data);
     GlOverlayRenderer overlay(thumbnails.get());
     ThumbnailCapturer thumbnail_capturer(data.imported_dir);
@@ -618,8 +619,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     const auto show_pipeline = [&](EngineKind shown) {
       controller.bind_director(nullptr);
       pipeline.reset();
-      pipeline =
-          make_pipeline(shown, options, data, clock, audio_source, seed, controller.settings());
+      pipeline = make_pipeline(shown, options, data, clock, audio_source, seed,
+                               controller.settings(), &preferences);
       director().set_on_preset_broken([&controller](const core::PresetMetadata& preset) {
         const std::string& label = preset.name.empty() ? preset.id : preset.name;
         controller.show_status_message(
@@ -639,13 +640,16 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       const WindowSize next_size = loop.begin_frame();
       transfers.import_paths(loop.dialogs().take_imports());
       if (std::optional<std::filesystem::path> export_path = loop.dialogs().take_export()) {
-        transfers.export_to_path(std::move(*export_path));
+        transfers.export_to_path(std::move(*export_path), director().catalog().presets());
       }
       if (const auto done = transfers.tick(director(), controller.state().language)) {
         if (!done->error.empty()) {
           log_warning("import or export failed: " + done->error);
         }
         controller.show_status_message(done->message);
+      }
+      if (!preferences.tick()) {
+        controller.show_status_message(ui::words::kCouldNotSaveLikes);
       }
       if (next_size.width != size.width || next_size.height != size.height) {
         size = next_size;
@@ -739,6 +743,9 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       telemetry->write(options.out, *pipeline, size);
     }
     controller.bind_director(nullptr);
+    if (!preferences.flush()) {
+      log_warning("could not save the likes and hidden visuals");
+    }
   } catch (const std::exception& e) {
     report_fatal(e.what(), window);
     exit_code = 1;

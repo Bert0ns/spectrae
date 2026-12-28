@@ -10,6 +10,7 @@ add_library(spectrae_desktop_lib STATIC
   src/host_support.cpp
   src/overlay_layer.cpp
   src/pending_dialogs.cpp
+  src/preferences_keeper.cpp
   src/settings_keeper.cpp
   src/transfer_message.cpp
   src/user_data.cpp

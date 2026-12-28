@@ -17,11 +17,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -503,6 +505,53 @@ TEST_CASE("a cancelled import adds nothing more", "[import]") {
   CHECK(result.added == 0U);
   CHECK(result.failed == 0U);
   CHECK_FALSE(fs::exists(tmp.path / "imported"));
+}
+
+TEST_CASE("an import whose manifest cannot be written leaves nothing and adds nothing",
+          "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  fs::create_directories(imported_dir / "manifest.json" / "in the way");
+  const auto zip = make_zip({{"presets/a.milk", std::string(kSampleMilkA)},
+                             {"textures/clouds.png", "png"},
+                             {"manifest.json", R"({"generated_by": "spectrae_export", "presets":
+                               [{"path": "presets/a.milk", "name": "A"}]})"}});
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 0U);
+  CHECK(result.textures_added == 0U);
+  CHECK(result.failed == 1U);
+  CHECK(result.favorite_ids.empty());
+  CHECK(fs::is_empty(imported_dir / "presets"));
+  CHECK(fs::is_empty(imported_dir / "textures"));
+}
+
+TEST_CASE("cancelling never splits an archive", "[import]") {
+  TempDir tmp;
+  std::vector<std::pair<std::string, std::string>> entries;
+  for (int i = 0; i < 200; ++i) {
+    entries.emplace_back(std::to_string(i) + ".milk",
+                         std::string(kSampleMilkB) + std::to_string(i) + "\n");
+  }
+  entries.emplace_back("textures/clouds.png", "png");
+  const auto zip = make_zip(entries);
+  const fs::path file = tmp.path / "pack.zip";
+  write_bytes(file, {reinterpret_cast<const char*>(zip.data()), zip.size()});
+  const fs::path imported_dir = tmp.path / "imported";
+
+  std::atomic<bool> cancel{false};
+  auto import = std::async(std::launch::async, [&] {
+    return import_preset_paths(imported_dir, std::span<const fs::path>(&file, 1), {}, {}, &cancel);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!fs::exists(imported_dir / "presets") && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  cancel = true; // While the presets are being written.
+  const ImportResult result = import.get();
+  CHECK(result.added == 200U);
+  CHECK(result.textures_added == 1U);
+  CHECK(load_imported_presets(imported_dir).size() == 200U);
+  CHECK(fs::exists(imported_dir / "textures" / "clouds.png"));
 }
 
 TEST_CASE("imported manifest rejects unsafe thumbnail paths", "[import]") {

@@ -28,6 +28,7 @@
 #include "hosts/desktop/gl_compositor.hpp"
 #include "hosts/desktop/gl_overlay_renderer.hpp"
 #include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/settings_keeper.hpp"
 #include "hosts/desktop/system_language.hpp"
 #include "hosts/desktop/thumbnail_capturer.hpp"
@@ -45,8 +46,8 @@
 #include <GLES3/gl3.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <fcntl.h>
 #include <jni.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -57,6 +58,7 @@
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -113,35 +115,32 @@ std::atomic<std::uint64_t> g_audio_permission_seq{0};
 // no screen reader is on.
 android::AccessibilityBridge g_accessibility;
 
-// SAF file descriptors handed over from SpectraeActivity, drained on the render thread.
-std::mutex g_transfer_mutex;
-std::vector<ImportFile> g_pending_imports;
-OwnedFd g_pending_export_fd;
+// What the user chose in the system's pickers, on its way from SpectraeActivity to the render
+// thread.
+struct PendingTransfers {
+  std::vector<ImportFile> imports;
+  OwnedFd export_fd;
+};
 
-void drain_pending_transfer_fds() {
+// Closed once the app quits, so nothing chosen later waits in here for the next run.
+std::mutex g_transfer_mutex;
+bool g_transfers_open = true;
+PendingTransfers g_pending_transfers;
+
+PendingTransfers take_pending_transfers() {
   const std::lock_guard lock(g_transfer_mutex);
-  g_pending_imports.clear();
-  g_pending_export_fd = OwnedFd{};
+  return std::exchange(g_pending_transfers, {});
 }
 
-void close_jni_fd_array(JNIEnv* env, jintArray fds_arr, jsize count) {
-  if (fds_arr == nullptr || count <= 0) {
-    return;
-  }
-  if (env->ExceptionCheck()) {
-    env->ExceptionClear();
-  }
-  for (jsize i = 0; i < count; ++i) {
-    jint fd = -1;
-    env->GetIntArrayRegion(fds_arr, i, 1, &fd);
-    if (env->ExceptionCheck()) {
-      env->ExceptionClear();
-      break;
-    }
-    if (fd >= 0) {
-      ::close(static_cast<int>(fd));
-    }
-  }
+PendingTransfers close_pending_transfers() {
+  const std::lock_guard lock(g_transfer_mutex);
+  g_transfers_open = false;
+  return std::exchange(g_pending_transfers, {});
+}
+
+// The activity keeps its descriptor and closes it, whatever happens here.
+OwnedFd duplicate(jint fd) {
+  return OwnedFd(::fcntl(static_cast<int>(fd), F_DUPFD_CLOEXEC, 0));
 }
 
 // The system's font size and animation settings, which the UI follows.
@@ -163,6 +162,26 @@ bool threw(JNIEnv* env) {
 // `result`, or nothing when producing it threw.
 template <typename T> T unless_threw(JNIEnv* env, T result) {
   return threw(env) ? T{} : result;
+}
+
+// The name of a chosen file, or one that reads as a preset when Java has none.
+std::string file_name(JNIEnv* env, jobjectArray names, jsize index) {
+  struct Name {
+    JNIEnv* env;
+    jstring string;
+    const char* utf = nullptr;
+    ~Name() {
+      if (utf != nullptr) {
+        env->ReleaseStringUTFChars(string, utf);
+      }
+      env->DeleteLocalRef(string);
+    }
+  };
+  Name name{env, unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names, index)))};
+  if (name.string != nullptr) {
+    name.utf = unless_threw(env, env->GetStringUTFChars(name.string, nullptr));
+  }
+  return name.utf != nullptr ? name.utf : "preset.milk";
 }
 
 // Runs `use(env, activity)` in a local frame of its own, if the activity can be reached.
@@ -413,7 +432,8 @@ struct App {
   std::unique_ptr<desktop::BackgroundImages> thumbnails; // Null without a pack.
   std::filesystem::path preferences_path;
   std::filesystem::path imported_dir;
-  std::unique_ptr<desktop::VisualTransfers> transfers; // Created by start_transfers().
+  std::unique_ptr<desktop::PreferencesKeeper> preferences; // Outlives every engine stack.
+  std::unique_ptr<desktop::VisualTransfers> transfers;     // Created by start_transfers().
   std::unique_ptr<desktop::SettingsKeeper> keeper; // Created by load_settings(), before any engine.
   bool has_active_engine = false;
   EngineKind active_engine = EngineKind::Native;
@@ -564,6 +584,9 @@ void prepare_preset_pack(App& app) {
 }
 
 void start_transfers(App& app) {
+  // Selftest runs never read or write preferences.json.
+  app.preferences = std::make_unique<desktop::PreferencesKeeper>(
+      app.selftest ? std::filesystem::path{} : app.preferences_path);
   std::vector<std::filesystem::path> texture_dirs;
   if (!app.pack.textures_dir.empty()) {
     texture_dirs.push_back(app.pack.textures_dir);
@@ -571,7 +594,7 @@ void start_transfers(App& app) {
   if (!app.imported_dir.empty()) {
     texture_dirs.push_back(app.imported_dir / "textures");
   }
-  app.transfers = std::make_unique<desktop::VisualTransfers>(app.imported_dir, app.preferences_path,
+  app.transfers = std::make_unique<desktop::VisualTransfers>(app.imported_dir, *app.preferences,
                                                              std::move(texture_dirs));
 }
 
@@ -588,6 +611,9 @@ void load_settings(App& app) {
 
 // Before the app goes to the background or ends: Android may kill it without another callback.
 void flush_settings(App& app) {
+  if (!app.preferences->flush()) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not save preferences.json");
+  }
   // A choice made since the last frame has not reached the keeper yet.
   app.keeper->update(app.controller.settings());
   if (!app.keeper->flush()) {
@@ -617,11 +643,11 @@ bool start_native_pipeline(App& app) {
   if (!app.native) {
     auto pipeline = std::make_unique<EnginePipeline>();
     // The likes and hidden visuals of the same file, so a run without projectM keeps them.
-    pipeline->repository =
+    pipeline->repository = app.preferences->wrap(
         std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
             nullptr, std::filesystem::path{},
             app.selftest ? std::filesystem::path{} : app.preferences_path,
-            desktop::native_builtin_presets());
+            desktop::native_builtin_presets()));
     pipeline->engine = std::make_unique<desktop::MeteredEngine>(
         std::make_unique<spectrae::adapters::engine_native::NativeShaderEngine>(), app.engine_work);
     pipeline->session = std::make_unique<spectrae::app::Session>(
@@ -666,10 +692,10 @@ bool build_projectm_pipeline(App& app) {
     std::unique_ptr<spectrae::ports::IPresetRepository> bundled =
         std::make_unique<desktop::PathResolvingRepository>(std::move(manifest_repo),
                                                            app.pack.pack_dir);
-    pipeline->repository =
+    pipeline->repository = app.preferences->wrap(
         std::make_unique<spectrae::adapters::preset_manifest::CombinedPresetRepository>(
             std::move(bundled), app.selftest ? std::filesystem::path{} : app.imported_dir, prefs,
-            std::vector{desktop::spectrum_bars_preset()});
+            std::vector{desktop::spectrum_bars_preset()}));
 
     spectrae::adapters::engine_projectm::ProjectMConfig pm_config;
     pm_config.rng_seed = static_cast<std::uint32_t>(seed);
@@ -1050,16 +1076,11 @@ void limit_frame_rate(App& app) {
 
 // Hands the files chosen in the system's pickers to the background thread, and shows what is done.
 void run_transfers(App& app) {
-  std::vector<ImportFile> imports;
-  OwnedFd export_fd;
-  {
-    const std::lock_guard lock(g_transfer_mutex);
-    imports.swap(g_pending_imports);
-    export_fd = std::move(g_pending_export_fd);
-  }
-  app.transfers->import_files(std::move(imports));
-  if (export_fd.get() >= 0) {
-    app.transfers->export_to_fd(std::move(export_fd));
+  PendingTransfers chosen = take_pending_transfers();
+  app.transfers->import_files(std::move(chosen.imports));
+  if (chosen.export_fd.get() >= 0) {
+    app.transfers->export_to_fd(std::move(chosen.export_fd),
+                                app.session().director().catalog().presets());
   }
   if (const auto done =
           app.transfers->tick(app.session().director(), app.controller.state().language)) {
@@ -1068,6 +1089,9 @@ void run_transfers(App& app) {
                   done->error.c_str());
     }
     app.controller.show_status_message(done->message);
+  }
+  if (!app.preferences->tick()) {
+    app.controller.show_status_message(spectrae::ui::words::kCouldNotSaveLikes);
   }
 }
 
@@ -1285,60 +1309,67 @@ Java_io_github_bert0ns_spectrae_ScreenReaderBridge_nativeAccessibilityNodes(JNIE
   return threw(env) ? nullptr : result;
 }
 
-extern "C" JNIEXPORT void JNICALL
+// Both return whether the files were taken. The caller closes its own descriptors either way.
+extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env, jclass,
                                                                      jintArray fds_arr,
                                                                      jobjectArray names_arr) {
-  if (fds_arr == nullptr) {
-    return;
-  }
-  const jsize count = env->GetArrayLength(fds_arr);
-  if (count <= 0) {
-    return;
-  }
-  if (names_arr == nullptr || env->GetArrayLength(names_arr) != count) {
-    close_jni_fd_array(env, fds_arr, count);
-    return;
-  }
-  jint* fds = env->GetIntArrayElements(fds_arr, nullptr);
-  if (fds == nullptr) {
-    close_jni_fd_array(env, fds_arr, count);
-    return;
-  }
-  std::vector<ImportFile> batch;
-  batch.reserve(static_cast<std::size_t>(count));
-  for (jsize i = 0; i < count; ++i) {
-    auto jname = unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names_arr, i)));
-    std::string name = "preset.milk";
-    if (jname != nullptr) {
-      if (const char* utf = env->GetStringUTFChars(jname, nullptr)) {
-        name = utf;
-        env->ReleaseStringUTFChars(jname, utf);
-      } else {
-        (void)threw(env);
-      }
-      env->DeleteLocalRef(jname);
+  try {
+    if (fds_arr == nullptr || names_arr == nullptr) {
+      return JNI_FALSE;
     }
-    batch.push_back(ImportFile{.fd = OwnedFd(static_cast<int>(fds[i])), .name = std::move(name)});
-  }
-  env->ReleaseIntArrayElements(fds_arr, fds, JNI_ABORT);
-
-  const std::lock_guard lock(g_transfer_mutex);
-  for (ImportFile& item : batch) {
-    g_pending_imports.push_back(std::move(item));
+    const jsize count = env->GetArrayLength(fds_arr);
+    if (count <= 0 || env->GetArrayLength(names_arr) != count) {
+      return JNI_FALSE;
+    }
+    std::vector<jint> fds(static_cast<std::size_t>(count));
+    env->GetIntArrayRegion(fds_arr, 0, count, fds.data());
+    if (threw(env)) {
+      return JNI_FALSE;
+    }
+    std::vector<ImportFile> batch;
+    batch.reserve(fds.size());
+    for (jsize i = 0; i < count; ++i) {
+      batch.push_back({duplicate(fds[static_cast<std::size_t>(i)]), file_name(env, names_arr, i)});
+    }
+    const std::lock_guard lock(g_transfer_mutex);
+    if (!g_transfers_open) {
+      return JNI_FALSE;
+    }
+    std::vector<ImportFile>& imports = g_pending_transfers.imports;
+    imports.reserve(imports.size() + batch.size()); // All of the batch or nothing.
+    std::ranges::move(batch, std::back_inserter(imports));
+    return JNI_TRUE;
+  } catch (...) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not take the files to import");
+    return JNI_FALSE;
   }
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnExportFile(JNIEnv*, jclass, jint fd) {
-  const std::lock_guard lock(g_transfer_mutex);
-  g_pending_export_fd = OwnedFd(static_cast<int>(fd));
+  try {
+    OwnedFd file = duplicate(fd);
+    const std::lock_guard lock(g_transfer_mutex);
+    if (!g_transfers_open || file.get() < 0 || g_pending_transfers.export_fd.get() >= 0) {
+      return JNI_FALSE;
+    }
+    g_pending_transfers.export_fd = std::move(file);
+    return JNI_TRUE;
+  } catch (...) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not take the export file");
+    return JNI_FALSE;
+  }
 }
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
   // Android can restart the app in the same process; the bridge must not carry the last run's
   // nodes.
   g_accessibility.reset();
+  {
+    const std::lock_guard lock(g_transfer_mutex);
+    g_transfers_open = true;
+  }
   // Touches arrive as finger events only, in window-normalized coordinates.
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1544,7 +1575,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 }
 
 void SDL_AppQuit(void* appstate, SDL_AppResult result) {
-  drain_pending_transfer_fds();
+  PendingTransfers chosen = close_pending_transfers();
   auto* app = static_cast<App*>(appstate);
   if (app == nullptr) {
     return;
@@ -1554,6 +1585,13 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   g_accessibility.reset();
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
+  // Null when the last engine stack failed.
+  const EnginePipeline* stack = app->projectm ? app->projectm.get() : app->native.get();
+  if (chosen.export_fd.get() >= 0 && stack != nullptr) {
+    app->transfers->export_to_fd(std::move(chosen.export_fd),
+                                 stack->session->director().catalog().presets());
+  }
+  app->transfers.reset(); // Finishes the exports.
   flush_settings(*app);
   app->audio.selftest = nullptr;
   app->selftest.reset();

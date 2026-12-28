@@ -64,7 +64,8 @@ struct ExportResult {
 // Imports one or more `.milk` files or `.zip` archives from disk into `imported_dir`,
 // validating all inputs as hostile and deduplicating by SHA-256 content hash against both
 // previously imported presets and `existing_presets`. Another thread may set `cancel` to stop it
-// early: what was imported until then stays, whole and in the manifest.
+// early: the files and archives imported until then stay, whole and in the manifest. If the
+// manifest cannot be written, nothing stays.
 [[nodiscard]] ImportResult
 import_preset_paths(const std::filesystem::path& imported_dir,
                     std::span<const std::filesystem::path> paths, const ImportLimits& limits = {},
@@ -81,7 +82,8 @@ import_preset_bytes(const std::filesystem::path& imported_dir, std::string_view 
 // Closes its POSIX file descriptor. Negative holds none.
 class OwnedFd {
 public:
-  explicit OwnedFd(int fd = -1) : fd_(fd) {}
+  OwnedFd() = default;
+  explicit OwnedFd(int fd) : fd_(fd) {}
   ~OwnedFd();
   OwnedFd(OwnedFd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
   OwnedFd& operator=(OwnedFd&& other) noexcept {
@@ -96,7 +98,7 @@ public:
   }
 
 private:
-  int fd_;
+  int fd_ = -1;
 };
 
 struct ImportFile {
@@ -105,7 +107,8 @@ struct ImportFile {
 };
 
 // import_preset_paths() for open files, each closed once read. The limits count for each file on
-// its own. `cancel` also ends the wait for a pipe that has no data.
+// its own. `cancel` also ends the wait for a provider that does not answer: its file is closed when
+// it does.
 [[nodiscard]] ImportResult
 import_preset_fds(const std::filesystem::path& imported_dir, std::vector<ImportFile> files,
                   const ImportLimits& limits = {},
@@ -128,11 +131,12 @@ export_liked_to_file(std::span<const core::PresetMetadata> presets,
                      const std::filesystem::path& output_zip_path, const ImportLimits& limits = {});
 
 #if !defined(_WIN32)
-// Exports all liked presets to an open file, and closes it.
+// Exports all liked presets to an open file, and closes it. Once `closing` is set, a provider that
+// does not take the data delays this by 2 seconds at most: the writing goes on without it.
 [[nodiscard]] ExportResult
 export_liked_to_fd(std::span<const core::PresetMetadata> presets,
                    std::span<const std::filesystem::path> texture_search_dirs, OwnedFd fd,
-                   const ImportLimits& limits = {});
+                   const ImportLimits& limits = {}, const std::atomic<bool>* closing = nullptr);
 #endif
 
 // Updates the `thumbnail` field of an imported preset in `imported_dir/manifest.json` atomically.

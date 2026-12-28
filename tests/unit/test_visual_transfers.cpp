@@ -6,6 +6,7 @@
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
 #include "hosts/desktop/host_support.hpp"
+#include "hosts/desktop/preferences_keeper.hpp"
 #include "hosts/desktop/user_data.hpp"
 #include "ui/language.hpp"
 
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -30,6 +32,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #endif
 
@@ -52,9 +55,10 @@ struct Library {
   fs::path imported_dir = tmp.path() / "imported";
   fs::path preferences = tmp.path() / "preferences.json";
   fs::path bundled = write("bundled.milk", std::string(kMilk) + "bundled=1\n");
-  std::unique_ptr<CombinedPresetRepository> repository = make_repository();
+  hosts::desktop::PreferencesKeeper keeper{preferences};
+  std::unique_ptr<ports::IPresetRepository> repository = keeper.wrap(make_repository());
   app::Director director{nullptr, nullptr, repository.get()};
-  std::optional<VisualTransfers> transfers{std::in_place, imported_dir, preferences,
+  std::optional<VisualTransfers> transfers{std::in_place, imported_dir, keeper,
                                            std::vector<fs::path>{}};
 
   fs::path write(const std::string& name, std::string_view content) const {
@@ -83,6 +87,10 @@ struct Library {
   }
   std::string wait_for_message() {
     return wait_for_message(director);
+  }
+
+  std::vector<core::PresetMetadata> catalog() const {
+    return director.catalog().presets();
   }
 
   std::size_t imported_in_catalog() const {
@@ -126,11 +134,13 @@ TEST_CASE("an export queued behind an import holds what the import liked",
   Library library;
   const fs::path out = library.tmp.path() / "liked.zip";
   library.transfers->import_paths({shared});
-  library.transfers->export_to_path(out);
+  library.transfers->export_to_path(out, library.catalog());
   CHECK(library.wait_for_message() == "Added 1 visual");
+  CHECK_FALSE(fs::exists(library.preferences)); // The frame that ends the import saves nothing.
   CHECK(library.wait_for_message() == "Exported 1 visual");
   CHECK(fs::is_regular_file(out));
   // The like is stored too.
+  REQUIRE(library.keeper.flush());
   const auto stored = library.make_repository()->list_presets();
   REQUIRE(stored.size() == 2U);
   CHECK(stored[1].favorite);
@@ -138,7 +148,7 @@ TEST_CASE("an export queued behind an import holds what the import liked",
 
 TEST_CASE("a failed export is reported with its reason for the log", "[export][transfers]") {
   Library library;
-  library.transfers->export_to_path(library.tmp.path() / "liked.zip");
+  library.transfers->export_to_path(library.tmp.path() / "liked.zip", library.catalog());
   std::optional<TransferReport> report;
   const auto deadline = std::chrono::steady_clock::now() + kDeadline;
   while (!report && std::chrono::steady_clock::now() < deadline) {
@@ -157,6 +167,7 @@ TEST_CASE("a visual imported again is still hidden", "[import][transfers]") {
   REQUIRE(library.wait_for_message() == "Added 1 visual");
   const std::string id = library.director.catalog().presets().back().id;
   REQUIRE(library.director.hide({&id, 1}));
+  REQUIRE(library.keeper.flush());
 
   fs::remove_all(library.imported_dir);
   app::Director fresh(nullptr, nullptr, library.repository.get());
@@ -180,7 +191,7 @@ TEST_CASE("an import that ends on the native engine adds nothing it cannot play"
 
 TEST_CASE("without a folder for imports nothing is imported", "[import][transfers]") {
   Library library;
-  library.transfers.emplace(fs::path{}, library.preferences, std::vector<fs::path>{});
+  library.transfers.emplace(fs::path{}, library.keeper, std::vector<fs::path>{});
   library.transfers->import_paths({library.write("a.milk", kMilk)});
   CHECK_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
   CHECK_FALSE(library.transfers->importing());
@@ -293,17 +304,112 @@ TEST_CASE("an import survives the director of a lost GL context", "[import][tran
   CHECK(library.imported_in_catalog() == 1U);
 }
 
+TEST_CASE("closing during an import still writes the export that waits", "[export][transfers]") {
+  Library library;
+  const std::string id = "bundled";
+  REQUIRE(library.director.like({&id, 1}));
+  SlowFile slow;
+  std::vector<ImportFile> chosen;
+  chosen.push_back({std::move(slow.reader), "slow.milk"});
+  library.transfers->import_files(std::move(chosen));
+  const fs::path out = library.write("liked.zip", ""); // The picker creates it empty.
+  library.transfers->export_to_fd(OwnedFd(::open(out.c_str(), O_WRONLY | O_CLOEXEC)),
+                                  library.catalog());
+  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  REQUIRE(slow.fill_until_read());
+  library.transfers.reset();
+
+  const fs::path again = library.tmp.path() / "again";
+  const auto result =
+      adapters::preset_manifest::import_preset_paths(again, std::vector<fs::path>{out});
+  CHECK(result.added == 1U);
+}
+
+#if defined(__linux__)
+// A socket that poll() calls readable while read() blocks, like a stalled document provider.
+struct StalledFile {
+  OwnedFd reader;
+  OwnedFd writer;
+
+  StalledFile() {
+    int ends[2] = {-1, -1};
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+    reader = OwnedFd(ends[0]);
+    writer = OwnedFd(ends[1]);
+    const int low_water = 4096;
+    REQUIRE(::setsockopt(reader.get(), SOL_SOCKET, SO_RCVLOWAT, &low_water, sizeof(low_water)) ==
+            0);
+    REQUIRE(::write(writer.get(), "x", 1) == 1);
+    pollfd state{.fd = reader.get(), .events = POLLIN, .revents = 0};
+    REQUIRE(::poll(&state, 1, 0) == 1);
+  }
+
+  [[nodiscard]] bool reader_closed(std::chrono::milliseconds within) const {
+    pollfd state{.fd = writer.get(), .events = 0, .revents = 0};
+    return ::poll(&state, 1, static_cast<int>(within.count())) == 1 &&
+           (state.revents & POLLHUP) != 0;
+  }
+};
+
+TEST_CASE("a provider that blocks a read does not hold up closing", "[import][transfers]") {
+  Library library;
+  StalledFile stalled;
+  library.transfers->import_files(
+      files(open_file(library.write("a.milk", kMilk)), {std::move(stalled.reader), "s.milk"}));
+  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  const auto deadline = std::chrono::steady_clock::now() + kDeadline;
+  while (library.files_on_disk() == 0U && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  library.transfers.reset();                                        // Would hang here.
+  CHECK_FALSE(stalled.reader_closed(std::chrono::milliseconds(0))); // It really was blocked.
+  CHECK(load_imported_presets(library.imported_dir).size() == 1U);
+  // The descriptor is closed as soon as the provider lets go.
+  REQUIRE(::shutdown(stalled.writer.get(), SHUT_WR) == 0);
+  CHECK(stalled.reader_closed(kDeadline));
+}
+#endif
+
+TEST_CASE("a provider that blocks a write does not hold up closing", "[export][transfers]") {
+  Library library;
+  // Incompressible, and more than a pipe holds.
+  std::string big(kMilk);
+  std::uint32_t noise = 1;
+  while (big.size() < std::size_t{400} * 1024U) {
+    noise = noise * 1664525U + 1013904223U;
+    big.push_back(static_cast<char>('!' + (noise >> 24U) % 90U));
+  }
+  const std::vector<core::PresetMetadata> liked{{.id = "big",
+                                                 .name = "Big",
+                                                 .path = library.write("big.milk", big).string(),
+                                                 .favorite = true}};
+  int ends[2] = {-1, -1};
+  REQUIRE(::pipe(ends) == 0);
+  const OwnedFd reader(ends[0]);
+  library.transfers->export_to_fd(OwnedFd(ends[1]), liked);
+  library.transfers.reset(); // Would hang here.
+
+  std::string zip;
+  std::vector<char> block(65536);
+  for (ssize_t n = 0; (n = ::read(reader.get(), block.data(), block.size())) > 0;) {
+    zip.append(block.data(), static_cast<std::size_t>(n));
+  }
+  const auto result = adapters::preset_manifest::import_preset_paths(
+      library.imported_dir, std::vector<fs::path>{library.write("read.zip", zip)});
+  CHECK(result.added == 1U); // The whole archive arrived afterwards.
+}
+
 TEST_CASE("closing during an export finishes the file and closes it", "[export][transfers]") {
   Library library;
   const std::string id = "bundled";
   REQUIRE(library.director.like({&id, 1}));
   const fs::path out = library.tmp.path() / "liked.zip";
   library.transfers->export_to_fd(
-      OwnedFd(::open(out.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600)));
+      OwnedFd(::open(out.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600)), library.catalog());
   REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
   library.transfers.reset();
 
-  library.transfers.emplace(library.tmp.path() / "other", fs::path{}, std::vector<fs::path>{});
+  library.transfers.emplace(library.tmp.path() / "other", library.keeper, std::vector<fs::path>{});
   app::Director empty(nullptr, nullptr, nullptr);
   library.transfers->import_paths({out});
   CHECK(library.wait_for_message(empty) == "Added 1 visual");
