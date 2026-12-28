@@ -1464,6 +1464,39 @@ TEST_CASE("music has a labelled row, and shares one where height is short", "[ui
   CHECK(widget(desktop, "music_label").has_value());
 }
 
+TEST_CASE("a bar with a row for the music puts the whole name in it", "[ui][layout][music]") {
+  UiState state = ui::default_scenes().front().state;
+  state.title = "Planet escher";
+  state.author = "amandio c, flexi, martin";
+  for (const std::uint32_t width : {680U, 740U, 800U, 844U, 860U}) {
+    for (const float text : {1.0F, 1.3F}) {
+      for (const ui::Language language : {ui::Language::English, ui::Language::Italian}) {
+        for (const float notch : {0.0F, 40.0F}) {
+          INFO(width << " text " << text << " language " << static_cast<int>(language) << " notch "
+                     << notch);
+          state.language = language;
+          Viewport vp{.name = "v", .width = width, .height = 390, .text_scale = text};
+          // A notch on each side, on a screen that much wider.
+          vp.width += static_cast<std::uint32_t>(2.0F * notch);
+          vp.insets = {.left = notch, .top = 0.0F, .right = notch, .bottom = 0.0F};
+          const LayoutResult layout = controls_on(vp, state);
+          CHECK(ui::lint_layout(layout).passed());
+          const ui::Rect panel = widget(layout, "transport_dock")->rect;
+          const ui::Rect stay = widget(layout, "play_pause_lock")->rect;
+          const WidgetBox title = *widget(layout, "preset_title");
+          const WidgetBox author = *widget(layout, "preset_author");
+          CHECK(title.label == state.title);
+          CHECK(author.label == state.author);
+          CHECK(title.rect.y >= stay.y + stay.h);
+          CHECK(author.rect.y + author.rect.h <= panel.y + panel.h);
+          CHECK(author.rect.x + author.rect.w <= widget(layout, "music_label")->rect.x);
+          CHECK(panel.h == Catch::Approx(140.0F)); // Large text does not make it taller.
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("the play button says only what the host knows", "[ui][layout][music]") {
   UiState state = ui::default_scenes().front().state;
   const auto button = [&state] {

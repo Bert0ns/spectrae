@@ -149,8 +149,9 @@ Below 380 wide the row above does not fit. There the panel sits 8 from the sides
 Radius 26, 14 from the edges (28 on desktop). Three groups: name, author, Never show this preset again (48) and Like (48), 12 apart; Library (48), Previous (52), Stay (68), Next (52), More (48), as in the dock; mood button, a vertical divider, `Music` with its three buttons, and on desktop Full screen (48). The Stay group is centered when both sides fit; otherwise the right group keeps its natural width and the name gets the rest, with an ellipsis.
 
 - Below 1000 wide, or 1440 with the music beside it, the mood button stacks its two texts.
-- Below 1000 wide the music leaves out the word `Music`. Where it would leave the name less than 110 (below about 900 wide, so on many phones), it moves to a second row, below the name, with the word.
-- Where the buttons alone leave the name less than 110 (below about 845 wide), the name moves to the left of that second row and the music to its right.
+- Below 1000 wide the music leaves out the word `Music`. Where it would leave the name less than 110 (below about 900 wide, so on many phones), it moves to a second row, with the word.
+- A second row holds the name and author on the left and the music on its right, so the name has the room that the first row lacks. Large text does not make that row taller: it takes from the padding below.
+- Where the buttons alone leave the name less than 110 (below about 845 wide), the name is in the second row without music too, which makes the bar taller.
 
 ### TV
 

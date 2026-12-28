@@ -372,7 +372,7 @@ float layout_dock(Frame& f, FocusRows& rows) {
 
 // One row: name, Hide, and Like, the dock's row of five, then mood, music, and on desktop Full
 // screen. What leaves the name too little room, first the music and then the name itself, goes into
-// a second row.
+// a second row. The name goes there with the music too, where it has room to be read.
 float layout_bar(Frame& f, FocusRows& rows) {
   const float margin = f.px(f.pointer() ? 28.0F : 14.0F);
   const float x = f.safe.x + margin;
@@ -419,20 +419,21 @@ float layout_bar(Frame& f, FocusRows& rows) {
   // With Previous, Stay, and Next in the center the name ends sooner than the right group needs.
   const float centered_room =
       (panel_w - transport_w) * 0.5F - pad_left - f.px(24.0F) - small - hide_part;
-  const bool name_below = std::min(name_room, centered_room) < f.px(kMinBarNameDp);
-  const bool music_beside = music && !name_below && name_room - music_w >= f.px(kMinBarNameDp);
+  const bool name_crowded = std::min(name_room, centered_room) < f.px(kMinBarNameDp);
+  const bool music_beside = music && !name_crowded && name_room - music_w >= f.px(kMinBarNameDp);
+  const bool music_below = music && !music_beside;
+  const bool name_below = name_crowded || music_below;
   // Without the name the buttons fill the row, and the mood shrinks if even that is not enough.
   const float mood_w =
       name_below ? std::min(natural_mood_w, panel_w - 2.0F * pad_right - fullscreen_part -
                                                 f.px(20.0F) - transport_w - small - hide_part)
                  : natural_mood_w;
   const float mood_part = mood_w + fullscreen_part;
-  const bool music_below = music && !music_beside;
   const float right_w = mood_part + (music_beside ? music_w : 0.0F);
 
-  const float second_row = name_below    ? std::max(small, name_block_height(f))
-                           : music_below ? small
-                                         : 0.0F;
+  const float second_row = music_below  ? small
+                           : name_below ? std::max(small, name_block_height(f))
+                                        : 0.0F;
   const float height = 2.0F * pad_y + row + second_row;
   const float y = f.safe.y + f.safe.h - margin - height;
   f.add(
@@ -452,13 +453,15 @@ float layout_bar(Frame& f, FocusRows& rows) {
   const float second_y = row_y + row + f.px(4.0F);
   const float music_label_w = music_label_width(f);
   const float music_buttons_w = f.px(3.0F * kMusicButtonDp);
-  // Below the name, or at the other end of the second row when the name is there too.
-  const float music_x = name_below ? x + panel_w - pad_right - music_buttons_w -
-                                         f.px(kMusicLabelGapDp) - music_label_w
-                                   : name_x;
+  // At the right end of the second row.
+  const float music_x =
+      x + panel_w - pad_right - music_buttons_w - f.px(kMusicLabelGapDp) - music_label_w;
   if (name_below) {
     const float right = music_below ? music_x : x + panel_w - pad_left;
-    name_block(f, {name_x, second_y, right - f.px(12.0F) - name_x, second_row});
+    // Large text is taller than the row of the music: it takes from the padding below it.
+    const float name_h = name_block_height(f);
+    const float top = std::max(row_y + row, second_y + (second_row - name_h) * 0.5F);
+    name_block(f, {name_x, top, right - f.px(12.0F) - name_x, name_h});
   } else {
     name_block(f, {name_x, row_y, std::max(0.0F, actions_x - f.px(12.0F) - name_x), row});
   }
