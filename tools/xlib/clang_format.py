@@ -13,6 +13,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from xlib import android
+
 VERSION = "21.1.6"
 _PYPI = "https://files.pythonhosted.org/packages"
 # (system, machine) -> wheel URL and SHA-256. The wheel only wraps the LLVM binary.
@@ -35,18 +37,9 @@ WHEELS = {
 }
 
 
-def cache_dir() -> Path:
-    """The dependency cache that CMakeLists.txt uses."""
-    if override := os.environ.get("SPECTRAE_DEPS_CACHE"):
-        return Path(override)
-    if local := os.environ.get("LOCALAPPDATA"):
-        return Path(local) / "spectrae-deps"
-    return Path.home() / ".cache" / "spectrae-deps"
-
-
 def cached_path() -> Path:
     name = "clang-format.exe" if platform.system() == "Windows" else "clang-format"
-    return cache_dir() / f"clang-format-{VERSION}" / name
+    return android.deps_cache_dir() / f"clang-format-{VERSION}" / name
 
 
 def installed() -> str | None:

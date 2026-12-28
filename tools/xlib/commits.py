@@ -87,7 +87,11 @@ def cmd_commits(args: argparse.Namespace) -> int:
         "commits",
         {"command": "commits", "status": "fail" if found else "ok", "problems": found},
     )
-    prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else "  "
     lines = [f"commits: {'fail' if found else 'ok'} ({len(found)} problems)"]
-    common.emit_summary(lines + common.cut_list([prefix + p for p in found], 9, report))
+    if os.environ.get("GITHUB_ACTIONS") == "true":  # All of them: nobody can open the report there.
+        for problem in found:
+            print(f"::error::{problem}")
+    else:
+        lines += common.cut_list([f"  {problem}" for problem in found], 9, report)
+    common.emit_summary(lines)
     return 1 if found else 0

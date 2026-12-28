@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import io
@@ -50,7 +51,10 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(commits.problems("commit", body.format("Ada")), [])
 
     def test_message_file_ignores_comments_and_the_verbose_diff(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"GIT_EDITOR": "vi"}),
+        ):
             path = Path(tmp) / "COMMIT_EDITMSG"
             path.write_text(
                 "\n# A comment\ndocs: add a thing\n\n"
@@ -129,8 +133,9 @@ class CommandTest(unittest.TestCase):
         self.commit("Bad")
         self.commit("docs: b\n\nCo-Authored-By: Gemini <a@example.com>")
         os.environ["GITHUB_ACTIONS"] = "true"
-        self.assertEqual(self.run_commits(range="base..HEAD"), 1)
-        self.assertEqual(sum(line.startswith("::error::commit ") for line in self.lines), 2)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.run_commits(range="base..HEAD"), 1)
+        self.assertEqual(out.getvalue().count("::error::commit "), 2)
 
     def test_says_how_many_problems_it_left_out(self) -> None:
         self.git("tag", "base")
@@ -139,6 +144,11 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.run_commits(range="base..HEAD"), 1)
         self.assertEqual(len(self.lines), 10)
         self.assertIn("4 more", self.lines[-1])
+
+        os.environ["GITHUB_ACTIONS"] = "true"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.run_commits(range="base..HEAD"), 1)
+        self.assertEqual(out.getvalue().count("::error::commit "), 12)
 
     def test_unknown_range_fails(self) -> None:
         self.assertEqual(self.run_commits(range="nope..HEAD"), 1)

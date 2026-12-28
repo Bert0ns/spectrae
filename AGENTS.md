@@ -30,7 +30,7 @@ AI coding agents write most of this repo. Read this first.
 - **Waves:** start independent delegates together and act when all are done. Act on an early result only if it blocks or changes the others. Otherwise end the turn without re-reading state.
 - **Briefs and reports:** give a delegate the issue, the spec sections it needs, and one focused task. Report passed checks in a line, failures in detail.
 - **Fixes and rebases** go back to the author's thread, in the same worktree. Start a new thread only if the author ran out of quota or failed. Cancel delegates you replace or no longer need, so that none resumes later.
-- **Coordinators** write no code and run on a Senior model, in one thread per wave of work. Before it closes, write its decisions and discoveries in the parent issue, or in the issues of the wave.
+- **Coordinators** write no code and run on a Senior model at low effort (Codex Sol 6.2 at medium), in one thread per wave of work. Before it closes, write its decisions and discoveries in the parent issue, or in the issues of the wave.
 
 ## Architecture
 

@@ -13,7 +13,7 @@ from unittest import mock
 
 from xlib_path import REPO_ROOT
 
-from xlib import clang_format, common, setup
+from xlib import android, clang_format, common, setup
 
 HOOKS = Path("tools/githooks")
 
@@ -145,7 +145,7 @@ class SetupTest(unittest.TestCase):
 
     @unittest.skipUnless(clang_format.cached_path().is_file(), "clang-format is not downloaded")
     def test_pre_commit_hook_checks_the_staged_content(self) -> None:
-        cache = clang_format.cache_dir()
+        cache = android.deps_cache_dir()
         self.assertEqual(self.run_setup(), 0)
         self.add_checks()
         source = self.repo / "core" / "a b.cpp"
