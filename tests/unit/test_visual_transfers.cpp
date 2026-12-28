@@ -326,7 +326,7 @@ TEST_CASE("closing during an import still writes the export that waits", "[expor
 }
 
 #if defined(__linux__)
-// A socket that poll() calls readable while read() blocks, like a stalled document provider.
+// A socket that poll() calls readable while a plain read() blocks, like a stalled provider.
 struct StalledFile {
   OwnedFd reader;
   OwnedFd writer;
@@ -344,14 +344,13 @@ struct StalledFile {
     REQUIRE(::poll(&state, 1, 0) == 1);
   }
 
-  [[nodiscard]] bool reader_closed(std::chrono::milliseconds within) const {
+  [[nodiscard]] bool reader_closed() const {
     pollfd state{.fd = writer.get(), .events = 0, .revents = 0};
-    return ::poll(&state, 1, static_cast<int>(within.count())) == 1 &&
-           (state.revents & POLLHUP) != 0;
+    return ::poll(&state, 1, 0) == 1 && (state.revents & POLLHUP) != 0;
   }
 };
 
-TEST_CASE("a provider that blocks a read does not hold up closing", "[import][transfers]") {
+TEST_CASE("closing closes a file whose provider would block the read", "[import][transfers]") {
   Library library;
   StalledFile stalled;
   library.transfers->import_files(
@@ -361,12 +360,9 @@ TEST_CASE("a provider that blocks a read does not hold up closing", "[import][tr
   while (library.files_on_disk() == 0U && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  library.transfers.reset();                                        // Would hang here.
-  CHECK_FALSE(stalled.reader_closed(std::chrono::milliseconds(0))); // It really was blocked.
+  library.transfers.reset(); // Would hang here.
+  CHECK(stalled.reader_closed());
   CHECK(load_imported_presets(library.imported_dir).size() == 1U);
-  // The descriptor is closed as soon as the provider lets go.
-  REQUIRE(::shutdown(stalled.writer.get(), SHUT_WR) == 0);
-  CHECK(stalled.reader_closed(kDeadline));
 }
 #endif
 

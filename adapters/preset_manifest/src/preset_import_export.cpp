@@ -34,6 +34,7 @@
 
 #if !defined(_WIN32)
 #include <cerrno>
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
@@ -309,9 +310,9 @@ std::size_t max_bytes_of(const fs::path& name, const ImportLimits& limits) {
 constexpr auto kCancelCheck = std::chrono::milliseconds(50);
 
 // Runs `work(abandoned)` on a thread of its own and waits for it. A document provider can block a
-// read or a write for as long as it likes, whatever poll() said. So once `cancel` is set, this
-// waits only `grace` longer, then returns nothing and leaves the thread to end by itself. `work`
-// must own all it uses.
+// write for as long as it likes, and a read of a file that ignores O_NONBLOCK. So once `cancel` is
+// set, this waits only `grace` longer, then returns nothing and leaves the thread to end by itself.
+// `work` must own all it uses.
 template <typename Work>
 auto run_apart(Work work, const std::atomic<bool>* cancel, std::chrono::milliseconds grace)
     -> std::optional<std::invoke_result_t<Work&, const std::atomic<bool>&>> {
@@ -351,6 +352,12 @@ std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max
     error = "invalid file descriptor";
     return std::nullopt;
   }
+  // poll() may call a file readable whose read() then blocks. Pipes and sockets heed this flag. A
+  // file of a FUSE provider may not, and the kernel keeps it open until that read returns, even if
+  // the descriptor is closed meanwhile.
+  if (const int flags = ::fcntl(fd, F_GETFL); flags >= 0) {
+    (void)::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  }
   std::vector<std::uint8_t> bytes;
   std::array<std::uint8_t, 16384> chunk{};
   while (!cancel) {
@@ -361,6 +368,10 @@ std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max
     const ssize_t n = ::read(fd, chunk.data(), chunk.size());
     if (n < 0) {
       if (errno == EINTR) {
+        continue;
+      }
+      if (errno == EAGAIN) { // Although poll() called it ready.
+        std::this_thread::sleep_for(kCancelCheck);
         continue;
       }
       error = "read error";
@@ -379,7 +390,7 @@ std::optional<std::vector<std::uint8_t>> read_fd_bounded(int fd, std::size_t max
   return std::nullopt;
 }
 
-// Nothing when cancelled. Closes the file, unless its provider blocks: then once that answers.
+// Nothing when cancelled. The file is closed by then, unless its read() ignores O_NONBLOCK.
 std::optional<FdContent> read_fd_apart(OwnedFd fd, std::size_t max_bytes,
                                        const std::atomic<bool>* cancel) {
   return run_apart(
@@ -911,6 +922,16 @@ public:
   void commit(ImportResult& result) {
     if (!dirty_ || write_imported_manifest(imported_dir_, records_)) {
       uncommitted_.clear();
+      for (const auto& [path, staged] : replacements_) {
+        std::error_code ec;
+        fs::rename(staged, path, ec);
+        if (ec) {
+          fs::remove(staged, ec);
+          ++result.failed;
+          result.errors.push_back(path.filename().string() + ": failed to replace the old file");
+        }
+      }
+      replacements_.clear();
       return;
     }
     remove_uncommitted();
@@ -924,13 +945,21 @@ public:
   }
 
 private:
+  // A file that is there already keeps its content until commit().
   bool write_new(const fs::path& path, std::span<const std::uint8_t> bytes) {
+    fs::path target = path;
     std::error_code ec;
-    const bool replaces = fs::exists(path, ec);
-    if (!replaces) {
-      uncommitted_.push_back(path);
+    if (fs::exists(path, ec)) {
+      target += ".new";
     }
-    return write_file_atomic(path, bytes);
+    if (!write_file_atomic(target, bytes)) {
+      return false;
+    }
+    uncommitted_.push_back(target);
+    if (target != path) {
+      replacements_[path] = target;
+    }
+    return true;
   }
 
   void remove_uncommitted() {
@@ -945,8 +974,9 @@ private:
   ImportLimits limits_;
   const std::atomic<bool>* cancel_;
   std::vector<ImportedRecord> records_;
-  std::size_t stored_records_;        // How many of them were there before this import.
-  std::vector<fs::path> uncommitted_; // New files that the manifest does not cover yet.
+  std::size_t stored_records_;                // How many of them were there before this import.
+  std::vector<fs::path> uncommitted_;         // New files that the manifest does not cover yet.
+  std::map<fs::path, fs::path> replacements_; // Each existing file, and the new one to put there.
   std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
   std::size_t total_bytes_ = 0;

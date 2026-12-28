@@ -1577,6 +1577,14 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   PendingTransfers chosen = close_pending_transfers();
   auto* app = static_cast<App*>(appstate);
+  // The stack that knows what is liked: none after a failed start or a failed engine.
+  const EnginePipeline* stack = nullptr;
+  if (app != nullptr) {
+    stack = app->projectm ? app->projectm.get() : app->native.get();
+  }
+  if (chosen.export_fd.get() >= 0 && stack == nullptr) {
+    call_activity_void("discardExport");
+  }
   if (app == nullptr) {
     return;
   }
@@ -1585,8 +1593,6 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   g_accessibility.reset();
   SDL_GL_MakeCurrent(app->window, app->gl);
   const bool selftest = app->selftest != nullptr;
-  // Null when the last engine stack failed.
-  const EnginePipeline* stack = app->projectm ? app->projectm.get() : app->native.get();
   if (chosen.export_fd.get() >= 0 && stack != nullptr) {
     app->transfers->export_to_fd(std::move(chosen.export_fd),
                                  stack->session->director().catalog().presets());

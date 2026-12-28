@@ -10,11 +10,17 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 namespace spectrae {
 namespace {
@@ -31,7 +37,8 @@ struct Storage {
   std::unique_ptr<ports::IPresetRepository> repository() const {
     return std::make_unique<adapters::preset_manifest::CombinedPresetRepository>(
         nullptr, fs::path{}, file,
-        std::vector<core::PresetMetadata>{{.id = "a", .name = "A"}, {.id = "b", .name = "B"}});
+        std::vector<core::PresetMetadata>{{.id = "a", .name = "A", .path = ""},
+                                          {.id = "b", .name = "B", .path = ""}});
   }
   std::vector<core::PresetMetadata> stored() const {
     return repository()->list_presets();
@@ -94,6 +101,39 @@ TEST_CASE("a failed save is reported once and kept for the next try", "[desktop]
   CHECK(storage.stored()[0].favorite);
   CHECK(storage.stored()[1].favorite);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("listing the visuals does not wait for a save", "[desktop][preferences]") {
+  // The save blocks on opening this pipe until someone reads it.
+  const Storage storage;
+  const fs::path temporary = storage.file.string() + ".tmp";
+  REQUIRE(::mkfifo(temporary.c_str(), 0600) == 0);
+  PreferencesKeeper keeper(storage.file);
+  const auto repository = keeper.wrap(storage.repository());
+  REQUIRE(repository->save_preference("a", true, false));
+  REQUIRE(keeper.tick());
+  REQUIRE(repository->save_preference("b", false, true)); // Not even started.
+
+  const auto listed = repository->list_presets(); // Would hang here.
+  CHECK(listed[0].favorite);
+  CHECK(listed[1].banned);
+  CHECK_FALSE(fs::exists(storage.file));
+
+  std::ifstream reader(temporary); // Lets the save go on.
+  const std::string written((std::istreambuf_iterator<char>(reader)),
+                            std::istreambuf_iterator<char>());
+  CHECK(written.find("\"a\"") != std::string::npos);
+  reader.close();
+  // The pipe has become preferences.json: make room for a real one.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!fs::exists(storage.file) && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  fs::remove(storage.file);
+  CHECK(keeper.flush());
+  CHECK(storage.stored()[1].banned);
+}
+#endif
 
 TEST_CASE("without a file the keeper leaves the repository alone", "[desktop][preferences]") {
   const Storage storage;

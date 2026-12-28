@@ -525,6 +525,33 @@ TEST_CASE("an import whose manifest cannot be written leaves nothing and adds no
   CHECK(fs::is_empty(imported_dir / "textures"));
 }
 
+TEST_CASE("an import replaces a texture only once its manifest is written", "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  const fs::path texture = imported_dir / "textures" / "clouds.png";
+  const auto read = [&texture] {
+    std::ifstream in(texture, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  const auto files_beside = [&texture] {
+    return std::distance(fs::directory_iterator(texture.parent_path()), fs::directory_iterator());
+  };
+  write_bytes(texture, "old");
+  fs::create_directories(imported_dir / "manifest.json" / "in the way");
+  const auto zip = make_zip({{"a.milk", std::string(kSampleMilkA)}, {"clouds.png", "new"}});
+
+  CHECK(import_preset_bytes(imported_dir, "a.zip", zip).added == 0U);
+  CHECK(read() == "old");
+  CHECK(files_beside() == 1);
+
+  fs::remove_all(imported_dir / "manifest.json");
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 1U);
+  CHECK(result.textures_added == 1U);
+  CHECK(read() == "new");
+  CHECK(files_beside() == 1);
+}
+
 TEST_CASE("cancelling never splits an archive", "[import]") {
   TempDir tmp;
   std::vector<std::pair<std::string, std::string>> entries;

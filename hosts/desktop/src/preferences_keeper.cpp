@@ -18,12 +18,14 @@ public:
       : keeper_(keeper), inner_(std::move(inner)) {}
 
   std::vector<core::PresetMetadata> list_presets() override {
-    keeper_.flush();
+    // Without waiting for a save: the file may lack what it writes and what comes after it.
     std::vector<core::PresetMetadata> presets = inner_->list_presets();
     for (core::PresetMetadata& preset : presets) {
-      if (const auto it = keeper_.unsaved_.find(preset.id); it != keeper_.unsaved_.end()) {
-        preset.favorite = it->second.favorite;
-        preset.banned = it->second.banned;
+      for (const Changes* changes : {&keeper_.in_flight_, &keeper_.unsaved_}) {
+        if (const auto it = changes->find(preset.id); it != changes->end()) {
+          preset.favorite = it->second.favorite;
+          preset.banned = it->second.banned;
+        }
       }
     }
     return presets;

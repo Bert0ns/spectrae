@@ -33,6 +33,7 @@ class SpectraeActivity : SDLActivity() {
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
     private var screenReader: ScreenReaderBridge? = null
+    @Volatile private var exportDocument: Uri? = null // The last one chosen.
     private val accessibilityUpdatePending = AtomicBoolean(false)
     private val accessibilityAnnouncements = ConcurrentLinkedQueue<String>()
     private val permissionPrefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
@@ -365,8 +366,8 @@ class SpectraeActivity : SDLActivity() {
         }
     }
 
-    /** The picker has created the document already: without an export it would stay empty. */
     private fun exportTo(document: Uri) {
+        exportDocument = document
         var taken = false
         try {
             contentResolver.openFileDescriptor(document, "wt")?.let { file ->
@@ -379,7 +380,16 @@ class SpectraeActivity : SDLActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "could not open export file: ${e.message}")
         }
-        if (taken) return
+        if (!taken) discardExport()
+    }
+
+    /**
+     * Deletes the document the picker created, which would stay empty. Also called over JNI when the
+     * app quits without having written it.
+     */
+    fun discardExport() {
+        val document = exportDocument ?: return
+        exportDocument = null
         try {
             DocumentsContract.deleteDocument(contentResolver, document)
         } catch (e: Exception) {
