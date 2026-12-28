@@ -124,7 +124,7 @@ Before you open a PR:
 3. Add what the change calls for:
    - `hosts/android/`, `adapters/audio_android/`, JNI, or shared C++ that Android builds: `./x android`.
    - `hosts/android/`, `adapters/audio_android/`, JNI, or a GPU backend: the `needs-hw` label and `./x hw phone`. Without a phone, say in the PR that it did not run.
-   - Threads or the ring buffer: `./x build --preset linux-tsan`, then `./x test --preset linux-tsan`. Memory or parsing: the same with `linux-asan`.
+   - Threads or the ring buffer: `setarch -R ./x build --preset linux-tsan`, then `setarch -R ./x test --preset linux-tsan` (without `setarch -R`, ThreadSanitizer can stop with `unexpected memory mapping`). Memory or parsing: the same with `linux-asan`, without `setarch`.
    - Engine steps, pacing, or anything timed per frame: `./x framerate`.
    - A visible UI change: `./x screenshots`. Look at each picture before committing it.
 4. Get a `code-review` ([who reviews](#model-routing)) and fix or answer every finding.
