@@ -5,13 +5,13 @@ AI coding agents write most of this repo. Read this first.
 ## Ground rules
 
 - Chat in the user's language, Italian or English. Everything in the repository is in English: code, identifiers, comments, docs, commits, issues, and PRs. The only Italian is the app's translations ([ADR-0010](docs/adr/0010-ui-language-in-the-source.md)) and the tests that check them.
-- Before you start, read [`docs/design.md`](docs/design.md): the module architecture and the sections your change touches. Also read:
+- Before you start, read [`docs/design.md`](docs/design.md). Also read:
   - UI, copy, or input: [`docs/ui/spec.md`](docs/ui/spec.md).
   - A decision that looks wrong or limiting: its ADR in [`docs/adr/`](docs/adr/).
   - Releases and packages: [`docs/releasing.md`](docs/releasing.md). Play listing: [`docs/play/`](docs/play/README.md).
 - If a change contradicts one of these, update it (and the matching ADR) in the same PR.
 - Keep everything headless and agent-operable: no interactive prompts, zero external costs, free OSS dependencies and GitHub Actions only.
-- Spectrae is `AGPL-3.0-only` ([ADR-0005](docs/adr/0005-agpl-3-only-license.md)). Add only AGPL-compatible dependencies, pinned to a version or commit. Source files need no license header.
+- Spectrae is `AGPL-3.0-only` ([ADR-0005](docs/adr/0005-agpl-3-only-license.md)). Add only AGPL-compatible dependencies, with libraries pinned to a version or commit. Source files need no license header.
 - From WSL, prefer `adb.exe` over `adb` when available.
 
 ## Workflow
@@ -22,24 +22,24 @@ AI coding agents write most of this repo. Read this first.
 4. **Parallel work.** Run at most 3 implementation worktrees, plus 1 or 2 read-only review or merge agents. Give each one separate modules. Issues that edit the same large file, such as `desktop_controller.cpp`, `layout_sheets.cpp`, `scene_registry.cpp`, or either host's `main.cpp`, run one after the other. Build only through `./x`, which queues builds across worktrees, caps jobs, and shares `ccache`.
 5. **Pull requests.** Open one PR per issue with `Closes #<n>`, never a PR without an issue. Never push to `master`: nothing on GitHub blocks it.
 6. **Merge.** Only the user approves a merge. Approval covers the PRs or the batch they named, nothing later. Merge when every check passes and every review finding is fixed or answered. Squash-merge.
-7. **Clean up.** After the merge, delete the local and remote branch only if no thread, worktree, or open PR uses it and its tip is the merged PR's head. Check with `gh pr list --state merged --head <branch> --json number,headRefOid`, because `git branch --merged` misses squash merges. Never delete `master`, unmerged work, or the main checkout's `.git/modules`, which the worktrees' submodules use.
+7. **Clean up.** After the merge, delete the local and remote branch only if no active thread, worktree, or open PR uses it and its tip is the merged PR's head. Check with `gh pr list --state merged --head <branch> --json number,headRefOid`, because `git branch --merged` misses squash merges. Never delete `master`, unmerged work, or the main checkout's `.git/modules`, which the worktrees' submodules use.
 
 ## Architecture
 
 - Name: **Spectrae**. C++ namespace: `spectrae`. Android id: `io.github.bert0ns.spectrae`.
-- `./x lint-deps` enforces the module boundaries. `core/` depends on nothing, `ports/` on `core/`, `app/` on both. `adapters/` see `core/` and `ports/`, never each other. `ui/` sees `core/`, `ports/`, and `app/`. Only `hosts/` assemble concrete adapters.
+- `./x lint-deps` enforces the module boundaries. `core/` depends on nothing, `ports/` on `core/`, `app/` on both. `adapters/` see `core/` and `ports/`, never each other, except the shared GL header target `spectrae_gl_api`. `ui/` sees `core/`, `ports/`, and `app/`. Only `hosts/` and `tools/` use concrete adapters.
 - Keep `libprojectM` headers inside `adapters/engine_projectm/` and link it dynamically (LGPL-2.1 `.so`/`.dll`). Never use its playlist library: `core/` owns the catalog and scheduler ([ADR-0002](docs/adr/0002-projectm-isolation-and-milkdrop-strategy.md)).
-- Kotlin (`hosts/android/`) covers only permissions, audio capture, the system file pickers, the Back callback, JNI, and `ScreenReaderBridge.kt`, which translates nodes and actions computed in C++. All other logic is C++20.
+- Kotlin (`hosts/android/`) is a thin shell: permissions, audio capture, the system file pickers, launch intents, the Back callback, the JNI bridge, and `ScreenReaderBridge.kt`, which only translates nodes and actions computed in C++. Keep all other logic in C++20.
 - Stay store-compliant: no foreground service, `MediaProjection`, or notification permission ([ADR-0003](docs/adr/0003-audio-capture-and-platform-fallbacks.md)). `./x android` checks the APK's manifest. `adb appops` helpers belong only under `./x dev`, which is still a stub.
 
 ### Add an adapter
 
-Examples: `adapters/media_windows/` is the smallest, `adapters/audio_wasapi/` has a capture thread.
+Example: `adapters/audio_wasapi/`. `adapters/media_windows/` shows a minimal one.
 
 1. Use the interface in `ports/`. Add one only when no port fits.
 2. Create `adapters/<name>/` with its own CMake target, linked to `spectrae_ports` and privately to `spectrae_warnings`. Add it to `adapters/CMakeLists.txt`, behind a platform condition if needed. Keep platform and library headers out of public headers.
-3. Put the system API behind a small backend that tests can replace, like `IWasapiBackend`.
-4. Run the shared contract from `tests/contract/` against it, as `test_audio_wasapi_contract.cpp` does, and register the test in `tests/CMakeLists.txt`.
+3. If it has logic of its own, put the system API behind a small backend that tests can replace, like `IWasapiBackend`.
+4. Test it in `tests/contract/` and register the test in `tests/CMakeLists.txt`. Audio sources and engines run the shared contract (`audio_source_contract.hpp`, `visualizer_engine_contract.hpp`), as `test_audio_wasapi_contract.cpp` does.
 5. Wire it in `hosts/`, with a fallback for when it is unavailable. Update the module table and platform section in `docs/design.md`.
 
 ### Add a setting
@@ -48,18 +48,18 @@ Example: `frame_limit_fps`, from storage to screen.
 
 1. Add the field and its default to `core/include/core/user_settings.hpp`, and its valid range to `validated()`.
 2. Read and write it in `adapters/settings_json/src/settings_json_store.cpp`. Old files must still load. Add it to `changed_settings()` in `tests/contract/test_settings_store_contract.cpp`, and test bad values.
-3. If it changes playback, apply it in `apply_settings()` (`hosts/desktop/src/settings_keeper.cpp`, used by both hosts).
+3. If it changes playback, set it on `Director` twice: at startup in `apply_settings()` (`hosts/desktop/src/settings_keeper.cpp`, used by both hosts), and live when the controller handles the action (step 4).
 4. Add the field and action to `ui/include/ui/ui_state.hpp`, the row to `ui/src/layout_sheets.cpp`, and the texts to `ui/include/ui/words.hpp`. Handle the action in `hosts/desktop/src/desktop_controller.cpp`, copy the value into `UiState`, and compare it in `same_overlay_content()`, or the row will not redraw.
-5. Test it in `tests/unit/test_desktop_controller.cpp`, show it in a gallery scene, and add it to the Settings table in `docs/ui/spec.md`.
+5. Test it in `tests/unit/test_desktop_controller.cpp`, update the TV focus order in `tests/unit/test_android_tv_input.cpp`, show it in a gallery scene, and add it to the Settings table in `docs/ui/spec.md`.
 
 ### Add a UI scene
 
 Example: `settings_scrolled` in `ui/src/scene_registry.cpp`.
 
 1. Add a `SceneSpec` to `default_scenes()` for each new screen or state that looks different, and update the scene count in `tests/unit/test_ui_layout.cpp`.
-2. Write each text as a whole `ui::Phrase` in English and Italian in `words.hpp`, never glued from pieces. Repeat scenes with many words in Italian, with an id ending in `_it`.
+2. Write each text as a whole `ui::Phrase` in English and Italian in `words.hpp`, never glued from pieces. For a scene with many words, add its id to `kItalian` in `scene_registry.cpp`: the gallery then repeats it in Italian, which also counts toward the total.
 3. Lay it out in `compute_layout()`, the single source for drawing, input, focus, and TalkBack. Give every control an accessible label.
-4. Run `./x gallery` and look at the images for phone, desktop, and TV. Passing lints do not prove that it looks right.
+4. Run `./x build` and `./x gallery`, and look at the images for phone, desktop, and TV. Passing lints do not prove that it looks right.
 
 ## Code quality
 
@@ -68,9 +68,9 @@ New code follows these rules. Explain any exception in the PR.
 ### Design and errors
 
 - Make the smallest complete change. No speculative options, layers, or wrappers. An interface needs a module boundary or a second real implementation.
-- Give each type and function one job. Return early. Fix the cause, never hide it behind a null check, retry, or delay.
-- Merge duplicated rules at once, similar code only when it changes for the same reason. Delete dead and commented-out code. Link every `TODO` to an issue.
-- Own resources with RAII, including GL objects, threads, and library handles. No owning raw pointers, except a handle that must cross JNI. Say in the header which thread may call what, and who outlives whom.
+- Give each type and function one job. Return early. Fix causes, never hide them behind a null check, retry, or delay.
+- Unify duplicated rules at once, similar code only when it changes for the same reason. Delete dead and commented-out code. Link every `TODO` to an issue.
+- Own resources with RAII, including GL objects, threads, and library handles. No owning raw pointers, except a handle that must cross a C API or JNI. Say in the header which thread may call what, and who outlives whom.
 - Put units in names (`delta_seconds`, `p95_ms`, `frame_limit_fps`). Prefer enums and small structs to boolean flags and loose numbers. Mark results that must not be ignored `[[nodiscard]]`. Comment why, not what.
 - Expected failures are return values: `false`, `std::optional`, or a result type with a reason. `core/`, `app/`, and `adapters/` never write user-facing text; `ui/` and `hosts/` choose the words.
 - Throw only for broken invariants and failed setup, such as a shader that does not compile. Catch only where you can recover or report, as the hosts do when they fall back to another engine. No exception may leave a thread, a C callback, or a JNI function.
@@ -78,26 +78,26 @@ New code follows these rules. Explain any exception in the PR.
 
 ### Determinism
 
-- No wall clock, global randomness, or global audio device in `core/`, `app/`, or `adapters/engine_*`. Inject `IClock`, `IRng`, and `IAudioSource`. Only `hosts/` read real time.
+- No wall clock, global randomness, or global audio device in `core/`, `app/`, or `adapters/engine_*`. Inject `IClock`, `IRng`, and `IAudioSource`. In the app, only `hosts/` read real time. The one exception is libprojectM's `rand()`, which `ProjectMEngine` seeds.
 - The same seed, inputs, and `FrameTime`s give the same result. Never depend on the order of an unordered container or on mutable static state.
 - Behavior follows time, never the number of frames: it must look the same at 30, 60, and 180 fps.
 
 ### Performance and threads
 
-- **Render loop:** never wait for a file, the audio thread, or the GPU (no `glFinish` in a loop that presents). Load and save on another thread, as `SettingsKeeper` and `BackgroundImages` do. Avoid allocations and string building per frame: reuse buffers.
+- **Render loop:** add no wait for a file, the audio thread, or the GPU (no `glFinish` in a loop that presents). Load and save on another thread, as `SettingsKeeper` and `BackgroundImages` do. Loading a preset, saving likes, and import and export still block; do not copy them. Avoid allocations and string building per frame: reuse buffers.
 - **Overlay:** hidden, it costs nothing. Compute the layout when the state changes, not every frame. Animate through values that the renderer reads.
 - **Audio callbacks:** no locks, waits, logging, or file access, and no allocation for a normal block. Push into `core::AudioRingBuffer` and count what is dropped. It takes exactly one producer and one consumer.
 - Elsewhere, prefer clear code. Measure before and after each optimization and put the numbers in the PR. `llvmpipe` timings say nothing about a real GPU.
 
 ## Tests and PR checks
 
-Every behavior change needs a test: normal case, limits, and failures. Port implementations also need a contract test, screens a gallery scene, and `./x` commands and scripts a test in `tests/tools/`.
+Every behavior change needs a test: normal case, limits, and failures. New port implementations also need a contract test, new screens a gallery scene, and `./x` commands and scripts a test in `tests/tools/`.
 
 - Start a bug fix with a test that fails without it. If only hardware shows the bug, say so in the PR.
 - Test through public interfaces, with fixed seeds and injected time. Never sleep and hope. A test of a real thread may poll with a deadline.
 - Never weaken, skip, or delete a test to make it pass. Rewrite golden images (`SPECTRAE_UPDATE_GOLDENS=1`) only for an intended change, and look at them first.
 
-`./x` prints at most 10 summary lines and writes full logs and JSON to `out/`. Run targeted checks while iterating.
+Run checks through `./x`. It prints at most 10 summary lines and writes full logs and JSON to `out/`. Run targeted checks while iterating. `test`, `gallery`, `react`, `framerate`, and `triage` do not rebuild changed code: run `./x build` with the same `--preset` first.
 
 | Command | Use it for |
 |---|---|
@@ -123,11 +123,11 @@ Before you open a PR:
 2. Run `./x check`. A change to docs or `site/` alone needs only the tool tests: `python3 -m unittest discover -s tests/tools -p "test_*.py"`.
 3. Add what the change calls for:
    - `hosts/android/`, `adapters/audio_android/`, JNI, or shared C++ that Android builds: `./x android`.
-   - `hosts/android/`, `adapters/audio_android/`, JNI, or a GPU backend: the `needs-hw` label, and `./x hw phone` when a phone is available.
-   - Threads or the ring buffer: `./x test --preset linux-tsan`. Memory or parsing: the same with `linux-asan`.
+   - `hosts/android/`, `adapters/audio_android/`, JNI, or a GPU backend: the `needs-hw` label and `./x hw phone`. Without a phone, say in the PR that it did not run.
+   - Threads or the ring buffer: `./x build --preset linux-tsan`, then `./x test --preset linux-tsan`. Memory or parsing: the same with `linux-asan`.
    - Engine steps, pacing, or anything timed per frame: `./x framerate`.
    - A visible UI change: `./x screenshots`. Look at each picture before committing it.
-4. Get a `code-review` and fix or answer every finding.
+4. Get a `code-review` ([who reviews](#model-routing)) and fix or answer every finding.
 5. In the PR, say why, which checks ran with their results, which you skipped, and what nobody verified, such as a real device.
 
 CI runs `./x check` on Linux and Windows, builds the debug APK, and runs `commit-format`.
@@ -145,9 +145,10 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 | `deslop` | Cleaning the diff before a PR |
 | `code-review` | Reviewing a branch or PR |
 
-- **Only when the user asks:** `caveman` (low-token replies), `grill-me`, `ui-council`, `system-design-docs`, `distributed-code-audit`, `improve-codebase-architecture`, `thermo-nuclear-code-quality-review`, and `unslop` as an editing pass. Its writing rules always apply to docs, issues, commits, and PRs.
+- **Only when the user asks:** `caveman` (low-token replies), `grill-me` (starts `grilling`), `ui-council` (UI review by two models), `system-design-docs` (architecture docs), `distributed-code-audit` (whole-repo audit), `improve-codebase-architecture` (refactoring ideas), and `thermo-nuclear-code-quality-review` (very strict review).
+- `unslop` runs as an editing pass only on request, but its writing rules always apply to docs, issues, commits, and PRs.
 - `code-review` and `deslop` compare with `origin/master`. The standards are this file. The spec is the linked issue plus the parts of `docs/design.md`, `docs/ui/spec.md`, and the ADRs it touches.
-- `tdd` tests the public interfaces of `core/`, `ports/`, `app/`, and `ui/` without asking first.
+- `tdd` tests a module's public interface without asking first.
 - Issues are on GitHub, through `gh`. Skip `/setup-matt-pocock-skills`, `GLOSSARY.md`, and skills that are not installed, such as `codebase-design`.
 
 ## Model routing
@@ -155,13 +156,13 @@ Skills live in [`.agents/skills/`](.agents/skills/) (symlinked in `.claude/skill
 | Tier | Models | Use for |
 |---|---|---|
 | Light | Haiku 5.5 high, Codex Luna high | Mechanical edits, formatting, build script tweaks, trivial fixes, quick lookups |
-| Workers | Sonnet 5.6 high, Gemini 4 Helium high, Codex Terra | Most features and fixes that follow an existing pattern: adapters, UI scenes, tests, docs |
+| Workers | Sonnet 5.6 high, Gemini 4 Helium high, Codex Terra | Most features and fixes, audio and preset adapters, UI scenes, tests, docs |
 | Senior | Opus 5.6 low, Gemini 4 Neon low, Codex Sol 6.2 medium, Codex Astra 6.3 low | Features across modules, tricky UI or controller logic, unclear bugs, non-trivial reviews, orchestration |
-| Strong | Opus 5.6 medium/high, Gemini 4 Neon medium/high, Codex Sol 6.2 high, Codex Astra 6.3 medium | Engine isolation, adaptive resolution, ring buffer and threads, GL/GLES backend, JNI capture, design decisions, performance, intermittent bugs |
+| Strong | Opus 5.6 medium/high, Gemini 4 Neon medium/high, Codex Sol 6.2 high, Codex Astra 6.3 medium | Engine isolation, adaptive resolution, ring buffer and threads, GL/GLES backend, JNI capture, design decisions, performance, intermittent bugs, worker escalations |
 
-- Choose the higher tier when two fit. Start Strong at medium, which also suits debugging on a real device. Keep Opus 5.6 high and Gemini 4 Neon for the hardest work.
+- Choose the higher tier when two fit. Start Strong at medium, which suits moderate logic and debugging on a real device. Keep high for the hardest work.
 - Give Gemini 4 Helium high simpler worker tasks than Sonnet 5.6 high.
-- After one failed attempt, move up one tier. Once a stronger model has settled the design, repetitive work goes back to Workers. If a model is out of quota, use another in the same tier.
+- After one failed attempt, move up one tier; work a Worker got wrong may go straight to Strong. Once a stronger model has settled the design, repetitive work goes back to Workers. If a model is out of quota, use another in the same tier.
 - Editing `docs/design.md` alone takes a Worker. A new design decision takes a Strong model.
 - **Reviewers:** a different model from the author, from another provider when possible, at least at the tier the change needed. A few lines that change no behavior need only a self-review. Delegate a re-check, to a Worker, only after substantial review changes; skip it for small, tested fixes.
 
