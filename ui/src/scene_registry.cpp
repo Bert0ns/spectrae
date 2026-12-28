@@ -666,7 +666,7 @@ std::vector<SceneSpec> default_scenes() {
     }
   }
   // The screens with the most words again in Italian, whose texts are about a quarter longer.
-  constexpr std::array<std::string_view, 12> kItalian{
+  constexpr std::array<std::string_view, 13> kItalian{
       "controls",
       "hide_focused",
       "library_first_page",
@@ -674,6 +674,7 @@ std::vector<SceneSpec> default_scenes() {
       "mood_calm_custom_pace",
       "settings_top",
       "settings_scrolled",
+      "settings_no_import",
       "about",
       "sound_source",
       "first_run",

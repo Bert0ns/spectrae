@@ -304,14 +304,14 @@ public:
         break;
       case HostRequest::ImportVisuals: {
         const FileFilters& filters = file_filters(controller_.state().language);
-        SDL_ShowOpenFileDialog(&PendingDialogs::on_import_chosen, dialogs_.new_callback_data(),
-                               window_, filters.open.data(), static_cast<int>(filters.open.size()),
-                               nullptr, true);
+        SDL_ShowOpenFileDialog(&PendingDialogs::on_import_chosen, dialogs_.new_request(), window_,
+                               filters.open.data(), static_cast<int>(filters.open.size()), nullptr,
+                               true);
         break;
       }
       case HostRequest::ExportLiked: {
-        SDL_ShowSaveFileDialog(&PendingDialogs::on_export_chosen, dialogs_.new_callback_data(),
-                               window_, &file_filters(controller_.state().language).save, 1,
+        SDL_ShowSaveFileDialog(&PendingDialogs::on_export_chosen, dialogs_.new_request(), window_,
+                               &file_filters(controller_.state().language).save, 1,
                                "spectrae-liked.zip");
         break;
       }

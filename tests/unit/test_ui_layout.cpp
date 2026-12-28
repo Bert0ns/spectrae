@@ -98,7 +98,7 @@ TEST_CASE("All registered gallery scenes pass every lint across desktop, mobile,
           "[ui][gallery][lint]") {
   const std::vector<SceneSpec> scenes = ui::default_scenes();
   const std::vector<Viewport> viewports = ui::default_viewports();
-  REQUIRE(scenes.size() == 69);
+  REQUIRE(scenes.size() == 70);
   REQUIRE(viewports.size() == 9);
 
   for (const SceneSpec& scene : scenes) {
