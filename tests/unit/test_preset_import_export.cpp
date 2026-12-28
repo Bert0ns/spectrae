@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -166,6 +167,29 @@ public:
 
 private:
   std::string fail_marker_;
+};
+
+class CountingPreferencesRepository final : public ports::IPresetRepository {
+public:
+  std::vector<core::PresetMetadata> list_presets() override {
+    return {};
+  }
+  std::optional<std::string> read_preset_text(std::string_view) override {
+    return std::nullopt;
+  }
+  bool save_preference(std::string_view, bool, bool) override {
+    ++single_calls;
+    return true;
+  }
+  bool save_preferences(std::span<const core::PresetMetadata> presets) override {
+    ++batch_calls;
+    saved.assign(presets.begin(), presets.end());
+    return result;
+  }
+  int single_calls = 0;
+  int batch_calls = 0;
+  bool result = false;
+  std::vector<core::PresetMetadata> saved;
 };
 
 } // namespace
@@ -617,4 +641,30 @@ TEST_CASE("desktop CLI parses repeatable --import flags and controller wires Set
   controller.show_status_message("Added 12 visuals. 2 could not be read");
   CHECK(controller.state().message == ui::UiMessage::Custom);
   CHECK(controller.state().custom_message == "Added 12 visuals. 2 could not be read");
+}
+
+TEST_CASE("Preset repository wrappers forward preference batches", "[adapters][preset_manifest]") {
+  auto inner = std::make_unique<CountingPreferencesRepository>();
+  auto* counted = inner.get();
+  std::unique_ptr<ports::IPresetRepository> wrapper;
+  SECTION("Combined repository without a preferences path") {
+    wrapper = std::make_unique<CombinedPresetRepository>(std::move(inner), fs::path{}, fs::path{});
+  }
+  SECTION("Path resolving repository") {
+    wrapper =
+        std::make_unique<hosts::desktop::PathResolvingRepository>(std::move(inner), fs::path{});
+  }
+  std::vector<core::PresetMetadata> batch(2);
+  batch[0].id = "liked";
+  batch[0].favorite = true;
+  batch[1].id = "hidden";
+  batch[1].banned = true;
+  CHECK_FALSE(wrapper->save_preferences(batch));
+  CHECK(counted->batch_calls == 1);
+  CHECK(counted->single_calls == 0);
+  REQUIRE(counted->saved.size() == 2);
+  CHECK(counted->saved[0].id == "liked");
+  CHECK(counted->saved[0].favorite);
+  CHECK(counted->saved[1].id == "hidden");
+  CHECK(counted->saved[1].banned);
 }

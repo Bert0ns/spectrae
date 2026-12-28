@@ -25,6 +25,7 @@ using core::JsonArray;
 using core::JsonObject;
 using core::JsonValue;
 using core::parse_json;
+using core::strip_utf8_bom;
 
 bool is_safe_relative_preset_path(const std::filesystem::path& path) {
   if (path.empty() || path.is_absolute() || path.has_root_path()) {
@@ -146,6 +147,14 @@ struct PreferenceFlags {
 
 using PreferenceMap = std::map<std::string, PreferenceFlags, std::less<>>;
 
+std::optional<PreferenceMap> set_aside_damaged(const std::filesystem::path& path) {
+  auto bad_path = path;
+  bad_path += ".bad";
+  std::error_code ec;
+  std::filesystem::rename(path, bad_path, ec);
+  return ec ? std::nullopt : std::optional<PreferenceMap>{PreferenceMap{}};
+}
+
 std::optional<PreferenceMap> load_preferences(const std::filesystem::path& path) {
   if (path.empty()) {
     return PreferenceMap{};
@@ -158,12 +167,12 @@ std::optional<PreferenceMap> load_preferences(const std::filesystem::path& path)
   if (!text) {
     return std::nullopt;
   }
+  if (strip_utf8_bom(*text).find_first_not_of(" \t\r\n") == std::string_view::npos) {
+    return PreferenceMap{};
+  }
   const auto root = parse_json(*text);
   if (!root || !root->is_object()) {
-    auto bad_path = path;
-    bad_path += ".bad";
-    std::filesystem::rename(path, bad_path, ec);
-    return ec ? std::nullopt : std::optional<PreferenceMap>{PreferenceMap{}};
+    return set_aside_damaged(path);
   }
   PreferenceMap prefs;
   const JsonValue* prefs_val = find_field(std::get<JsonObject>(root->data), "preferences");
@@ -171,7 +180,7 @@ std::optional<PreferenceMap> load_preferences(const std::filesystem::path& path)
     return prefs;
   }
   if (!prefs_val->is_object()) {
-    return std::nullopt;
+    return set_aside_damaged(path);
   }
   for (const auto& [id, val] : std::get<JsonObject>(prefs_val->data)) {
     if (id.empty() || !val.is_object()) {

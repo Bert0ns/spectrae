@@ -466,7 +466,8 @@ TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest
 
 TEST_CASE("Damaged preferences are preserved and can be saved again",
           "[adapters][preset_manifest]") {
-  for (const std::string& damaged : {std::string("{broken"), std::string("[]"), std::string()}) {
+  for (const std::string& damaged :
+       {std::string("{broken"), std::string("[]"), std::string(R"({"preferences":[]})")}) {
     TempDir tmp;
     const auto manifest = tmp.path / "manifest.json";
     const auto prefs = tmp.path / "preferences.json";
@@ -482,6 +483,20 @@ TEST_CASE("Damaged preferences are preserved and can be saved again",
     REQUIRE(presets.size() == 2);
     CHECK(presets[0].favorite);
     CHECK(presets[1].banned);
+  }
+}
+
+TEST_CASE("Blank preferences preserve an existing backup", "[adapters][preset_manifest]") {
+  for (const std::string& blank :
+       {std::string(), std::string(" \t\n"), std::string("\xef\xbb\xbf \n")}) {
+    TempDir tmp;
+    const auto prefs = tmp.path / "preferences.json";
+    const auto backup = tmp.path / "preferences.json.bad";
+    write_text_file(prefs, blank);
+    write_text_file(backup, "previous backup");
+    PresetManifestRepository repo({}, prefs);
+    REQUIRE(repo.save_preference("liked", true, false));
+    CHECK(read_text_file(backup) == "previous backup");
   }
 }
 
