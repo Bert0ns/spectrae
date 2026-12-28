@@ -33,7 +33,6 @@ class SpectraeActivity : SDLActivity() {
     private var capture: AudioCapture? = null
     private var pendingSource: String? = null
     private var screenReader: ScreenReaderBridge? = null
-    @Volatile private var exportDocument: Uri? = null // The last one chosen.
     private val accessibilityUpdatePending = AtomicBoolean(false)
     private val accessibilityAnnouncements = ConcurrentLinkedQueue<String>()
     private val permissionPrefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
@@ -367,12 +366,11 @@ class SpectraeActivity : SDLActivity() {
     }
 
     private fun exportTo(document: Uri) {
-        exportDocument = document
         var taken = false
         try {
             contentResolver.openFileDescriptor(document, "wt")?.let { file ->
                 try {
-                    taken = nativeOnExportFile(file.fd)
+                    taken = nativeOnExportFile(file.fd, document.toString())
                 } finally {
                     closeQuietly(file)
                 }
@@ -380,18 +378,16 @@ class SpectraeActivity : SDLActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "could not open export file: ${e.message}")
         }
-        if (!taken) discardExport()
+        if (!taken) discardExport(document.toString())
     }
 
     /**
      * Deletes the document the picker created, which would stay empty. Also called over JNI when the
      * app quits without having written it.
      */
-    fun discardExport() {
-        val document = exportDocument ?: return
-        exportDocument = null
+    fun discardExport(document: String) {
         try {
-            DocumentsContract.deleteDocument(contentResolver, document)
+            DocumentsContract.deleteDocument(contentResolver, Uri.parse(document))
         } catch (e: Exception) {
             Log.w(TAG, "could not delete the empty export file: ${e.message}")
         }
@@ -431,6 +427,6 @@ class SpectraeActivity : SDLActivity() {
         @JvmStatic private external fun nativeSetAudioHandle(handle: Long)
         @JvmStatic private external fun nativeSetAudioPermission(granted: Boolean)
         @JvmStatic private external fun nativeOnImportFiles(fds: IntArray, names: Array<String>): Boolean
-        @JvmStatic private external fun nativeOnExportFile(fd: Int): Boolean
+        @JvmStatic private external fun nativeOnExportFile(fd: Int, document: String): Boolean
     }
 }

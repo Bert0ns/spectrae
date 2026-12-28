@@ -525,7 +525,7 @@ TEST_CASE("an import whose manifest cannot be written leaves nothing and adds no
   CHECK(fs::is_empty(imported_dir / "textures"));
 }
 
-TEST_CASE("an import replaces a texture only once its manifest is written", "[import]") {
+TEST_CASE("a failed import puts back the texture it replaced", "[import]") {
   TempDir tmp;
   const fs::path imported_dir = tmp.path / "imported";
   const fs::path texture = imported_dir / "textures" / "clouds.png";
@@ -550,6 +550,28 @@ TEST_CASE("an import replaces a texture only once its manifest is written", "[im
   CHECK(result.textures_added == 1U);
   CHECK(read() == "new");
   CHECK(files_beside() == 1);
+}
+
+TEST_CASE("an import that cannot replace a texture leaves nothing and adds nothing", "[import]") {
+  TempDir tmp;
+  const fs::path imported_dir = tmp.path / "imported";
+  const fs::path textures = imported_dir / "textures";
+  write_bytes(textures / "a.png", "old");
+  fs::create_directories(textures / "b.png" / "in the way");
+  const auto zip = make_zip({{"a.milk", std::string(kSampleMilkA)},
+                             {"a.png", "new"},
+                             {"b.png", "new"},
+                             {"c.png", "new"}});
+  const ImportResult result = import_preset_bytes(imported_dir, "a.zip", zip);
+  CHECK(result.added == 0U);
+  CHECK(result.textures_added == 0U);
+  CHECK(result.failed == 1U);
+  CHECK(load_imported_presets(imported_dir).empty());
+  CHECK(fs::is_empty(imported_dir / "presets"));
+  CHECK(std::distance(fs::directory_iterator(textures), fs::directory_iterator()) == 2);
+  CHECK(fs::file_size(textures / "a.png") == 3U);
+  std::ifstream old(textures / "a.png");
+  CHECK(std::string(std::istreambuf_iterator<char>(old), {}) == "old");
 }
 
 TEST_CASE("cancelling never splits an archive", "[import]") {

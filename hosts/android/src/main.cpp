@@ -120,6 +120,7 @@ android::AccessibilityBridge g_accessibility;
 struct PendingTransfers {
   std::vector<ImportFile> imports;
   OwnedFd export_fd;
+  std::string export_document; // The URI behind `export_fd`.
 };
 
 // Closed once the app quits, so nothing chosen later waits in here for the next run.
@@ -164,24 +165,24 @@ template <typename T> T unless_threw(JNIEnv* env, T result) {
   return threw(env) ? T{} : result;
 }
 
-// The name of a chosen file, or one that reads as a preset when Java has none.
-std::string file_name(JNIEnv* env, jobjectArray names, jsize index) {
-  struct Name {
+// The text of a Java string, whose local reference this frees. Nothing for null or a failure.
+std::optional<std::string> take_string(JNIEnv* env, jstring string) {
+  struct Chars {
     JNIEnv* env;
     jstring string;
     const char* utf = nullptr;
-    ~Name() {
+    ~Chars() {
       if (utf != nullptr) {
         env->ReleaseStringUTFChars(string, utf);
       }
       env->DeleteLocalRef(string);
     }
   };
-  Name name{env, unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names, index)))};
-  if (name.string != nullptr) {
-    name.utf = unless_threw(env, env->GetStringUTFChars(name.string, nullptr));
+  Chars chars{env, string};
+  if (string != nullptr) {
+    chars.utf = unless_threw(env, env->GetStringUTFChars(string, nullptr));
   }
-  return name.utf != nullptr ? name.utf : "preset.milk";
+  return chars.utf != nullptr ? std::optional<std::string>(chars.utf) : std::nullopt;
 }
 
 // Runs `use(env, activity)` in a local frame of its own, if the activity can be reached.
@@ -234,6 +235,21 @@ bool call_activity_bool(const char* name) {
     }
   });
   return result;
+}
+
+// Deletes the empty document of an export that will not be written.
+void discard_export(const std::string& document) {
+  with_activity([&document](JNIEnv* env, jobject activity) {
+    jmethodID method =
+        unless_threw(env, env->GetMethodID(env->GetObjectClass(activity), "discardExport",
+                                           "(Ljava/lang/String;)V"));
+    jstring uri =
+        method != nullptr ? unless_threw(env, env->NewStringUTF(document.c_str())) : nullptr;
+    if (uri != nullptr) {
+      env->CallVoidMethod(activity, method, uri);
+      (void)threw(env);
+    }
+  });
 }
 
 // Tells ScreenReaderBridge.kt that the nodes changed or a message should be read out.
@@ -1330,7 +1346,9 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env
     std::vector<ImportFile> batch;
     batch.reserve(fds.size());
     for (jsize i = 0; i < count; ++i) {
-      batch.push_back({duplicate(fds[static_cast<std::size_t>(i)]), file_name(env, names_arr, i)});
+      auto name = unless_threw(env, static_cast<jstring>(env->GetObjectArrayElement(names_arr, i)));
+      batch.push_back({duplicate(fds[static_cast<std::size_t>(i)]),
+                       take_string(env, name).value_or("preset.milk")});
     }
     const std::lock_guard lock(g_transfer_mutex);
     if (!g_transfers_open) {
@@ -1347,14 +1365,17 @@ Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnImportFiles(JNIEnv* env
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnExportFile(JNIEnv*, jclass, jint fd) {
+Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeOnExportFile(JNIEnv* env, jclass, jint fd,
+                                                                    jstring document) {
   try {
     OwnedFd file = duplicate(fd);
+    std::optional<std::string> uri = take_string(env, document);
     const std::lock_guard lock(g_transfer_mutex);
-    if (!g_transfers_open || file.get() < 0 || g_pending_transfers.export_fd.get() >= 0) {
+    if (!g_transfers_open || file.get() < 0 || !uri || g_pending_transfers.export_fd.get() >= 0) {
       return JNI_FALSE;
     }
     g_pending_transfers.export_fd = std::move(file);
+    g_pending_transfers.export_document = std::move(*uri);
     return JNI_TRUE;
   } catch (...) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: could not take the export file");
@@ -1583,7 +1604,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     stack = app->projectm ? app->projectm.get() : app->native.get();
   }
   if (chosen.export_fd.get() >= 0 && stack == nullptr) {
-    call_activity_void("discardExport");
+    discard_export(chosen.export_document);
   }
   if (app == nullptr) {
     return;

@@ -625,7 +625,7 @@ public:
 
   // Nothing that is not in the manifest stays behind, whatever ends the import.
   ~ImportSession() {
-    remove_uncommitted();
+    roll_back();
   }
   ImportSession(const ImportSession&) = delete;
   ImportSession& operator=(const ImportSession&) = delete;
@@ -918,25 +918,20 @@ public:
     total_bytes_ = 0;
   }
 
-  // Publishes the import. If that fails, nothing of it stays, and `result` says so.
+  // Publishes the import: the files first, so nobody reads a manifest whose files are not there. If
+  // that fails, nothing of it stays, and `result` says so.
   void commit(ImportResult& result) {
-    if (!dirty_ || write_imported_manifest(imported_dir_, records_)) {
+    if (put_replacements() && (!dirty_ || write_imported_manifest(imported_dir_, records_))) {
       uncommitted_.clear();
-      for (const auto& [path, staged] : replacements_) {
+      for (const auto& [path, backup] : std::exchange(backups_, {})) {
         std::error_code ec;
-        fs::rename(staged, path, ec);
-        if (ec) {
-          fs::remove(staged, ec);
-          ++result.failed;
-          result.errors.push_back(path.filename().string() + ": failed to replace the old file");
-        }
+        fs::remove(backup, ec);
       }
-      replacements_.clear();
       return;
     }
-    remove_uncommitted();
-    result.errors.push_back("failed to write imported manifest");
-    result.failed += std::exchange(result.added, 0U);
+    roll_back();
+    result.errors.push_back("failed to publish the import");
+    result.failed += std::max<std::size_t>(std::exchange(result.added, 0U), 1U);
     result.textures_added = 0;
     std::erase_if(result.favorite_ids, [this](const std::string& id) {
       return std::any_of(records_.begin() + static_cast<std::ptrdiff_t>(stored_records_),
@@ -962,9 +957,33 @@ private:
     return true;
   }
 
-  void remove_uncommitted() {
-    for (const fs::path& path : uncommitted_) {
+  // Puts the staged files in place of the old ones, and keeps a copy of those.
+  bool put_replacements() {
+    for (const auto& [path, staged] : replacements_) {
+      fs::path backup = path;
+      backup += ".bak";
       std::error_code ec;
+      fs::copy_file(path, backup, fs::copy_options::overwrite_existing, ec);
+      if (ec) {
+        uncommitted_.push_back(backup); // Not whole.
+        return false;
+      }
+      backups_.emplace_back(path, backup);
+      fs::rename(staged, path, ec);
+      if (ec) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void roll_back() {
+    std::error_code ec;
+    for (const auto& [path, backup] : backups_) {
+      fs::rename(backup, path, ec);
+    }
+    backups_.clear();
+    for (const fs::path& path : uncommitted_) {
       fs::remove(path, ec);
     }
     uncommitted_.clear();
@@ -977,6 +996,7 @@ private:
   std::size_t stored_records_;                // How many of them were there before this import.
   std::vector<fs::path> uncommitted_;         // New files that the manifest does not cover yet.
   std::map<fs::path, fs::path> replacements_; // Each existing file, and the new one to put there.
+  std::vector<std::pair<fs::path, fs::path>> backups_; // Each replaced file, and its old content.
   std::map<std::string, std::string, std::less<>> seen_hashes_;
   std::set<std::string, std::less<>> seen_ids_;
   std::size_t total_bytes_ = 0;
