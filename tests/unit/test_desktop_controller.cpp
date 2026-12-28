@@ -1439,6 +1439,7 @@ TEST_CASE("Tab keeps a newly focused library chip or card scrolled into view", "
   REQUIRE(state.library_scroll_offset > 0.0F);
 
   // Tabbing cycles through visible focusable widgets and keeps chips/cards in view.
+  controller.set_input_mode(ui::InputMode::Touch); // With a mouse the chips wrap instead.
   controller.set_viewport(ui::narrow_phone_viewport());
   controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::All});
   controller.scroll_library_chips(1000.0F);
@@ -4026,6 +4027,7 @@ TEST_CASE("the library opens on the chip scrolled into view and the playing visu
   Rig rig(mooded_presets(60));
   DesktopController& controller = rig.controller;
   const ui::UiState& state = controller.state();
+  controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::narrow_phone_viewport());
   REQUIRE(rig.director().set_pool(core::PlaybackPool::Wild));
   REQUIRE(rig.director().select_preset("p56")); // The last Wild visual.
@@ -4052,6 +4054,50 @@ TEST_CASE("the library opens on the chip scrolled into view and the playing visu
   const ui::Rect card_rect = widget_rect(controller, card);
   CHECK(card_rect.y + card_rect.h > layout.library_scroll.grid_rect.y);
   CHECK(card_rect.y < layout.library_scroll.grid_rect.y + layout.library_scroll.grid_rect.h);
+}
+
+TEST_CASE("the library opens with a whole row at the top and the playing visual in view",
+          "[desktop][library]") {
+  struct Case {
+    ui::Viewport viewport;
+    ui::InputMode input;
+  };
+  const Case cases[] = {
+      {ui::desktop_viewport(), ui::InputMode::Pointer},
+      {{"small_window", 700, 420, 1.0F, false}, ui::InputMode::Pointer},
+      {ui::mobile_viewport(), ui::InputMode::Touch},
+      {ui::landscape_phone_viewport(), ui::InputMode::Touch},
+      {ui::foldable_viewport(), ui::InputMode::Touch},
+  };
+  constexpr std::size_t kVisuals = 60;
+  for (const Case& c : cases) {
+    Rig rig(numbered_presets(kVisuals));
+    DesktopController& controller = rig.controller;
+    controller.set_input_mode(c.input);
+    controller.set_viewport(c.viewport);
+    for (const std::size_t playing : {std::size_t{0}, std::size_t{29}, kVisuals - 1U}) {
+      INFO(c.viewport.name << " playing " << playing);
+      REQUIRE(rig.director().select_preset("p" + std::to_string(playing)));
+      controller.tick(0.0);
+      open(controller, UiScreen::Library);
+      const ui::LibraryScrollInfo scroll = controller.layout().library_scroll;
+      const ui::Rect grid = scroll.grid_rect;
+      REQUIRE(grid.h >= scroll.row_height);
+
+      const ui::Rect card = widget_rect(controller, ui::library_card_id(playing));
+      CHECK(card.y >= grid.y - 0.1F);
+      CHECK(card.y + card.h <= grid.y + grid.h + 0.1F);
+
+      if (playing == kVisuals - 1U) {
+        CHECK(scroll.scroll_offset == Catch::Approx(scroll.max_scroll));
+      } else {
+        const float rows = scroll.scroll_offset / scroll.row_stride;
+        CHECK(rows == Catch::Approx(std::round(rows)).margin(0.001));
+        CHECK((scroll.scroll_offset > 0.0F) == (playing > 0U));
+      }
+      controller.dispatch(UiAction::CloseScreen);
+    }
+  }
 }
 
 TEST_CASE("reopening the library follows the pool as it changed", "[desktop][library]") {
