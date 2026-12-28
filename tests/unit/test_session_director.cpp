@@ -71,10 +71,20 @@ public:
   }
 
   bool save_preference(std::string_view id, bool favorite, bool banned) override {
+    ++writes_;
     saved_preferences_[std::string(id)] = {favorite, banned};
     return true;
   }
 
+  bool save_preferences(std::span<const core::PresetMetadata> presets) override {
+    ++writes_;
+    for (const auto& preset : presets) {
+      saved_preferences_[preset.id] = {preset.favorite, preset.banned};
+    }
+    return true;
+  }
+
+  int writes_ = 0;
   std::map<std::string, std::pair<bool, bool>> saved_preferences_;
 
 private:
@@ -684,10 +694,16 @@ TEST_CASE("Director hide bans a set, persists it, and leaves a hidden current pr
   REQUIRE(director.hide(std::vector<std::string>{"b"}));
   REQUIRE(director.current_preset()->id == "a"); // Not hidden, so it stays.
   REQUIRE(director.unhide_all());
+  repo.writes_ = 0;
   REQUIRE(director.hide(std::vector<std::string>{"a", "b"}));
+  CHECK(repo.writes_ == 1);
   REQUIRE(director.current_preset()->id == "c");
   REQUIRE(repo.saved_preferences_.at("a").second);
   REQUIRE(repo.saved_preferences_.at("b").second);
+  repo.writes_ = 0;
+  REQUIRE(director.unhide_all());
+  CHECK(repo.writes_ == 1);
+  REQUIRE(director.hide(std::vector<std::string>{"a", "b"}));
   REQUIRE_FALSE(director.hide(std::vector<std::string>{"missing"}));
 
   // Nothing is left to play.

@@ -25,7 +25,6 @@ using core::JsonArray;
 using core::JsonObject;
 using core::JsonValue;
 using core::parse_json;
-using core::strip_utf8_bom;
 
 bool is_safe_relative_preset_path(const std::filesystem::path& path) {
   if (path.empty() || path.is_absolute() || path.has_root_path()) {
@@ -48,7 +47,16 @@ std::optional<std::string> read_file_text(const std::filesystem::path& path) {
   if (!file) {
     return std::nullopt;
   }
-  return std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  std::string text;
+  char buffer[4096];
+  while (file.read(buffer, sizeof(buffer))) {
+    text.append(buffer, static_cast<std::size_t>(file.gcount()));
+  }
+  if (!file.eof() || file.bad()) {
+    return std::nullopt;
+  }
+  text.append(buffer, static_cast<std::size_t>(file.gcount()));
+  return text;
 }
 
 std::optional<core::PresetTier> parse_tier(std::string_view tier) {
@@ -150,15 +158,12 @@ std::optional<PreferenceMap> load_preferences(const std::filesystem::path& path)
   if (!text) {
     return std::nullopt;
   }
-  const std::string_view content = strip_utf8_bom(*text);
-  const auto has_non_ws = content.find_first_not_of(" \t\r\n") != std::string_view::npos;
-  if (!has_non_ws) {
-    return PreferenceMap{};
-  }
-
   const auto root = parse_json(*text);
   if (!root || !root->is_object()) {
-    return std::nullopt;
+    auto bad_path = path;
+    bad_path += ".bad";
+    std::filesystem::rename(path, bad_path, ec);
+    return ec ? std::nullopt : std::optional<PreferenceMap>{PreferenceMap{}};
   }
   PreferenceMap prefs;
   const JsonValue* prefs_val = find_field(std::get<JsonObject>(root->data), "preferences");
@@ -276,14 +281,32 @@ std::optional<std::string> PresetManifestRepository::read_preset_text(std::strin
 }
 
 bool PresetManifestRepository::save_preference(std::string_view id, bool favorite, bool banned) {
-  if (id.empty() || preferences_path_.empty()) {
+  core::PresetMetadata preset;
+  preset.id = id;
+  preset.favorite = favorite;
+  preset.banned = banned;
+  return save_preferences({&preset, 1});
+}
+
+bool PresetManifestRepository::save_preferences(std::span<const core::PresetMetadata> presets) {
+  if (preferences_path_.empty()) {
     return false;
+  }
+  for (const auto& preset : presets) {
+    if (preset.id.empty()) {
+      return false;
+    }
+  }
+  if (presets.empty()) {
+    return true;
   }
   std::optional<PreferenceMap> prefs = load_preferences(preferences_path_);
   if (!prefs) {
     return false;
   }
-  (*prefs)[std::string(id)] = PreferenceFlags{favorite, banned};
+  for (const auto& preset : presets) {
+    (*prefs)[preset.id] = PreferenceFlags{preset.favorite, preset.banned};
+  }
 
   std::error_code ec;
   if (preferences_path_.has_parent_path()) {

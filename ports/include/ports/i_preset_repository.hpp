@@ -3,6 +3,7 @@
 #include "core/preset_catalog.hpp"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,15 @@ public:
   // Persists a preset's favorite and ban flags. Default returns false for read-only repositories.
   virtual bool save_preference(std::string_view /*id*/, bool /*favorite*/, bool /*banned*/) {
     return false;
+  }
+
+  // Persists a batch of preference flags.
+  virtual bool save_preferences(std::span<const core::PresetMetadata> presets) {
+    bool saved = true;
+    for (const auto& preset : presets) {
+      saved = save_preference(preset.id, preset.favorite, preset.banned) && saved;
+    }
+    return saved;
   }
 
   // Persists a newly captured thumbnail path for an imported preset. Default returns false.

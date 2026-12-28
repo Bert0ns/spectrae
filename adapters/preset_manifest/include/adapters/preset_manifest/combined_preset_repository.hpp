@@ -27,6 +27,7 @@ public:
   [[nodiscard]] std::vector<core::PresetMetadata> list_presets() override;
   [[nodiscard]] std::optional<std::string> read_preset_text(std::string_view id) override;
   bool save_preference(std::string_view id, bool favorite, bool banned) override;
+  bool save_preferences(std::span<const core::PresetMetadata> presets) override;
   bool save_thumbnail(std::string_view id, std::string_view thumbnail) override;
 
   [[nodiscard]] const std::filesystem::path& imported_dir() const noexcept {
