@@ -1,5 +1,7 @@
 #include "app/director.hpp"
 
+#include "app/preset_id.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -90,6 +92,7 @@ std::size_t Director::consume_audio(double seconds) {
 }
 
 std::size_t Director::step_covered(const core::FrameTime& time) {
+  frame_seconds_ = time.seconds;
   const std::optional<double> block = block_seconds(time);
   const std::size_t samples = block ? consume_audio(*block) : 0U;
   // Not the first pick, which waits until a visual can be seen. Later, the schedule can be empty
@@ -106,6 +109,7 @@ std::size_t Director::step_covered(const core::FrameTime& time) {
 
 StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget& output_target,
                           double observed_gpu_ms, std::span<const std::uint8_t> rendered_rgba) {
+  frame_seconds_ = time.seconds;
   StepResult result{};
   const std::optional<double> block = block_seconds(time);
   result.audio_samples_consumed = block ? consume_audio(*block) : 0U;
@@ -116,6 +120,10 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   }
   leave_stopped_preset();
 
+  if (governor_.set_scale_held(time.seconds < crossfade_end_seconds_)) {
+    // Both the incoming cost and the grouped peak include work from before this boundary.
+    observed_gpu_ms = 0.0;
+  }
   // Above 60 fps only some frames run an animation step, so of the frames that share a sample the
   // dearest counts. A cost of 0 means that the ones before it no longer do.
   pending_cost_ms_ = observed_gpu_ms > 0.0 ? std::max(pending_cost_ms_, observed_gpu_ms) : 0.0;
@@ -359,6 +367,13 @@ bool Director::try_load_single(const core::PresetChange& change) {
     if (!engine_->load_preset(ref, transition)) {
       return false;
     }
+    // Native visuals cut even when the scheduler requests a blend. A first load has no
+    // previous visual from the catalog to blend with.
+    const bool crossfading =
+        !active_preset_id_.empty() && !is_native_preset_id(active_preset_id_) &&
+        !is_native_preset_id(preset->id) && std::isfinite(transition.duration_seconds) &&
+        transition.duration_seconds > 0.0;
+    crossfade_end_seconds_ = crossfading ? frame_seconds_ + transition.duration_seconds : 0.0;
   }
   active_preset_id_ = preset->id;
   ++presets_loaded_;

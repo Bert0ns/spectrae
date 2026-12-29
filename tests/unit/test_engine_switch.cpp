@@ -1,6 +1,8 @@
 #include "shell/engine_switch.hpp"
 #include "shell/host_support.hpp"
 
+#include "app/director.hpp"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -113,6 +115,31 @@ TEST_CASE("a preset that fails to load leaves the engine on screen", "[desktop][
   CHECK_FALSE(rig.engine.load_preset({"native:broken", ""}, {}));
   CHECK_FALSE(rig.engine.native_shown());
   CHECK(rig.engine.switches() == 0U);
+}
+
+TEST_CASE("Switching engines ends the governor's crossfade hold", "[desktop][engine-switch]") {
+  SwitchRig rig;
+  core::FixedStepClock clock;
+  core::PresetCatalog catalog;
+  catalog.add({"a", "A", "a.milk", core::PresetTier::TvSafe});
+  catalog.add({"b", "B", "b.milk", core::PresetTier::TvSafe});
+  catalog.add({"native:bars", "Bars", "native:bars", core::PresetTier::TvSafe});
+  app::Director director(catalog, nullptr, &rig.engine);
+  const ports::RenderTarget target{0U, 640U, 360U};
+
+  REQUIRE(director.select_preset("a"));
+  director.step(clock.advance(), target);
+  REQUIRE(director.select_preset("b"));
+  while (clock.current().seconds < 0.5) {
+    REQUIRE(director.step(clock.advance(), target, 24.0).resolution.scale == 1.0F);
+  }
+
+  REQUIRE(director.select_preset("native:bars"));
+  REQUIRE(rig.engine.native_shown());
+  while (clock.current().seconds < 1.0 && director.latest_resolution().scale == 1.0F) {
+    director.step(clock.advance(), target, 24.0);
+  }
+  CHECK(director.latest_resolution().scale == 0.875F);
 }
 
 TEST_CASE("settings reach both engines", "[desktop][engine-switch]") {

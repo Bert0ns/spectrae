@@ -147,6 +147,8 @@ private:
   AdaptiveResolutionGovernor governor_;
 
   std::size_t audio_chunk_frames_ = 1024;
+  double frame_seconds_ = 0.0;
+  double crossfade_end_seconds_ = 0.0;
   double pending_block_seconds_ = 0.0;
   double pending_cost_ms_ = 0.0; // The highest since the last governor sample.
   bool catch_up_ = true;         // As the engine knows it.

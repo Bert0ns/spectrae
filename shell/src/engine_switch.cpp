@@ -1,6 +1,7 @@
 #include "shell/engine_switch.hpp"
 
-#include <string_view>
+#include "app/preset_id.hpp"
+
 #include <utility>
 
 namespace spectrae::shell {
@@ -18,7 +19,7 @@ void EngineSwitch::submit_audio(const core::AudioFrame& frame) {
 
 bool EngineSwitch::load_preset(const ports::PresetRef& preset,
                                const ports::Transition& transition) {
-  const bool native = std::string_view(preset.id).starts_with("native:");
+  const bool native = app::is_native_preset_id(preset.id);
   ports::IVisualizerEngine* const next = native ? native_.get() : milkdrop_.get();
   if (next == shown_) {
     const bool ok = next->load_preset(preset, transition);

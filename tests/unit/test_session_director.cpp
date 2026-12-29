@@ -10,6 +10,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -1035,6 +1036,82 @@ TEST_CASE("The governor sees the frames that run an animation step at any frame 
       CHECK(director.latest_resolution().scale < 1.0F);
     }
   }
+}
+
+TEST_CASE("A crossfade holds the render scale until the new visual plays alone",
+          "[app][director][governor][crossfade]") {
+  const double fps = GENERATE(30.0, 60.0, 120.0, 240.0);
+  CAPTURE(fps);
+  core::FixedStepClock clock(1.0 / fps);
+  core::PresetCatalog catalog;
+  for (auto preset : make_presets()) {
+    catalog.add(std::move(preset));
+  }
+  contract::NullVisualizerEngine engine;
+  app::Director director(catalog, nullptr, &engine);
+  REQUIRE(director.select_preset("p1"));
+  director.step(clock.advance(), kTarget);
+  REQUIRE(director.select_preset("p2"));
+
+  const double end = clock.current().seconds + engine.last_transition_seconds();
+  while (clock.current().seconds < end) {
+    REQUIRE(director.step(clock.advance(), kTarget, 24.0).resolution.scale == 1.0F);
+  }
+
+  SECTION("solo frames fit the budget") {
+    while (clock.current().seconds < end + 2.0) {
+      REQUIRE(director.step(clock.advance(), kTarget, 4.0).resolution.scale == 1.0F);
+    }
+  }
+  SECTION("solo frames are still too expensive") {
+    while (clock.current().seconds < end + 0.75 && director.latest_resolution().scale == 1.0F) {
+      director.step(clock.advance(), kTarget, 24.0);
+    }
+    CHECK(director.latest_resolution().scale == 0.875F);
+  }
+}
+
+TEST_CASE("An interrupted crossfade follows the latest visual change",
+          "[app][director][governor][crossfade]") {
+  core::FixedStepClock clock;
+  core::PresetCatalog catalog;
+  for (auto preset : make_presets()) {
+    catalog.add(std::move(preset));
+  }
+  contract::NullVisualizerEngine engine;
+  app::Director director(catalog, nullptr, &engine);
+  REQUIRE(director.select_preset("p1"));
+  director.step(clock.advance(), kTarget);
+  REQUIRE(director.select_preset("p2"));
+  while (clock.current().seconds < 2.0) {
+    director.step(clock.advance(), kTarget, 4.0);
+  }
+  REQUIRE(director.select_preset("p3"));
+  const double end = clock.current().seconds + engine.last_transition_seconds();
+  while (clock.current().seconds < end) {
+    REQUIRE(director.step(clock.advance(), kTarget, 24.0).resolution.scale == 1.0F);
+  }
+}
+
+TEST_CASE("A zero-length crossfade lets the governor respond immediately",
+          "[app][director][governor][crossfade]") {
+  core::FixedStepClock clock;
+  core::PresetCatalog catalog;
+  for (auto preset : make_presets()) {
+    catalog.add(std::move(preset));
+  }
+  contract::NullVisualizerEngine engine;
+  app::DirectorConfig config;
+  config.scheduler.transition_seconds = 0.0;
+  app::Director director(catalog, nullptr, &engine, nullptr, nullptr, config);
+  REQUIRE(director.select_preset("p1"));
+  director.step(clock.advance(), kTarget);
+  REQUIRE(director.select_preset("p2"));
+  REQUIRE(engine.last_transition_seconds() == 0.0);
+  while (clock.current().seconds < 0.5 && director.latest_resolution().scale == 1.0F) {
+    director.step(clock.advance(), kTarget, 24.0);
+  }
+  CHECK(director.latest_resolution().scale == 0.875F);
 }
 
 TEST_CASE("Director tells the engine whether frames may catch up", "[app][director][governor]") {
