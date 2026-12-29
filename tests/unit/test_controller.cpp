@@ -2367,6 +2367,52 @@ TEST_CASE("discarding in-flight GPU results on a scale change prevents a cascadi
   CHECK(lowest_simulated_scale(true) == 0.875F);
 }
 
+TEST_CASE("Late GPU results from a crossfade cannot lower the solo visual's scale",
+          "[app][governor][crossfade]") {
+  constexpr std::size_t kSlots = 4;
+  shell::GpuQueryRing ring(kSlots);
+  shell::FrameCostTracker cost;
+  std::array<double, kSlots> results{};
+  core::FixedStepClock clock;
+  core::PresetCatalog catalog;
+  catalog.add({"a", "A", "a.milk"});
+  catalog.add({"b", "B", "b.milk"});
+  contract::NullVisualizerEngine engine;
+  app::Director director(catalog, nullptr, &engine);
+  const ports::RenderTarget target{0U, 640U, 360U};
+
+  REQUIRE(director.select_preset("a"));
+  director.step(clock.advance(), target);
+  REQUIRE(director.select_preset("b"));
+  const double end = clock.current().seconds + engine.last_transition_seconds();
+  double frame_cost_ms = 0.0;
+  while (clock.current().seconds < end + 0.75) {
+    const auto time = clock.advance();
+    if (time.frame_index > kSlots) {
+      const auto slot = ring.next_to_collect();
+      REQUIRE(slot);
+      if (ring.collect()) {
+        cost.add_gpu_sample(results[*slot]);
+      }
+    }
+    const auto slot = ring.begin();
+    REQUIRE(slot);
+    const auto before = director.latest_resolution();
+    const auto after = director.step(time, target, frame_cost_ms).resolution;
+    REQUIRE(after.scale == 1.0F);
+    results[*slot] = time.seconds < end ? 18.0 : 4.0;
+    ring.end();
+    frame_cost_ms = cost.cost_ms(2.0);
+    if (before.scale != after.scale || director.frame_cost_invalidated()) {
+      ring.discard_in_flight();
+      cost.reset();
+      frame_cost_ms = 0.0;
+    }
+  }
+  CHECK(frame_cost_ms == 4.0);
+  CHECK(director.latest_resolution().p95_ms == 4.0F);
+}
+
 TEST_CASE("SteadyClock clamps stalls to one 0.25s step with no catch-up burst", "[desktop]") {
   using namespace std::chrono;
   const steady_clock::time_point t0 = steady_clock::now();

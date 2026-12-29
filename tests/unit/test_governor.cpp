@@ -240,6 +240,29 @@ TEST_CASE("AdaptiveResolutionGovernor starts and resets at the configured initia
   REQUIRE(app::AdaptiveResolutionGovernor(cfg).current().scale == Catch::Approx(1.00F));
 }
 
+TEST_CASE("A governor hold resets its sample window and still measures catch-up",
+          "[app][governor][crossfade]") {
+  app::GovernorConfig config;
+  config.down_hold_frames = 1;
+  app::AdaptiveResolutionGovernor governor(config);
+  governor.observe(4.0F);
+  REQUIRE(governor.set_scale_held(true));
+  CHECK(governor.current().p95_ms == 0.0F);
+  CHECK(governor.observe(18.0F).scale == 1.0F);
+  CHECK_FALSE(governor.catch_up());
+  CHECK_FALSE(governor.set_scale_held(true));
+  CHECK(governor.current().p95_ms == 18.0F);
+
+  REQUIRE(governor.set_scale_held(false));
+  CHECK_FALSE(governor.set_scale_held(false));
+  CHECK(governor.observe(4.0F).p95_ms == 4.0F);
+  CHECK(governor.catch_up());
+
+  REQUIRE(governor.set_scale_held(true));
+  governor.reset();
+  CHECK(governor.observe(18.0F).scale == 0.875F);
+}
+
 TEST_CASE("initial_scale_for_output caps dense outputs near a 1280x720 pixel budget",
           "[app][governor]") {
   REQUIRE(app::initial_scale_for_output(1920, 1080) == 1.0F);

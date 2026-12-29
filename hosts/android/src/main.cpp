@@ -923,7 +923,8 @@ void render_visual(App& app, double dt) {
   }
   app.frame_cost->end_frame(tick_ms, app.controller.settings().frame_limit_fps != 0);
   if (app.stack.engine_switches() != switches_before ||
-      app.session().director().latest_resolution().scale != scale_before) {
+      app.session().director().latest_resolution().scale != scale_before ||
+      app.session().director().frame_cost_invalidated()) {
     app.frame_cost->discard();
   }
 }

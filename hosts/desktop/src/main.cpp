@@ -668,7 +668,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       }
       frame_cost.end_frame(tick_ms, controller.settings().frame_limit_fps != 0);
       const float scale = director().latest_resolution().scale;
-      if (scale != scale_before || stack.engine_switches() != switches_before) {
+      if (scale != scale_before || stack.engine_switches() != switches_before ||
+          director().frame_cost_invalidated()) {
         frame_cost.discard();
       }
       if (telemetry) {

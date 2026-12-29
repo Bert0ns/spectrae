@@ -92,7 +92,6 @@ std::size_t Director::consume_audio(double seconds) {
 }
 
 std::size_t Director::step_covered(const core::FrameTime& time) {
-  frame_seconds_ = time.seconds;
   const std::optional<double> block = block_seconds(time);
   const std::size_t samples = block ? consume_audio(*block) : 0U;
   // Not the first pick, which waits until a visual can be seen. Later, the schedule can be empty
@@ -109,7 +108,6 @@ std::size_t Director::step_covered(const core::FrameTime& time) {
 
 StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget& output_target,
                           double observed_gpu_ms, std::span<const std::uint8_t> rendered_rgba) {
-  frame_seconds_ = time.seconds;
   StepResult result{};
   const std::optional<double> block = block_seconds(time);
   result.audio_samples_consumed = block ? consume_audio(*block) : 0U;
@@ -120,7 +118,8 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   }
   leave_stopped_preset();
 
-  if (governor_.set_scale_held(time.seconds < crossfade_end_seconds_)) {
+  frame_cost_invalidated_ = governor_.set_scale_held(time.seconds < crossfade_end_seconds_);
+  if (frame_cost_invalidated_) {
     // Both the incoming cost and the grouped peak include work from before this boundary.
     observed_gpu_ms = 0.0;
   }
@@ -148,6 +147,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
 
   if (engine_ != nullptr) {
     engine_->render_frame(time, internal_target);
+    last_render_seconds_ = time.seconds;
   }
   if (frame_sink_ != nullptr && internal_target.width > 0U && internal_target.height > 0U) {
     const std::size_t expected_bytes = static_cast<std::size_t>(internal_target.width) *
@@ -373,7 +373,8 @@ bool Director::try_load_single(const core::PresetChange& change) {
         !active_preset_id_.empty() && !is_native_preset_id(active_preset_id_) &&
         !is_native_preset_id(preset->id) && std::isfinite(transition.duration_seconds) &&
         transition.duration_seconds > 0.0;
-    crossfade_end_seconds_ = crossfading ? frame_seconds_ + transition.duration_seconds : 0.0;
+    // The blend starts on the engine clock, which stays at the last render while covered.
+    crossfade_end_seconds_ = crossfading ? last_render_seconds_ + transition.duration_seconds : 0.0;
   }
   active_preset_id_ = preset->id;
   ++presets_loaded_;

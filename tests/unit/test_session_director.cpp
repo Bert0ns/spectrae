@@ -1114,6 +1114,29 @@ TEST_CASE("A zero-length crossfade lets the governor respond immediately",
   CHECK(director.latest_resolution().scale == 0.875F);
 }
 
+TEST_CASE("A visual selected under cover can finish its crossfade before it renders",
+          "[app][director][governor][crossfade]") {
+  core::FixedStepClock clock;
+  core::PresetCatalog catalog;
+  for (auto preset : make_presets()) {
+    catalog.add(std::move(preset));
+  }
+  contract::NullVisualizerEngine engine;
+  app::Director director(catalog, nullptr, &engine);
+  REQUIRE(director.select_preset("p1"));
+  director.step(clock.advance(), kTarget);
+  while (clock.current().seconds < 4.0) {
+    director.step_covered(clock.advance());
+  }
+  REQUIRE(director.select_preset("p2"));
+  REQUIRE(engine.last_transition_seconds() > 0.0);
+  const double start = clock.current().seconds;
+  while (clock.current().seconds < start + 0.5 && director.latest_resolution().scale == 1.0F) {
+    director.step(clock.advance(), kTarget, 24.0);
+  }
+  CHECK(director.latest_resolution().scale == 0.875F);
+}
+
 TEST_CASE("Director tells the engine whether frames may catch up", "[app][director][governor]") {
   contract::NullVisualizerEngine engine;
   core::PresetCatalog catalog;
