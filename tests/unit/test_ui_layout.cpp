@@ -3556,9 +3556,9 @@ TEST_CASE("every focusable widget carries its action or is explicitly special", 
 
   UiState missing_perm = base_state(UiScreen::Settings);
   missing_perm.audio_permission_missing = true;
-  const WidgetBox* allow =
-      find_widget_ptr(ui::compute_layout(missing_perm, ui::mobile_viewport(), InputMode::Touch),
-                      "settings_listening");
+  const LayoutResult permission_settings =
+      ui::compute_layout(missing_perm, ui::mobile_viewport(), InputMode::Touch);
+  const WidgetBox* allow = find_widget_ptr(permission_settings, "settings_listening");
   REQUIRE(allow != nullptr);
   CHECK(allow->action == ui::UiAction::AllowAudioAccess);
 

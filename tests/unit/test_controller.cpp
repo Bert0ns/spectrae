@@ -2038,6 +2038,28 @@ TEST_CASE("messages fade in and out where they are", "[desktop][motion]") {
   CHECK_FALSE(state.has_leaving());
 }
 
+TEST_CASE("reopening Settings keeps one copy of the fading message", "[desktop][motion]") {
+  Rig rig;
+  Controller& controller = rig.controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  open(controller, UiScreen::Settings);
+  controller.tick(0.3);
+  controller.show_status_message("Added 2 visuals");
+  controller.tick(0.3);
+
+  controller.handle_key(Key::Escape);
+  controller.tick(0.05);
+  const auto surface = ui::message_surface(UiScreen::Settings);
+  const auto outgoing = controller.state().leaving[surface];
+  REQUIRE(outgoing);
+  REQUIRE(controller.state().reveals[surface] > 0.0F);
+
+  open(controller, UiScreen::Settings);
+  REQUIRE(controller.state().leaving[surface]);
+  CHECK(*controller.state().leaving[surface] == *outgoing);
+}
+
 TEST_CASE("a new window size or reduced motion ends every motion", "[desktop][motion]") {
   Rig rig;
   Controller& controller = rig.controller;
