@@ -8,6 +8,7 @@ add_library(spectrae_shell STATIC
   src/engine_stack.cpp
   src/engine_switch.cpp
   src/host_support.cpp
+  src/message_queue.cpp
   src/motion_model.cpp
   src/preferences_keeper.cpp
   src/scroll_model.cpp

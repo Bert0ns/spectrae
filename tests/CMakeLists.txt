@@ -58,6 +58,7 @@ if(TARGET spectrae_desktop_lib)
     unit/test_controller.cpp
     unit/test_engine_stack.cpp
     unit/test_engine_switch.cpp
+    unit/test_message_queue.cpp
     unit/test_motion_model.cpp
     unit/test_pending_dialogs.cpp
     unit/test_preferences_keeper.cpp
