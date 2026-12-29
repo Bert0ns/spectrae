@@ -3323,6 +3323,28 @@ TEST_CASE("TV rows scroll the focus into view and remember their column", "[ui][
   CHECK(remembered.library_scroll.tv_row_scroll[static_cast<std::size_t>(ui::TvRow::Calm)] > 0.0F);
 }
 
+TEST_CASE("a TV row scrolls sideways no further than the focused card needs", "[ui][tv][library]") {
+  const Viewport vp = ui::tv_viewport();
+  constexpr auto kFlow = static_cast<std::size_t>(ui::TvRow::Flow);
+  const float step = 246.0F * vp.density_scale; // A card and the gap after it.
+  UiState state = tv_library_state();
+  const auto scroll_to = [&](std::size_t column) {
+    state.focused_id = ui::tv_card_id(ui::TvRow::Flow, column);
+    const LayoutResult layout = ui::compute_layout(state, vp, InputMode::DPad);
+    state.tv_row_scroll = layout.library_scroll.tv_row_scroll;
+    return state.tv_row_scroll[kFlow];
+  };
+
+  CHECK(scroll_to(0) == 0.0F);
+  const float at_right = scroll_to(8);
+  CHECK(at_right > 0.0F);
+  CHECK(scroll_to(7) == Catch::Approx(at_right)); // Still in view.
+  CHECK(scroll_to(9) == Catch::Approx(at_right + step));
+  CHECK(scroll_to(2) == Catch::Approx(2.0F * step)); // Off to the left: it comes to the left edge.
+  state.tv_row_scroll[kFlow] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(scroll_to(0) == 0.0F);
+}
+
 TEST_CASE("every TV library card is reachable with the D-pad from the first focus",
           "[ui][tv][library][dpad]") {
   const Viewport vp = ui::tv_viewport();
