@@ -4,6 +4,7 @@
 #include "core/user_settings.hpp"
 #include "ports/i_media_control.hpp"
 #include "shell/motion_model.hpp"
+#include "shell/scroll_model.hpp"
 #include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
@@ -279,13 +280,13 @@ private:
   void dismiss_start_hint();
   void focus_next();
   void forget_visuals();
-  void scroll_library_to_current();
   void open_library_filter();
-  void reveal_library_chip(ui::LibraryFilter filter);
-  void reveal_library_focus(const ui::LibraryScrollInfo& scroll);
-  void reveal_settings_focus(const ui::LayoutResult& current);
-  // Where the open list of rows or license text keeps its offset; null for other screens.
-  [[nodiscard]] float* list_scroll_offset();
+  // Built on each use, so that a copied controller scrolls its own state.
+  [[nodiscard]] ScrollModel scroll() {
+    return ScrollModel(state_);
+  }
+  // After the open list of rows changed under its offset and its focus.
+  void settle_list();
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
   void sync();

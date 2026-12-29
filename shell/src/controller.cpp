@@ -25,8 +25,6 @@ constexpr double kStartHintSeconds = 8.0;
 constexpr double kTooltipSeconds = 0.5;
 constexpr double kCursorSeconds = 2.0;
 constexpr double kDoublePressSeconds = 0.4;
-// How much of the strip past a chip comes into view with it.
-constexpr float kChipPeekDp = 36.0F;
 // How much of the visible text of a license an arrow key moves.
 constexpr float kLicenseKeyScroll = 0.5F;
 // Also the time a player gets to follow a press before the button shows its new state.
@@ -489,8 +487,7 @@ void Controller::focus_widget(std::string_view widget_id) {
     return;
   }
   state_.focused_id = std::string(widget_id);
-  reveal_library_focus(current.library_scroll);
-  reveal_settings_focus(current);
+  scroll().reveal_focus(current);
   settle_tv_library();
   sync();
 }
@@ -568,7 +565,7 @@ bool Controller::scroll_by_wheel(float notches) {
     return scroll_library(-notches *
                           (stride > 0.0F ? stride * 0.5F : 120.0F * viewport_.density_scale));
   }
-  if (list_scroll_offset() == nullptr) {
+  if (!scroll().list_open()) {
     return false;
   }
   const float stride = layout().settings_scroll.item_stride;
@@ -576,54 +573,28 @@ bool Controller::scroll_by_wheel(float notches) {
 }
 
 bool Controller::scroll_library(float delta_y) {
-  if (state_.screen != UiScreen::Library || !std::isfinite(delta_y) || delta_y == 0.0F) {
+  if (state_.screen != UiScreen::Library) {
     return false;
   }
-  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
-  const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
-  const bool moved = std::abs(next - state_.library_scroll_offset) > 1e-4F;
-  state_.library_scroll_offset = next;
+  const bool moved = scroll().scroll_library(live_layout().library_scroll, delta_y);
   sync();
   return moved;
 }
 
 bool Controller::scroll_library_chips(float delta_x) {
-  if (state_.screen != UiScreen::Library || !std::isfinite(delta_x) || delta_x == 0.0F) {
+  if (state_.screen != UiScreen::Library) {
     return false;
   }
-  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
-  const float next =
-      std::clamp(scroll.chips_scroll_offset + delta_x, 0.0F, scroll.chips_max_scroll);
-  const bool moved = std::abs(next - state_.library_chip_scroll_offset) > 1e-4F;
-  state_.library_chip_scroll_offset = next;
+  const bool moved = scroll().scroll_library_chips(live_layout().library_scroll, delta_x);
   sync();
   return moved;
 }
 
-float* Controller::list_scroll_offset() {
-  switch (state_.screen) {
-  case UiScreen::Settings:
-    return &state_.settings_scroll_offset;
-  case UiScreen::SoundSource:
-    return &state_.sound_source_scroll_offset;
-  case UiScreen::About:
-    return &state_.about_scroll_offset;
-  case UiScreen::License:
-    return &state_.license_scroll_offset;
-  default:
-    return nullptr;
-  }
-}
-
 bool Controller::scroll_settings(float delta_y) {
-  float* const offset = list_scroll_offset();
-  if (offset == nullptr || !std::isfinite(delta_y) || delta_y == 0.0F) {
+  if (!scroll().list_open()) {
     return false;
   }
-  const ui::SettingsScrollInfo scroll = live_layout().settings_scroll;
-  const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
-  const bool moved = std::abs(next - *offset) > 1e-4F;
-  *offset = next;
+  const bool moved = scroll().scroll_list(live_layout().settings_scroll, delta_y);
   sync();
   return moved;
 }
@@ -809,25 +780,14 @@ void Controller::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
-  const bool returning_to_settings =
-      screen == UiScreen::Settings && returns_to_settings(state_.screen);
-  const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
+  const bool returning = (screen == UiScreen::Settings && returns_to_settings(state_.screen)) ||
+                         (screen == UiScreen::About && state_.screen == UiScreen::License);
   const float replaced =
       motion_.prepare_screen_change(state_, screen, *hold_layout(LayoutSource::Cached));
   hover({});
   state_.screen = screen;
-  state_.library_scroll_offset = 0.0F;
-  state_.library_chip_scroll_offset = 0.0F;
-  state_.sound_source_scroll_offset = 0.0F;
-  state_.license_scroll_offset = 0.0F;
-  if (!returning_to_about && screen == UiScreen::About) {
-    state_.about_scroll_offset = 0.0F;
-  }
-  if (!returning_to_settings && screen == UiScreen::Settings) {
-    state_.settings_scroll_offset = 0.0F;
-  }
+  scroll().enter(screen, returning);
   state_.tv_row_columns = {};
-  state_.tv_row_scroll = {};
   state_.focused_id.clear();
   if (screen != UiScreen::None) {
     dismiss_start_hint();
@@ -840,8 +800,7 @@ void Controller::set_screen(UiScreen screen) {
     project_playback();
     refresh_visuals();
     open_library_filter();
-    scroll_library_to_current();
-    reveal_library_chip(state_.library_filter);
+    scroll().show_current_visual(live_layout());
     settle_tv_library();
   }
   if (ui::is_sheet(screen)) {
@@ -877,7 +836,7 @@ void Controller::clear_message() {
       // The row it came from, or the next one once that has nothing left to restore.
       state_.focused_id =
           state_.hidden_count > 0U ? "settings_restore_hidden" : "settings_performance";
-      reveal_settings_focus(live_layout());
+      scroll().reveal_focus(live_layout());
     }
   }
 }
@@ -966,7 +925,7 @@ void Controller::restore_visual(const std::string& id) {
     if (const std::optional<std::size_t> card = ui::library_card_index(state_.focused_id);
         card && *card >= left) {
       state_.focused_id = left > 0U ? ui::library_card_id(left - 1U) : std::string();
-      reveal_library_focus(live_layout().library_scroll);
+      scroll().reveal_focus(live_layout());
     }
   }
   focus_undo();
@@ -977,31 +936,6 @@ void Controller::focus_undo() {
   if (input_mode_ == ui::InputMode::DPad) {
     state_.focused_id = "undo";
   }
-}
-
-void Controller::scroll_library_to_current() {
-  if (state_.screen != UiScreen::Library) {
-    return;
-  }
-  const std::optional<std::size_t> pos =
-      ui::find_filtered_position(state_.visuals, state_.library_filter, state_.visual_id);
-  if (!pos.has_value()) {
-    state_.library_scroll_offset = 0.0F;
-    return;
-  }
-  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
-  if (scroll.max_scroll <= 0.0F || scroll.row_stride <= 0.0F) {
-    state_.library_scroll_offset = 0.0F;
-    return;
-  }
-  // As close to the middle as a whole row at the top allows. The playing row still fits below the
-  // rows above it, because they take at most the room that is left beside it.
-  const std::size_t row = *pos / scroll.columns;
-  const float spare_rows =
-      std::max(0.0F, scroll.grid_rect.h - scroll.row_height) / scroll.row_stride;
-  const std::size_t above = std::min(row, static_cast<std::size_t>(std::lround(spare_rows * 0.5F)));
-  state_.library_scroll_offset =
-      std::min(static_cast<float>(row - above) * scroll.row_stride, scroll.max_scroll);
 }
 
 // The Library opens on the chip of the pool that is playing. A pool whose list is empty (no
@@ -1020,82 +954,6 @@ void Controller::open_library_filter() {
         state_.library_cache != nullptr ? std::optional(state_.library_cache->counts)
                                         : std::nullopt;
     rebuild_library_cache(known_counts);
-  }
-}
-
-void Controller::reveal_library_chip(ui::LibraryFilter filter) {
-  if (state_.screen != UiScreen::Library) {
-    return;
-  }
-  const std::string target_id = ui::library_chip_id(filter);
-  const ui::LayoutResult& current = live_layout();
-  const ui::LibraryScrollInfo& scroll = current.library_scroll;
-  if (scroll.chips_max_scroll <= 0.0F) {
-    state_.library_chip_scroll_offset = 0.0F;
-    return;
-  }
-  for (const ui::WidgetBox& w : current.widgets) {
-    if (w.id != target_id) {
-      continue;
-    }
-    // The next chip shows beside it, to show that the strip goes on.
-    const float peek = std::clamp((scroll.chips_rect.w - w.rect.w) * 0.5F, 0.0F,
-                                  kChipPeekDp * viewport_.density_scale);
-    const float left = scroll.chips_rect.x + peek;
-    const float right = scroll.chips_rect.x + scroll.chips_rect.w - peek;
-    float next = scroll.chips_scroll_offset;
-    if (w.rect.x < left) {
-      next -= left - w.rect.x;
-    } else if (w.rect.x + w.rect.w > right) {
-      next += w.rect.x + w.rect.w - right;
-    }
-    state_.library_chip_scroll_offset = std::clamp(next, 0.0F, scroll.chips_max_scroll);
-    break;
-  }
-}
-
-void Controller::reveal_library_focus(const ui::LibraryScrollInfo& scroll) {
-  if (const std::optional<std::size_t> target = ui::library_card_index(state_.focused_id)) {
-    const float top = static_cast<float>(*target / scroll.columns) * scroll.row_stride;
-    const float min_offset = std::max(top + scroll.row_height - scroll.grid_rect.h, 0.0F);
-    state_.library_scroll_offset = std::clamp(scroll.scroll_offset, std::min(min_offset, top),
-                                              std::min(top, scroll.max_scroll));
-  } else if (const std::optional<ui::LibraryFilter> chip =
-                 ui::library_filter_for_chip(state_.focused_id)) {
-    reveal_library_chip(*chip);
-  }
-}
-
-void Controller::reveal_settings_focus(const ui::LayoutResult& current) {
-  float* const offset = list_scroll_offset();
-  if (offset == nullptr) {
-    return;
-  }
-  const ui::SettingsScrollInfo& scroll = current.settings_scroll;
-  if (scroll.max_scroll <= 0.0F) {
-    *offset = 0.0F;
-    return;
-  }
-  if (state_.screen == UiScreen::About && state_.focused_id == "close") {
-    *offset = 0.0F; // The name and version above the first row, which no focus reaches.
-    return;
-  }
-  for (const ui::WidgetBox& w : current.widgets) {
-    if (w.id != state_.focused_id || !w.clip_rect.has_value()) {
-      continue;
-    }
-    // With room for the focus outline.
-    const float view_top = scroll.content_rect.y + current.focus_outset_px;
-    const float view_bottom =
-        scroll.content_rect.y + scroll.content_rect.h - current.focus_outset_px;
-    float next = scroll.scroll_offset;
-    if (w.rect.y < view_top) {
-      next -= view_top - w.rect.y;
-    } else if (w.rect.y + w.rect.h > view_bottom) {
-      next += w.rect.y + w.rect.h - view_bottom;
-    }
-    *offset = std::clamp(next, 0.0F, scroll.max_scroll);
-    break;
   }
 }
 
@@ -1127,8 +985,7 @@ void Controller::move_focus(ui::DPadKey direction) {
     const ui::DPadKey keys[1]{direction};
     state_.focused_id = ui::apply_dpad_sequence(current, current.focused_id, keys);
   }
-  reveal_library_focus(current.library_scroll);
-  reveal_settings_focus(current);
+  scroll().reveal_focus(current);
   settle_tv_library();
   sync();
 }
@@ -1142,12 +999,7 @@ void Controller::settle_tv_library() {
   if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current.focused_id)) {
     state_.tv_row_columns[static_cast<std::size_t>(card->row)] = card->column;
   }
-  const ui::LayoutResult& settled = live_layout();
-  for (std::size_t row = 0; row < ui::kTvRowCount; ++row) {
-    if (settled.library_scroll.tv_row_present[row]) {
-      state_.tv_row_scroll[row] = settled.library_scroll.tv_row_scroll[row];
-    }
-  }
+  scroll().settle_tv_rows(live_layout().library_scroll);
 }
 
 void Controller::focus_next() {
@@ -1169,8 +1021,7 @@ void Controller::focus_next() {
   }
   state_.focused_id = it != ids.end() ? *it : ids.front();
   state_.focus_visible = true;
-  reveal_library_focus(current.library_scroll);
-  reveal_settings_focus(current);
+  scroll().reveal_focus(current);
   settle_tv_library();
   sync();
 }
@@ -1314,8 +1165,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
                                           : std::nullopt;
       rebuild_library_cache(known_counts);
     }
-    state_.library_scroll_offset = 0.0F;
-    reveal_library_chip(args.filter);
+    scroll().show_filter(live_layout());
     break;
   case UiAction::ToggleSkipFlashing:
     settings_.skip_flashing = !settings_.skip_flashing;
@@ -1469,15 +1319,11 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   const bool library = changed && state_.screen == UiScreen::Library;
   const ui::LibraryScrollInfo before = library ? layout().library_scroll : ui::LibraryScrollInfo{};
   viewport_ = viewport;
-  if (library && before.row_stride > 0.0F) {
-    const ui::LibraryScrollInfo after = live_layout().library_scroll;
-    const float visuals =
-        before.scroll_offset / before.row_stride * static_cast<float>(before.columns);
-    state_.library_scroll_offset = visuals / static_cast<float>(after.columns) * after.row_stride;
+  if (library) {
+    scroll().keep_visuals(before, live_layout().library_scroll);
   }
   if (license != nullptr) {
-    const float line = live_layout().settings_scroll.line_height;
-    state_.license_scroll_offset = static_cast<float>(license->line_at(place)) * line;
+    scroll().show_license_line(license->line_at(place), live_layout().settings_scroll.line_height);
   }
   if (still) {
     motion_.drop_motion(state_);
@@ -1486,20 +1332,22 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
   if (library) {
-    const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
-    state_.library_scroll_offset = scroll.scroll_offset;
-    state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
+    scroll().settle(live_layout());
     sync();
-  } else if (float* const offset = list_scroll_offset(); changed && offset != nullptr) {
-    const ui::LayoutResult& current = live_layout();
-    *offset = current.settings_scroll.scroll_offset;
-    if (current.focus_visible) {
-      state_.focused_id = current.focused_id;
-      reveal_settings_focus(current);
-    }
+  } else if (changed && scroll().list_open()) {
+    settle_list();
     sync();
   } else if (still) {
     sync(); // Hosts may draw before the next tick.
+  }
+}
+
+void Controller::settle_list() {
+  const ui::LayoutResult& current = live_layout();
+  scroll().settle(current);
+  if (current.focus_visible) {
+    state_.focused_id = current.focused_id;
+    scroll().reveal_focus(current);
   }
 }
 
@@ -1529,12 +1377,7 @@ void Controller::set_audio_output_devices(std::vector<ui::AudioDeviceOption> dev
   state_.audio_output_devices = std::move(devices);
   if (state_.screen == UiScreen::SoundSource) {
     // A shorter list may end above the old offset, or drop the row that had the focus.
-    const ui::LayoutResult& current = live_layout();
-    state_.sound_source_scroll_offset = current.settings_scroll.scroll_offset;
-    if (current.focus_visible) {
-      state_.focused_id = current.focused_id;
-      reveal_settings_focus(current);
-    }
+    settle_list();
   }
   sync();
 }
@@ -1553,8 +1396,7 @@ void Controller::forget_visuals() {
   state_.visuals.clear();
   state_.library_cache.reset();
   state_.mood_thumbnails = {};
-  state_.library_scroll_offset = 0.0F;
-  state_.library_chip_scroll_offset = 0.0F;
+  scroll().reset_library();
   visuals_catalog_ = nullptr;
   visuals_catalog_revision_ = 0;
   visuals_dirty_ = true;
@@ -1599,9 +1441,7 @@ void Controller::refresh_visuals() {
   ++visuals_revision_;
   rebuild_library_cache();
   if (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F) {
-    const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
-    state_.library_scroll_offset = scroll.scroll_offset;
-    state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
+    scroll().settle(live_layout());
   }
 }
 
