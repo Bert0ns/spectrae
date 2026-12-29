@@ -937,9 +937,6 @@ LibraryMetrics measure_library_metrics(const Frame& f) {
   LibraryMetrics m;
   m.sheet = sheet_area(f);
   m.title_style = header_style(f);
-  m.name_style = TextStyle::Label;
-  m.author_style = TextStyle::Caption;
-  m.chip_style = TextStyle::Label;
   m.compact = is_short(f);
   m.pad = f.px(16.0F);
   m.pad_top = header_pad(f, m.pad);
@@ -1575,6 +1572,8 @@ enum class ItemKind : std::uint8_t {
   Paragraph, // `sub_lines`
 };
 
+enum class ParagraphTone : std::uint8_t { Secondary, Primary };
+
 struct Item {
   ItemKind kind = ItemKind::Divider;
   std::string_view id{};
@@ -1586,6 +1585,7 @@ struct Item {
   bool toggled = false;
   bool accent_button = false;
   TextStyle text_style = TextStyle::Paragraph;
+  ParagraphTone paragraph_tone = ParagraphTone::Secondary;
   float height = 0.0F;
   float button_w = 0.0F;
   float btn_density = 1.0F;
@@ -1760,8 +1760,13 @@ void push_frame_limit(const Frame& f, const SettingsMetrics& m, std::vector<Item
 
 // `title` holds the whole text for screen readers.
 void push_paragraph(const Frame& f, const SettingsMetrics& m, std::vector<Item>& items,
-                    std::string_view id, std::string_view text, TextStyle style) {
-  Item item{.kind = ItemKind::Paragraph, .id = id, .title = text, .text_style = style};
+                    std::string_view id, std::string_view text, TextStyle style,
+                    ParagraphTone tone = ParagraphTone::Secondary) {
+  Item item{.kind = ItemKind::Paragraph,
+            .id = id,
+            .title = text,
+            .text_style = style,
+            .paragraph_tone = tone};
   item.sub_lines = wrap_lines(style, text, m.inner_w, f.text);
   item.height = static_cast<float>(item.sub_lines.size()) * f.line(style) + 2.0F * m.row_pad_y;
   items.push_back(std::move(item));
@@ -1791,7 +1796,8 @@ std::vector<Item> build_about_items(const Frame& f, const SettingsMetrics& m,
                   UiAction::OpenPrivacyPolicy, {}, ButtonTone::Standard, SubtitleFit::SingleLine);
 
   push_section(f, m, items, "about_section_flashing", f.tr(words::kFlashingImages));
-  push_paragraph(f, m, items, "about_warning", f.tr(words::kFlashingWarning), m.warning_style);
+  push_paragraph(f, m, items, "about_warning", f.tr(words::kFlashingWarning), m.warning_style,
+                 ParagraphTone::Primary);
 
   if (state.app_info != nullptr && !state.app_info->licenses.empty()) {
     push_section(f, m, items, "about_section_licenses", f.tr(words::kLicenses));
@@ -2138,7 +2144,7 @@ void add_settings_item(Frame& f, const SettingsMetrics& m, const Item& item, std
     return;
   case ItemKind::Paragraph: {
     const ColorRgba color =
-        item.text_style == m.warning_style ? f.theme.ink : f.theme.ink_secondary;
+        item.paragraph_tone == ParagraphTone::Primary ? f.theme.ink : f.theme.ink_secondary;
     add_text_lines(f, item.id, item.title, item.sub_lines, m.content_x, y + m.row_pad_y, m.inner_w,
                    color, item.text_style, m.content_rect);
     return;
@@ -2215,38 +2221,22 @@ Rect layout_settings(Frame& f, FocusRows& rows) {
   return m.sheet;
 }
 
-Rect layout_sound_source(Frame& f, FocusRows& rows) {
-  const UiState& state = f.state;
-  const bool tv = f.form == FormFactor::Tv;
-  const bool pointer = f.pointer();
-  const Rect area = sheet_area(f);
-  const float pad = f.px(16.0F);
-  const float pad_top = is_drawer(f) ? header_pad(f, pad) : pad;
-  const float row_gap = f.px(10.0F);
-  const TextStyle title_style = header_style(f);
-  const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
-  const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
-  const float header_h = std::max(f.px(48.0F), f.line(title_style));
-  const Rect column = sheet_column(f, area);
-  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
-  const float row_pad_x = f.px(16.0F);
-  const float row_pad_y = f.px(10.0F);
-  const float text_w = std::max(0.0F, inner_w - 2.0F * row_pad_x);
-  const float min_d = std::min(f.dp, f.text) * 0.72F;
+struct SoundOption {
+  std::string id;
+  std::string title;
+  std::string subtitle;
+  UiAction action = UiAction::SelectAudioSource;
+  UiActionArgs action_args{};
+  bool selected = false;
+};
 
-  struct Option {
-    std::string id;
-    std::string title;
-    std::string subtitle;
-    UiAction action = UiAction::SelectAudioSource;
-    UiActionArgs action_args{};
-    bool selected = false;
-  };
+std::vector<SoundOption> sound_options(const Frame& f) {
+  const UiState& state = f.state;
   const bool microphone =
       !state.demo_mode && sound_source(state.audio_source_label) == SoundSource::Microphone;
   const bool device = !state.demo_mode && !microphone;
-  std::vector<Option> options;
-  if (pointer) {
+  std::vector<SoundOption> options;
+  if (f.pointer()) {
     options.push_back({
         .id = "sound_device_0",
         .title = std::string(f.tr(words::kSystemDefault)),
@@ -2290,6 +2280,28 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
       .action = UiAction::StartDemoBeat,
       .selected = state.demo_mode,
   });
+  return options;
+}
+
+Rect layout_sound_source(Frame& f, FocusRows& rows) {
+  const UiState& state = f.state;
+  const bool tv = f.form == FormFactor::Tv;
+  const Rect area = sheet_area(f);
+  const float pad = f.px(16.0F);
+  const float pad_top = is_drawer(f) ? header_pad(f, pad) : pad;
+  const float row_gap = f.px(10.0F);
+  const TextStyle title_style = header_style(f);
+  const TextStyle row_title_style = tv ? TextStyle::TvButton : TextStyle::Body;
+  const TextStyle row_sub_style = tv ? TextStyle::TvCardName : TextStyle::Secondary;
+  const float header_h = std::max(f.px(48.0F), f.line(title_style));
+  const Rect column = sheet_column(f, area);
+  const float inner_w = std::max(0.0F, column.w - 2.0F * pad);
+  const float row_pad_x = f.px(16.0F);
+  const float row_pad_y = f.px(10.0F);
+  const float text_w = std::max(0.0F, inner_w - 2.0F * row_pad_x);
+  const float min_d = std::min(f.dp, f.text) * 0.72F;
+
+  const std::vector<SoundOption> options = sound_options(f);
 
   struct Measured {
     float title_d = 1.0F;
@@ -2331,7 +2343,7 @@ Rect layout_sound_source(Frame& f, FocusRows& rows) {
   float y = list_y - scroll;
   rows.push_back({"close"});
   for (std::size_t i = 0; i < options.size(); ++i) {
-    const Option& opt = options[i];
+    const SoundOption& opt = options[i];
     const Measured& m = measured[i];
     WidgetBox row =
         button_box(opt.id, opt.title, {item_x, y, inner_w, m.height}, f.theme.ink, radius_card);
