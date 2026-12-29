@@ -102,6 +102,7 @@ std::size_t Director::step_covered(const core::FrameTime& time) {
       apply_preset_change(*change);
     }
     leave_stopped_preset();
+    prepare_next_preset();
   }
   return samples;
 }
@@ -117,6 +118,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
     result.preset_loaded = apply_preset_change(*change);
   }
   leave_stopped_preset();
+  prepare_next_preset();
 
   frame_cost_invalidated_ = governor_.set_scale_held(time.seconds < crossfade_end_seconds_);
   if (frame_cost_invalidated_) {
@@ -230,6 +232,7 @@ bool Director::set_pool(core::PlaybackPool pool) {
     return false;
   }
   scheduler_.set_pool(pool);
+  next_changed_ = true;
   // Before the first pick there is nothing to replace: the first step() picks inside the pool.
   if (!scheduler_.current().empty()) {
     const core::PresetMetadata* preset = current_preset();
@@ -249,6 +252,7 @@ void Director::set_skip_flashing(bool skip) {
     return;
   }
   scheduler_.set_skip_flashing(skip);
+  next_changed_ = true;
   const core::PresetMetadata* preset = current_preset();
   if (!skip || preset == nullptr || !core::is_flashing(*preset)) {
     return;
@@ -361,6 +365,11 @@ bool Director::try_load_single(const core::PresetChange& change) {
   }
   if (engine_ != nullptr) {
     const ports::PresetRef ref{preset->id, preset->path};
+    if (last_prepared_preset_ && last_prepared_preset_->id == ref.id &&
+        last_prepared_preset_->path == ref.path) {
+      // load_preset() consumes any prepared entry for this path even when loading fails.
+      last_prepared_preset_.reset();
+    }
     // After a stop the engine still holds the preset that may not play: cut instead of blending.
     const bool stopped = active_preset_id_.empty() && presets_loaded_ > 0;
     const ports::Transition transition{stopped ? 0.0 : change.transition_seconds};
@@ -378,7 +387,31 @@ bool Director::try_load_single(const core::PresetChange& change) {
   }
   active_preset_id_ = preset->id;
   ++presets_loaded_;
+  next_changed_ = true;
   return true;
+}
+
+void Director::prepare_next_preset() {
+  // Likes, hidden, broken, and imported presets change what the scheduler picks.
+  if (engine_ == nullptr || (!next_changed_ && next_catalog_revision_ == catalog_.revision())) {
+    return;
+  }
+  next_changed_ = false;
+  next_catalog_revision_ = catalog_.revision();
+  const std::optional<std::string> next = scheduler_.peek_next();
+  std::optional<ports::PresetRef> next_ref;
+  if (const core::PresetMetadata* preset = next ? catalog_.find(*next) : nullptr) {
+    next_ref = ports::PresetRef{preset->id, preset->path};
+  }
+  const bool same_hint =
+      (!next_ref && !last_prepared_preset_) ||
+      (next_ref && last_prepared_preset_ && next_ref->id == last_prepared_preset_->id &&
+       next_ref->path == last_prepared_preset_->path);
+  if (same_hint) {
+    return;
+  }
+  last_prepared_preset_ = next_ref;
+  engine_->prepare_preset(next_ref.value_or(ports::PresetRef{}));
 }
 
 bool Director::apply_preset_change(const core::PresetChange& initial_change,

@@ -142,6 +142,9 @@ public:
     inner_->submit_audio(frame);
   }
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  void prepare_preset(const ports::PresetRef& preset) override {
+    inner_->prepare_preset(preset);
+  }
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override {
     inner_->set_mesh_size(width, height);

@@ -1,0 +1,21 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=2
+PSVERSION_COMP=2
+[preset00]
+fDecay=0.960000
+nWaveMode=0
+fWaveAlpha=0.900000
+fWaveScale=1.000000
+warp_1=`sampler sampler_pc_noise_lq;
+warp_2=`shader_body
+warp_3=`{
+warp_4=`    float3 grain = tex2D(sampler_pc_noise_lq, uv * texsize.xy * texsize_noise_lq.zw).xyz;
+warp_5=`    ret = tex2D(sampler_fc_main, uv + 0.004 * (grain.xy - 0.5)).xyz * 0.95 + 0.05 * grain;
+warp_6=`}
+comp_1=`sampler3D sampler_noisevol_hq;
+comp_2=`shader_body
+comp_3=`{
+comp_4=`    float3 cloud = tex3D(sampler_noisevol_hq, float3(uv, time * 0.1)).xyz;
+comp_5=`    ret = tex2D(sampler_main, uv).xyz * (0.5 + cloud) + 0.3 * GetBlur2(uv);
+comp_6=`}

@@ -43,6 +43,11 @@ public:
   // Returns false if the preset could not be loaded; the current preset keeps playing.
   virtual bool load_preset(const PresetRef& preset, const Transition& transition) = 0;
 
+  // A hint that this preset is probably the next to load, so the engine can do part of the work
+  // ahead without delaying a frame. A newer hint replaces it; an empty path clears any queued or
+  // ready work. It never changes what is drawn, and any preset can be loaded without one.
+  virtual void prepare_preset(const PresetRef& preset) = 0;
+
   virtual void render_frame(const core::FrameTime& time, const RenderTarget& target) = 0;
 
   // Per-vertex mesh resolution, lowered by the adaptive resolution governor on weak GPUs.

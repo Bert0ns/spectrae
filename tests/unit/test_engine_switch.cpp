@@ -21,6 +21,7 @@ using shell::EngineSwitch;
 
 struct Log {
   std::vector<std::string> loaded;
+  std::vector<std::string> prepared;
   std::vector<double> transitions;
   std::vector<double> rendered_at;
   std::vector<float> first_samples;
@@ -46,6 +47,9 @@ public:
     log_.loaded.push_back(preset.id);
     log_.transitions.push_back(transition.duration_seconds);
     return true;
+  }
+  void prepare_preset(const ports::PresetRef& preset) override {
+    log_.prepared.push_back(preset.id);
   }
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& /*target*/) override {
     log_.rendered_at.push_back(time.seconds);
@@ -109,6 +113,18 @@ TEST_CASE("the engine switch shows the engine that draws the preset", "[desktop]
   CHECK(rig.milkdrop.rendered_at[1] > rig.milkdrop.rendered_at[0]);
 }
 
+TEST_CASE("a hint about the next preset goes to the engine that draws it",
+          "[desktop][engine-switch]") {
+  SwitchRig rig;
+  REQUIRE(rig.engine.load_preset({"a", "a.milk"}, {}));
+  rig.engine.prepare_preset({"native:spectrum_bars", "native:spectrum_bars"});
+  rig.engine.prepare_preset({"b", "b.milk"});
+  rig.engine.prepare_preset({});
+  CHECK(rig.native.prepared == std::vector<std::string>{"native:spectrum_bars", ""});
+  CHECK(rig.milkdrop.prepared == std::vector<std::string>{"b", ""});
+  CHECK_FALSE(rig.engine.native_shown());
+}
+
 TEST_CASE("a preset that fails to load leaves the engine on screen", "[desktop][engine-switch]") {
   SwitchRig rig;
   REQUIRE(rig.engine.load_preset({"a", "a.milk"}, {}));
@@ -170,6 +186,9 @@ TEST_CASE("the metered engine passes calls through and times loads and frames",
       log_.loaded.push_back(preset.id);
       return preset.id != "broken";
     }
+    void prepare_preset(const ports::PresetRef& preset) override {
+      log_.prepared.push_back(preset.id);
+    }
     void render_frame(const core::FrameTime& time, const ports::RenderTarget&) override {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       log_.rendered_at.push_back(time.seconds);
@@ -211,6 +230,8 @@ TEST_CASE("the metered engine passes calls through and times loads and frames",
   engine.set_mesh_size(48U, 32U);
   engine.set_bass_reaction_percent(150);
   engine.set_catch_up(false);
+  engine.prepare_preset({"b", "b.milk"});
+  CHECK(log.prepared == std::vector<std::string>{"b"});
   CHECK(log.first_samples == std::vector<float>{0.5F});
   CHECK(log.mesh_width == 48U);
   CHECK(log.bass_percent == 150);

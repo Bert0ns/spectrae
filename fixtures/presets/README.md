@@ -8,3 +8,4 @@ Small `.milk` presets written for Spectrae tests (no third-party content):
 - `spectrae_bass_border.milk`: an outer border whose red, green, and blue are a quarter of `bass`, `bass_att`, and `mid`, so tests can read the levels presets get.
 - `spectrae_fps_border.milk`: an outer border whose color follows the per-frame `fps` variable (red at 1000 FPS or more, green at exactly 1 FPS), so tests can see the FPS `ProjectMEngine` passes to projectM.
 - `spectrae_trail.milk`: a shape that circles by a fixed angle per step and leaves a trail, which a warp shader fades and shifts and the mesh zooms and rotates. It ignores the sound and the time, so everything in it depends on how many steps run, and tests can compare frame rates.
+- `spectrae_noise_layers.milk`: warp and composite shaders that sample a 2D and a 3D noise texture and the second blur level under prefixed names, so a translation made before the textures are known has to declare them correctly.

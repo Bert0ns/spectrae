@@ -15,15 +15,28 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <future>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 namespace spectrae {
 namespace {
@@ -43,6 +56,7 @@ const std::string kBassPulse = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_pul
 const std::string kShaderGlow = SPECTRAE_FIXTURES_DIR "/presets/spectrae_shader_glow.milk";
 const std::string kBassBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_bass_border.milk";
 const std::string kFpsBorder = SPECTRAE_FIXTURES_DIR "/presets/spectrae_fps_border.milk";
+const std::string kNoiseLayers = SPECTRAE_FIXTURES_DIR "/presets/spectrae_noise_layers.milk";
 const std::string kTrail = SPECTRAE_FIXTURES_DIR "/presets/spectrae_trail.milk";
 
 // Makes the shared GL context current. Skips the test on Windows machines without OpenGL 3.3, such
@@ -67,6 +81,17 @@ void require_gl() {
 ports::PresetRef preset(const std::string& path) {
   return {path, path};
 }
+
+struct ScopedTempFile {
+  std::filesystem::path path;
+  explicit ScopedTempFile(const char* name) : path(std::filesystem::temp_directory_path() / name) {}
+  ~ScopedTempFile() {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+  ScopedTempFile(const ScopedTempFile&) = delete;
+  ScopedTempFile& operator=(const ScopedTempFile&) = delete;
+};
 
 struct Run {
   std::vector<ImageBuffer> frames;
@@ -127,6 +152,98 @@ TEST_CASE("ProjectMEngine loads .milk presets and rejects missing ones", "[proje
   CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/README.md"), {}));
   CHECK(engine.load_preset(preset(kBassPulse), {}));
   CHECK(engine.load_preset(preset(kShaderGlow), {0.5}));
+}
+
+// Anyone can import a preset, so shader identifiers may exceed HLSLTokenizer's fixed 256-byte
+// buffer (which used to overflow without bounds checking).
+TEST_CASE("ProjectMEngine survives overlong identifiers in shaders", "[projectm][prepare]") {
+  require_gl();
+  const std::string name(20'000, 'n');
+  const ScopedTempFile file("spectrae_overlong_shader.milk");
+  const std::filesystem::path& path = file.path;
+  const std::string body = "`shader_body {\n";
+  for (const std::string& code : {
+           "warp_1=" + body + "warp_2=`float " + name + " = 0.5; ret = " + name + "; }\n",
+           "comp_1=" + body + "comp_2=`float " + name + " = 0.5; ret = " + name + "; }\n",
+           "comp_1=`#define " + name + " " + name + "\ncomp_2=" + body + "comp_3=`ret = 0.5; }\n",
+       }) {
+    INFO(code.substr(0, 40));
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << "MILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=2\nPSVERSION_COMP=2\n"
+             "[preset00]\nfWaveAlpha=1.0\n"
+          << code;
+    }
+    const Run plain = render_run(core::generate_sine({kRate, 2, 1.0}, 110.0), path.string());
+    CHECK_FALSE(plain.frames.back().is_all_black());
+
+    // Also exercise background preparation of the same overlong shader.
+    std::promise<bool> done;
+    ProjectMConfig config;
+    config.on_prepare_done = [&](std::string_view p, bool ready) {
+      if (p == path.string()) {
+        done.set_value(ready);
+      }
+    };
+    ProjectMEngine engine(std::move(config));
+    REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+    engine.prepare_preset(preset(path.string()));
+    auto fut = done.get_future();
+    REQUIRE(fut.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    CHECK(fut.get());
+    REQUIRE(engine.load_preset(preset(path.string()), {}));
+  }
+}
+
+// Disabled shader blocks (e.g. MilkDrop 1.x or PSVERSION_*=0) must not be translated during
+// preparation either.
+TEST_CASE("ProjectMEngine skips disabled shader blocks during preparation", "[projectm][prepare]") {
+  require_gl();
+  const std::string overlong(20'000, 'x');
+  const ScopedTempFile file("spectrae_disabled_shaders.milk");
+  const std::filesystem::path& path = file.path;
+  for (const char* header : {
+           "MILKDROP_PRESET_VERSION=100\n",
+           "MILKDROP_PRESET_VERSION=200\nPSVERSION=0\n",
+           "MILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=0\nPSVERSION_COMP=0\n",
+       }) {
+    INFO(header);
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << header << "[preset00]\nfWaveAlpha=1.0\n"
+          << "warp_1=`shader_body { float " << overlong << " = 1; }\n"
+          << "comp_1=`shader_body { float " << overlong << " = 1; }\n";
+    }
+    const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+    const auto render_one = [&](bool use_prepare) {
+      OffscreenFramebuffer fbo(kWidth, kHeight);
+      std::promise<bool> done;
+      ProjectMConfig config;
+      if (use_prepare) {
+        config.on_prepare_done = [&](std::string_view p, bool ready) {
+          if (p == path.string()) {
+            done.set_value(ready);
+          }
+        };
+      }
+      ProjectMEngine engine(std::move(config));
+      REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+      if (use_prepare) {
+        engine.prepare_preset(preset(path.string()));
+        auto fut = done.get_future();
+        REQUIRE(fut.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        REQUIRE(fut.get());
+      }
+      REQUIRE(engine.load_preset(preset(path.string()), {}));
+      engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+      engine.render_frame({1.0 / 60.0, 1.0 / 60.0, 1}, fbo.target());
+      return fbo.read_pixels();
+    };
+    const ImageBuffer plain = render_one(false);
+    const ImageBuffer prepared = render_one(true);
+    CHECK_FALSE(plain.is_all_black());
+    CHECK(prepared.rgba == plain.rgba);
+  }
 }
 
 TEST_CASE("ProjectMEngine renders presets as non-black, non-flat frames", "[projectm]") {
@@ -206,6 +323,404 @@ TEST_CASE("ProjectMEngine cross-fades deterministically", "[projectm]") {
     REQUIRE(first[i].rgba == second[i].rgba);
   }
 }
+
+// What plays must not depend on whether, or when, the background worker prepared the preset.
+TEST_CASE("ProjectMEngine draws the same picture across ready, late, and replaced hints",
+          "[projectm][prepare]") {
+  require_gl();
+  const core::WavData clicks = core::generate_click_track({kRate, 2, 1.0}, 120.0);
+  const ScopedTempFile broken_file("spectrae_broken_shader.milk");
+  const std::filesystem::path& broken_shader = broken_file.path;
+  {
+    std::ofstream out(broken_shader, std::ios::binary | std::ios::trunc);
+    out << "MILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=2\n"
+           "PSVERSION_COMP=2\n[preset00]\nfWaveAlpha=1.0\n"
+           "warp_1=`shader_body\nwarp_2=`{ ret = undefined(uv; }\n"
+           "comp_1=`no body here\n";
+  }
+  const std::array<std::string, 5> playlist{kNoiseLayers, kShaderGlow, broken_shader.string(),
+                                            kBassPulse, kNoiseLayers};
+
+  struct WorkerControl {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool block_next = false;
+    bool released = false;
+    std::string started_path;
+    std::vector<std::string> all_started;
+    std::vector<std::pair<std::string, bool>> all_done;
+
+    void arm_gate() {
+      std::scoped_lock lock(mutex);
+      block_next = true;
+      released = false;
+      started_path.clear();
+    }
+
+    void wait_started(const std::string& expected) {
+      std::unique_lock lock(mutex);
+      REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return started_path == expected; }));
+    }
+
+    void open_gate() {
+      {
+        std::scoped_lock lock(mutex);
+        released = true;
+      }
+      cv.notify_all();
+    }
+
+    void wait_done_count(std::size_t count) {
+      std::unique_lock lock(mutex);
+      REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return all_done.size() >= count; }));
+    }
+  };
+
+  enum class Hint : std::uint8_t { None, Ready, Late, Replaced };
+  const auto run = [&](Hint hint) {
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    WorkerControl ctrl;
+    ProjectMConfig config;
+    config.on_prepare_start = [&](std::string_view p) {
+      std::unique_lock lock(ctrl.mutex);
+      ctrl.all_started.emplace_back(p);
+      if (ctrl.block_next) {
+        ctrl.block_next = false;
+        ctrl.started_path = std::string(p);
+        ctrl.cv.notify_all();
+        ctrl.cv.wait(lock, [&] { return ctrl.released; });
+      }
+    };
+    config.on_prepare_done = [&](std::string_view p, bool ready) {
+      std::scoped_lock lock(ctrl.mutex);
+      ctrl.all_done.emplace_back(std::string(p), ready);
+      ctrl.cv.notify_all();
+    };
+    ProjectMEngine engine(std::move(config));
+    REQUIRE(engine.load_preset(preset(kTrail), {}));
+    core::FixedStepClock clock;
+    std::vector<ImageBuffer> frames;
+    std::size_t i = 0;
+    for (const std::string& next : playlist) {
+      std::size_t done_before = 0;
+      {
+        std::scoped_lock lock(ctrl.mutex);
+        done_before = ctrl.all_done.size();
+      }
+      if (hint == Hint::Ready) {
+        engine.prepare_preset(preset(next));
+        ctrl.wait_done_count(done_before + 1U);
+        std::scoped_lock lock(ctrl.mutex);
+        REQUIRE(ctrl.all_done.back() == std::pair<std::string, bool>{next, true});
+      } else if (hint == Hint::Replaced) {
+        // Block the worker on kBassBorder, queue kTrail then `next`, then release.
+        // kTrail must be superseded before starting and `next` must become ready.
+        const std::size_t started_before = [&] {
+          std::scoped_lock lock(ctrl.mutex);
+          return ctrl.all_started.size();
+        }();
+        ctrl.arm_gate();
+        engine.prepare_preset(preset(kBassBorder));
+        ctrl.wait_started(kBassBorder);
+        engine.prepare_preset(preset(kTrail));
+        engine.prepare_preset(preset(next));
+        ctrl.open_gate();
+        ctrl.wait_done_count(done_before + 2U);
+        std::scoped_lock lock(ctrl.mutex);
+        REQUIRE(ctrl.all_done[done_before] == std::pair<std::string, bool>{kBassBorder, false});
+        REQUIRE(ctrl.all_done[done_before + 1U] == std::pair<std::string, bool>{next, true});
+        // kTrail was overwritten in the single pending slot and never started.
+        CHECK(ctrl.all_started.size() == started_before + 2U);
+      }
+      for (int frame = 0; frame < 4; ++frame, ++i) {
+        engine.submit_audio(
+            {std::span(clicks.samples).subspan(i * kSamplesPerFrame, kSamplesPerFrame), kRate, 2});
+        engine.render_frame(clock.advance(), fbo.target());
+        frames.push_back(fbo.read_pixels());
+      }
+      if (hint == Hint::Late) {
+        // Hold the worker in flight across load_preset(), proving load never waits.
+        ctrl.arm_gate();
+        engine.prepare_preset(preset(next));
+        ctrl.wait_started(next);
+        REQUIRE(engine.load_preset(preset(next), {0.1}));
+        ctrl.open_gate();
+        ctrl.wait_done_count(done_before + 1U);
+      } else {
+        REQUIRE(engine.load_preset(preset(next), {0.1}));
+      }
+    }
+    engine.render_frame(clock.advance(), fbo.target());
+    frames.push_back(fbo.read_pixels());
+    return frames;
+  };
+  const std::vector<ImageBuffer> plain = run(Hint::None);
+  for (const Hint hint : {Hint::Ready, Hint::Late, Hint::Replaced}) {
+    INFO("hint " << static_cast<int>(hint));
+    const std::vector<ImageBuffer> prepared = run(hint);
+    REQUIRE(prepared.size() == plain.size());
+    for (std::size_t i = 0; i < plain.size(); ++i) {
+      INFO("frame " << i);
+      REQUIRE(prepared[i].rgba == plain[i].rgba);
+    }
+  }
+}
+
+TEST_CASE("ProjectMEngine rejects prepared presets that cannot load", "[projectm][prepare]") {
+  require_gl();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  std::vector<std::string> errors;
+  std::mutex done_mutex;
+  std::condition_variable done_cv;
+  std::size_t done_count = 0;
+  ProjectMConfig config;
+  config.on_preset_error = [&errors](std::string_view path, std::string_view /*reason*/) {
+    errors.emplace_back(path);
+  };
+  config.on_prepare_done = [&](std::string_view /*path*/, bool /*ready*/) {
+    std::scoped_lock lock(done_mutex);
+    ++done_count;
+    done_cv.notify_all();
+  };
+  ProjectMEngine engine(std::move(config));
+  engine.prepare_preset(preset(kShaderGlow)); // Nothing exists yet that could prepare it.
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  // Missing file and directory are rejected without spawning worker work; README.md is a regular
+  // file that fails parsing on the worker and reports its error only when loaded.
+  const std::string readme = std::string(SPECTRAE_FIXTURES_DIR) + "/presets/README.md";
+  engine.prepare_preset(preset(readme));
+  {
+    std::unique_lock lock(done_mutex);
+    REQUIRE(done_cv.wait_for(lock, std::chrono::seconds(5), [&] { return done_count == 1U; }));
+  }
+  CHECK(errors.empty());
+  CHECK_FALSE(engine.load_preset(preset(readme), {}));
+  CHECK(errors == std::vector<std::string>{readme});
+  errors.clear();
+
+  for (const char* file : {"/presets/missing.milk", "/presets"}) {
+    const std::string path = std::string(SPECTRAE_FIXTURES_DIR) + file;
+    INFO(path);
+    engine.prepare_preset(preset(path));
+    CHECK(errors.empty());
+    CHECK_FALSE(engine.load_preset(preset(path), {}));
+    CHECK(errors == std::vector<std::string>{path});
+    errors.clear();
+  }
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+  engine.render_frame({1.0, 1.0 / 60.0, 60}, fbo.target());
+  CHECK_FALSE(fbo.read_pixels().is_all_black()); // The preset from before still plays.
+}
+
+TEST_CASE("ProjectMEngine teardown does not block on in-flight preparation",
+          "[projectm][prepare]") {
+  require_gl();
+  std::promise<void> started;
+  std::promise<void> release;
+  std::promise<bool> done;
+  std::shared_future<void> release_fut = release.get_future().share();
+
+  {
+    ProjectMConfig config;
+    config.on_prepare_start = [&](std::string_view /*path*/) {
+      started.set_value();
+      release_fut.wait();
+    };
+    config.on_prepare_done = [&](std::string_view /*path*/, bool ready) { done.set_value(ready); };
+    auto engine = std::make_unique<ProjectMEngine>(std::move(config));
+    REQUIRE(engine->load_preset(preset(kBassPulse), {}));
+    engine->prepare_preset(preset(kShaderGlow));
+    REQUIRE(started.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+
+    // Destroy the engine while the worker is still blocked on `release_fut`. If teardown waited
+    // for the worker, this would deadlock.
+    engine.reset();
+
+    // A replacement engine (e.g. after GL-context recovery) can load and render immediately.
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    ProjectMEngine recovered;
+    REQUIRE(recovered.load_preset(preset(kBassPulse), {}));
+    const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+    recovered.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+    recovered.render_frame({1.0 / 60.0, 1.0 / 60.0, 1}, fbo.target());
+    CHECK_FALSE(fbo.read_pixels().is_all_black());
+  }
+
+  release.set_value();
+  auto done_fut = done.get_future();
+  REQUIRE(done_fut.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+  CHECK_FALSE(done_fut.get()); // Discarded because the owning engine was destroyed.
+}
+
+TEST_CASE("ProjectMEngine discards stale prepared presets when the file changes",
+          "[projectm][prepare]") {
+  require_gl();
+  const ScopedTempFile temp_file("spectrae_edited_hint.milk");
+  const std::filesystem::path& temp = temp_file.path;
+
+  const auto copy_file = [](const std::string& from, const std::filesystem::path& to) {
+    std::ifstream in(from, std::ios::binary);
+    REQUIRE(in.good());
+    std::ofstream out(to, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.good());
+    out << in.rdbuf();
+  };
+
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  const auto render_single = [&](const std::string& path) {
+    OffscreenFramebuffer fbo(kWidth, kHeight);
+    ProjectMEngine engine;
+    REQUIRE(engine.load_preset(preset(path), {}));
+    engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+    engine.render_frame({1.0 / 60.0, 1.0 / 60.0, 1}, fbo.target());
+    return fbo.read_pixels();
+  };
+  const ImageBuffer expected_pulse = render_single(kBassPulse);
+  const ImageBuffer expected_glow = render_single(kShaderGlow);
+  REQUIRE(expected_pulse.rgba != expected_glow.rgba);
+
+  std::mutex done_mutex;
+  std::condition_variable done_cv;
+  std::size_t done_count = 0;
+  std::vector<std::string> errors;
+  ProjectMConfig config;
+  config.on_preset_error = [&](std::string_view p, std::string_view /*reason*/) {
+    errors.emplace_back(p);
+  };
+  config.on_prepare_done = [&](std::string_view /*p*/, bool /*ready*/) {
+    std::scoped_lock lock(done_mutex);
+    ++done_count;
+    done_cv.notify_all();
+  };
+  const auto wait_done = [&](std::size_t target) {
+    std::unique_lock lock(done_mutex);
+    REQUIRE(done_cv.wait_for(lock, std::chrono::seconds(5), [&] { return done_count >= target; }));
+  };
+
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  ProjectMEngine engine(std::move(config));
+  REQUIRE(engine.load_preset(preset(kTrail), {}));
+
+  // 1. Valid file prepared, then replaced with a different preset before loading.
+  copy_file(kBassPulse, temp);
+  engine.prepare_preset(preset(temp.string()));
+  wait_done(1U);
+  copy_file(kShaderGlow, temp);
+  REQUIRE(engine.load_preset(preset(temp.string()), {}));
+  engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+  engine.render_frame({1.0 / 60.0, 1.0 / 60.0, 1}, fbo.target());
+  CHECK(fbo.read_pixels().rgba == expected_glow.rgba);
+
+  // 2. Cached parse failure prepared, then replaced with a valid preset before loading.
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out << "not a valid preset\n";
+  }
+  engine.prepare_preset(preset(temp.string()));
+  wait_done(2U);
+  copy_file(kBassPulse, temp);
+  REQUIRE(engine.load_preset(preset(temp.string()), {}));
+  engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+  engine.render_frame({2.0 / 60.0, 1.0 / 60.0, 2}, fbo.target());
+  CHECK_FALSE(fbo.read_pixels().is_all_black());
+  CHECK(errors.empty());
+
+  // 3. Valid file prepared, then deleted before loading.
+  engine.prepare_preset(preset(temp.string()));
+  wait_done(3U);
+  std::filesystem::remove(temp);
+  CHECK_FALSE(engine.load_preset(preset(temp.string()), {}));
+  CHECK(errors == std::vector<std::string>{temp.string()});
+}
+
+TEST_CASE("ProjectMEngine coalesces unchanged hints and clears on empty hint",
+          "[projectm][prepare]") {
+  require_gl();
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::size_t started = 0;
+  std::size_t done = 0;
+  ProjectMConfig config;
+  config.on_prepare_start = [&](std::string_view /*p*/) {
+    std::scoped_lock lock(mutex);
+    ++started;
+  };
+  config.on_prepare_done = [&](std::string_view /*p*/, bool /*ready*/) {
+    std::scoped_lock lock(mutex);
+    ++done;
+    cv.notify_all();
+  };
+  const auto wait_done = [&](std::size_t target) {
+    std::unique_lock lock(mutex);
+    REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return done >= target; }));
+  };
+  const auto started_count = [&] {
+    std::scoped_lock lock(mutex);
+    return started;
+  };
+
+  ProjectMEngine engine(std::move(config));
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+
+  // First hint runs once.
+  engine.prepare_preset(preset(kShaderGlow));
+  wait_done(1U);
+  CHECK(started_count() == 1U);
+
+  // Repeating the same unchanged hint must keep the ready result and not restart work.
+  engine.prepare_preset(preset(kShaderGlow));
+  CHECK(started_count() == 1U);
+
+  // Clearing with an empty hint drops the ready result so a later hint prepares again.
+  engine.prepare_preset({});
+  engine.prepare_preset(preset(kShaderGlow));
+  wait_done(2U);
+  CHECK(started_count() == 2U);
+}
+
+TEST_CASE("ProjectMEngine contains exceptions thrown by on_preset_error", "[projectm][prepare]") {
+  require_gl();
+  OffscreenFramebuffer fbo(kWidth, kHeight);
+  int calls = 0;
+  ProjectMConfig config;
+  config.on_preset_error = [&calls](std::string_view /*path*/, std::string_view /*reason*/) {
+    ++calls;
+    throw std::runtime_error("diagnostic hook failed");
+  };
+  ProjectMEngine engine(std::move(config));
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/missing.milk"), {}));
+  CHECK_FALSE(engine.load_preset(preset(SPECTRAE_FIXTURES_DIR "/presets/README.md"), {}));
+  CHECK(calls == 2);
+  const core::WavData tone = core::generate_sine({kRate, 2, 0.5}, 110.0);
+  engine.submit_audio({std::span(tone.samples).first(kSamplesPerFrame), kRate, 2});
+  engine.render_frame({1.0 / 60.0, 1.0 / 60.0, 1}, fbo.target());
+  CHECK_FALSE(fbo.read_pixels().is_all_black());
+}
+
+#if !defined(_WIN32)
+TEST_CASE("ProjectMEngine rejects a FIFO without blocking", "[projectm][prepare]") {
+  require_gl();
+  const ScopedTempFile fifo_file("spectrae_test_preset.fifo");
+  const std::filesystem::path& fifo = fifo_file.path;
+  std::error_code ec;
+  std::filesystem::remove(fifo, ec);
+  REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+
+  std::vector<std::string> errors;
+  ProjectMConfig config;
+  config.on_preset_error = [&](std::string_view path, std::string_view /*reason*/) {
+    errors.emplace_back(path);
+  };
+  ProjectMEngine engine(std::move(config));
+  REQUIRE(engine.load_preset(preset(kBassPulse), {}));
+  // Neither preparing nor loading a writer-less FIFO may block.
+  engine.prepare_preset(preset(fifo.string()));
+  CHECK_FALSE(engine.load_preset(preset(fifo.string()), {}));
+  CHECK(errors == std::vector<std::string>{fifo.string()});
+}
+#endif
 
 TEST_CASE("ProjectMEngine reacts to a click track far more than to silence", "[projectm][react]") {
   const Run silence = render_run(core::generate_silence({kRate, 2, 1.0}));

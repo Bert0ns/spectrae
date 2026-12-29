@@ -65,6 +65,7 @@ set(BUILD_DOCS OFF)
 # Created before the -O2 below so Spectrae's own adapter code keeps Debug flags as configured.
 add_library(spectrae_adapter_engine_projectm STATIC
   src/frame_blender.cpp
+  src/preset_preparer.cpp
   src/projectm_engine.cpp
 )
 

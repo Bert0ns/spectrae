@@ -1,5 +1,49 @@
+diff --git a/src/api/include/projectM-4/core.h b/src/api/include/projectM-4/core.h
+index 59fc294..96cfd4d 100644
+--- a/src/api/include/projectM-4/core.h
++++ b/src/api/include/projectM-4/core.h
+@@ -71,6 +71,39 @@ PROJECTM_EXPORT void projectm_destroy(projectm_handle instance);
+ PROJECTM_EXPORT void projectm_load_preset_file(projectm_handle instance, const char* filename,
+                                                bool smooth_transition);
+ 
++/**
++ * @brief Reads a Milkdrop preset file and translates its enabled shaders to GLSL, which is the part
++ * of loading a preset that needs no OpenGL context.
++ *
++ * This function and projectm_destroy_prepared_preset() can be called on any thread once at least
++ * one projectm_create() call has initialized the static shader resources in this process, even
++ * after that instance is destroyed. They don't call rand().
++ *
++ * @param filename The path of a regular preset file. URLs and special files aren't supported.
++ * @return The prepared preset, also if the file fails to parse: the switch-failed callback fires
++ *         only when it is loaded (the HLSL parser may still write shader syntax diagnostics to
++ *         stdout during translation). NULL on null input or out of memory.
++ */
++PROJECTM_EXPORT projectm_prepared_preset_handle projectm_prepare_preset_file(const char* filename);
++
++/**
++ * @brief Does the same as projectm_load_preset_file() with a prepared preset, and gives the same result.
++ *
++ * @param instance The projectM instance handle.
++ * @param prepared The prepared preset. It isn't destroyed.
++ * @param smooth_transition If true, the new preset is smoothly blended over.
++ */
++PROJECTM_EXPORT void projectm_load_prepared_preset(projectm_handle instance,
++                                                   projectm_prepared_preset_handle prepared,
++                                                   bool smooth_transition);
++
++/**
++ * @brief Destroys a prepared preset. A preset loaded from it isn't affected.
++ *
++ * @param prepared The prepared preset, or NULL.
++ */
++PROJECTM_EXPORT void projectm_destroy_prepared_preset(projectm_prepared_preset_handle prepared);
++
+ /**
+  * @brief Loads a preset from the data pointer.
+  *
 diff --git a/src/api/include/projectM-4/parameters.h b/src/api/include/projectM-4/parameters.h
-index 2d9c70c89..0a4717b08 100644
+index 2d9c70c..0a4717b 100644
 --- a/src/api/include/projectM-4/parameters.h
 +++ b/src/api/include/projectM-4/parameters.h
 @@ -187,6 +187,32 @@ PROJECTM_EXPORT void projectm_get_mesh_size(projectm_handle instance, size_t* wi
@@ -36,7 +80,7 @@ index 2d9c70c89..0a4717b08 100644
   * @brief Returns the current/average frames per second.
   *
 diff --git a/src/api/include/projectM-4/render_opengl.h b/src/api/include/projectM-4/render_opengl.h
-index 0a061f765..4b8fb8e57 100644
+index 0a061f7..4b8fb8e 100644
 --- a/src/api/include/projectM-4/render_opengl.h
 +++ b/src/api/include/projectM-4/render_opengl.h
 @@ -41,6 +41,21 @@ extern "C" {
@@ -61,8 +105,22 @@ index 0a061f765..4b8fb8e57 100644
  #ifdef __cplusplus
  } // extern "C"
  #endif
+diff --git a/src/api/include/projectM-4/types.h b/src/api/include/projectM-4/types.h
+index 0c5b431..6f02594 100644
+--- a/src/api/include/projectM-4/types.h
++++ b/src/api/include/projectM-4/types.h
+@@ -38,6 +38,9 @@ extern "C" {
+ struct projectm;                          //!< Opaque projectM instance type.
+ typedef struct projectm* projectm_handle; //!< A pointer to the opaque projectM instance.
+ 
++struct projectm_prepared_preset;                                          //!< Opaque type of a preset file read ahead of time.
++typedef struct projectm_prepared_preset* projectm_prepared_preset_handle; //!< A pointer to a preset file read ahead of time.
++
+ /**
+  * For specifying audio data format.
+  */
 diff --git a/src/libprojectM/Audio/PCM.cpp b/src/libprojectM/Audio/PCM.cpp
-index 56a7cc65d..14a1c283f 100755
+index 56a7cc6..14a1c28 100755
 --- a/src/libprojectM/Audio/PCM.cpp
 +++ b/src/libprojectM/Audio/PCM.cpp
 @@ -1,5 +1,7 @@
@@ -100,7 +158,7 @@ index 56a7cc65d..14a1c283f 100755
  {
      std::vector<float> waveformSamples(AudioBufferSamples);
 diff --git a/src/libprojectM/Audio/PCM.hpp b/src/libprojectM/Audio/PCM.hpp
-index 602e2490f..3e51e6515 100755
+index 602e249..3e51e65 100755
 --- a/src/libprojectM/Audio/PCM.hpp
 +++ b/src/libprojectM/Audio/PCM.hpp
 @@ -72,6 +72,13 @@ public:
@@ -127,7 +185,7 @@ index 602e2490f..3e51e6515 100755
  
  } // namespace Audio
 diff --git a/src/libprojectM/MilkdropPreset/BlurTexture.cpp b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
-index daa1033d2..453aa5c8c 100644
+index daa1033..453aa5c 100644
 --- a/src/libprojectM/MilkdropPreset/BlurTexture.cpp
 +++ b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
 @@ -106,6 +106,13 @@ void BlurTexture::Update(const Renderer::Texture& sourceTexture, const PerFrameC
@@ -157,11 +215,132 @@ index daa1033d2..453aa5c8c 100644
      m_blurFramebuffer.Bind(0);
  
      glBlendFunc(GL_ONE, GL_ZERO);
+diff --git a/src/libprojectM/MilkdropPreset/CMakeLists.txt b/src/libprojectM/MilkdropPreset/CMakeLists.txt
+index 8dfb147..ea3ecab 100644
+--- a/src/libprojectM/MilkdropPreset/CMakeLists.txt
++++ b/src/libprojectM/MilkdropPreset/CMakeLists.txt
+@@ -75,6 +75,8 @@ add_library(MilkdropPreset OBJECT
+         PerPixelContext.hpp
+         PerPixelMesh.cpp
+         PerPixelMesh.hpp
++        PreparedPreset.cpp
++        PreparedPreset.hpp
+         PresetFileParser.cpp
+         PresetFileParser.hpp
+         PresetState.cpp
+diff --git a/src/libprojectM/MilkdropPreset/Factory.cpp b/src/libprojectM/MilkdropPreset/Factory.cpp
+index 35e1635..73750e6 100644
+--- a/src/libprojectM/MilkdropPreset/Factory.cpp
++++ b/src/libprojectM/MilkdropPreset/Factory.cpp
+@@ -30,5 +30,10 @@ std::unique_ptr<Preset> Factory::LoadPresetFromStream(std::istream& data)
+     return std::make_unique<MilkdropPreset>(data);
+ }
+ 
++std::unique_ptr<Preset> Factory::LoadPreparedPreset(PreparedPreset& prepared)
++{
++    return std::make_unique<MilkdropPreset>(prepared);
++}
++
+ } // namespace MilkdropPreset
+ } // namespace libprojectM
+diff --git a/src/libprojectM/MilkdropPreset/Factory.hpp b/src/libprojectM/MilkdropPreset/Factory.hpp
+index 6e10589..38b2066 100644
+--- a/src/libprojectM/MilkdropPreset/Factory.hpp
++++ b/src/libprojectM/MilkdropPreset/Factory.hpp
+@@ -19,6 +19,8 @@
+ namespace libprojectM {
+ namespace MilkdropPreset {
+ 
++class PreparedPreset;
++
+ class Factory : public PresetFactory
+ {
+ 
+@@ -27,6 +29,8 @@ public:
+ 
+     std::unique_ptr<Preset> LoadPresetFromStream(std::istream& data) override;
+ 
++    static std::unique_ptr<Preset> LoadPreparedPreset(PreparedPreset& prepared);
++
+     std::string supportedExtensions() const override
+     {
+         return ".milk .prjm";
+diff --git a/src/libprojectM/MilkdropPreset/FinalComposite.cpp b/src/libprojectM/MilkdropPreset/FinalComposite.cpp
+index 549c950..80cee87 100644
+--- a/src/libprojectM/MilkdropPreset/FinalComposite.cpp
++++ b/src/libprojectM/MilkdropPreset/FinalComposite.cpp
+@@ -38,7 +38,7 @@ void FinalComposite::InitVertexAttrib()
+     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(int) * m_indices.size(), m_indices.data(), GL_STREAM_DRAW);
+ }
+ 
+-void FinalComposite::LoadCompositeShader(const PresetState& presetState)
++void FinalComposite::LoadCompositeShader(const PresetState& presetState, const MilkdropShaderCode* prepared)
+ {
+     if (presetState.compositeShaderVersion > 0)
+     {
+@@ -47,7 +47,7 @@ void FinalComposite::LoadCompositeShader(const PresetState& presetState)
+         {
+             try
+             {
+-                m_compositeShader->LoadCode(presetState.compositeShader);
++                m_compositeShader->LoadCode(presetState.compositeShader, prepared);
+ #ifdef MILKDROP_PRESET_DEBUG
+                 std::cerr << "[Composite Shader] Loaded composite shader code." << std::endl;
+ #endif
+diff --git a/src/libprojectM/MilkdropPreset/FinalComposite.hpp b/src/libprojectM/MilkdropPreset/FinalComposite.hpp
+index b9cf50b..77b7989 100644
+--- a/src/libprojectM/MilkdropPreset/FinalComposite.hpp
++++ b/src/libprojectM/MilkdropPreset/FinalComposite.hpp
+@@ -25,8 +25,9 @@ public:
+     /**
+      * @brief Loads the composite shader, if the preset uses one.
+      * @param presetState The preset state to retrieve the shader from.
++     * @param prepared The same shader if it was translated ahead of time, or null.
+      */
+-    void LoadCompositeShader(const PresetState& presetState);
++    void LoadCompositeShader(const PresetState& presetState, const MilkdropShaderCode* prepared);
+ 
+     /**
+      * @brief Loads the required textures and compiles the composite shader.
 diff --git a/src/libprojectM/MilkdropPreset/MilkdropPreset.cpp b/src/libprojectM/MilkdropPreset/MilkdropPreset.cpp
-index e311cf0bb..9fdcd962d 100755
+index e311cf0..f592def 100755
 --- a/src/libprojectM/MilkdropPreset/MilkdropPreset.cpp
 +++ b/src/libprojectM/MilkdropPreset/MilkdropPreset.cpp
-@@ -145,6 +145,14 @@ void MilkdropPreset::RenderFrame(const libprojectM::Audio::FrameAudioData& audio
+@@ -23,6 +23,7 @@
+ 
+ #include "Factory.hpp"
+ #include "MilkdropPresetExceptions.hpp"
++#include "PreparedPreset.hpp"
+ #include "PresetFileParser.hpp"
+ 
+ #ifdef MILKDROP_PRESET_DEBUG
+@@ -55,6 +56,25 @@ MilkdropPreset::MilkdropPreset(std::istream& presetData)
+     Load(presetData);
+ }
+ 
++MilkdropPreset::MilkdropPreset(PreparedPreset& prepared)
++    : m_absoluteFilePath(prepared.filename)
++    , m_perFrameContext(m_state.globalMemory, &m_state.globalRegisters)
++    , m_perPixelContext(m_state.globalMemory, &m_state.globalRegisters)
++    , m_motionVectors(m_state)
++    , m_waveform(m_state)
++    , m_darkenCenter(m_state)
++    , m_border(m_state)
++{
++    SetFilename(ParseFilename(prepared.filename));
++
++    if (!prepared.parsed)
++    {
++        throw MilkdropPresetLoadException("Could not parse preset file \"" + prepared.filename + "\"");
++    }
++
++    InitializePreset(prepared.file, &prepared);
++}
++
+ void MilkdropPreset::Initialize(const Renderer::RenderContext& renderContext)
+ {
+     assert(renderContext.textureManager);
+@@ -145,6 +165,14 @@ void MilkdropPreset::RenderFrame(const libprojectM::Audio::FrameAudioData& audio
  
      // Todo: Song title anim would go here
  
@@ -176,8 +355,775 @@ index e311cf0bb..9fdcd962d 100755
      // y-flip the image for final compositing again
      m_flipTexture.Draw(m_framebuffer.GetColorAttachmentTexture(m_currentFrameBuffer, 0), nullptr, true, false);
      m_state.mainTexture = m_flipTexture.Texture();
+@@ -237,7 +265,7 @@ void MilkdropPreset::Load(std::istream& stream)
+     InitializePreset(parser);
+ }
+ 
+-void MilkdropPreset::InitializePreset(PresetFileParser& parsedFile)
++void MilkdropPreset::InitializePreset(PresetFileParser& parsedFile, const PreparedPreset* prepared)
+ {
+     // Create the offscreen rendering surfaces.
+     m_motionVectorUVMap = std::make_shared<Renderer::TextureAttachment>(GL_RG16F, GL_RG, GL_FLOAT, 0, 0);
+@@ -270,7 +298,7 @@ void MilkdropPreset::InitializePreset(PresetFileParser& parsedFile)
+     }
+ 
+     // Preload shaders
+-    LoadShaderCode();
++    LoadShaderCode(prepared);
+ }
+ 
+ void MilkdropPreset::CompileCodeAndRunInitExpressions()
+@@ -296,10 +324,10 @@ void MilkdropPreset::CompileCodeAndRunInitExpressions()
+     }
+ }
+ 
+-void MilkdropPreset::LoadShaderCode()
++void MilkdropPreset::LoadShaderCode(const PreparedPreset* prepared)
+ {
+-    m_perPixelMesh.LoadWarpShader(m_state);
+-    m_finalComposite.LoadCompositeShader(m_state);
++    m_perPixelMesh.LoadWarpShader(m_state, prepared != nullptr ? prepared->warpShader.get() : nullptr);
++    m_finalComposite.LoadCompositeShader(m_state, prepared != nullptr ? prepared->compositeShader.get() : nullptr);
+ }
+ 
+ auto MilkdropPreset::ParseFilename(const std::string& filename) -> std::string
+diff --git a/src/libprojectM/MilkdropPreset/MilkdropPreset.hpp b/src/libprojectM/MilkdropPreset/MilkdropPreset.hpp
+index cd55339..5d10016 100644
+--- a/src/libprojectM/MilkdropPreset/MilkdropPreset.hpp
++++ b/src/libprojectM/MilkdropPreset/MilkdropPreset.hpp
+@@ -48,6 +48,7 @@ namespace libprojectM {
+ namespace MilkdropPreset {
+ 
+ class Factory;
++class PreparedPreset;
+ class PresetFileParser;
+ 
+ class MilkdropPreset : public ::libprojectM::Preset
+@@ -68,6 +69,12 @@ public:
+      */
+     MilkdropPreset(std::istream& presetData);
+ 
++    /**
++     * @brief Loads a MilkdropPreset from a file that was read ahead of time.
++     * @param prepared The contents of the file.
++     */
++    explicit MilkdropPreset(PreparedPreset& prepared);
++
+     /**
+      * @brief Initializes the preset with rendering-related data.
+      * @param renderContext The initial render context.
+@@ -93,14 +100,15 @@ private:
+ 
+     void Load(std::istream& stream);
+ 
+-    void InitializePreset(PresetFileParser& parsedFile);
++    void InitializePreset(PresetFileParser& parsedFile, const PreparedPreset* prepared = nullptr);
+ 
+     void CompileCodeAndRunInitExpressions();
+ 
+     /**
+-     * @brief Compiles the warp and composite shaders.
++     * @brief Loads the warp and composite shaders.
++     * @param prepared Holds the shaders if they were translated ahead of time, or null.
+      */
+-    void LoadShaderCode();
++    void LoadShaderCode(const PreparedPreset* prepared);
+ 
+     auto ParseFilename(const std::string& filename) -> std::string;
+ 
+diff --git a/src/libprojectM/MilkdropPreset/MilkdropShader.cpp b/src/libprojectM/MilkdropPreset/MilkdropShader.cpp
+index fa769d5..fc549b8 100644
+--- a/src/libprojectM/MilkdropPreset/MilkdropShader.cpp
++++ b/src/libprojectM/MilkdropPreset/MilkdropShader.cpp
+@@ -23,8 +23,13 @@ using libprojectM::MilkdropPreset::MilkdropStaticShaders;
+ 
+ static auto floatRand = []() { return static_cast<float>(rand() % 7381) / 7380.0f; };
+ 
+-MilkdropShader::MilkdropShader(ShaderType type)
++MilkdropShaderCode::MilkdropShaderCode(ShaderType type)
+     : m_type(type)
++{
++}
++
++MilkdropShader::MilkdropShader(ShaderType type)
++    : MilkdropShaderCode(type)
+     , m_randValues({floatRand(), floatRand(), floatRand(), floatRand()})
+ {
+     unsigned int index = 0;
+@@ -48,8 +53,14 @@ MilkdropShader::MilkdropShader(ShaderType type)
+     } while (index < sizeof(m_randTranslation) / sizeof(m_randTranslation[0]));
+ }
+ 
+-void MilkdropShader::LoadCode(const std::string& presetShaderCode)
++void MilkdropShaderCode::LoadCode(const std::string& presetShaderCode, const MilkdropShaderCode* prepared)
+ {
++    if (prepared != nullptr && prepared->m_type == m_type && prepared->m_fragmentShaderCode == presetShaderCode)
++    {
++        *this = *prepared;
++        return;
++    }
++
+     m_fragmentShaderCode = presetShaderCode;
+     m_preprocessedCode = m_fragmentShaderCode;
+ 
+@@ -141,7 +152,7 @@ void MilkdropShader::LoadTexturesAndCompile(PresetState& presetState)
+     }
+ 
+     // Now that we have the textures, transpile the code.
+-    TranspileHLSLShader(presetState, m_preprocessedCode);
++    TranspileHLSLShader(presetState);
+ 
+     // Update blur texture level if shader was compiled successfully.
+     presetState.blurTexture.SetRequiredBlurLevel(m_maxBlurLevelRequired);
+@@ -329,7 +340,7 @@ auto MilkdropShader::Shader() -> Renderer::Shader&
+     return m_shader;
+ }
+ 
+-void MilkdropShader::PreprocessPresetShader(std::string& program)
++void MilkdropShaderCode::PreprocessPresetShader(std::string& program)
+ {
+ 
+     if (program.length() <= 0)
+@@ -501,7 +512,7 @@ void PS(float4 _vDiffuse : COLOR,
+     program = fullSource;
+ }
+ 
+-void MilkdropShader::GetReferencedSamplers(const std::string& program)
++void MilkdropShaderCode::GetReferencedSamplers(const std::string& program)
+ {
+     // Look up samplers referenced in the shader program
+     m_samplerNames.clear();
+@@ -593,8 +604,98 @@ void MilkdropShader::GetReferencedSamplers(const std::string& program)
+     }
+ }
+ 
+-void MilkdropShader::TranspileHLSLShader(const PresetState& presetState, std::string& program)
++void MilkdropShader::TranspileHLSLShader(const PresetState& presetState)
++{
++    // Collect unique samplers and texsize uniforms
++    std::set<std::string> samplerDeclarations;
++    std::set<std::string> texSizeDeclarations;
++    for (const auto& desc : m_mainTextureDescriptors)
++    {
++        samplerDeclarations.insert(desc.SamplerDeclaration());
++        texSizeDeclarations.insert(desc.TexSizeDeclaration());
++    }
++    for (const auto& desc : presetState.blurTexture.GetDescriptorsForBlurLevel(m_maxBlurLevelRequired))
++    {
++        samplerDeclarations.insert(desc.SamplerDeclaration());
++        // No texsize_blur1 etc.
++    }
++    for (const auto& desc : m_textureSamplerDescriptors)
++    {
++        samplerDeclarations.insert(desc.SamplerDeclaration());
++        texSizeDeclarations.insert(desc.TexSizeDeclaration());
++    }
++
++    auto const glslCode = Translate(JoinDeclarations(samplerDeclarations, texSizeDeclarations));
++
++    // Now we have GLSL source for the preset shader program (hopefully it's valid!)
++    // Compile the preset shader fragment shader with the standard vertex shader and cross our fingers.
++    if (m_type == ShaderType::WarpShader)
++    {
++        m_shader.CompileProgram(MilkdropStaticShaders::Get()->GetPresetWarpVertexShader(), glslCode);
++    }
++    else
++    {
++        m_shader.CompileProgram(MilkdropStaticShaders::Get()->GetPresetCompVertexShader(), glslCode);
++    }
++}
++
++void MilkdropShaderCode::TranslateAhead()
++{
++    std::set<std::string> samplerDeclarations;
++    std::set<std::string> texSizeDeclarations;
++    auto maxBlurLevel = m_maxBlurLevelRequired;
++    for (const auto& name : m_samplerNames)
++    {
++        GLint wrapMode{};
++        GLint filterMode{};
++        std::string textureName;
++        Renderer::TextureManager::ExtractTextureSettings(name, wrapMode, filterMode, textureName);
++
++        std::string const lowerCaseName = Utils::ToLower(textureName);
++        if (lowerCaseName == "blur1" || lowerCaseName == "blur2" || lowerCaseName == "blur3")
++        {
++            maxBlurLevel = std::max(maxBlurLevel, static_cast<BlurTexture::BlurLevel>(lowerCaseName.back() - '0'));
++            continue;
++        }
++
++        // Only the two noise volumes are 3D. A wrong guess, for example about a random texture, only
++        // costs the time saved: Translate() compares the declarations.
++        bool const isVolume = textureName == "noisevol_lq" || textureName == "noisevol_hq";
++        samplerDeclarations.insert(Renderer::TextureSamplerDescriptor::SamplerDeclaration(name, isVolume ? GL_TEXTURE_3D : GL_TEXTURE_2D));
++        texSizeDeclarations.insert(Renderer::TextureSamplerDescriptor::TexSizeDeclaration(lowerCaseName == "main" ? lowerCaseName : textureName));
++    }
++    for (int level = 1; level <= static_cast<int>(maxBlurLevel); level++)
++    {
++        samplerDeclarations.insert(Renderer::TextureSamplerDescriptor::SamplerDeclaration("blur" + std::to_string(level), GL_TEXTURE_2D));
++    }
++
++    m_guessedDeclarations = JoinDeclarations(samplerDeclarations, texSizeDeclarations);
++    m_translatedCode = Translate(m_guessedDeclarations);
++}
++
++auto MilkdropShaderCode::JoinDeclarations(const std::set<std::string>& samplers, const std::set<std::string>& texSizes) -> std::string
+ {
++    std::string declarations;
++    for (const auto& texSizeDeclaration : texSizes)
++    {
++        declarations.insert(0, texSizeDeclaration);
++    }
++    for (const auto& samplerDeclaration : samplers)
++    {
++        declarations.insert(0, samplerDeclaration);
++    }
++    return declarations;
++}
++
++auto MilkdropShaderCode::Translate(const std::string& declarations) const -> std::string
++{
++    if (!m_translatedCode.empty() && declarations == m_guessedDeclarations)
++    {
++        return m_translatedCode;
++    }
++
++    const auto& program = m_preprocessedCode;
++
+     std::string shaderTypeString = "composite";
+     if (m_type == ShaderType::WarpShader)
+     {
+@@ -631,34 +732,8 @@ void MilkdropShader::TranspileHLSLShader(const PresetState& presetState, std::st
+         sourcePreprocessed.replace(matches.position(), matches.length(), "");
+     }
+ 
+-    // Collect unique samplers and texsize uniforms
+-    std::set<std::string> samplerDeclarations;
+-    std::set<std::string> texSizeDeclarations;
+-    for (const auto& desc : m_mainTextureDescriptors)
+-    {
+-        samplerDeclarations.insert(desc.SamplerDeclaration());
+-        texSizeDeclarations.insert(desc.TexSizeDeclaration());
+-    }
+-    for (const auto& desc : presetState.blurTexture.GetDescriptorsForBlurLevel(m_maxBlurLevelRequired))
+-    {
+-        samplerDeclarations.insert(desc.SamplerDeclaration());
+-        // No texsize_blur1 etc.
+-    }
+-    for (const auto& desc : m_textureSamplerDescriptors)
+-    {
+-        samplerDeclarations.insert(desc.SamplerDeclaration());
+-        texSizeDeclarations.insert(desc.TexSizeDeclaration());
+-    }
+-
+-    // Now insert them on top.
+-    for (const auto& texSizeDeclaration : texSizeDeclarations)
+-    {
+-        sourcePreprocessed.insert(0, texSizeDeclaration);
+-    }
+-    for (const auto& samplerDeclaration : samplerDeclarations)
+-    {
+-        sourcePreprocessed.insert(0, samplerDeclaration);
+-    }
++    // Now insert the samplers and texsize uniforms on top.
++    sourcePreprocessed.insert(0, declarations);
+ 
+     // Transpile from HLSL (aka preset shader aka DirectX shader) to GLSL (aka OpenGL shader lang)
+     // First, parse HLSL into a tree
+@@ -675,19 +750,10 @@ void MilkdropShader::TranspileHLSLShader(const PresetState& presetState, std::st
+         throw Renderer::ShaderException("Error translating HLSL " + shaderTypeString + " shader: GLSL generating failed.\nSource:\n" + sourcePreprocessed);
+     }
+ 
+-    // Now we have GLSL source for the preset shader program (hopefully it's valid!)
+-    // Compile the preset shader fragment shader with the standard vertex shader and cross our fingers.
+-    if (m_type == ShaderType::WarpShader)
+-    {
+-        m_shader.CompileProgram(MilkdropStaticShaders::Get()->GetPresetWarpVertexShader(), generator.GetResult());
+-    }
+-    else
+-    {
+-        m_shader.CompileProgram(MilkdropStaticShaders::Get()->GetPresetCompVertexShader(), generator.GetResult());
+-    }
++    return generator.GetResult();
+ }
+ 
+-void MilkdropShader::UpdateMaxBlurLevel(BlurTexture::BlurLevel requestedLevel)
++void MilkdropShaderCode::UpdateMaxBlurLevel(BlurTexture::BlurLevel requestedLevel)
+ {
+     if (m_maxBlurLevelRequired >= requestedLevel)
+     {
+diff --git a/src/libprojectM/MilkdropPreset/MilkdropShader.hpp b/src/libprojectM/MilkdropPreset/MilkdropShader.hpp
+index 4f8165d..611b892 100644
+--- a/src/libprojectM/MilkdropPreset/MilkdropShader.hpp
++++ b/src/libprojectM/MilkdropPreset/MilkdropShader.hpp
+@@ -22,10 +22,11 @@ class PerFrameContext;
+ class PresetState;
+ 
+ /**
+- * @brief Holds a warp or composite shader of Milkdrop presets.
+- * Also does the required shader translation from HLSL to GLSL using hlslparser.
++ * @brief The code of a warp or composite shader and its translation from HLSL to GLSL using hlslparser.
++ *
++ * Uses neither OpenGL nor rand(), so it can run on any thread while a projectM instance exists.
+  */
+-class MilkdropShader
++class MilkdropShaderCode
+ {
+ public:
+     enum class ShaderType
+@@ -38,34 +39,43 @@ public:
+      * constructor.
+      * @param type The preset shader type.
+      */
+-    explicit MilkdropShader(ShaderType type);
++    explicit MilkdropShaderCode(ShaderType type);
+ 
+     /**
+-     * @brief Translates and compiles the shader code.
++     * @brief Prepares the shader code for translation.
+      * @param presetShaderCode The preset shader code.
++     * @param prepared If this holds the same code, it is copied together with its translation.
+      */
+-    void LoadCode(const std::string& presetShaderCode);
++    void LoadCode(const std::string& presetShaderCode, const MilkdropShaderCode* prepared = nullptr);
+ 
+     /**
+-     * @brief Loads the required texture references into the shader.
+-     * Binds the underlying shader program.
+-     * @param presetState The preset state to pull the values and textures from.
++     * @brief Translates the loaded code before its textures are known, guessing how they are declared.
+      */
+-    void LoadTexturesAndCompile(PresetState& presetState);
++    void TranslateAhead();
+ 
++protected:
+     /**
+-     * @brief Loads all required shader variables into the uniforms.
+-     * Binds the underlying shader program.
+-     * @param presetState The preset state to pull the values from.
+-     * @param perFrameContext The per-frame context with dynamically calculated values.
++     * @brief Joins sampler and texture size declarations into the code that goes on top of a shader.
+      */
+-    void LoadVariables(const PresetState& presetState, const PerFrameContext& perFrameContext);
++    static auto JoinDeclarations(const std::set<std::string>& samplers, const std::set<std::string>& texSizes) -> std::string;
+ 
+     /**
+-     * @brief Returns the contained shader.
+-     * @return The shader program wrapper.
++     * @brief Translates the HLSL shader into GLSL.
++     * @param declarations The declarations of all samplers and texture sizes.
++     * @return The GLSL code, taken from TranslateAhead() if that guessed the same declarations.
+      */
+-    auto Shader() -> Renderer::Shader&;
++    auto Translate(const std::string& declarations) const -> std::string;
++
++    /**
++     * @brief Updates the requested blur level if higher than before.
++     * Also adds the required samplers.
++     * @param requestedLevel The requested blur level.
++     */
++    void UpdateMaxBlurLevel(BlurTexture::BlurLevel requestedLevel);
++
++    ShaderType m_type{ShaderType::WarpShader};                                   //!< Type of this shader.
++    std::set<std::string> m_samplerNames;                                        //!< All sampler names referenced in the shader code.
++    BlurTexture::BlurLevel m_maxBlurLevelRequired{BlurTexture::BlurLevel::None}; //!< Max blur level of main texture required by this shader.
+ 
+ private:
+     /**
+@@ -80,28 +90,54 @@ private:
+      */
+     void GetReferencedSamplers(const std::string& program);
+ 
++    std::string m_fragmentShaderCode;  //!< The original preset fragment shader code.
++    std::string m_preprocessedCode;    //!< The preprocessed preset shader code.
++    std::string m_guessedDeclarations; //!< The declarations m_translatedCode was made with.
++    std::string m_translatedCode;      //!< The GLSL code made by TranslateAhead(), or empty.
++};
++
++/**
++ * @brief Holds a warp or composite shader of Milkdrop presets.
++ */
++class MilkdropShader : public MilkdropShaderCode
++{
++public:
++    /**
++     * constructor.
++     * @param type The preset shader type.
++     */
++    explicit MilkdropShader(ShaderType type);
++
+     /**
+-     * @brief Translates the HLSL shader into GLSL.
+-     * @param presetState The preset state to pull the blur textures from.
+-     * @param program The shader to transpile.
++     * @brief Loads the required texture references into the shader.
++     * Binds the underlying shader program.
++     * @param presetState The preset state to pull the values and textures from.
+      */
+-    void TranspileHLSLShader(const PresetState& presetState, std::string& program);
++    void LoadTexturesAndCompile(PresetState& presetState);
+ 
+     /**
+-     * @brief Updates the requested blur level if higher than before.
+-     * Also adds the required samplers.
+-     * @param requestedLevel The requested blur level.
++     * @brief Loads all required shader variables into the uniforms.
++     * Binds the underlying shader program.
++     * @param presetState The preset state to pull the values from.
++     * @param perFrameContext The per-frame context with dynamically calculated values.
+      */
+-    void UpdateMaxBlurLevel(BlurTexture::BlurLevel requestedLevel);
++    void LoadVariables(const PresetState& presetState, const PerFrameContext& perFrameContext);
++
++    /**
++     * @brief Returns the contained shader.
++     * @return The shader program wrapper.
++     */
++    auto Shader() -> Renderer::Shader&;
+ 
+-    ShaderType m_type{ShaderType::WarpShader}; //!< Type of this shader.
+-    std::string m_fragmentShaderCode;          //!< The original preset fragment shader code.
+-    std::string m_preprocessedCode;            //!< The preprocessed preset shader code.
++private:
++    /**
++     * @brief Translates the HLSL shader into GLSL and compiles it.
++     * @param presetState The preset state to pull the blur textures from.
++     */
++    void TranspileHLSLShader(const PresetState& presetState);
+ 
+-    std::set<std::string> m_samplerNames;                                        //!< All sampler names referenced in the shader code.
+     std::vector<Renderer::TextureSamplerDescriptor> m_mainTextureDescriptors;              //!< Descriptors for all main texture references.
+     std::vector<Renderer::TextureSamplerDescriptor> m_textureSamplerDescriptors;           //!< Descriptors of all referenced samplers in the shader code.
+-    BlurTexture::BlurLevel m_maxBlurLevelRequired{BlurTexture::BlurLevel::None}; //!< Max blur level of main texture required by this shader.
+ 
+     std::array<float, 4> m_randValues{};               //!< Random values which don't change every frame.
+     std::array<glm::vec3, 20> m_randTranslation{};     //!< Random translation vectors which don't change every frame.
+diff --git a/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp b/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
+index d1f0314..6656b5e 100644
+--- a/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
++++ b/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
+@@ -60,7 +60,7 @@ void PerPixelMesh::InitVertexAttrib()
+     glBindBuffer(GL_ARRAY_BUFFER, 0);
+ }
+ 
+-void PerPixelMesh::LoadWarpShader(const PresetState& presetState)
++void PerPixelMesh::LoadWarpShader(const PresetState& presetState, const MilkdropShaderCode* prepared)
+ {
+     // Compile warp shader if preset specifies one.
+     if (presetState.warpShaderVersion > 0)
+@@ -70,7 +70,7 @@ void PerPixelMesh::LoadWarpShader(const PresetState& presetState)
+             try
+             {
+                 m_warpShader = std::make_unique<MilkdropShader>(MilkdropShader::ShaderType::WarpShader);
+-                m_warpShader->LoadCode(presetState.warpShader);
++                m_warpShader->LoadCode(presetState.warpShader, prepared);
+ #ifdef MILKDROP_PRESET_DEBUG
+                 std::cerr << "[Warp Shader] Loaded preset warp shader code." << std::endl;
+ #endif
+diff --git a/src/libprojectM/MilkdropPreset/PerPixelMesh.hpp b/src/libprojectM/MilkdropPreset/PerPixelMesh.hpp
+index 6dcef42..2845a18 100644
+--- a/src/libprojectM/MilkdropPreset/PerPixelMesh.hpp
++++ b/src/libprojectM/MilkdropPreset/PerPixelMesh.hpp
+@@ -13,6 +13,7 @@ class PresetState;
+ class PerFrameContext;
+ class PerPixelContext;
+ class MilkdropShader;
++class MilkdropShaderCode;
+ 
+ /**
+  * @brief The "per-pixel" transformation mesh.
+@@ -37,8 +38,9 @@ public:
+     /**
+      * @brief Loads the warp shader, if the preset uses one.
+      * @param presetState The preset state to retrieve the shader from.
++     * @param prepared The same shader if it was translated ahead of time, or null.
+      */
+-    void LoadWarpShader(const PresetState& presetState);
++    void LoadWarpShader(const PresetState& presetState, const MilkdropShaderCode* prepared);
+ 
+     /**
+      * @brief Loads the required textures and compiles the warp shader.
+diff --git a/src/libprojectM/MilkdropPreset/PreparedPreset.cpp b/src/libprojectM/MilkdropPreset/PreparedPreset.cpp
+new file mode 100644
+index 0000000..3709e93
+--- /dev/null
++++ b/src/libprojectM/MilkdropPreset/PreparedPreset.cpp
+@@ -0,0 +1,54 @@
++#include "PreparedPreset.hpp"
++
++#include "PresetState.hpp"
++
++#include <utility>
++
++namespace libprojectM {
++namespace MilkdropPreset {
++
++namespace {
++
++auto TranslateAhead(MilkdropShaderCode::ShaderType type, const std::string& code) -> std::unique_ptr<MilkdropShaderCode>
++{
++    if (code.empty())
++    {
++        return {};
++    }
++
++    try
++    {
++        auto shader = std::make_unique<MilkdropShaderCode>(type);
++        shader->LoadCode(code);
++        shader->TranslateAhead();
++        return shader;
++    }
++    catch (const Renderer::ShaderException&)
++    {
++        // Loading the preset runs into the same error and handles it.
++        return {};
++    }
++}
++
++} // namespace
++
++PreparedPreset::PreparedPreset(std::string presetFilename)
++    : filename(std::move(presetFilename))
++    , parsed(file.Read(filename))
++{
++    if (parsed)
++    {
++        const auto versions = PresetState::ParseShaderVersions(file);
++        if (versions.warp > 0)
++        {
++            warpShader = TranslateAhead(MilkdropShaderCode::ShaderType::WarpShader, file.GetCode("warp_"));
++        }
++        if (versions.composite > 0)
++        {
++            compositeShader = TranslateAhead(MilkdropShaderCode::ShaderType::CompositeShader, file.GetCode("comp_"));
++        }
++    }
++}
++
++} // namespace MilkdropPreset
++} // namespace libprojectM
+diff --git a/src/libprojectM/MilkdropPreset/PreparedPreset.hpp b/src/libprojectM/MilkdropPreset/PreparedPreset.hpp
+new file mode 100644
+index 0000000..5bc0c31
+--- /dev/null
++++ b/src/libprojectM/MilkdropPreset/PreparedPreset.hpp
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include "MilkdropShader.hpp"
++#include "PresetFileParser.hpp"
++
++#include <memory>
++#include <string>
++
++namespace libprojectM {
++namespace MilkdropPreset {
++
++/**
++ * @brief A preset file that was read ahead of time, with its enabled shaders already translated to GLSL.
++ *
++ * Uses neither OpenGL nor rand(), so it can be created on any thread once static shader resources
++ * have been initialized by projectm_create(). Load failure callbacks fire only when loaded; the
++ * HLSL parser may still write shader syntax diagnostics to stdout during translation.
++ */
++class PreparedPreset
++{
++public:
++    explicit PreparedPreset(std::string presetFilename);
++
++    std::string filename;                                //!< The file this was read from.
++    PresetFileParser file;                               //!< The contents of the file.
++    bool parsed;                                         //!< False if the file couldn't be parsed.
++    std::unique_ptr<MilkdropShaderCode> warpShader;      //!< Null if there is none or it has errors.
++    std::unique_ptr<MilkdropShaderCode> compositeShader; //!< Null if there is none or it has errors.
++};
++
++} // namespace MilkdropPreset
++} // namespace libprojectM
+diff --git a/src/libprojectM/MilkdropPreset/PresetFileParser.cpp b/src/libprojectM/MilkdropPreset/PresetFileParser.cpp
+index 5a88d99..e4c77fc 100644
+--- a/src/libprojectM/MilkdropPreset/PresetFileParser.cpp
++++ b/src/libprojectM/MilkdropPreset/PresetFileParser.cpp
+@@ -1,18 +1,125 @@
+ #include "PresetFileParser.hpp"
+ 
+ #include <algorithm>
+-#include <fstream>
++#include <cerrno>
+ #include <functional>
++#include <istream>
+ #include <sstream>
+ #include <vector>
+ 
++#if defined(_WIN32)
++#include <fcntl.h>
++#include <io.h>
++#include <sys/stat.h>
++#else
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
+ namespace libprojectM {
+ namespace MilkdropPreset {
+ 
+ auto PresetFileParser::Read(const std::string& presetFile) -> bool
+ {
+-    std::ifstream presetStream(presetFile.c_str(), std::ios_base::in | std::ios_base::binary);
+-    return Read(presetStream);
++#if defined(_WIN32)
++    struct _stat64 preStat {};
++    if (_stat64(presetFile.c_str(), &preStat) != 0 || (preStat.st_mode & _S_IFMT) != _S_IFREG)
++    {
++        return false;
++    }
++    const int fd = _open(presetFile.c_str(), _O_RDONLY | _O_BINARY);
++    if (fd < 0)
++    {
++        return false;
++    }
++    struct FdGuard
++    {
++        int fd;
++        ~FdGuard()
++        {
++            _close(fd);
++        }
++    } guard{fd};
++
++    struct _stat64 st {};
++    if (_fstat64(fd, &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG ||
++        st.st_size < 0 || static_cast<size_t>(st.st_size) > maxFileSize)
++    {
++        return false;
++    }
++
++    std::vector<char> presetFileContents;
++    presetFileContents.reserve(static_cast<size_t>(st.st_size));
++    char chunk[8192];
++    for (;;)
++    {
++        const int bytesRead = _read(fd, chunk, static_cast<unsigned int>(sizeof(chunk)));
++        if (bytesRead > 0)
++        {
++            if (presetFileContents.size() + static_cast<size_t>(bytesRead) > maxFileSize)
++            {
++                return false;
++            }
++            presetFileContents.insert(presetFileContents.end(), chunk, chunk + bytesRead);
++        }
++        else if (bytesRead == 0)
++        {
++            break;
++        }
++        else
++        {
++            return false;
++        }
++    }
++    return ParseBuffer(presetFileContents);
++#else
++    const int fd = ::open(presetFile.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0)
++    {
++        return false;
++    }
++    struct FdGuard
++    {
++        int fd;
++        ~FdGuard()
++        {
++            ::close(fd);
++        }
++    } guard{fd};
++
++    struct stat st {};
++    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
++        st.st_size < 0 || static_cast<size_t>(st.st_size) > maxFileSize)
++    {
++        return false;
++    }
++
++    std::vector<char> presetFileContents;
++    presetFileContents.reserve(static_cast<size_t>(st.st_size));
++    char chunk[8192];
++    for (;;)
++    {
++        const ssize_t bytesRead = ::read(fd, chunk, sizeof(chunk));
++        if (bytesRead > 0)
++        {
++            if (presetFileContents.size() + static_cast<size_t>(bytesRead) > maxFileSize)
++            {
++                return false;
++            }
++            presetFileContents.insert(presetFileContents.end(), chunk, chunk + bytesRead);
++        }
++        else if (bytesRead == 0)
++        {
++            break;
++        }
++        else if (errno != EINTR)
++        {
++            return false;
++        }
++    }
++    return ParseBuffer(presetFileContents);
++#endif
+ }
+ 
+ auto PresetFileParser::Read(std::istream& presetStream) -> bool
+@@ -26,12 +133,12 @@ auto PresetFileParser::Read(std::istream& presetStream) -> bool
+     auto fileSize = presetStream.tellg();
+     presetStream.seekg(0, presetStream.beg);
+ 
+-    if (static_cast<size_t>(fileSize) > maxFileSize)
++    if (fileSize < 0 || static_cast<size_t>(fileSize) > maxFileSize)
+     {
+         return false;
+     }
+ 
+-    std::vector<char> presetFileContents(fileSize);
++    std::vector<char> presetFileContents(static_cast<size_t>(fileSize));
+     presetStream.read(presetFileContents.data(), fileSize);
+ 
+     if (presetStream.fail() || presetStream.bad())
+@@ -39,6 +146,11 @@ auto PresetFileParser::Read(std::istream& presetStream) -> bool
+         return false;
+     }
+ 
++    return ParseBuffer(presetFileContents);
++}
++
++auto PresetFileParser::ParseBuffer(const std::vector<char>& presetFileContents) -> bool
++{
+     size_t startPos{0}; //!< Starting position of current line
+     size_t pos{0};      //!< Current read position
+ 
+diff --git a/src/libprojectM/MilkdropPreset/PresetFileParser.hpp b/src/libprojectM/MilkdropPreset/PresetFileParser.hpp
+index cd2e006..9f3ee96 100644
+--- a/src/libprojectM/MilkdropPreset/PresetFileParser.hpp
++++ b/src/libprojectM/MilkdropPreset/PresetFileParser.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <map>
+ #include <string>
++#include <vector>
+ 
+ namespace libprojectM {
+ namespace MilkdropPreset {
+@@ -107,6 +108,8 @@ public:
+     auto PresetValues() const -> const ValueMap&;
+ 
+ protected:
++    [[nodiscard]] auto ParseBuffer(const std::vector<char>& presetFileContents) -> bool;
++
+     /**
+      * @brief Parses a single line and stores the result in the value map.
+      *
 diff --git a/src/libprojectM/MilkdropPreset/PresetState.cpp b/src/libprojectM/MilkdropPreset/PresetState.cpp
-index 7ff872a55..21a44da2f 100644
+index 7ff872a..290d7dc 100644
 --- a/src/libprojectM/MilkdropPreset/PresetState.cpp
 +++ b/src/libprojectM/MilkdropPreset/PresetState.cpp
 @@ -5,6 +5,7 @@
@@ -198,11 +1144,185 @@ index 7ff872a55..21a44da2f 100644
      std::uniform_int_distribution<> distrib(0, std::numeric_limits<int>::max());
  
      hueRandomOffsets[0] = static_cast<float>(distrib(randomGenerator) % 64841L) * 0.01f;
+@@ -37,6 +37,30 @@ PresetState::~PresetState()
+     projectm_eval_memory_buffer_destroy(globalMemory);
+ }
+ 
++auto PresetState::ParseShaderVersions(PresetFileParser& parsedFile) -> ShaderVersions
++{
++    ShaderVersions versions;
++    versions.preset = parsedFile.GetInt("MILKDROP_PRESET_VERSION", versions.preset);
++    if (versions.preset < 200)
++    {
++        // Milkdrop 1.x did not use shaders.
++        versions.warp = 0;
++        versions.composite = 0;
++    }
++    else if (versions.preset == 200)
++    {
++        // Milkdrop 2.0 only supported a single shader language level variable.
++        versions.warp = parsedFile.GetInt("PSVERSION", versions.warp);
++        versions.composite = parsedFile.GetInt("PSVERSION", versions.composite);
++    }
++    else
++    {
++        versions.warp = parsedFile.GetInt("PSVERSION_WARP", versions.warp);
++        versions.composite = parsedFile.GetInt("PSVERSION_COMP", versions.composite);
++    }
++    return versions;
++}
++
+ void PresetState::Initialize(PresetFileParser& parsedFile)
+ {
+ 
+@@ -118,24 +142,10 @@ void PresetState::Initialize(PresetFileParser& parsedFile)
+     innerBorderA = parsedFile.GetFloat("ib_a", innerBorderA);
+ 
+     // Versions:
+-    presetVersion = parsedFile.GetInt("MILKDROP_PRESET_VERSION", presetVersion);
+-    if (presetVersion < 200)
+-    {
+-        // Milkdrop 1.x did not use shaders.
+-        warpShaderVersion = 0;
+-        compositeShaderVersion = 0;
+-    }
+-    else if (presetVersion == 200)
+-    {
+-        // Milkdrop 2.0 only supported a single shader language level variable.
+-        warpShaderVersion = parsedFile.GetInt("PSVERSION", warpShaderVersion);
+-        compositeShaderVersion = parsedFile.GetInt("PSVERSION", compositeShaderVersion);
+-    }
+-    else
+-    {
+-        warpShaderVersion = parsedFile.GetInt("PSVERSION_WARP", warpShaderVersion);
+-        compositeShaderVersion = parsedFile.GetInt("PSVERSION_COMP", compositeShaderVersion);
+-    }
++    const auto versions = ParseShaderVersions(parsedFile);
++    presetVersion = versions.preset;
++    warpShaderVersion = versions.warp;
++    compositeShaderVersion = versions.composite;
+ 
+     // Code:
+     perFrameInitCode = parsedFile.GetCode("per_frame_init_");
+diff --git a/src/libprojectM/MilkdropPreset/PresetState.hpp b/src/libprojectM/MilkdropPreset/PresetState.hpp
+index 921b46d..ed4fa9d 100644
+--- a/src/libprojectM/MilkdropPreset/PresetState.hpp
++++ b/src/libprojectM/MilkdropPreset/PresetState.hpp
+@@ -35,6 +35,19 @@ using BlendableFloat = float; //!< Currently a placeholder to mark blendable val
+ class PresetState
+ {
+ public:
++    struct ShaderVersions
++    {
++        int preset{100};    //!< Value of MILKDROP_PRESET_VERSION in preset files.
++        int warp{2};        //!< PSVERSION or PSVERSION_WARP (0 when disabled).
++        int composite{2};   //!< PSVERSION or PSVERSION_COMP (0 when disabled).
++    };
++
++    /**
++     * @brief Parses preset and shader versions using the same rules as Initialize().
++     * @param parsedFile The file parser with the preset data.
++     */
++    static auto ParseShaderVersions(PresetFileParser& parsedFile) -> ShaderVersions;
++
+     PresetState();
+ 
+     ~PresetState();
+diff --git a/src/libprojectM/PresetFactoryManager.cpp b/src/libprojectM/PresetFactoryManager.cpp
+index a5f8235..6eac0c3 100644
+--- a/src/libprojectM/PresetFactoryManager.cpp
++++ b/src/libprojectM/PresetFactoryManager.cpp
+@@ -1,6 +1,7 @@
+ #include "PresetFactoryManager.hpp"
+ 
+ #include <MilkdropPreset/Factory.hpp>
++#include <MilkdropPreset/PreparedPreset.hpp>
+ 
+ #include <Utils.hpp>
+ 
+@@ -102,6 +103,14 @@ std::unique_ptr<Preset> PresetFactoryManager::CreatePresetFromStream(const std::
+     }
+ }
+ 
++std::unique_ptr<Preset> PresetFactoryManager::CreatePresetFromPrepared(MilkdropPreset::PreparedPreset& prepared)
++{
++    // Throws if the file isn't a preset, as CreatePresetFromFile() does.
++    factory("." + ParseExtension(prepared.filename));
++
++    return MilkdropPreset::Factory::LoadPreparedPreset(prepared);
++}
++
+ PresetFactory& PresetFactoryManager::factory(const std::string& extension)
+ {
+ 
+diff --git a/src/libprojectM/PresetFactoryManager.hpp b/src/libprojectM/PresetFactoryManager.hpp
+index 2b43630..0205eb5 100644
+--- a/src/libprojectM/PresetFactoryManager.hpp
++++ b/src/libprojectM/PresetFactoryManager.hpp
+@@ -28,6 +28,10 @@ private:
+     std::string m_message;
+ };
+ 
++namespace MilkdropPreset {
++class PreparedPreset;
++} // namespace MilkdropPreset
++
+ /// A manager of preset factories
+ class PresetFactoryManager
+ {
+@@ -76,6 +80,14 @@ public:
+      */
+     std::unique_ptr<Preset> CreatePresetFromStream(const std::string& extension, std::istream& data);
+ 
++    /**
++     * @brief Loads a preset from a Milkdrop file that was read ahead of time.
++     * @param prepared The contents of the file.
++     * @throws std::exception If any error occurs during preset loading.
++     * @return A valid pointer to the loaded preset.
++     */
++    std::unique_ptr<Preset> CreatePresetFromPrepared(MilkdropPreset::PreparedPreset& prepared);
++
+     std::vector<std::string> extensionsHandled() const;
+ 
+ 
 diff --git a/src/libprojectM/ProjectM.cpp b/src/libprojectM/ProjectM.cpp
-index 88fa014ba..359d056cb 100644
+index 88fa014..af1e080 100644
 --- a/src/libprojectM/ProjectM.cpp
 +++ b/src/libprojectM/ProjectM.cpp
-@@ -90,7 +90,7 @@ void ProjectM::ResetTextures()
+@@ -27,6 +27,8 @@
+ 
+ #include <Audio/PCM.hpp>
+ 
++#include <MilkdropPreset/PreparedPreset.hpp>
++
+ #include <Renderer/CopyTexture.hpp>
+ #include <Renderer/PresetTransition.hpp>
+ #include <Renderer/TextureManager.hpp>
+@@ -66,6 +68,23 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
+     }
+ }
+ 
++void ProjectM::LoadPreparedPreset(MilkdropPreset::PreparedPreset& prepared, bool smoothTransition)
++{
++    try
++    {
++        m_textureManager->PurgeTextures();
++        StartPresetTransition(m_presetFactoryManager->CreatePresetFromPrepared(prepared), !smoothTransition);
++    }
++    catch (const std::exception& ex)
++    {
++        PresetSwitchFailedEvent(prepared.filename, ex.what());
++    }
++    catch (...)
++    {
++        PresetSwitchFailedEvent(prepared.filename, "unknown error");
++    }
++}
++
+ void ProjectM::LoadPresetData(std::istream& presetData, bool smoothTransition)
+ {
+     try
+@@ -90,7 +109,7 @@ void ProjectM::ResetTextures()
      m_textureManager = std::make_unique<Renderer::TextureManager>(m_textureSearchPaths);
  }
  
@@ -211,7 +1331,7 @@ index 88fa014ba..359d056cb 100644
  {
      // Don't render if window area is zero.
      if (m_windowWidth == 0 || m_windowHeight == 0)
-@@ -147,10 +147,11 @@ void ProjectM::RenderFrame()
+@@ -147,10 +166,11 @@ void ProjectM::RenderFrame()
      }
  
      auto renderContext = GetRenderContext();
@@ -224,7 +1344,7 @@ index 88fa014ba..359d056cb 100644
          {
              m_activePreset = std::move(m_transitioningPreset);
              m_transitioningPreset.reset();
-@@ -166,21 +167,30 @@ void ProjectM::RenderFrame()
+@@ -166,21 +186,30 @@ void ProjectM::RenderFrame()
      // ToDo: Call the to-be-implemented render method in Renderer
      m_activePreset->RenderFrame(audioData, renderContext);
  
@@ -260,7 +1380,7 @@ index 88fa014ba..359d056cb 100644
      }
      else
      {
-@@ -211,9 +221,6 @@ void ProjectM::Initialize()
+@@ -211,9 +240,6 @@ void ProjectM::Initialize()
  
      m_presetFactoryManager->initialize();
  
@@ -270,7 +1390,7 @@ index 88fa014ba..359d056cb 100644
      LoadIdlePreset();
  
      m_timeKeeper->StartPreset();
-@@ -264,7 +271,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
+@@ -264,7 +290,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
      {
          m_transitioningPreset = std::move(preset);
          m_timeKeeper->StartSmoothing();
@@ -279,7 +1399,7 @@ index 88fa014ba..359d056cb 100644
      }
  }
  
-@@ -436,6 +443,16 @@ void ProjectM::TouchDestroyAll()
+@@ -436,6 +462,16 @@ void ProjectM::TouchDestroyAll()
      // UNIMPLEMENTED
  }
  
@@ -297,10 +1417,35 @@ index 88fa014ba..359d056cb 100644
  {
      Renderer::RenderContext ctx{};
 diff --git a/src/libprojectM/ProjectM.hpp b/src/libprojectM/ProjectM.hpp
-index b84e29335..c67c281d9 100644
+index b84e293..43508aa 100644
 --- a/src/libprojectM/ProjectM.hpp
 +++ b/src/libprojectM/ProjectM.hpp
-@@ -101,7 +101,25 @@ public:
+@@ -40,6 +40,10 @@ class TextureManager;
+ class TransitionShaderManager;
+ } // namespace Renderer
+ 
++namespace MilkdropPreset {
++class PreparedPreset;
++} // namespace MilkdropPreset
++
+ class Preset;
+ class PresetFactoryManager;
+ class TimeKeeper;
+@@ -76,6 +80,13 @@ public:
+      */
+     void LoadPresetFile(const std::string& presetFilename, bool smoothTransition);
+ 
++    /**
++     * @brief Does the same as LoadPresetFile() with a file that was read ahead of time.
++     * @param prepared The contents of the file.
++     * @param smoothTransition See LoadPresetFile().
++     */
++    void LoadPreparedPreset(MilkdropPreset::PreparedPreset& prepared, bool smoothTransition);
++
+     /**
+      * @brief Loads the given preset data and performs a smooth or immediate transition.
+      *
+@@ -101,7 +112,25 @@ public:
  
      void ResetTextures();
  
@@ -328,10 +1473,15 @@ index b84e29335..c67c281d9 100644
      void SetBeatSensitivity(float sensitivity);
  
 diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWrapper.cpp
-index d58f1231e..b130536e8 100644
+index d58f123..0277cde 100644
 --- a/src/libprojectM/ProjectMCWrapper.cpp
 +++ b/src/libprojectM/ProjectMCWrapper.cpp
-@@ -7,6 +7,11 @@
+@@ -4,9 +4,16 @@
+ 
+ #include <Audio/AudioConstants.hpp>
+ 
++#include <MilkdropPreset/PreparedPreset.hpp>
++
  #include <cstring>
  #include <sstream>
  
@@ -343,7 +1493,7 @@ index d58f1231e..b130536e8 100644
  namespace libprojectM {
  
  void projectMWrapper::PresetSwitchRequestedEvent(bool isHardCut) const
-@@ -65,6 +70,15 @@ projectm_handle projectm_create()
+@@ -65,6 +72,15 @@ projectm_handle projectm_create()
  {
      try
      {
@@ -359,7 +1509,71 @@ index d58f1231e..b130536e8 100644
          auto projectMInstance = new libprojectM::projectMWrapper();
          return reinterpret_cast<projectm_handle>(projectMInstance);
      }
-@@ -171,6 +185,36 @@ void projectm_opengl_render_frame(projectm_handle instance)
+@@ -87,6 +103,63 @@ void projectm_load_preset_file(projectm_handle instance, const char* filename,
+     projectMInstance->LoadPresetFile(filename, smooth_transition);
+ }
+ 
++projectm_prepared_preset_handle projectm_prepare_preset_file(const char* filename)
++{
++    if (filename == nullptr)
++    {
++        return nullptr;
++    }
++    try
++    {
++        return reinterpret_cast<projectm_prepared_preset_handle>(
++            new libprojectM::MilkdropPreset::PreparedPreset(filename));
++    }
++    catch (...)
++    {
++        return nullptr;
++    }
++}
++
++void projectm_load_prepared_preset(projectm_handle instance, projectm_prepared_preset_handle prepared,
++                                   bool smooth_transition)
++{
++    if (instance == nullptr || prepared == nullptr)
++    {
++        return;
++    }
++    auto projectMInstance = handle_to_instance(instance);
++    auto* preparedPreset = reinterpret_cast<libprojectM::MilkdropPreset::PreparedPreset*>(prepared);
++    try
++    {
++        projectMInstance->LoadPreparedPreset(*preparedPreset, smooth_transition);
++    }
++    catch (const std::exception& ex)
++    {
++        try
++        {
++            projectMInstance->PresetSwitchFailedEvent(preparedPreset->filename, ex.what());
++        }
++        catch (...)
++        {
++        }
++    }
++    catch (...)
++    {
++        try
++        {
++            projectMInstance->PresetSwitchFailedEvent(preparedPreset->filename, "unknown error");
++        }
++        catch (...)
++        {
++        }
++    }
++}
++
++void projectm_destroy_prepared_preset(projectm_prepared_preset_handle prepared)
++{
++    delete reinterpret_cast<libprojectM::MilkdropPreset::PreparedPreset*>(prepared);
++}
++
+ void projectm_load_preset_data(projectm_handle instance, const char* data,
+                                bool smooth_transition)
+ {
+@@ -171,6 +244,36 @@ void projectm_opengl_render_frame(projectm_handle instance)
      projectMInstance->RenderFrame();
  }
  
@@ -397,7 +1611,7 @@ index d58f1231e..b130536e8 100644
  {
      auto projectMInstance = handle_to_instance(instance);
 diff --git a/src/libprojectM/Renderer/MilkdropNoise.cpp b/src/libprojectM/Renderer/MilkdropNoise.cpp
-index bb742d3b0..45bfb77f7 100644
+index bb742d3..45bfb77 100644
 --- a/src/libprojectM/Renderer/MilkdropNoise.cpp
 +++ b/src/libprojectM/Renderer/MilkdropNoise.cpp
 @@ -2,7 +2,7 @@
@@ -428,7 +1642,7 @@ index bb742d3b0..45bfb77f7 100644
      std::uniform_int_distribution<int> randomDistribution(0, INT32_MAX);
  
 diff --git a/src/libprojectM/Renderer/PresetTransition.cpp b/src/libprojectM/Renderer/PresetTransition.cpp
-index 2a27f0021..4add134c4 100644
+index 2a27f00..4add134 100644
 --- a/src/libprojectM/Renderer/PresetTransition.cpp
 +++ b/src/libprojectM/Renderer/PresetTransition.cpp
 @@ -5,17 +5,20 @@
@@ -508,7 +1722,7 @@ index 2a27f0021..4add134c4 100644
  
  } // namespace Renderer
 diff --git a/src/libprojectM/Renderer/PresetTransition.hpp b/src/libprojectM/Renderer/PresetTransition.hpp
-index 2623324a7..74d5825b3 100644
+index 2623324..74d5825 100644
 --- a/src/libprojectM/Renderer/PresetTransition.hpp
 +++ b/src/libprojectM/Renderer/PresetTransition.hpp
 @@ -22,7 +22,7 @@ class PresetTransition : public RenderItem
@@ -557,7 +1771,7 @@ index 2623324a7..74d5825b3 100644
  
  } // namespace Renderer
 diff --git a/src/libprojectM/Renderer/RenderContext.hpp b/src/libprojectM/Renderer/RenderContext.hpp
-index a5a1f9c6e..5149d3f1f 100644
+index a5a1f9c..5149d3f 100644
 --- a/src/libprojectM/Renderer/RenderContext.hpp
 +++ b/src/libprojectM/Renderer/RenderContext.hpp
 @@ -29,6 +29,8 @@ public:
@@ -570,7 +1784,7 @@ index a5a1f9c6e..5149d3f1f 100644
  };
  
 diff --git a/src/libprojectM/Renderer/TextureManager.cpp b/src/libprojectM/Renderer/TextureManager.cpp
-index 9def56c93..1e1bf951f 100644
+index 9def56c..1e1bf95 100644
 --- a/src/libprojectM/Renderer/TextureManager.cpp
 +++ b/src/libprojectM/Renderer/TextureManager.cpp
 @@ -10,6 +10,7 @@
@@ -591,8 +1805,127 @@ index 9def56c93..1e1bf951f 100644
  
      ScanTextures();
  
+diff --git a/src/libprojectM/Renderer/TextureManager.hpp b/src/libprojectM/Renderer/TextureManager.hpp
+index 388f722..5266d17 100644
+--- a/src/libprojectM/Renderer/TextureManager.hpp
++++ b/src/libprojectM/Renderer/TextureManager.hpp
+@@ -58,6 +58,11 @@ public:
+      */
+     void PurgeTextures();
+ 
++    /**
++     * @brief Splits a sampler name as used in a preset into its modes and the texture name.
++     */
++    static void ExtractTextureSettings(const std::string& qualifiedName, GLint& wrapMode, GLint& filterMode, std::string& name);
++
+ private:
+     /**
+      * Texture usage statistics. Used to determine when to purge a texture.
+@@ -86,8 +91,6 @@ private:
+ 
+     void AddTextureFile(const std::string& fileName, const std::string& baseName);
+ 
+-    static void ExtractTextureSettings(const std::string& qualifiedName, GLint& wrapMode, GLint& filterMode, std::string& name);
+-
+     void ScanTextures();
+ 
+     std::vector<std::string> m_textureSearchPaths;  //!< Search paths to scan for textures.
+diff --git a/src/libprojectM/Renderer/TextureSamplerDescriptor.cpp b/src/libprojectM/Renderer/TextureSamplerDescriptor.cpp
+index 16b56c8..2f2dc1f 100644
+--- a/src/libprojectM/Renderer/TextureSamplerDescriptor.cpp
++++ b/src/libprojectM/Renderer/TextureSamplerDescriptor.cpp
+@@ -83,8 +83,13 @@ auto TextureSamplerDescriptor::SamplerDeclaration() const -> std::string
+         return {};
+     }
+ 
++    return SamplerDeclaration(m_samplerName, m_texture->Type());
++}
++
++auto TextureSamplerDescriptor::SamplerDeclaration(const std::string& samplerName, GLenum textureType) -> std::string
++{
+     std::string declaration = "uniform ";
+-    if (m_texture->Type() == GL_TEXTURE_3D)
++    if (textureType == GL_TEXTURE_3D)
+     {
+         declaration.append("sampler3D sampler_");
+     }
+@@ -92,15 +97,15 @@ auto TextureSamplerDescriptor::SamplerDeclaration() const -> std::string
+     {
+         declaration.append("sampler2D sampler_");
+     }
+-    declaration.append(m_samplerName);
++    declaration.append(samplerName);
+     declaration.append(";\n");
+ 
+     // Add short sampler name for prefixed random textures.
+     // E.g. "sampler_rand00" if a sampler "sampler_rand00_smalltiled" was declared
+-    if (m_samplerName.substr(0, 4) == "rand" && m_samplerName.length() > 7 && m_samplerName.at(6) == '_')
++    if (samplerName.substr(0, 4) == "rand" && samplerName.length() > 7 && samplerName.at(6) == '_')
+     {
+         declaration.append("uniform sampler2D sampler_");
+-        declaration.append(m_samplerName.substr(0, 6));
++        declaration.append(samplerName.substr(0, 6));
+         declaration.append(";\n");
+     }
+ 
+@@ -114,19 +119,24 @@ auto TextureSamplerDescriptor::TexSizeDeclaration() const -> std::string
+         return {};
+     }
+ 
++    return TexSizeDeclaration(m_sizeName);
++}
++
++auto TextureSamplerDescriptor::TexSizeDeclaration(const std::string& sizeName) -> std::string
++{
+     std::string declaration;
+-    if (!m_sizeName.empty())
++    if (!sizeName.empty())
+     {
+         declaration.append("uniform float4 texsize_");
+-        declaration.append(m_sizeName);
++        declaration.append(sizeName);
+         declaration.append(";\n");
+ 
+         // Add short texsize uniform for prefixed random textures.
+         // E.g. "texsize_rand00" if a sampler "sampler_rand00_smalltiled" was declared
+-        if (m_sizeName.substr(0, 4) == "rand" && m_sizeName.length() > 7 && m_sizeName.at(6) == '_')
++        if (sizeName.substr(0, 4) == "rand" && sizeName.length() > 7 && sizeName.at(6) == '_')
+         {
+             declaration.append("uniform float4 texsize_");
+-            declaration.append(m_sizeName.substr(0, 6));
++            declaration.append(sizeName.substr(0, 6));
+             declaration.append(";\n");
+         }
+     }
+diff --git a/src/libprojectM/Renderer/TextureSamplerDescriptor.hpp b/src/libprojectM/Renderer/TextureSamplerDescriptor.hpp
+index 0e4d799..cf8ce20 100644
+--- a/src/libprojectM/Renderer/TextureSamplerDescriptor.hpp
++++ b/src/libprojectM/Renderer/TextureSamplerDescriptor.hpp
+@@ -93,12 +93,22 @@ public:
+      */
+     auto SamplerDeclaration() const -> std::string;
+ 
++    /**
++     * @brief Returns the declaration of a sampler of this name for a texture of this type.
++     */
++    static auto SamplerDeclaration(const std::string& samplerName, GLenum textureType) -> std::string;
++
+     /**
+      * @brief Returns the shader texsize HLSL declaration.
+      * @return The texsize declaration for use in the preset HLSL shaders.
+      */
+     auto TexSizeDeclaration() const -> std::string;
+ 
++    /**
++     * @brief Returns the texsize declaration of a texture of this name.
++     */
++    static auto TexSizeDeclaration(const std::string& sizeName) -> std::string;
++
+     /**
+      * @brief Tries to update the texture and sampler from the given texture manager if invalid.
+      * @param textureManager The texture manager to retrieve the new data from.
 diff --git a/src/libprojectM/Renderer/TransitionShaderManager.cpp b/src/libprojectM/Renderer/TransitionShaderManager.cpp
-index 28ea1fbc2..81726783b 100644
+index 28ea1fb..8172678 100644
 --- a/src/libprojectM/Renderer/TransitionShaderManager.cpp
 +++ b/src/libprojectM/Renderer/TransitionShaderManager.cpp
 @@ -2,6 +2,7 @@
@@ -613,7 +1946,7 @@ index 28ea1fbc2..81726783b 100644
  }
  
 diff --git a/src/libprojectM/Renderer/TransitionShaderManager.hpp b/src/libprojectM/Renderer/TransitionShaderManager.hpp
-index cc5c3b0ed..ee8858084 100644
+index cc5c3b0..ee88580 100644
 --- a/src/libprojectM/Renderer/TransitionShaderManager.hpp
 +++ b/src/libprojectM/Renderer/TransitionShaderManager.hpp
 @@ -30,7 +30,6 @@ private:
@@ -625,7 +1958,7 @@ index cc5c3b0ed..ee8858084 100644
  };
  
 diff --git a/src/libprojectM/TimeKeeper.cpp b/src/libprojectM/TimeKeeper.cpp
-index 612b0ab33..888621945 100644
+index 612b0ab..8886219 100644
 --- a/src/libprojectM/TimeKeeper.cpp
 +++ b/src/libprojectM/TimeKeeper.cpp
 @@ -11,14 +11,28 @@ TimeKeeper::TimeKeeper(double presetDuration, double smoothDuration, double hard
@@ -661,7 +1994,7 @@ index 612b0ab33..888621945 100644
      m_currentTime = currentFrameTime;
      m_presetFrameA++;
 diff --git a/src/libprojectM/TimeKeeper.hpp b/src/libprojectM/TimeKeeper.hpp
-index 23d17df6c..29b5d60ca 100644
+index 23d17df..29b5d60 100644
 --- a/src/libprojectM/TimeKeeper.hpp
 +++ b/src/libprojectM/TimeKeeper.hpp
 @@ -1,6 +1,7 @@
@@ -704,8 +2037,66 @@ index 23d17df6c..29b5d60ca 100644
  
      double m_secondsSinceLastFrame{};
  
+diff --git a/vendor/hlslparser/src/HLSLParser.cpp b/vendor/hlslparser/src/HLSLParser.cpp
+index da708aa..be33056 100644
+--- a/vendor/hlslparser/src/HLSLParser.cpp
++++ b/vendor/hlslparser/src/HLSLParser.cpp
+@@ -3461,7 +3461,7 @@ bool HLSLParser::ParsePreprocessorDefine()
+         }
+ 
+         // Macro value
+-        while(m_tokenizer.GetToken() != HLSLToken_EndOfLine)
++        while(m_tokenizer.GetToken() != HLSLToken_EndOfLine && m_tokenizer.GetToken() != HLSLToken_EndOfStream)
+         {
+             bool addOriginalSource = true;
+ 
+@@ -3498,7 +3498,7 @@ bool HLSLParser::ParsePreprocessorDefine()
+     else
+     {
+         // Macro value
+-        while(m_tokenizer.GetToken() != HLSLToken_EndOfLine)
++        while(m_tokenizer.GetToken() != HLSLToken_EndOfLine && m_tokenizer.GetToken() != HLSLToken_EndOfStream)
+         {
+             const char * start = m_tokenizer.getLastPos(true);
+ 
+@@ -3618,7 +3618,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
+ 
+         if (m_tokenizer.GetToken() == HLSLToken_PreprocessorIf)
+         {
+-            while (m_tokenizer.GetToken() != HLSLToken_IntLiteral && m_tokenizer.GetToken() != HLSLToken_EndOfLine)
++            while (m_tokenizer.GetToken() != HLSLToken_IntLiteral && m_tokenizer.GetToken() != HLSLToken_EndOfLine && m_tokenizer.GetToken() != HLSLToken_EndOfStream)
+             {
+                 m_tokenizer.Next(false);
+             }
+@@ -3650,7 +3650,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
+         else if (m_tokenizer.GetToken() == HLSLToken_PreprocessorDefine)
+         {
+             // Skip macros definition
+-            while(m_tokenizer.GetToken() != HLSLToken_EndOfLine)
++            while(m_tokenizer.GetToken() != HLSLToken_EndOfLine && m_tokenizer.GetToken() != HLSLToken_EndOfStream)
+             {
+                 m_tokenizer.Next(false);
+             }
+diff --git a/vendor/hlslparser/src/HLSLTokenizer.cpp b/vendor/hlslparser/src/HLSLTokenizer.cpp
+index 6580ac8..21b94f8 100644
+--- a/vendor/hlslparser/src/HLSLTokenizer.cpp
++++ b/vendor/hlslparser/src/HLSLTokenizer.cpp
+@@ -286,6 +286,13 @@ void HLSLTokenizer::Next(const bool EOLSkipping)
+     }
+ 
+     size_t length = m_buffer - start;
++    if (length >= s_maxIdentifier)
++    {
++        Error("Syntax error: identifier too long");
++        m_identifier[0] = 0;
++        m_token = HLSLToken_EndOfStream;
++        return;
++    }
+     memcpy(m_identifier, start, length);
+     m_identifier[length] = 0;
+     
 diff --git a/vendor/projectm-eval/projectm-eval/TreeFunctions.c b/vendor/projectm-eval/projectm-eval/TreeFunctions.c
-index ddd1d82e5..cc01e8889 100644
+index ddd1d82..cc01e88 100644
 --- a/vendor/projectm-eval/projectm-eval/TreeFunctions.c
 +++ b/vendor/projectm-eval/projectm-eval/TreeFunctions.c
 @@ -9,6 +9,7 @@
