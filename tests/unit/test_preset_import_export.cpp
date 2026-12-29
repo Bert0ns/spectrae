@@ -1,9 +1,10 @@
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "core/preset_catalog.hpp"
 #include "hosts/desktop/desktop_cli.hpp"
+#include "ports/i_clock.hpp"
 #include "ports/i_visualizer_engine.hpp"
 #include "shell/controller.hpp"
 #include "shell/host_support.hpp"
@@ -644,7 +645,9 @@ TEST_CASE("broken imported preset is reported, not deleted", "[import]") {
 
   CombinedPresetRepository repo(nullptr, imported_dir, tmp.path / "preferences.json");
   SelectiveFailEngine engine("BROKEN_SYNTAX_MARKER");
-  app::Director director(nullptr, &engine, &repo);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repo);
+  app::Director& director = session.director();
 
   std::vector<std::string> reported;
   director.set_on_preset_broken(

@@ -65,9 +65,9 @@ public:
   using Build = std::function<std::optional<EngineStackParts>(EngineKind kind)>;
 
   struct Hooks {
-    // Gets the new stack's director once it runs, and null before a stack is freed. The destructor
+    // Gets the new stack's session once it runs, and null before a stack is freed. The destructor
     // does not call it.
-    std::function<void(app::Director* director)> on_director;
+    std::function<void(app::Session* session)> on_session;
     void (*log_warning)(const std::string& text) = [](const std::string& /*text*/) {};
     std::string native_name = "the native engine"; // For the log.
   };
@@ -123,7 +123,7 @@ private:
 
   // Fills `stack_`. Returns false when the host cannot build it or it has nothing to play.
   bool build_stack(EngineKind kind);
-  void announce_director();
+  void announce_session();
 
   Build build_;
   Hooks hooks_;

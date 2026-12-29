@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "core/user_settings.hpp"
 #include "ports/i_media_control.hpp"
 #include "shell/message_queue.hpp"
@@ -76,7 +76,7 @@ enum class HostRequest : std::uint8_t {
   OpenPrivacyPolicy,      // About Privacy policy: ui::kPrivacyPolicyUrl in the browser.
 };
 
-// The UI state machine of both hosts: maps input to UiActions, applies them to the bound Director,
+// The UI state machine of both hosts: maps input to UiActions, applies them to the bound Session,
 // decides which screen is open and which message shows, and projects everything into a UiState.
 // Time only comes from tick().
 class Controller {
@@ -86,9 +86,9 @@ public:
 
   explicit Controller(bool fullscreen = true);
 
-  // The director that plays now. Pass null before destroying it. The first one after an update from
+  // The session that plays now. Pass null before destroying it. The first one after an update from
   // a version with the Spectrum style opens on Spectrum bars, so call set_settings() before.
-  void bind_director(app::Director* director);
+  void bind_session(app::Session* session);
 
   // The stored choices this class reads and changes. The host loads and saves them.
   void set_settings(core::UserSettings settings);
@@ -293,7 +293,7 @@ private:
   void project_playback();
   void refresh_visuals();
 
-  app::Director* director_ = nullptr;
+  app::Session* session_ = nullptr;
   ports::IMediaControl* media_ = nullptr;
   double music_poll_left_ = 0.0; // Until the controls ask again whether music is playing.
   core::UserSettings settings_;

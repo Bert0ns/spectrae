@@ -68,18 +68,19 @@ void filter_library(ui::UiState& state) {
   state.library_cache = ui::build_library_cache(state.visuals, state.library_filter, known_counts);
 }
 
-void PlaybackProjection::project_playback(ui::UiState& state, const app::Director* director,
+void PlaybackProjection::project_playback(ui::UiState& state, const app::Session* session,
                                           const core::UserSettings& settings) {
   const core::PresetMetadata* current = nullptr;
   state.locked = false;
   state.seconds_left.reset();
   state.ring_progress = 0.0F;
-  if (director != nullptr) {
-    current = director->current_preset();
-    state.locked = director->is_locked();
-    if (const std::optional<double> left = director->seconds_until_next()) {
+  if (session != nullptr) {
+    const app::Director& director = session->director();
+    current = director.current_preset();
+    state.locked = director.is_locked();
+    if (const std::optional<double> left = director.seconds_until_next()) {
       state.seconds_left = ui::countdown_seconds(*left);
-      state.ring_progress = static_cast<float>(1.0 - *left / director->auto_advance_seconds());
+      state.ring_progress = static_cast<float>(1.0 - *left / director.auto_advance_seconds());
     }
   }
   if (current != nullptr) {
@@ -94,16 +95,17 @@ void PlaybackProjection::project_playback(ui::UiState& state, const app::Directo
     state.liked = false;
   }
   state.can_hide = current != nullptr && !current->banned;
-  if (director != nullptr) {
-    state.pool = director->pool();
-    state.hidden_count = director->hidden_count();
-    state.liked_count = director->liked_count();
-    state.exportable_count = director->exportable_count();
+  if (session != nullptr) {
+    const app::UserLibrary& library = session->library();
+    state.pool = session->director().pool();
+    state.hidden_count = library.hidden_count();
+    state.liked_count = library.liked_count();
+    state.exportable_count = library.exportable_count();
     if (state.screen == ui::UiScreen::Mood) {
       state.mood_thumbnails = {
-          mood_thumbnail_for(*director, core::Mood::Calm),
-          mood_thumbnail_for(*director, core::Mood::Flow),
-          mood_thumbnail_for(*director, core::Mood::Wild),
+          mood_thumbnail_for(session->director(), core::Mood::Calm),
+          mood_thumbnail_for(session->director(), core::Mood::Flow),
+          mood_thumbnail_for(session->director(), core::Mood::Wild),
       };
     }
   } else {
@@ -116,8 +118,7 @@ void PlaybackProjection::project_playback(ui::UiState& state, const app::Directo
   state.interval_seconds = settings.auto_advance_seconds;
 }
 
-bool PlaybackProjection::project_library(ui::UiState& state, const app::Director& director) {
-  const core::PresetCatalog& catalog = director.catalog();
+bool PlaybackProjection::project_library(ui::UiState& state, const core::PresetCatalog& catalog) {
   if (catalog_ == &catalog && catalog_revision_ == catalog.revision()) {
     return false;
   }
@@ -125,7 +126,7 @@ bool PlaybackProjection::project_library(ui::UiState& state, const app::Director
   catalog_revision_ = catalog.revision();
   state.visuals.clear();
   for (const core::PresetMetadata& preset : catalog.presets()) {
-    // Every hidden one, as Director::hidden_count() counts them and Restore all restores them.
+    // Every hidden one, as UserLibrary::hidden_count() counts them and Restore all restores them.
     if (!preset.banned && !core::is_eligible(preset, core::PresetTier::DesktopOnly)) {
       continue;
     }

@@ -8,7 +8,6 @@
 #include "core/scheduler.hpp"
 #include "ports/i_audio_source.hpp"
 #include "ports/i_frame_sink.hpp"
-#include "ports/i_preset_repository.hpp"
 #include "ports/i_rng.hpp"
 #include "ports/i_visualizer_engine.hpp"
 
@@ -41,12 +40,13 @@ struct StepResult {
   ResolutionDecision resolution{};
 };
 
-// Orchestrates audio analysis, Auto-DJ preset scheduling, preference persistence,
-// adaptive resolution governing, and per-frame engine rendering.
+// Orchestrates audio analysis, Auto-DJ preset scheduling, adaptive resolution governing, and
+// per-frame engine rendering. What the user likes, hides, and imports is up to UserLibrary.
 class Director {
 public:
-  Director(ports::IAudioSource* audio_source, ports::IVisualizerEngine* engine,
-           ports::IPresetRepository* repository = nullptr, ports::IFrameSink* frame_sink = nullptr,
+  // `catalog` must outlive the director, which only marks presets broken in it.
+  Director(core::PresetCatalog& catalog, ports::IAudioSource* audio_source,
+           ports::IVisualizerEngine* engine, ports::IFrameSink* frame_sink = nullptr,
            ports::IRng* rng = nullptr, DirectorConfig config = {});
 
   Director(const Director&) = delete;
@@ -71,37 +71,14 @@ public:
   bool next_preset();
   bool previous_preset();
   bool select_preset(std::string_view preset_id);
-  bool toggle_favorite();
-  // Returns false if the id is unknown or the change could not be persisted.
-  bool set_favorite(std::string_view id, bool favorite);
-  bool ban_current();
-  // Hides presets and persists it, then changes away from the current one if it is among them.
-  // Returns false if an id is unknown or a change could not be persisted.
-  bool hide(std::span<const std::string> ids);
-  // Likes all of them with one save. Returns false if an id is unknown or the change could not be
-  // persisted.
-  bool like(std::span<const std::string> ids);
-  // Lifts a user ban and persists it; does not change the current preset. Returns false if the
-  // preset is not hidden or the change could not be persisted.
-  bool unhide(std::string_view id);
-  // Lifts every user ban. Returns false if any change could not be persisted.
-  bool unhide_all();
-  // Presets hidden by the user. Presets that failed to load do not count.
-  [[nodiscard]] std::size_t hidden_count() const;
-  // Non-blocked, non-hidden liked presets.
-  [[nodiscard]] std::size_t liked_count() const;
-  // The liked presets that have a file, which is what an export can hold.
-  [[nodiscard]] std::size_t exportable_count() const;
-  // Adds the presets of an import that the catalog does not have yet. An engine that cannot play
-  // MilkDrop presets gets none.
-  void add_imported(std::vector<core::PresetMetadata> presets);
-  // Updates a preset's thumbnail path in the catalog and persists it if the repository supports it.
-  bool set_preset_thumbnail(std::string_view id, std::string thumbnail);
+  // Changes away from the current preset if the user hid it. With nothing left to pick, the last
+  // resort plays, or no preset is current.
+  void leave_hidden_preset();
   // Optional callback invoked when a preset fails to load or render (marked broken in memory, never
   // deleted).
   void set_on_preset_broken(std::function<void(const core::PresetMetadata&)> callback);
-  // Marks the current preset broken in memory for this session only (does not persist via
-  // IPresetRepository::save_preference) and cuts to the next playable preset.
+  // Marks the current preset broken in memory for this session only and cuts to the next playable
+  // preset.
   bool skip_broken_current();
   bool toggle_lock();
 
@@ -147,7 +124,6 @@ private:
   // The time since audio was last read, once it is worth a block; empty for the frames in between.
   std::optional<double> block_seconds(const core::FrameTime& time);
   std::size_t consume_audio(double seconds);
-  bool save_preference(std::string_view id);
   // next_preset() without the blend, which would keep the current preset on screen for its length.
   bool cut_to_next();
   // When the scheduler has nothing left to play, switches to the last resort, or to no preset.
@@ -162,10 +138,9 @@ private:
 
   ports::IAudioSource* audio_source_ = nullptr;
   ports::IVisualizerEngine* engine_ = nullptr;
-  ports::IPresetRepository* repository_ = nullptr;
   ports::IFrameSink* frame_sink_ = nullptr;
 
-  core::PresetCatalog catalog_;
+  core::PresetCatalog& catalog_;
   core::Scheduler scheduler_;
   core::BassShelf bass_shelf_;
   core::AudioAnalyzer analyzer_;

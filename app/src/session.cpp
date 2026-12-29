@@ -1,11 +1,28 @@
 #include "app/session.hpp"
 
+#include <utility>
+
 namespace spectrae::app {
+namespace {
+
+core::PresetCatalog load_catalog(ports::IPresetRepository* repository) {
+  core::PresetCatalog catalog;
+  if (repository != nullptr) {
+    for (core::PresetMetadata& preset : repository->list_presets()) {
+      catalog.add(std::move(preset));
+    }
+  }
+  return catalog;
+}
+
+} // namespace
 
 Session::Session(ports::IClock& clock, ports::IAudioSource* audio_source,
                  ports::IVisualizerEngine* engine, ports::IPresetRepository* repository,
                  ports::IFrameSink* frame_sink, ports::IRng* rng, DirectorConfig config)
-    : clock_(clock), director_(audio_source, engine, repository, frame_sink, rng, config) {}
+    : clock_(clock), catalog_(load_catalog(repository)),
+      director_(catalog_, audio_source, engine, frame_sink, rng, std::move(config)),
+      library_(catalog_, director_, repository, engine) {}
 
 bool Session::start() {
   if (!running_) {
@@ -55,6 +72,14 @@ Director& Session::director() {
 
 const Director& Session::director() const {
   return director_;
+}
+
+UserLibrary& Session::library() {
+  return library_;
+}
+
+const UserLibrary& Session::library() const {
+  return library_;
 }
 
 } // namespace spectrae::app

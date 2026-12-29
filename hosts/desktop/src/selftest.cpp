@@ -140,7 +140,7 @@ void run_software(const DesktopCliOptions& options, AudioSetup& audio,
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&stack.session().director());
+  controller.bind_session(&stack.session());
   report.renderer = "software";
   Script script(controller, report, options.fullscreen);
 
@@ -221,7 +221,7 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
   controller.set_viewport(selftest_viewport(options));
   controller.set_audio_label(audio.label);
   controller.set_audio_banner(audio.banner);
-  controller.bind_director(&stack.session().director());
+  controller.bind_session(&stack.session());
   Script script(controller, report, options.fullscreen);
 
   double last_ms = 0.0;
@@ -257,7 +257,7 @@ void run_gl(const DesktopCliOptions& options, const UserDataPaths& data, EngineK
   }
   script.finish(stack);
   // Engines free GL objects, so they go before the context.
-  controller.bind_director(nullptr);
+  controller.bind_session(nullptr);
   stack.stop();
 }
 #endif

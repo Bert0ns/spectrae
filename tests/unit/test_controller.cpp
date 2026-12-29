@@ -82,11 +82,15 @@ struct Rig {
       : clock(step_seconds), repository(std::move(presets)) {
     session.start();
     session.tick({0, 640, 360});
-    controller.bind_director(&session.director());
+    controller.bind_session(&session);
   }
 
   [[nodiscard]] app::Director& director() {
     return session.director();
+  }
+
+  [[nodiscard]] app::UserLibrary& library() {
+    return session.library();
   }
 
   // Runs session and controller together, one second at a time.
@@ -501,7 +505,7 @@ TEST_CASE("hiding a visual leaves Settings and offers Undo", "[desktop][messages
 
   // Too late: Z does nothing any more.
   controller.handle_key(Key::Z);
-  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.library().hidden_count() == 1U);
   CHECK(rig.current_id() != hidden);
 }
 
@@ -528,7 +532,7 @@ TEST_CASE("Undo goes back to the hidden visual after more changes, and outlives 
   // Its button works without the controls and does not bring them back.
   click(controller, "undo");
   CHECK(rig.current_id() == hidden);
-  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(rig.library().hidden_count() == 0U);
   CHECK(state.message == UiMessage::None);
   CHECK(state.screen == UiScreen::None);
 
@@ -541,10 +545,10 @@ TEST_CASE("Undo goes back to the hidden visual after more changes, and outlives 
   CHECK(state.message == UiMessage::Hidden);
   controller.handle_key(Key::Z);
   CHECK(rig.current_id() == second);
-  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.library().hidden_count() == 1U);
 
   controller.dispatch(UiAction::UnhideAll);
-  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(rig.library().hidden_count() == 0U);
 }
 
 TEST_CASE("a clean screen shows no message or heart without the controls, except Undo",
@@ -707,7 +711,7 @@ TEST_CASE("Spectrum bars can be liked and plays in the Liked pool and its mood",
   CHECK(state.liked_count == 1U);
   CHECK(state.exportable_count == 0U);
   CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::None);
-  director.set_favorite("b", true);
+  rig.library().set_favorite("b", true);
   controller.tick(0.0);
   CHECK(state.exportable_count == 1U);
   CHECK(controller.dispatch(UiAction::ExportLiked) == HostRequest::ExportLiked);
@@ -728,7 +732,7 @@ TEST_CASE("hiding, Undo, and Restore all work on Spectrum bars", "[desktop][spec
   }
   controller.handle_key(Key::Z);
   CHECK(rig.current_id() == kBars);
-  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(rig.library().hidden_count() == 0U);
 
   controller.handle_key(Key::B);
   open(controller, UiScreen::Library);
@@ -736,9 +740,9 @@ TEST_CASE("hiding, Undo, and Restore all work on Spectrum bars", "[desktop][spec
   CHECK(card(state, kBars)->hidden);
   controller.dispatch(UiAction::UnhideAll);
   CHECK(state.custom_message == "Restored 1 visual");
-  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(rig.library().hidden_count() == 0U);
   controller.handle_key(Key::Z); // Hides it again.
-  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.library().hidden_count() == 1U);
 }
 
 TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden twice",
@@ -752,7 +756,7 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
   session.start();
   session.tick({0, 640, 360});
   Controller controller;
-  controller.bind_director(&director);
+  controller.bind_session(&session);
   const ui::UiState& state = controller.state();
   const auto playing = [&director] {
     return director.current_preset() == nullptr ? std::string() : director.current_preset()->id;
@@ -761,7 +765,7 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
   for (int i = 0; i < 4; ++i) {
     controller.handle_key(Key::B);
   }
-  REQUIRE(director.hidden_count() == 4U);
+  REQUIRE(session.library().hidden_count() == 4U);
   CHECK(playing() == kBars);
   CHECK(state.title == "Spectrum bars");
   CHECK_FALSE(state.can_hide);
@@ -771,24 +775,24 @@ TEST_CASE("Spectrum bars plays when every visual is hidden, and cannot be hidden
   CHECK(state.message == UiMessage::Hidden);
   CHECK(playing() == kBars);
   controller.handle_key(Key::Z);
-  CHECK(director.hidden_count() == 3U);
+  CHECK(session.library().hidden_count() == 3U);
 
   // Liking it while it is hidden brings it back for good.
   controller.handle_key(Key::B);
   REQUIRE(playing() == kBars);
-  REQUIRE(director.hidden_count() == 4U);
+  REQUIRE(session.library().hidden_count() == 4U);
   controller.handle_key(Key::V);
   CHECK(state.liked);
-  CHECK(director.hidden_count() == 3U);
+  CHECK(session.library().hidden_count() == 3U);
   CHECK(state.can_hide);
 
   // So does the double tap when it is liked already.
   controller.handle_key(Key::B);
   REQUIRE(playing() == kBars);
-  REQUIRE(director.hidden_count() == 4U);
+  REQUIRE(session.library().hidden_count() == 4U);
   controller.dispatch(UiAction::LikeOnly);
   CHECK(state.liked);
-  CHECK(director.hidden_count() == 3U);
+  CHECK(session.library().hidden_count() == 3U);
 }
 
 TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
@@ -798,7 +802,7 @@ TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
   core::UserSettings settings;
   settings.open_on_spectrum_bars = true;
   controller.set_settings(settings);
-  controller.bind_director(&rig.director());
+  controller.bind_session(&rig.session);
   CHECK(rig.current_id() == kBars);
   CHECK(rig.director().is_locked()); // It stayed on before too.
   CHECK_FALSE(controller.settings().open_on_spectrum_bars);
@@ -807,10 +811,10 @@ TEST_CASE("settings with the old Spectrum style open on Spectrum bars once",
   controller.handle_key(Key::N);
   const std::string next = rig.current_id();
   CHECK(next != kBars);
-  controller.bind_director(nullptr);
+  controller.bind_session(nullptr);
   CHECK(controller.state().visuals.empty());
   CHECK(controller.dispatch(UiAction::SelectPreset, {.visual_id = "a"}) == HostRequest::None);
-  controller.bind_director(&rig.director());
+  controller.bind_session(&rig.session);
   CHECK(rig.current_id() == next);
 }
 
@@ -1418,7 +1422,7 @@ TEST_CASE("scrolling a 10,000-entry filtered library reuses its cache without re
   CHECK(state.library_cache == calm_cache);
 
   // Direct catalog mutation via Director refreshes visuals and cache.
-  rig.director().set_favorite("p1", true);
+  rig.library().set_favorite("p1", true);
   controller.tick(0.0);
   CHECK(state.library_cache != calm_cache);
   CHECK(state.library_cache->counts.liked == 5001U);
@@ -2703,7 +2707,7 @@ TEST_CASE("What plays next chooses thumbnails with fallback and applies every cl
   CHECK(state.message == UiMessage::None);
   CHECK(rig.director().pool() == core::PlaybackPool::Calm);
 
-  rig.director().set_favorite("flow1", true);
+  rig.library().set_favorite("flow1", true);
   click(controller, "pool_liked");
   CHECK(rig.director().pool() == core::PlaybackPool::Liked);
   CHECK(rig.current_id() == "flow1");
@@ -2776,10 +2780,10 @@ TEST_CASE("More opens Settings, whose first row hides the visual with Undo",
   CHECK(state.screen == UiScreen::Controls);
   CHECK(rig.current_id() != hidden);
   CHECK(state.message == UiMessage::Hidden);
-  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.library().hidden_count() == 1U);
   click(controller, "undo");
   CHECK(rig.current_id() == hidden);
-  CHECK(rig.director().hidden_count() == 0U);
+  CHECK(rig.library().hidden_count() == 0U);
   CHECK(state.message == UiMessage::None);
 }
 
@@ -2964,10 +2968,10 @@ TEST_CASE("a double tap on Never show this preset again hides one visual",
   click(controller, "hide");
   controller.tick(0.1);
   click(controller, "hide");
-  CHECK(rig.director().hidden_count() == 1U);
+  CHECK(rig.library().hidden_count() == 1U);
   controller.tick(0.5); // A second press on purpose.
   click(controller, "hide");
-  CHECK(rig.director().hidden_count() == 2U);
+  CHECK(rig.library().hidden_count() == 2U);
 }
 
 TEST_CASE("Mood choices survive a restart", "[desktop][mood][settings]") {
@@ -3058,7 +3062,7 @@ TEST_CASE("first-run shows once, covers rendering, and persists acceptance",
   Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   controller.show_first_run_if_needed();
 
   REQUIRE(controller.state().screen == UiScreen::FirstRun);
@@ -3109,7 +3113,7 @@ TEST_CASE("skip flashing switch on first-run affects the first visual picked",
   Controller controller;
   controller.set_input_mode(ui::InputMode::Touch);
   controller.set_viewport(ui::mobile_viewport());
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   controller.show_first_run_if_needed();
 
   CHECK(controller.dispatch(UiAction::ToggleSkipFlashing) == HostRequest::None);
@@ -3198,7 +3202,7 @@ TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sou
   session.start();
 
   Controller controller;
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   controller.set_no_sound_enabled(true);
 
   // Does not open while another screen is open (use Library, since Controls auto-hides after 5 s).
@@ -3227,12 +3231,12 @@ TEST_CASE("no-sound silence timer opens once, respects guards, and closes on sou
   app::Session music_session(clock, &music, &engine, &repo);
   music_session.start();
   music_session.tick({0, 640, 360});
-  controller.bind_director(&music_session.director());
+  controller.bind_session(&music_session);
   controller.tick(0.1);
   CHECK(controller.state().screen == UiScreen::None);
 
   // Does not open a second time after dismissing or auto-closing.
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   controller.tick(20.0);
   CHECK(controller.state().screen == UiScreen::None);
 }
@@ -3377,12 +3381,12 @@ TEST_CASE("Settings controls update live, clamp slider, restore hidden, and surv
     rig.controller.dispatch(ui::UiAction::SetBassReaction, {.percent = 130});
 
     // Hidden visuals counts user bans only (broken presets excluded) and Restore all clears them.
-    rig.director().ban_current();
-    REQUIRE(rig.director().hidden_count() == 1U);
+    rig.library().ban_current();
+    REQUIRE(rig.library().hidden_count() == 1U);
     rig.director().skip_broken_current();
-    CHECK(rig.director().hidden_count() == 1U);
+    CHECK(rig.library().hidden_count() == 1U);
     rig.controller.dispatch(ui::UiAction::UnhideAll);
-    CHECK(rig.director().hidden_count() == 0U);
+    CHECK(rig.library().hidden_count() == 0U);
     CHECK(rig.controller.state().hidden_count == 0U);
 
     // Persist through SettingsKeeper.
@@ -3835,7 +3839,7 @@ TEST_CASE("the bass slider does not react under a message", "[desktop][settings]
 TEST_CASE("on a TV Restore all moves the focus to Undo and back to its row",
           "[desktop][tv][focus]") {
   TvRig rig;
-  rig.director().ban_current();
+  rig.library().ban_current();
   const std::set<std::string> before = hidden_ids(rig.director());
   REQUIRE(before.size() == 1U);
   const ui::UiState& state = rig.controller.state();
@@ -4031,7 +4035,7 @@ TEST_CASE("opening the library selects the chip of the pool that plays", "[deskt
       Controller& controller = rig.controller;
       const ui::UiState& state = controller.state();
       controller.set_viewport(viewport);
-      rig.director().set_favorite("p4", true);
+      rig.library().set_favorite("p4", true);
       REQUIRE(rig.director().set_pool(c.pool));
       controller.tick(0.0);
 
@@ -4163,7 +4167,7 @@ TEST_CASE("a pool without visuals opens the library on All", "[desktop][library]
   Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
   REQUIRE(rig.director().set_pool(core::PlaybackPool::Calm));
-  rig.director().set_favorite("p1", true);
+  rig.library().set_favorite("p1", true);
   REQUIRE(rig.director().set_pool(core::PlaybackPool::Liked));
   controller.tick(0.0);
   controller.handle_key(Key::D);
@@ -4171,7 +4175,7 @@ TEST_CASE("a pool without visuals opens the library on All", "[desktop][library]
   controller.handle_key(Key::Escape);
 
   // The liked visual is unliked while the pool is still Liked: no list left to show.
-  rig.director().set_favorite("p1", false);
+  rig.library().set_favorite("p1", false);
   REQUIRE(rig.director().pool() == core::PlaybackPool::Liked);
   controller.tick(0.0);
   controller.handle_key(Key::D);
@@ -4188,7 +4192,7 @@ TEST_CASE("the TV library keeps its rows whatever the pool", "[desktop][library]
   const ui::UiState& state = controller.state();
   controller.set_viewport(ui::tv_viewport());
   controller.set_input_mode(ui::InputMode::DPad);
-  rig.director().set_favorite("p4", true);
+  rig.library().set_favorite("p4", true);
   for (const core::PlaybackPool pool :
        {core::PlaybackPool::Liked, core::PlaybackPool::Calm, core::PlaybackPool::Wild}) {
     REQUIRE(rig.director().set_pool(pool));
@@ -4206,7 +4210,7 @@ TEST_CASE("tapping a library chip never changes the pool", "[desktop][library]")
   Rig rig(mooded_presets(12));
   Controller& controller = rig.controller;
   const ui::UiState& state = controller.state();
-  rig.director().set_favorite("p4", true);
+  rig.library().set_favorite("p4", true);
   controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Calm});
   controller.handle_key(Key::D);
   REQUIRE(state.library_filter == ui::LibraryFilter::Calm);
@@ -4252,7 +4256,7 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     Controller controller;
     controller.set_viewport(ui::mobile_viewport());
     controller.set_input_mode(ui::InputMode::Touch);
-    controller.bind_director(&director);
+    controller.bind_session(&session);
     const ui::UiState& state = controller.state();
     const auto frame = [&] {
       session.tick({0, 640, 360});
@@ -4261,20 +4265,20 @@ TEST_CASE("after Restore all on a phone, hiding works again at once",
     for (int i = 0; i < 4; ++i) {
       controller.handle_key(Key::B);
     }
-    REQUIRE(director.hidden_count() == 4U);
+    REQUIRE(session.library().hidden_count() == 4U);
     REQUIRE((director.current_preset() != nullptr) == with_last_resort);
     open(controller, UiScreen::Settings);
     frame();
 
     controller.dispatch(UiAction::UnhideAll);
     frame();
-    REQUIRE(director.hidden_count() == 0U);
+    REQUIRE(session.library().hidden_count() == 0U);
     REQUIRE(director.current_preset() != nullptr);
     REQUIRE(state.can_hide);
     const std::string playing = director.current_preset()->id;
     controller.handle_key(Key::Escape);
     click(controller, "hide");
-    CHECK(director.hidden_count() == 1U);
+    CHECK(session.library().hidden_count() == 1U);
     CHECK(state.screen == UiScreen::Controls);
     CHECK(state.message == UiMessage::Hidden);
     CHECK(director.current_preset()->id != playing);

@@ -30,6 +30,10 @@ static_assert(!std::is_copy_constructible_v<app::Director>);
 static_assert(!std::is_copy_assignable_v<app::Director>);
 static_assert(!std::is_move_constructible_v<app::Director>);
 static_assert(!std::is_move_assignable_v<app::Director>);
+static_assert(!std::is_copy_constructible_v<app::UserLibrary>);
+static_assert(!std::is_copy_assignable_v<app::UserLibrary>);
+static_assert(!std::is_move_constructible_v<app::UserLibrary>);
+static_assert(!std::is_move_assignable_v<app::UserLibrary>);
 static_assert(!std::is_copy_constructible_v<app::Session>);
 static_assert(!std::is_copy_assignable_v<app::Session>);
 static_assert(!std::is_move_constructible_v<app::Session>);
@@ -277,7 +281,8 @@ TEST_CASE("Session produces identical output for identical seed and inputs", "[a
   REQUIRE(first_run == second_run);
 }
 
-TEST_CASE("Director persists favorites and bans and enforces lock mode", "[app][director]") {
+TEST_CASE("Session persists favorites and bans, and Director enforces lock mode",
+          "[app][director]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   MemoryPresetRepository repo(make_presets());
@@ -295,7 +300,7 @@ TEST_CASE("Director persists favorites and bans and enforces lock mode", "[app][
   const std::string initial_id = initial->id;
 
   // Toggle favorite persists to repository.
-  REQUIRE(session.director().toggle_favorite());
+  REQUIRE(session.library().toggle_favorite());
   REQUIRE(session.director().current_preset()->favorite);
   REQUIRE(repo.saved_preferences_.at(initial_id) == std::make_pair(true, false));
 
@@ -308,7 +313,7 @@ TEST_CASE("Director persists favorites and bans and enforces lock mode", "[app][
   REQUIRE(session.director().current_preset()->id == initial_id);
 
   // Banning current marks it banned, persists it, and switches away.
-  REQUIRE(session.director().ban_current());
+  REQUIRE(session.library().ban_current());
   REQUIRE(repo.saved_preferences_.at(initial_id) == std::make_pair(true, true));
   REQUIRE(session.director().current_preset()->id != initial_id);
   REQUIRE(session.director().catalog().find(initial_id)->banned);
@@ -480,7 +485,8 @@ TEST_CASE("Director applies the bass reaction once, to both the analyzer and the
   const auto play = [&tone](int percent) {
     ports::MemoryAudioSource audio(tone);
     contract::NullVisualizerEngine engine;
-    app::Director director(&audio, &engine);
+    core::PresetCatalog catalog;
+    app::Director director(catalog, &audio, &engine);
     CHECK(director.bass_reaction_percent() == 100);
     director.set_bass_reaction_percent(percent);
     CHECK(director.bass_reaction_percent() == percent);
@@ -515,8 +521,8 @@ TEST_CASE("Director works with null optional dependencies and read-only reposito
   REQUIRE(minimal_session.start());
   REQUIRE(minimal_session.tick({0U, 640U, 360U}));
   REQUIRE(minimal_session.director().current_preset() == nullptr);
-  REQUIRE_FALSE(minimal_session.director().toggle_favorite());
-  REQUIRE_FALSE(minimal_session.director().ban_current());
+  REQUIRE_FALSE(minimal_session.library().toggle_favorite());
+  REQUIRE_FALSE(minimal_session.library().ban_current());
   REQUIRE(engine.frames_rendered() == 1U);
 
   ReadOnlyPresetRepository readonly_repo(make_presets());
@@ -524,9 +530,9 @@ TEST_CASE("Director works with null optional dependencies and read-only reposito
   readonly_session.start();
   readonly_session.tick({0U, 640U, 360U});
   const std::string first_id = readonly_session.director().current_preset()->id;
-  REQUIRE_FALSE(readonly_session.director().toggle_favorite());
+  REQUIRE_FALSE(readonly_session.library().toggle_favorite());
   REQUIRE(readonly_session.director().catalog().find(first_id)->favorite);
-  REQUIRE_FALSE(readonly_session.director().ban_current());
+  REQUIRE_FALSE(readonly_session.library().ban_current());
   REQUIRE(readonly_session.director().catalog().find(first_id)->banned);
   REQUIRE(readonly_session.director().current_preset()->id != first_id);
 }
@@ -588,6 +594,7 @@ TEST_CASE("Director set_pool switches at once only when the current preset is ou
   ports::DeterministicRng rng(3);
   app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
 
   // Before the first pick nothing is loaded; the first frame already respects the pool.
@@ -619,7 +626,7 @@ TEST_CASE("Director set_pool switches at once only when the current preset is ou
   REQUIRE(director.current_preset()->id == current);
   REQUIRE(director.presets_loaded() == loaded);
 
-  REQUIRE(director.set_favorite("calm-2", true));
+  REQUIRE(library.set_favorite("calm-2", true));
   REQUIRE(director.set_pool(PlaybackPool::Liked));
   REQUIRE(director.current_preset()->id == "calm-2");
 
@@ -629,57 +636,61 @@ TEST_CASE("Director set_pool switches at once only when the current preset is ou
   REQUIRE(director.current_preset()->id == "calm-2");
 }
 
-TEST_CASE("Director set_favorite sets an exact value and persists it", "[app][director]") {
+TEST_CASE("UserLibrary set_favorite sets an exact value and persists it", "[app][library]") {
+  ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   MemoryPresetRepository repo(make_presets());
-  app::Director director(nullptr, &engine, &repo);
+  app::Session session(clock, nullptr, &engine, &repo);
+  app::UserLibrary& library = session.library();
 
-  REQUIRE(director.set_favorite("p2", true));
-  REQUIRE(director.set_favorite("p2", true));
-  REQUIRE(director.catalog().find("p2")->favorite);
+  REQUIRE(library.set_favorite("p2", true));
+  REQUIRE(library.set_favorite("p2", true));
+  REQUIRE(library.catalog().find("p2")->favorite);
+  REQUIRE(session.director().catalog().find("p2")->favorite);
   REQUIRE(repo.saved_preferences_.at("p2") == std::make_pair(true, false));
-  REQUIRE(director.set_favorite("p2", false));
+  REQUIRE(library.set_favorite("p2", false));
   REQUIRE(repo.saved_preferences_.at("p2") == std::make_pair(false, false));
-  REQUIRE_FALSE(director.set_favorite("missing", true));
+  REQUIRE_FALSE(library.set_favorite("missing", true));
   REQUIRE(repo.saved_preferences_.size() == 1U);
 }
 
-TEST_CASE("Director unhide restores user bans and persists them", "[app][director]") {
+TEST_CASE("UserLibrary unhide restores user bans and persists them", "[app][library]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   MemoryPresetRepository repo(make_presets());
   ports::DeterministicRng rng(7);
   app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
   session.tick(kTarget);
 
   const std::string first = director.current_preset()->id;
-  REQUIRE(director.toggle_favorite());
-  REQUIRE(director.ban_current());
+  REQUIRE(library.toggle_favorite());
+  REQUIRE(library.ban_current());
   const std::string second = director.current_preset()->id;
-  REQUIRE(director.ban_current());
-  REQUIRE(director.hidden_count() == 2U);
+  REQUIRE(library.ban_current());
+  REQUIRE(library.hidden_count() == 2U);
 
   // Undo: lift the ban, keep the like, then go back to the preset.
   REQUIRE_FALSE(director.select_preset(first));
-  REQUIRE(director.unhide(first));
+  REQUIRE(library.unhide(first));
   REQUIRE(repo.saved_preferences_.at(first) == std::make_pair(true, false));
-  REQUIRE(director.hidden_count() == 1U);
+  REQUIRE(library.hidden_count() == 1U);
   REQUIRE(director.select_preset(first));
   REQUIRE(director.current_preset()->id == first);
 
-  REQUIRE_FALSE(director.unhide(first));
-  REQUIRE_FALSE(director.unhide("missing"));
+  REQUIRE_FALSE(library.unhide(first));
+  REQUIRE_FALSE(library.unhide("missing"));
 
-  REQUIRE(director.unhide_all());
-  REQUIRE(director.hidden_count() == 0U);
+  REQUIRE(library.unhide_all());
+  REQUIRE(library.hidden_count() == 0U);
   REQUIRE(repo.saved_preferences_.at(second) == std::make_pair(false, false));
-  REQUIRE(director.unhide_all());
+  REQUIRE(library.unhide_all());
 }
 
-TEST_CASE("Director hide bans a set, persists it, and leaves a hidden current preset",
-          "[app][director]") {
+TEST_CASE("UserLibrary hide bans a set, persists it, and leaves a hidden current preset",
+          "[app][library]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   MemoryPresetRepository repo(
@@ -687,31 +698,32 @@ TEST_CASE("Director hide bans a set, persists it, and leaves a hidden current pr
   ports::DeterministicRng rng(7);
   app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
   session.tick(kTarget);
 
   REQUIRE(director.select_preset("a"));
-  REQUIRE(director.hide(std::vector<std::string>{"b"}));
+  REQUIRE(library.hide(std::vector<std::string>{"b"}));
   REQUIRE(director.current_preset()->id == "a"); // Not hidden, so it stays.
-  REQUIRE(director.unhide_all());
+  REQUIRE(library.unhide_all());
   repo.writes_ = 0;
-  REQUIRE(director.hide(std::vector<std::string>{"a", "b"}));
+  REQUIRE(library.hide(std::vector<std::string>{"a", "b"}));
   CHECK(repo.writes_ == 1);
   REQUIRE(director.current_preset()->id == "c");
   REQUIRE(repo.saved_preferences_.at("a").second);
   REQUIRE(repo.saved_preferences_.at("b").second);
   repo.writes_ = 0;
-  REQUIRE(director.unhide_all());
+  REQUIRE(library.unhide_all());
   CHECK(repo.writes_ == 1);
-  REQUIRE(director.hide(std::vector<std::string>{"a", "b"}));
-  REQUIRE_FALSE(director.hide(std::vector<std::string>{"missing"}));
+  REQUIRE(library.hide(std::vector<std::string>{"a", "b"}));
+  REQUIRE_FALSE(library.hide(std::vector<std::string>{"missing"}));
 
   // Nothing is left to play.
-  REQUIRE(director.hide(std::vector<std::string>{"c"}));
+  REQUIRE(library.hide(std::vector<std::string>{"c"}));
   REQUIRE(director.current_preset() == nullptr);
 }
 
-TEST_CASE("Director keeps broken presets out of the hidden ones", "[app][director]") {
+TEST_CASE("UserLibrary keeps broken presets out of the hidden ones", "[app][library]") {
   ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   MemoryPresetRepository repo({with_motion("good-1", 0.01F), with_motion("good-2", 0.01F),
@@ -719,6 +731,7 @@ TEST_CASE("Director keeps broken presets out of the hidden ones", "[app][directo
   ports::DeterministicRng rng(7);
   app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng);
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
   REQUIRE(director.set_pool(core::PlaybackPool::Calm)); // Keeps the first pick off "bad".
   session.tick(kTarget);
@@ -727,16 +740,16 @@ TEST_CASE("Director keeps broken presets out of the hidden ones", "[app][directo
   REQUIRE(director.select_preset("bad"));
   const std::string skipped = director.current_preset()->id;
   REQUIRE(director.skip_broken_current());
-  REQUIRE(director.hidden_count() == 0U);
+  REQUIRE(library.hidden_count() == 0U);
 
-  REQUIRE_FALSE(director.unhide("bad"));
-  REQUIRE(director.unhide_all());
+  REQUIRE_FALSE(library.unhide("bad"));
+  REQUIRE(library.unhide_all());
   REQUIRE(repo.saved_preferences_.empty());
   REQUIRE_FALSE(director.select_preset("bad"));
   REQUIRE_FALSE(director.select_preset(skipped));
 
   // Liking a broken preset does not store a ban.
-  REQUIRE(director.set_favorite("bad", true));
+  REQUIRE(library.set_favorite("bad", true));
   REQUIRE(repo.saved_preferences_.at("bad") == std::make_pair(true, false));
   REQUIRE_FALSE(director.set_pool(core::PlaybackPool::Liked));
 }
@@ -840,12 +853,13 @@ TEST_CASE("Director stops when the user's choices leave nothing to play",
   MemoryPresetRepository repo({with_flashes("strobe", 12.0F), with_flashes("steady", 2.0F)});
   app::Session session(clock, nullptr, &engine, &repo);
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
   session.tick(kTarget);
   REQUIRE(director.select_preset("strobe"));
   director.set_skip_flashing(true);
   REQUIRE(director.current_preset()->id == "steady");
-  REQUIRE(director.ban_current());
+  REQUIRE(library.ban_current());
   CHECK(director.current_preset() == nullptr);
   CHECK_FALSE(director.next_preset());
 
@@ -857,7 +871,7 @@ TEST_CASE("Director stops when the user's choices leave nothing to play",
   CHECK(director.current_preset() == nullptr);
 
   // It resumes on the next frame, without blending from the preset it stopped.
-  REQUIRE(director.unhide("steady"));
+  REQUIRE(library.unhide("steady"));
   session.tick(kTarget);
   REQUIRE(director.current_preset() != nullptr);
   CHECK(director.current_preset()->id == "steady");
@@ -873,6 +887,7 @@ TEST_CASE("Director plays the last resort while the user's choices leave nothing
   app::Session session(clock, nullptr, &engine, &repo, nullptr, nullptr,
                        {.last_resort_id = "bars"});
   app::Director& director = session.director();
+  app::UserLibrary& library = session.library();
   session.start();
   session.tick(kTarget);
   const auto playing = [&director] {
@@ -886,13 +901,13 @@ TEST_CASE("Director plays the last resort while the user's choices leave nothing
   CHECK(playing() != "bars");
 
   REQUIRE(director.select_preset("bars"));
-  REQUIRE(director.ban_current());
+  REQUIRE(library.ban_current());
   CHECK(playing() != "bars");
   director.set_skip_flashing(true);
   CHECK(playing() == "a");
-  REQUIRE(director.ban_current());
+  REQUIRE(library.ban_current());
   CHECK(playing() == "bars");
-  CHECK(director.hidden_count() == 2U); // It stays hidden.
+  CHECK(library.hidden_count() == 2U); // It stays hidden.
 
   // It stays on, without loading again.
   const std::uint64_t loaded = director.presets_loaded();
@@ -910,10 +925,10 @@ TEST_CASE("Director plays the last resort while the user's choices leave nothing
   CHECK(playing() == "strobe");
 
   // With Stay on, Restore all leaves it on like any visual.
-  REQUIRE(director.ban_current());
+  REQUIRE(library.ban_current());
   REQUIRE(playing() == "bars");
   director.toggle_lock();
-  REQUIRE(director.unhide_all());
+  REQUIRE(library.unhide_all());
   for (int second = 0; second < 45; ++second) {
     session.tick(kTarget);
     REQUIRE(playing() == "bars");
@@ -923,13 +938,14 @@ TEST_CASE("Director plays the last resort while the user's choices leave nothing
   CHECK(playing() != "bars");
 
   // One that does not work is no last resort.
-  REQUIRE(director.hide(std::vector<std::string>{"strobe", "a", "bars"}));
+  REQUIRE(library.hide(std::vector<std::string>{"strobe", "a", "bars"}));
   REQUIRE(playing() == "bars");
   CHECK_FALSE(director.skip_broken_current());
   CHECK(playing().empty());
 }
 
-TEST_CASE("Director counts only liked presets with a file as exportable", "[app][director]") {
+TEST_CASE("UserLibrary counts only liked presets with a file as exportable", "[app][library]") {
+  ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   core::PresetMetadata drawn = with_motion("drawn", 0.01F);
   drawn.built_in = true;
@@ -938,11 +954,12 @@ TEST_CASE("Director counts only liked presets with a file as exportable", "[app]
   hidden.favorite = true;
   hidden.banned = true;
   MemoryPresetRepository repo({drawn, hidden, with_motion("file", 0.01F)});
-  app::Director director(nullptr, &engine, &repo);
-  CHECK(director.liked_count() == 1U);
-  CHECK(director.exportable_count() == 0U);
-  REQUIRE(director.set_favorite("file", true));
-  CHECK(director.exportable_count() == 1U);
+  app::Session session(clock, nullptr, &engine, &repo);
+  app::UserLibrary& library = session.library();
+  CHECK(library.liked_count() == 1U);
+  CHECK(library.exportable_count() == 0U);
+  REQUIRE(library.set_favorite("file", true));
+  CHECK(library.exportable_count() == 1U);
 }
 
 TEST_CASE("Beats and visual changes follow real time at any frame rate",
@@ -956,7 +973,9 @@ TEST_CASE("Beats and visual changes follow real time at any frame rate",
     MemoryPresetRepository repository(make_presets());
     app::DirectorConfig config;
     config.scheduler.auto_advance_seconds = 5.0;
-    app::Director director(&audio, &engine, &repository, nullptr, nullptr, config);
+    ports::FixedClock clock(1.0 / fps);
+    app::Session session(clock, &audio, &engine, &repository, nullptr, nullptr, config);
+    app::Director& director = session.director();
     const auto frames = static_cast<std::uint64_t>(10.0 * fps);
     std::uint64_t beats = 0;
     std::size_t samples = 0;
@@ -984,7 +1003,8 @@ TEST_CASE("The governor waits as long at 1000 fps as at 120 fps before it raises
     app::DirectorConfig config;
     config.governor.initial_scale = 0.5F;
     contract::NullVisualizerEngine engine;
-    app::Director director(nullptr, &engine, nullptr, nullptr, nullptr, config);
+    core::PresetCatalog catalog;
+    app::Director director(catalog, nullptr, &engine, nullptr, nullptr, config);
     for (std::uint64_t i = 1; i < 100000U; ++i) {
       const double now = static_cast<double>(i) / fps;
       if (director.step({now, 1.0 / fps, i}, {0U, 640U, 360U}, 1.0).resolution.scale == 1.0F) {
@@ -1005,7 +1025,8 @@ TEST_CASE("The governor sees the frames that run an animation step at any frame 
     for (int phase = 0; phase < fps / 60; ++phase) {
       INFO(fps << " fps, phase " << phase);
       contract::NullVisualizerEngine engine;
-      app::Director director(nullptr, &engine, nullptr);
+      core::PresetCatalog catalog;
+      app::Director director(catalog, nullptr, &engine);
       for (int i = 1; i <= fps; ++i) {
         const double cost = i % (fps / 60) == phase ? 20.0 : 1.0;
         director.step({static_cast<double>(i) / fps, 1.0 / fps, static_cast<std::uint64_t>(i)},
@@ -1018,7 +1039,8 @@ TEST_CASE("The governor sees the frames that run an animation step at any frame 
 
 TEST_CASE("Director tells the engine whether frames may catch up", "[app][director][governor]") {
   contract::NullVisualizerEngine engine;
-  app::Director director(nullptr, &engine, nullptr);
+  core::PresetCatalog catalog;
+  app::Director director(catalog, nullptr, &engine);
   const auto run = [&](double cost) {
     for (std::uint64_t i = 1; i <= 120; ++i) {
       director.step({static_cast<double>(i) / 60.0, 1.0 / 60.0, i}, {0U, 640U, 360U}, cost);

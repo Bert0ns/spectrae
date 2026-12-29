@@ -53,7 +53,7 @@ struct Rig {
     session.tick({0, 1080, 2400});
     controller.set_viewport(ui::mobile_viewport());
     controller.set_input_mode(ui::InputMode::Touch);
-    controller.bind_director(&session.director());
+    controller.bind_session(&session);
   }
 
   [[nodiscard]] std::string current_id() const {
@@ -682,7 +682,7 @@ TEST_CASE("wrapped, scrolled and cut text never leaks into another label", "[and
   Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   controller.dispatch(ui::UiAction::OpenScreen, {.screen = ui::UiScreen::Library});
   bool seen = false;
   for (const AccessibilityNode& node : accessibility_nodes(controller.layout())) {

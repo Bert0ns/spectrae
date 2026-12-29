@@ -2,10 +2,11 @@
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
 #include "adapters/preset_manifest/preset_import_export.hpp"
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
 #include "hosts/desktop/user_data.hpp"
+#include "ports/i_clock.hpp"
 #include "shell/host_support.hpp"
 #include "shell/preferences_keeper.hpp"
 #include "ui/language.hpp"
@@ -57,7 +58,9 @@ struct Library {
   fs::path bundled = write("bundled.milk", std::string(kMilk) + "bundled=1\n");
   shell::PreferencesKeeper keeper{preferences};
   std::unique_ptr<ports::IPresetRepository> repository = keeper.wrap(make_repository());
-  app::Director director{nullptr, nullptr, repository.get()};
+  ports::FixedClock clock{1.0};
+  app::Session session{clock, nullptr, nullptr, repository.get()};
+  app::UserLibrary& visuals = session.library();
   std::optional<VisualTransfers> transfers{std::in_place, imported_dir, keeper,
                                            std::vector<fs::path>{}};
 
@@ -75,7 +78,7 @@ struct Library {
   }
 
   // Ticks like a render loop until something finishes.
-  std::string wait_for_message(app::Director& shown) {
+  std::string wait_for_message(app::UserLibrary& shown) {
     const auto deadline = std::chrono::steady_clock::now() + kDeadline;
     while (std::chrono::steady_clock::now() < deadline) {
       if (const auto report = transfers->tick(shown, ui::Language::English)) {
@@ -86,16 +89,16 @@ struct Library {
     return "(timed out)";
   }
   std::string wait_for_message() {
-    return wait_for_message(director);
+    return wait_for_message(visuals);
   }
 
   std::vector<core::PresetMetadata> catalog() const {
-    return director.catalog().presets();
+    return visuals.catalog().presets();
   }
 
   std::size_t imported_in_catalog() const {
     return static_cast<std::size_t>(std::ranges::count_if(
-        director.catalog().presets(), [](const auto& preset) { return preset.imported; }));
+        visuals.catalog().presets(), [](const auto& preset) { return preset.imported; }));
   }
 
   // The names in imported/presets/, whatever they are.
@@ -117,7 +120,7 @@ TEST_CASE("transfers import files chosen together and skip copies of bundled vis
   CHECK(library.wait_for_message() == "Added 2 visuals. 2 already in library");
   CHECK_FALSE(library.transfers->importing());
   CHECK(library.imported_in_catalog() == 2U);
-  CHECK_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  CHECK_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
 }
 
 TEST_CASE("an export queued behind an import holds what the import liked",
@@ -152,7 +155,7 @@ TEST_CASE("a failed export is reported with its reason for the log", "[export][t
   std::optional<TransferReport> report;
   const auto deadline = std::chrono::steady_clock::now() + kDeadline;
   while (!report && std::chrono::steady_clock::now() < deadline) {
-    report = library.transfers->tick(library.director, ui::Language::English);
+    report = library.transfers->tick(library.visuals, ui::Language::English);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   REQUIRE(report.has_value());
@@ -165,12 +168,13 @@ TEST_CASE("a visual imported again is still hidden", "[import][transfers]") {
   const fs::path file = library.write("a.milk", std::string(kMilk) + "a=1\n");
   library.transfers->import_paths({file});
   REQUIRE(library.wait_for_message() == "Added 1 visual");
-  const std::string id = library.director.catalog().presets().back().id;
-  REQUIRE(library.director.hide({&id, 1}));
+  const std::string id = library.visuals.catalog().presets().back().id;
+  REQUIRE(library.visuals.hide({&id, 1}));
   REQUIRE(library.keeper.flush());
 
   fs::remove_all(library.imported_dir);
-  app::Director fresh(nullptr, nullptr, library.repository.get());
+  app::Session restarted(library.clock, nullptr, nullptr, library.repository.get());
+  app::UserLibrary& fresh = restarted.library();
   REQUIRE(fresh.catalog().find(id) == nullptr);
   library.transfers->import_paths({file});
   REQUIRE(library.wait_for_message(fresh) == "Added 1 visual");
@@ -182,7 +186,8 @@ TEST_CASE("an import that ends on the native engine adds nothing it cannot play"
           "[import][transfers]") {
   Library library;
   contract::NullVisualizerEngine native;
-  app::Director fallback(nullptr, &native, nullptr);
+  app::Session session(library.clock, nullptr, &native);
+  app::UserLibrary& fallback = session.library();
   library.transfers->import_paths({library.write("a.milk", kMilk)});
   CHECK(library.wait_for_message(fallback) == "Added 1 visual");
   CHECK(fallback.catalog().presets().empty());
@@ -193,7 +198,7 @@ TEST_CASE("without a folder for imports nothing is imported", "[import][transfer
   Library library;
   library.transfers.emplace(fs::path{}, library.keeper, std::vector<fs::path>{});
   library.transfers->import_paths({library.write("a.milk", kMilk)});
-  CHECK_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  CHECK_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   CHECK_FALSE(library.transfers->importing());
 }
 
@@ -253,10 +258,10 @@ TEST_CASE("files chosen together hash the bundled visuals once", "[import][trans
       files({std::move(slow.reader), "slow.milk"},
             open_file(library.write("copy.milk", std::string(kMilk) + "bundled=1\n"))));
   // The frames go on while the import waits for its file.
-  CHECK_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  CHECK_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   CHECK(library.transfers->importing());
   REQUIRE(slow.fill_until_read());
-  CHECK_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  CHECK_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   // Reading it again for the second file would fail, and miss the duplicate.
   fs::remove(library.bundled);
   slow.writer = OwnedFd{};
@@ -274,7 +279,7 @@ TEST_CASE("closing during an import keeps whole files and closes every descripto
   library.transfers->import_files(std::move(chosen));
   library.transfers->import_files(
       files({std::move(queued.reader), "next.milk"}, {OwnedFd{}, "none.milk"}));
-  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  REQUIRE_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   REQUIRE(running.fill_until_read());
 
   library.transfers.reset(); // Returns although the running file never ends.
@@ -287,17 +292,18 @@ TEST_CASE("closing during an import keeps whole files and closes every descripto
   CHECK(library.files_on_disk() == 1U);
 }
 
-TEST_CASE("an import survives the director of a lost GL context", "[import][transfers]") {
+TEST_CASE("an import survives the session of a lost GL context", "[import][transfers]") {
   Library library;
   SlowFile slow;
   std::vector<ImportFile> chosen;
   chosen.push_back({std::move(slow.reader), "slow.milk"});
   library.transfers->import_files(std::move(chosen));
   auto old_repository = library.make_repository();
-  auto old_director = std::make_unique<app::Director>(nullptr, nullptr, old_repository.get());
-  REQUIRE_FALSE(library.transfers->tick(*old_director, ui::Language::English).has_value());
+  auto old_session =
+      std::make_unique<app::Session>(library.clock, nullptr, nullptr, old_repository.get());
+  REQUIRE_FALSE(library.transfers->tick(old_session->library(), ui::Language::English).has_value());
   REQUIRE(slow.fill_until_read());
-  old_director.reset();
+  old_session.reset();
   old_repository.reset();
   slow.writer = OwnedFd{};
   CHECK(library.wait_for_message() == "Added 1 visual");
@@ -307,7 +313,7 @@ TEST_CASE("an import survives the director of a lost GL context", "[import][tran
 TEST_CASE("closing during an import still writes the export that waits", "[export][transfers]") {
   Library library;
   const std::string id = "bundled";
-  REQUIRE(library.director.like({&id, 1}));
+  REQUIRE(library.visuals.like({&id, 1}));
   SlowFile slow;
   std::vector<ImportFile> chosen;
   chosen.push_back({std::move(slow.reader), "slow.milk"});
@@ -315,7 +321,7 @@ TEST_CASE("closing during an import still writes the export that waits", "[expor
   const fs::path out = library.write("liked.zip", ""); // The picker creates it empty.
   library.transfers->export_to_fd(OwnedFd(::open(out.c_str(), O_WRONLY | O_CLOEXEC)),
                                   library.catalog());
-  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  REQUIRE_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   REQUIRE(slow.fill_until_read());
   library.transfers.reset();
 
@@ -355,7 +361,7 @@ TEST_CASE("closing closes a file whose provider would block the read", "[import]
   StalledFile stalled;
   library.transfers->import_files(
       files(open_file(library.write("a.milk", kMilk)), {std::move(stalled.reader), "s.milk"}));
-  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  REQUIRE_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   const auto deadline = std::chrono::steady_clock::now() + kDeadline;
   while (library.files_on_disk() == 0U && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -398,17 +404,17 @@ TEST_CASE("a provider that blocks a write does not hold up closing", "[export][t
 TEST_CASE("closing during an export finishes the file and closes it", "[export][transfers]") {
   Library library;
   const std::string id = "bundled";
-  REQUIRE(library.director.like({&id, 1}));
+  REQUIRE(library.visuals.like({&id, 1}));
   const fs::path out = library.tmp.path() / "liked.zip";
   library.transfers->export_to_fd(
       OwnedFd(::open(out.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600)), library.catalog());
-  REQUIRE_FALSE(library.transfers->tick(library.director, ui::Language::English).has_value());
+  REQUIRE_FALSE(library.transfers->tick(library.visuals, ui::Language::English).has_value());
   library.transfers.reset();
 
   library.transfers.emplace(library.tmp.path() / "other", library.keeper, std::vector<fs::path>{});
-  app::Director empty(nullptr, nullptr, nullptr);
+  app::Session session(library.clock, nullptr, nullptr);
   library.transfers->import_paths({out});
-  CHECK(library.wait_for_message(empty) == "Added 1 visual");
+  CHECK(library.wait_for_message(session.library()) == "Added 1 visual");
 }
 #endif
 

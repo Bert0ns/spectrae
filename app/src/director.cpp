@@ -22,21 +22,15 @@ std::uint64_t resolve_seed(ports::IRng* rng, std::uint64_t fallback_seed) {
 
 } // namespace
 
-Director::Director(ports::IAudioSource* audio_source, ports::IVisualizerEngine* engine,
-                   ports::IPresetRepository* repository, ports::IFrameSink* frame_sink,
+Director::Director(core::PresetCatalog& catalog, ports::IAudioSource* audio_source,
+                   ports::IVisualizerEngine* engine, ports::IFrameSink* frame_sink,
                    ports::IRng* rng, DirectorConfig config)
-    : audio_source_(audio_source), engine_(engine), repository_(repository),
-      frame_sink_(frame_sink),
+    : audio_source_(audio_source), engine_(engine), frame_sink_(frame_sink), catalog_(catalog),
       scheduler_(catalog_, config.scheduler, resolve_seed(rng, config.seed)),
       analyzer_(config.fft_size), governor_(config.governor),
       audio_chunk_frames_(
           std::clamp<std::size_t>(config.audio_chunk_frames, 1U, kMaxAudioFramesPerStep)),
       last_resort_id_(std::move(config.last_resort_id)) {
-  if (repository_ != nullptr) {
-    for (core::PresetMetadata& preset : repository_->list_presets()) {
-      catalog_.add(std::move(preset));
-    }
-  }
   refresh_device_info();
 }
 
@@ -196,123 +190,12 @@ bool Director::select_preset(std::string_view preset_id) {
   return apply_preset_change(*change);
 }
 
-bool Director::toggle_favorite() {
-  const core::PresetMetadata* preset = current_preset();
-  return preset != nullptr && set_favorite(preset->id, !preset->favorite);
-}
-
-bool Director::set_favorite(std::string_view id, bool favorite) {
-  return catalog_.set_favorite(id, favorite) && save_preference(id);
-}
-
-bool Director::ban_current() {
-  const core::PresetMetadata* preset = current_preset();
-  if (preset == nullptr) {
-    return false;
-  }
-  const std::string id = preset->id;
-  return hide({&id, 1});
-}
-
-bool Director::hide(std::span<const std::string> ids) {
-  bool saved = true;
-  std::vector<core::PresetMetadata> changed;
-  for (const std::string& id : ids) {
-    catalog_.set_banned(id, true);
-    if (const auto* preset = catalog_.find(id)) {
-      changed.push_back(*preset);
-    } else {
-      saved = false;
-    }
-  }
-  if (!changed.empty() && repository_ != nullptr) {
-    saved = repository_->save_preferences(changed) && saved;
-  }
+void Director::leave_hidden_preset() {
   const core::PresetMetadata* current = current_preset();
   // With nothing to pick, next_preset() already left the hidden preset.
   if (current != nullptr && current->banned && !next_preset() && !scheduler_.current().empty()) {
     active_preset_id_.clear();
   }
-  return saved;
-}
-
-bool Director::like(std::span<const std::string> ids) {
-  bool saved = true;
-  std::vector<core::PresetMetadata> changed;
-  for (const std::string& id : ids) {
-    if (catalog_.set_favorite(id, true)) {
-      changed.push_back(*catalog_.find(id));
-    } else {
-      saved = false;
-    }
-  }
-  if (!changed.empty() && repository_ != nullptr) {
-    saved = repository_->save_preferences(changed) && saved;
-  }
-  return saved;
-}
-
-bool Director::unhide(std::string_view id) {
-  const core::PresetMetadata* preset = catalog_.find(id);
-  if (preset == nullptr || !preset->banned) {
-    return false;
-  }
-  catalog_.set_banned(id, false);
-  return save_preference(id);
-}
-
-bool Director::unhide_all() {
-  std::vector<core::PresetMetadata> changed;
-  for (const core::PresetMetadata& preset : catalog_.presets()) {
-    if (preset.banned) {
-      catalog_.set_banned(preset.id, false);
-      changed.push_back(preset);
-    }
-  }
-  return changed.empty() || repository_ == nullptr || repository_->save_preferences(changed);
-}
-
-std::size_t Director::hidden_count() const {
-  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
-  return static_cast<std::size_t>(
-      std::count_if(presets.begin(), presets.end(),
-                    [](const core::PresetMetadata& preset) { return preset.banned; }));
-}
-
-std::size_t Director::liked_count() const {
-  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
-  return static_cast<std::size_t>(
-      std::count_if(presets.begin(), presets.end(), [](const core::PresetMetadata& preset) {
-        return preset.favorite && !preset.banned && preset.tier != core::PresetTier::Blocked;
-      }));
-}
-
-std::size_t Director::exportable_count() const {
-  const std::vector<core::PresetMetadata>& presets = catalog_.presets();
-  return static_cast<std::size_t>(
-      std::count_if(presets.begin(), presets.end(), [](const core::PresetMetadata& preset) {
-        return preset.favorite && !preset.banned && !preset.built_in &&
-               preset.tier != core::PresetTier::Blocked;
-      }));
-}
-
-void Director::add_imported(std::vector<core::PresetMetadata> presets) {
-  if (engine_ != nullptr && !engine_->capabilities().supports_milkdrop_presets) {
-    return;
-  }
-  for (core::PresetMetadata& preset : presets) {
-    catalog_.add(std::move(preset));
-  }
-}
-
-bool Director::set_preset_thumbnail(std::string_view id, std::string thumbnail) {
-  if (!catalog_.set_thumbnail(id, thumbnail)) {
-    return false;
-  }
-  if (repository_ != nullptr) {
-    repository_->save_thumbnail(id, thumbnail);
-  }
-  return true;
 }
 
 void Director::set_on_preset_broken(std::function<void(const core::PresetMetadata&)> callback) {
@@ -439,13 +322,6 @@ const core::PresetCatalog& Director::catalog() const {
 
 std::uint64_t Director::presets_loaded() const {
   return presets_loaded_;
-}
-
-bool Director::save_preference(std::string_view id) {
-  const core::PresetMetadata* preset = catalog_.find(id);
-  return preset != nullptr &&
-         (repository_ == nullptr ||
-          repository_->save_preference(preset->id, preset->favorite, preset->banned));
 }
 
 void Director::leave_stopped_preset() {
