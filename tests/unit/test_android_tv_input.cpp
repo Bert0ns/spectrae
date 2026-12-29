@@ -84,7 +84,7 @@ struct Tv {
     controller.set_viewport(fire_tv_stick());
     controller.set_input_mode(ui::InputMode::DPad);
     controller.set_app_info(shell::load_app_info(shipped_license));
-    controller.bind_director(&session.director());
+    controller.bind_session(&session);
     controller.show_first_run_if_needed();
   }
 

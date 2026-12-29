@@ -589,7 +589,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
           parts.on_preset_broken = shell::broken_visual_message(controller);
           return parts;
         },
-        {.on_director = [&controller](app::Director* shown) { controller.bind_director(shown); },
+        {.on_session = [&controller](app::Session* shown) { controller.bind_session(shown); },
          .log_warning = &log_warning});
     const auto director = [&stack]() -> app::Director& { return stack.session().director(); };
     stack.start(kind);
@@ -605,7 +605,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
       if (std::optional<std::filesystem::path> export_path = loop.dialogs().take_export()) {
         transfers.export_to_path(std::move(*export_path), director().catalog().presets());
       }
-      if (const auto done = transfers.tick(director(), controller.state().language)) {
+      if (const auto done =
+              transfers.tick(stack.session().library(), controller.state().language)) {
         if (!done->error.empty()) {
           log_warning("import or export failed: " + done->error);
         }
@@ -652,7 +653,8 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
         if (const auto captured =
                 thumbnail_capturer.tick(director().current_preset(), loop.last_dt(),
                                         internal.target().framebuffer, dims.width, dims.height)) {
-          director().set_preset_thumbnail(captured->preset_id, captured->thumbnail_rel_path);
+          stack.session().library().set_preset_thumbnail(captured->preset_id,
+                                                         captured->thumbnail_rel_path);
           if (thumbnails) {
             thumbnails->invalidate(captured->thumbnail_rel_path);
           }
@@ -681,7 +683,7 @@ int run_window_gl(const DesktopCliOptions& options, const UserDataPaths& data, E
     if (telemetry) {
       telemetry->write(options.out, stack, size);
     }
-    controller.bind_director(nullptr);
+    controller.bind_session(nullptr);
     if (!preferences.flush()) {
       log_warning("could not save the likes and hidden visuals");
     }
@@ -760,7 +762,7 @@ int run_window_software(const DesktopCliOptions& options, const UserDataPaths& d
                               controller.settings());
     });
     stack.start(EngineKind::None);
-    controller.bind_director(&stack.session().director());
+    controller.bind_session(&stack.session());
 
     WindowSize size{};
     OverlayLayer overlay;

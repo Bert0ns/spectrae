@@ -398,7 +398,7 @@ public:
 
 struct App;
 std::optional<shell::EngineStackParts> stack_parts(App& app, EngineKind kind);
-void show_director(App& app, spectrae::app::Director* director);
+void show_session(App& app, spectrae::app::Session* session);
 
 void log_warning(const std::string& text) {
   SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: %s", text.c_str());
@@ -439,7 +439,7 @@ struct App {
   std::optional<shell::SteadyClock> stack_clock; // Starts again with every engine stack.
   shell::EngineStack stack{
       [this](EngineKind kind) { return stack_parts(*this, kind); },
-      {.on_director = [this](spectrae::app::Director* director) { show_director(*this, director); },
+      {.on_session = [this](spectrae::app::Session* session) { show_session(*this, session); },
        .log_warning = &log_warning,
        .native_name = "NativeShaderEngine"}};
   std::unique_ptr<android::SelftestDriver> selftest; // Null outside `./x hw phone` runs.
@@ -654,9 +654,9 @@ std::optional<shell::EngineStackParts> stack_parts(App& app, EngineKind kind) {
   return kind == EngineKind::ProjectM ? projectm_parts(app, seed) : native_parts(app, seed);
 }
 
-void show_director(App& app, spectrae::app::Director* director) {
-  app.controller.bind_director(director);
-  if (director == nullptr) {
+void show_session(App& app, spectrae::app::Session* session) {
+  app.controller.bind_session(session);
+  if (session == nullptr) {
     return;
   }
   // GPU results still in flight measured the other engine.
@@ -665,7 +665,7 @@ void show_director(App& app, spectrae::app::Director* director) {
     SDL_Log("spectrae: active engine NativeShaderEngine");
     return;
   }
-  const spectrae::core::PresetMetadata* current = director->current_preset();
+  const spectrae::core::PresetMetadata* current = session->director().current_preset();
   SDL_Log("spectrae: active engine ProjectMEngine (pack=%s, preset=%s)", app.pack.version.c_str(),
           current != nullptr ? current->id.c_str() : "-");
 }
@@ -906,8 +906,8 @@ void render_visual(App& app, double dt) {
     if (const auto captured =
             app.thumbnail_capturer->tick(app.session().director().current_preset(), dt,
                                          target.framebuffer, dims.width, dims.height)) {
-      app.session().director().set_preset_thumbnail(captured->preset_id,
-                                                    captured->thumbnail_rel_path);
+      app.session().library().set_preset_thumbnail(captured->preset_id,
+                                                   captured->thumbnail_rel_path);
       if (app.thumbnails) {
         app.thumbnails->invalidate(captured->thumbnail_rel_path);
       }
@@ -956,7 +956,7 @@ void run_transfers(App& app) {
                                 app.session().director().catalog().presets());
   }
   if (const auto done =
-          app.transfers->tick(app.session().director(), app.controller.state().language)) {
+          app.transfers->tick(app.session().library(), app.controller.state().language)) {
     if (!done->error.empty()) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "spectrae: import or export failed: %s",
                   done->error.c_str());

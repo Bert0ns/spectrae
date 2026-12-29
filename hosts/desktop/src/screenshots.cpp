@@ -201,7 +201,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
   stack.start(EngineKind::ProjectM);
   app::Director& director = stack.session().director();
   for (const std::string_view liked : {"Crystal_Run", "molten_glass", "Curly_Que", "submarine"}) {
-    director.set_favorite(id_of(director, liked), true);
+    stack.session().library().set_favorite(id_of(director, liked), true);
   }
 
   shell::Controller controller;
@@ -212,7 +212,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
   controller.set_microphone_supported(shot.input == InputMode::Touch);
   controller.set_media_control(shot.viewport.is_tv ? nullptr : &music);
   controller.set_no_sound_enabled(!shot.sound);
-  controller.bind_director(&director);
+  controller.bind_session(&stack.session());
   if (shot.first_run) {
     controller.show_first_run_if_needed();
   } else {
@@ -243,7 +243,7 @@ ImageBuffer render(const Shot& shot, const DesktopCliOptions& options) {
       overlay.render_overlay(controller.state(), controller.layout());
     }
   }
-  controller.bind_director(nullptr);
+  controller.bind_session(nullptr);
   return output.read_pixels();
 }
 

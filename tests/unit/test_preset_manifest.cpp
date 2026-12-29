@@ -1,7 +1,8 @@
 #include "adapters/preset_manifest/preset_manifest_repository.hpp"
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
+#include "ports/i_clock.hpp"
 #include "ports/i_rng.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -256,7 +257,9 @@ TEST_CASE("PresetManifestRepository integrates with app::Director and core::Pres
   app::DirectorConfig cfg;
   cfg.scheduler.max_tier = core::PresetTier::TvSafe;
 
-  app::Director director(nullptr, &engine, &repo, nullptr, &rng, cfg);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, &rng, cfg);
+  app::Director& director = session.director();
   REQUIRE(director.catalog().size() == 4U);
   REQUIRE(director.catalog().eligible_for_tier(core::PresetTier::TvSafe).size() == 2U);
 
@@ -266,8 +269,8 @@ TEST_CASE("PresetManifestRepository integrates with app::Director and core::Pres
   const std::string first_id = active->id;
   CHECK((first_id == "tv_a" || first_id == "tv_b"));
 
-  REQUIRE(director.toggle_favorite());
-  REQUIRE(director.ban_current());
+  REQUIRE(session.library().toggle_favorite());
+  REQUIRE(session.library().ban_current());
   REQUIRE(director.current_preset() != nullptr);
   const std::string second_id = director.current_preset()->id;
   CHECK(second_id != first_id);
@@ -275,7 +278,8 @@ TEST_CASE("PresetManifestRepository integrates with app::Director and core::Pres
   // Reload into a new repository + Director: banned preset stays ineligible.
   PresetManifestRepository repo_reloaded(manifest_path, prefs_path);
   ports::DeterministicRng rng2(42);
-  app::Director director2(nullptr, &engine, &repo_reloaded, nullptr, &rng2, cfg);
+  app::Session session2(clock, nullptr, &engine, &repo_reloaded, nullptr, &rng2, cfg);
+  app::Director& director2 = session2.director();
   const core::PresetMetadata* banned_meta = director2.catalog().find(first_id);
   REQUIRE(banned_meta != nullptr);
   CHECK(banned_meta->favorite);
@@ -438,30 +442,33 @@ TEST_CASE("Skipping flashing presets leaves every mood of the bundled pack with 
 TEST_CASE("Likes and lifted bans survive a restart", "[adapters][preset_manifest][app]") {
   TempDir tmp;
   const std::filesystem::path prefs_path = tmp.path / "prefs.json";
+  ports::FixedClock clock(1.0);
   contract::NullVisualizerEngine engine;
   std::string hidden;
   std::string liked;
   {
     PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
-    app::Director director(nullptr, &engine, &repo);
+    app::Session session(clock, nullptr, &engine, &repo);
+    app::Director& director = session.director();
     director.step({0.0, 1.0 / 60.0, 0U}, {0U, 640U, 360U});
     hidden = director.current_preset()->id;
-    REQUIRE(director.ban_current());
+    REQUIRE(session.library().ban_current());
     liked = director.current_preset()->id;
-    REQUIRE(director.set_favorite(liked, true));
+    REQUIRE(session.library().set_favorite(liked, true));
   }
   {
     PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
-    app::Director director(nullptr, &engine, &repo);
-    CHECK(director.hidden_count() == 1U);
+    app::Session session(clock, nullptr, &engine, &repo);
+    app::Director& director = session.director();
+    CHECK(session.library().hidden_count() == 1U);
     CHECK(director.catalog().find(hidden)->banned);
     CHECK(director.set_pool(core::PlaybackPool::Liked));
-    REQUIRE(director.unhide_all());
+    REQUIRE(session.library().unhide_all());
   }
   PresetManifestRepository repo(SPECTRAE_PACK_MANIFEST, prefs_path);
-  const app::Director director(nullptr, &engine, &repo);
-  CHECK(director.hidden_count() == 0U);
-  CHECK(director.catalog().find(liked)->favorite);
+  const app::Session session(clock, nullptr, &engine, &repo);
+  CHECK(session.library().hidden_count() == 0U);
+  CHECK(session.library().catalog().find(liked)->favorite);
 }
 
 TEST_CASE("Damaged preferences are preserved and can be saved again",

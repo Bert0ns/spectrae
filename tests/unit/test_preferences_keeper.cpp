@@ -1,9 +1,10 @@
 #include "shell/preferences_keeper.hpp"
 
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "core/preset_catalog.hpp"
 #include "hosts/desktop/user_data.hpp"
+#include "ports/i_clock.hpp"
 #include "shell/host_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -61,12 +62,14 @@ TEST_CASE("likes and hidden visuals are saved after the call returns", "[desktop
   const Storage storage;
   PreferencesKeeper keeper(storage.file);
   const auto repository = keeper.wrap(storage.repository());
-  app::Director director(nullptr, nullptr, repository.get());
-  REQUIRE(director.set_favorite("a", true));
-  REQUIRE(director.set_favorite("b", true));
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, nullptr, repository.get());
+  app::UserLibrary& library = session.library();
+  REQUIRE(library.set_favorite("a", true));
+  REQUIRE(library.set_favorite("b", true));
   CHECK_FALSE(fs::exists(storage.file)); // No storage on the render thread.
   CHECK(keeper.tick());
-  REQUIRE(director.set_favorite("a", false)); // While the first save may still run.
+  REQUIRE(library.set_favorite("a", false)); // While the first save may still run.
   REQUIRE(keeper.flush());
   CHECK_FALSE(storage.stored()[0].favorite);
   CHECK(storage.stored()[1].favorite);

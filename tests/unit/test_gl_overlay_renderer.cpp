@@ -400,7 +400,7 @@ TEST_CASE("Showing and hiding the controls lays out once each way and uploads gl
   const ui::Viewport viewport = ui::mobile_viewport();
   controller.set_viewport(viewport);
   controller.set_input_mode(ui::InputMode::Touch);
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
   const ui::UiState& state = controller.state();
   const float& reveal = state.reveals[ui::panel_surface(ui::UiScreen::Controls)];
 

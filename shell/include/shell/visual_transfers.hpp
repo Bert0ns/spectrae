@@ -1,7 +1,7 @@
 #pragma once
 
 #include "adapters/preset_manifest/preset_import_export.hpp"
-#include "app/director.hpp"
+#include "app/user_library.hpp"
 #include "core/preset_catalog.hpp"
 #include "shell/preferences_keeper.hpp"
 #include "ui/language.hpp"
@@ -25,7 +25,7 @@ struct TransferReport {
 };
 
 // Imports and exports visuals on a background thread, one after the other, so files never delay a
-// frame. It holds no GL object and no director, so a run outlives both. Not thread-safe: use it
+// frame. It holds no GL object and no session, so a run outlives both. Not thread-safe: use it
 // from the render thread.
 class VisualTransfers {
 public:
@@ -57,9 +57,10 @@ public:
     return importing_;
   }
 
-  // Call once per frame. Puts a finished import into the director's catalog, starts what is next,
+  // Call once per frame. Puts a finished import into the catalog, starts what is next,
   // and returns the result of what has finished.
-  [[nodiscard]] std::optional<TransferReport> tick(app::Director& director, ui::Language language);
+  [[nodiscard]] std::optional<TransferReport> tick(app::UserLibrary& library,
+                                                   ui::Language language);
 
 private:
   using Catalog = std::span<const core::PresetMetadata>;
@@ -77,7 +78,7 @@ private:
   };
 
   [[nodiscard]] Outcome run(const Job& job, Catalog catalog);
-  void start_next(const app::Director& director);
+  void start_next(const app::UserLibrary& library);
 
   std::filesystem::path imported_dir_;
   PreferencesKeeper& preferences_;

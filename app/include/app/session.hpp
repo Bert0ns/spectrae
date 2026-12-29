@@ -1,7 +1,10 @@
 #pragma once
 
 #include "app/director.hpp"
+#include "app/user_library.hpp"
+#include "core/preset_catalog.hpp"
 #include "ports/i_clock.hpp"
+#include "ports/i_preset_repository.hpp"
 
 #include <cstdint>
 #include <span>
@@ -16,7 +19,8 @@ struct SessionStats {
   float p95_frame_ms = 0.0F;
 };
 
-// Owns the visualizer session lifecycle and drives Director from an injected IClock.
+// Owns the visualizer session lifecycle and drives Director from an injected IClock. Loads the
+// catalog from the repository and shares it between Director and UserLibrary.
 class Session {
 public:
   Session(ports::IClock& clock, ports::IAudioSource* audio_source, ports::IVisualizerEngine* engine,
@@ -44,10 +48,14 @@ public:
   [[nodiscard]] SessionStats stats() const;
   [[nodiscard]] Director& director();
   [[nodiscard]] const Director& director() const;
+  [[nodiscard]] UserLibrary& library();
+  [[nodiscard]] const UserLibrary& library() const;
 
 private:
   ports::IClock& clock_;
+  core::PresetCatalog catalog_; // Before the two that refer to it.
   Director director_;
+  UserLibrary library_;
   bool running_ = false;
   std::uint64_t frames_rendered_ = 0;
   std::uint64_t audio_samples_consumed_ = 0;

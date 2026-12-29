@@ -1,6 +1,7 @@
 #include "shell/playback_projection.hpp"
 
-#include "app/director.hpp"
+#include "app/session.hpp"
+#include "ports/i_clock.hpp"
 #include "shell/host_support.hpp"
 
 #include "contract/null_visualizer_engine.hpp"
@@ -31,17 +32,19 @@ std::vector<core::PresetMetadata> test_presets() {
 struct Rig {
   contract::NullVisualizerEngine engine;
   shell::BuiltinPresetRepository repository;
-  app::Director director;
+  ports::FixedClock clock{1.0};
+  app::Session session;
+  app::Director& director = session.director();
   ui::UiState state;
   PlaybackProjection projection;
 
   explicit Rig(std::vector<core::PresetMetadata> presets = test_presets(),
                app::DirectorConfig config = {})
       : repository(std::move(presets)),
-        director(nullptr, &engine, &repository, nullptr, nullptr, std::move(config)) {}
+        session(clock, nullptr, &engine, &repository, nullptr, nullptr, std::move(config)) {}
 
   void project_playback(const core::UserSettings& settings = {}) {
-    PlaybackProjection::project_playback(state, &director, settings);
+    PlaybackProjection::project_playback(state, &session, settings);
   }
 
   [[nodiscard]] std::vector<std::string> listed() const {
@@ -86,7 +89,7 @@ TEST_CASE("projection shows the current visual, its countdown, and the counts", 
   CHECK(rig.state.ring_progress == 0.0F);
 }
 
-TEST_CASE("projection without a director has no visual", "[projection]") {
+TEST_CASE("projection without a session has no visual", "[projection]") {
   Rig rig;
   REQUIRE(rig.director.select_preset("a"));
   rig.director.toggle_lock();
@@ -162,7 +165,7 @@ TEST_CASE("projection picks the mood pictures only for What plays next", "[proje
 TEST_CASE("projection lists the playable and the hidden visuals in catalog order", "[projection]") {
   Rig rig;
   rig.state.library_filter = ui::LibraryFilter::Liked;
-  REQUIRE(rig.projection.project_library(rig.state, rig.director));
+  REQUIRE(rig.projection.project_library(rig.state, rig.director.catalog()));
 
   CHECK(rig.listed() == std::vector<std::string>{"a", "b", "h", "n"});
   CHECK(rig.state.visuals[0] ==
@@ -182,27 +185,27 @@ TEST_CASE("projection lists the playable and the hidden visuals in catalog order
 
 TEST_CASE("projection rebuilds the list only after the catalog changed", "[projection]") {
   Rig rig;
-  REQUIRE(rig.projection.project_library(rig.state, rig.director));
+  REQUIRE(rig.projection.project_library(rig.state, rig.director.catalog()));
   const std::uint64_t first = rig.projection.visuals_revision();
   const auto cache = rig.state.library_cache;
-  CHECK_FALSE(rig.projection.project_library(rig.state, rig.director));
+  CHECK_FALSE(rig.projection.project_library(rig.state, rig.director.catalog()));
   CHECK(rig.projection.visuals_revision() == first);
   CHECK(rig.state.library_cache == cache);
 
   // As many visuals as before, so the counts must not be taken from the old list.
-  rig.director.set_favorite("b", true);
-  CHECK(rig.projection.project_library(rig.state, rig.director));
+  rig.session.library().set_favorite("b", true);
+  CHECK(rig.projection.project_library(rig.state, rig.director.catalog()));
   CHECK(rig.projection.visuals_revision() > first);
   CHECK(rig.state.visuals[1].liked);
   CHECK(rig.state.library_cache->counts.liked == 3U);
 }
 
-TEST_CASE("projection forgets the lists of a director", "[projection]") {
+TEST_CASE("projection forgets the lists of a session", "[projection]") {
   Rig rig;
   rig.projection.forget_visuals(rig.state);
   CHECK(rig.projection.visuals_revision() == 0U); // Nothing was listed.
 
-  REQUIRE(rig.projection.project_library(rig.state, rig.director));
+  REQUIRE(rig.projection.project_library(rig.state, rig.director.catalog()));
   rig.state.mood_thumbnails = {"calm.png", "flow.png", "wild.png"};
   const std::uint64_t listed = rig.projection.visuals_revision();
   rig.projection.forget_visuals(rig.state);
@@ -211,7 +214,7 @@ TEST_CASE("projection forgets the lists of a director", "[projection]") {
   CHECK(rig.state.mood_thumbnails == std::array<std::string, 3>{});
   CHECK(rig.projection.visuals_revision() > listed);
 
-  // The next director may sit at the same address, with the same revision.
-  CHECK(rig.projection.project_library(rig.state, rig.director));
+  // The next session may sit at the same address, with the same revision.
+  CHECK(rig.projection.project_library(rig.state, rig.director.catalog()));
   CHECK(rig.listed().size() == 4U);
 }

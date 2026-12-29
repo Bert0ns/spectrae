@@ -68,7 +68,7 @@ struct Rig {
     session.tick({0, 1080, 2400});
     controller.set_viewport(ui::mobile_viewport());
     controller.set_input_mode(ui::InputMode::Touch);
-    controller.bind_director(&session.director());
+    controller.bind_session(&session);
   }
 
   [[nodiscard]] std::string current_id() const {
@@ -266,7 +266,7 @@ TEST_CASE("TouchTracker disambiguates library drag-scroll from card tap-to-selec
   Controller controller;
   controller.set_viewport(ui::mobile_viewport());
   controller.set_input_mode(ui::InputMode::Touch);
-  controller.bind_director(&session.director());
+  controller.bind_session(&session);
 
   // Open the controls and the library.
   apply_gesture(controller, Gesture::Tap, {540.0F, 1200.0F});
@@ -773,7 +773,7 @@ TEST_CASE("the drawer closes from the Hidden list whether it is long, short, or 
       }
     }
     REQUIRE(ids.size() == hidden);
-    f.rig.session.director().hide(ids);
+    f.rig.session.library().hide(ids);
     f.controller.dispatch(ui::UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Hidden});
     f.controller.tick(0.3);
     const bool scrolls = f.controller.layout().library_scroll.max_scroll > 0.0F;
@@ -792,7 +792,7 @@ TEST_CASE("the drawer closes from the Hidden list whether it is long, short, or 
       f.up(at);
       f.controller.tick(0.3);
       REQUIRE(f.screen() == ui::UiScreen::Library);
-      CHECK(f.rig.session.director().hidden_count() == hidden);
+      CHECK(f.rig.session.library().hidden_count() == hidden);
     }
     if (scrolls) {
       f.controller.scroll_library(200.0F);
@@ -804,7 +804,7 @@ TEST_CASE("the drawer closes from the Hidden list whether it is long, short, or 
     f.drag_to(at, kGrid.y + kSlop + 700.0F);
     f.up(at);
     CHECK(f.screen() == ui::UiScreen::Controls);
-    CHECK(f.rig.session.director().hidden_count() == hidden);
+    CHECK(f.rig.session.library().hidden_count() == hidden);
   }
 }
 

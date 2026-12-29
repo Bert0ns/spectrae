@@ -158,16 +158,16 @@ Controller::Controller(bool fullscreen) {
   sync();
 }
 
-void Controller::bind_director(app::Director* director) {
-  if (director != director_) {
-    director_ = director;
+void Controller::bind_session(app::Session* session) {
+  if (session != session_) {
+    session_ = session;
     forget_visuals();
   }
   // The old Spectrum style kept Spectrum bars on until the user chose something else.
-  if (director != nullptr && settings_.open_on_spectrum_bars &&
-      director->select_preset(kSpectrumBarsId)) {
-    if (!director->is_locked()) {
-      director->toggle_lock();
+  if (session != nullptr && settings_.open_on_spectrum_bars &&
+      session->director().select_preset(kSpectrumBarsId)) {
+    if (!session->director().is_locked()) {
+      session->director().toggle_lock();
     }
     settings_.open_on_spectrum_bars = false;
   }
@@ -679,14 +679,14 @@ void Controller::close_screen() {
 }
 
 void Controller::apply_skip_flashing() {
-  if (director_ != nullptr) {
-    director_->set_skip_flashing(settings_.skip_flashing);
+  if (session_ != nullptr) {
+    session_->director().set_skip_flashing(settings_.skip_flashing);
   }
 }
 
 void Controller::apply_bass_reaction() {
-  if (director_ != nullptr) {
-    director_->set_bass_reaction_percent(settings_.bass_reaction_percent);
+  if (session_ != nullptr) {
+    session_->director().set_bass_reaction_percent(settings_.bass_reaction_percent);
   }
 }
 
@@ -771,13 +771,13 @@ void Controller::show_status_message(const ui::Phrase& text) {
 
 void Controller::hide_visual() {
   const core::PresetMetadata* current =
-      director_ != nullptr ? director_->current_preset() : nullptr;
+      session_ != nullptr ? session_->director().current_preset() : nullptr;
   if (current == nullptr || current->banned) {
     return; // Hidden already, it only plays because nothing else is left.
   }
   const std::string undo_id = current->id;
   const std::string name = title_of(*current);
-  director_->ban_current();
+  session_->library().ban_current();
   if (ui::is_sheet(state_.screen)) {
     set_screen(UiScreen::Controls);
     restore_focus();
@@ -788,11 +788,11 @@ void Controller::hide_visual() {
 }
 
 void Controller::restore_hidden() {
-  if (director_ == nullptr) {
+  if (session_ == nullptr) {
     return;
   }
   std::vector<std::string> hidden;
-  for (const core::PresetMetadata& preset : director_->catalog().presets()) {
+  for (const core::PresetMetadata& preset : session_->library().catalog().presets()) {
     if (preset.banned) {
       hidden.push_back(preset.id);
     }
@@ -800,7 +800,7 @@ void Controller::restore_hidden() {
   if (hidden.empty()) {
     return; // Keeps the Undo of the last time.
   }
-  director_->unhide_all();
+  session_->library().unhide_all();
   const auto text = ui::words::kRestoredCount.in(state_.language, hidden.size());
   messages_.show_undo(UiMessage::Restored, text, std::move(hidden));
   if (state_.focus_visible) {
@@ -811,11 +811,11 @@ void Controller::restore_hidden() {
 
 void Controller::restore_visual(const std::string& id) {
   const core::PresetMetadata* const preset =
-      director_ != nullptr ? director_->catalog().find(id) : nullptr;
+      session_ != nullptr ? session_->library().catalog().find(id) : nullptr;
   if (preset == nullptr || !preset->banned) {
     return;
   }
-  director_->unhide(preset->id);
+  session_->library().unhide(preset->id);
   messages_.show_undo(UiMessage::Restored,
                       ui::words::kRestoredMessage.in(state_.language, {title_of(*preset)}),
                       {preset->id});
@@ -952,32 +952,33 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
     break;
   case UiAction::NextPreset:
   case UiAction::PrevPreset:
-    if (director_ != nullptr) {
-      action == UiAction::NextPreset ? director_->next_preset() : director_->previous_preset();
+    if (session_ != nullptr) {
+      action == UiAction::NextPreset ? session_->director().next_preset()
+                                     : session_->director().previous_preset();
     }
     break;
   case UiAction::SelectPreset:
-    if (director_ != nullptr && director_->select_preset(args.visual_id)) {
+    if (session_ != nullptr && session_->director().select_preset(args.visual_id)) {
       set_screen(UiScreen::Controls);
       restore_focus();
     }
     break;
   case UiAction::ToggleLock:
-    if (director_ != nullptr) {
-      director_->toggle_lock();
+    if (session_ != nullptr) {
+      session_->director().toggle_lock();
     }
     break;
   case UiAction::ToggleFavorite:
   case UiAction::LikeOnly: {
     const core::PresetMetadata* current =
-        director_ != nullptr ? director_->current_preset() : nullptr;
+        session_ != nullptr ? session_->director().current_preset() : nullptr;
     if (current != nullptr &&
         (action == UiAction::ToggleFavorite || !current->favorite || current->banned)) {
       if (action == UiAction::ToggleFavorite || !current->favorite) {
-        director_->toggle_favorite();
+        session_->library().toggle_favorite();
       }
       if (current->favorite) {
-        director_->unhide(current->id); // Only a last resort can be hidden and still play.
+        session_->library().unhide(current->id); // Only a last resort can be hidden and still play.
       }
       messages_.show(current->favorite ? UiMessage::Liked : UiMessage::Unliked);
     }
@@ -989,13 +990,13 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   case UiAction::Undo:
     if (messages_.message() == UiMessage::Hidden) {
       clear_message();
-      if (director_ != nullptr) {
-        director_->unhide(messages_.undo_ids().front());
-        director_->select_preset(messages_.undo_ids().front());
+      if (session_ != nullptr) {
+        session_->library().unhide(messages_.undo_ids().front());
+        session_->director().select_preset(messages_.undo_ids().front());
       }
     } else if (messages_.message() == UiMessage::Restored) {
-      if (director_ != nullptr) {
-        director_->hide(messages_.undo_ids());
+      if (session_ != nullptr) {
+        session_->library().hide(messages_.undo_ids());
         project_playback(); // The focus goes back to the Hidden visuals row, which needs its
                             // button.
       }
@@ -1014,15 +1015,15 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
     }
     break;
   case UiAction::ExportLiked:
-    if (director_ != nullptr && director_->exportable_count() > 0U) {
+    if (session_ != nullptr && session_->library().exportable_count() > 0U) {
       request = HostRequest::ExportLiked;
     }
     break;
   case UiAction::SetPool:
-    if (director_ == nullptr) {
+    if (session_ == nullptr) {
       break;
     }
-    if (director_->set_pool(args.pool)) {
+    if (session_->director().set_pool(args.pool)) {
       settings_.pool = args.pool;
       if (messages_.message() == UiMessage::LikedPoolEmpty ||
           messages_.message() == UiMessage::MoodPoolEmpty) {
@@ -1036,8 +1037,8 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   case UiAction::SetPace:
     settings_.auto_advance_seconds =
         std::clamp(args.seconds, core::kMinAutoAdvanceSeconds, core::kMaxAutoAdvanceSeconds);
-    if (director_ != nullptr) {
-      director_->set_auto_advance_seconds(settings_.auto_advance_seconds);
+    if (session_ != nullptr) {
+      session_->director().set_auto_advance_seconds(settings_.auto_advance_seconds);
     }
     break;
   case UiAction::SetBassReaction:
@@ -1071,8 +1072,8 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   case UiAction::SetFrameLimit:
     settings_.frame_limit_fps = args.fps;
     settings_ = core::validated(std::move(settings_));
-    if (director_ != nullptr) {
-      director_->set_frame_limit_fps(settings_.frame_limit_fps);
+    if (session_ != nullptr) {
+      session_->director().set_frame_limit_fps(settings_.frame_limit_fps);
     }
     break;
   case UiAction::SelectAudioSource:
@@ -1162,7 +1163,7 @@ void Controller::tick(double dt_seconds) {
     leave_undo();
   }
   const bool has_sound =
-      director_ != nullptr && director_->latest_spectrum().rms >= kSilenceRmsThreshold;
+      session_ != nullptr && session_->director().latest_spectrum().rms >= kSilenceRmsThreshold;
   if (has_sound) {
     silence_seconds_ = 0.0;
     if (state_.screen == UiScreen::NoSound) {
@@ -1272,7 +1273,7 @@ void Controller::set_frame_stats(float fps, float internal_scale) {
   sync();
 }
 
-// The listed director changed: its ids mean nothing to the next one.
+// The listed session changed: its ids mean nothing to the next one.
 void Controller::forget_visuals() {
   projection_.forget_visuals(state_);
   scroll().reset_library();
@@ -1282,14 +1283,14 @@ void Controller::forget_visuals() {
 }
 
 void Controller::refresh_visuals() {
-  if (director_ != nullptr && projection_.project_library(state_, *director_) &&
+  if (session_ != nullptr && projection_.project_library(state_, session_->library().catalog()) &&
       (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F)) {
     scroll().settle(*hold_layout());
   }
 }
 
 void Controller::project_playback() {
-  PlaybackProjection::project_playback(state_, director_, settings_);
+  PlaybackProjection::project_playback(state_, session_, settings_);
 }
 
 void Controller::sync() {
@@ -1313,8 +1314,8 @@ void Controller::sync() {
   state_.custom_message = state_.message == messages_.message() ? messages_.text() : std::string{};
   state_.heart = !keep_clean && messages_.heart();
   motion_.project_to(state_, viewport_.reduced_motion);
-  if (director_ != nullptr) {
-    director_->set_paused(ui::is_sheet(state_.screen));
+  if (session_ != nullptr) {
+    session_->director().set_paused(ui::is_sheet(state_.screen));
   }
   if (state_.has_content()) {
     project_playback();

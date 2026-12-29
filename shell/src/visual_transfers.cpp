@@ -98,12 +98,12 @@ VisualTransfers::Outcome VisualTransfers::run(const Job& job, Catalog catalog) {
   }
 }
 
-void VisualTransfers::start_next(const app::Director& director) {
+void VisualTransfers::start_next(const app::UserLibrary& library) {
   auto job = std::make_shared<const Job>(std::move(pending_.front()));
   pending_.pop_front();
   importing_ = std::holds_alternative<ImportResult>(job->failed);
   try {
-    running_ = std::async(std::launch::async, [this, job, catalog = director.catalog().presets()] {
+    running_ = std::async(std::launch::async, [this, job, catalog = library.catalog().presets()] {
       return run(*job, catalog);
     });
   } catch (const std::system_error& e) { // No thread available.
@@ -113,7 +113,7 @@ void VisualTransfers::start_next(const app::Director& director) {
   }
 }
 
-std::optional<TransferReport> VisualTransfers::tick(app::Director& director,
+std::optional<TransferReport> VisualTransfers::tick(app::UserLibrary& library,
                                                     ui::Language language) {
   std::optional<TransferReport> report;
   if (running_.valid()) {
@@ -123,8 +123,8 @@ std::optional<TransferReport> VisualTransfers::tick(app::Director& director,
     Outcome outcome = running_.get();
     importing_ = false;
     if (const auto* imported = std::get_if<ImportResult>(&outcome.result)) {
-      director.add_imported(std::move(outcome.imported));
-      director.like(imported->favorite_ids);
+      library.add_imported(std::move(outcome.imported));
+      library.like(imported->favorite_ids);
       report = {import_message(*imported, language), std::move(outcome.error)};
     } else {
       report = {export_message(std::get<ExportResult>(outcome.result), language),
@@ -132,7 +132,7 @@ std::optional<TransferReport> VisualTransfers::tick(app::Director& director,
     }
   }
   if (!pending_.empty()) {
-    start_next(director);
+    start_next(library);
   }
   return report;
 }

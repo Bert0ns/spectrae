@@ -1,5 +1,6 @@
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "hosts/android/selftest.hpp"
+#include "ports/i_clock.hpp"
 #include "shell/controller.hpp"
 #include "shell/host_support.hpp"
 
@@ -252,10 +253,12 @@ TEST_CASE("the script picks Spectrum bars and leaves it, and the engine switches
   presets.push_back(shell::spectrum_bars_preset());
   shell::BuiltinPresetRepository repository(std::move(presets));
   contract::NullVisualizerEngine engine;
-  app::Director director(nullptr, &engine, &repository);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repository);
+  app::Director& director = session.director();
   REQUIRE(director.select_preset("a"));
   Controller controller(true);
-  controller.bind_director(&director);
+  controller.bind_session(&session);
 
   Selftest test(short_run());
   std::vector<std::string> played;

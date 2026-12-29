@@ -106,9 +106,9 @@ struct StackRig {
   bool pick_first = true;
   shell::EngineWork work;
   EngineStack stack{[this](EngineKind kind) { return parts(kind); },
-                    {.on_director =
-                         [this](app::Director* director) {
-                           events.push_back(director != nullptr ? "shown" : "hidden");
+                    {.on_session =
+                         [this](app::Session* session) {
+                           events.push_back(session != nullptr ? "shown" : "hidden");
                          },
                      .log_warning = [](const std::string& text) { warnings().push_back(text); },
                      .native_name = "the fake engine"}};

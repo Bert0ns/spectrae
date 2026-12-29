@@ -10,6 +10,7 @@ add_executable(spectrae_unit_tests
   unit/test_frame_pacer.cpp
   unit/test_governor.cpp
   unit/test_session_director.cpp
+  unit/test_user_library.cpp
   unit/test_json.cpp
   unit/test_texture_references.cpp
   unit/test_preset_import_export.cpp

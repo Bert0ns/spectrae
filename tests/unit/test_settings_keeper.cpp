@@ -1,9 +1,10 @@
 #include "shell/settings_keeper.hpp"
 
-#include "app/director.hpp"
+#include "app/session.hpp"
 #include "contract/null_visualizer_engine.hpp"
 #include "core/preset_catalog.hpp"
 #include "core/user_settings.hpp"
+#include "ports/i_clock.hpp"
 #include "ports/i_settings_store.hpp"
 #include "shell/host_support.hpp"
 
@@ -141,7 +142,9 @@ TEST_CASE("stored pace, bass reaction, and pool apply before the first preset",
   presets[2] = {.id = "wild", .name = "", .path = "wild", .avg_motion = 0.09F};
   shell::BuiltinPresetRepository repository(presets);
   contract::NullVisualizerEngine engine;
-  app::Director director(nullptr, &engine, &repository);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repository);
+  app::Director& director = session.director();
 
   UserSettings settings = with_pace(300);
   settings.pool = core::PlaybackPool::Wild;
@@ -167,7 +170,9 @@ TEST_CASE("stored flashing filter applies before the first preset", "[desktop][s
   shell::BuiltinPresetRepository repository(
       {measured("calm-strobe", 0.01F, 9.0F), measured("wild", 0.09F, 1.0F)});
   contract::NullVisualizerEngine engine;
-  app::Director director(nullptr, &engine, &repository);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repository);
+  app::Director& director = session.director();
 
   UserSettings settings;
   settings.pool = core::PlaybackPool::Calm;
@@ -181,7 +186,9 @@ TEST_CASE("stored flashing filter applies before the first preset", "[desktop][s
 TEST_CASE("the flashing filter never empties Spectrum bars", "[desktop][settings]") {
   shell::BuiltinPresetRepository repository(shell::native_builtin_presets());
   contract::NullVisualizerEngine engine;
-  app::Director director(nullptr, &engine, &repository);
+  ports::FixedClock clock(1.0);
+  app::Session session(clock, nullptr, &engine, &repository);
+  app::Director& director = session.director();
   UserSettings settings;
   settings.skip_flashing = true;
   shell::apply_settings(director, settings);

@@ -131,7 +131,7 @@ TEST_CASE("a visual that fails to render is skipped for the session", "[desktop]
   CHECK(rig.engine.last_transition_seconds == 0.0);
   // Never hidden for good.
   CHECK(rig.repository.saves == 0);
-  CHECK(rig.session.director().hidden_count() == 0U);
+  CHECK(rig.session.library().hidden_count() == 0U);
 }
 
 TEST_CASE("Spectrum bars plays when the next visual fails too", "[desktop][recovery]") {
@@ -153,7 +153,7 @@ TEST_CASE("an engine that always fails is given up", "[desktop][recovery]") {
   CHECK(rig.engine.frames == 0);
   CHECK(warnings().size() == 3U);
   CHECK(rig.repository.saves == 0);
-  CHECK(rig.session.director().hidden_count() == 0U);
+  CHECK(rig.session.library().hidden_count() == 0U);
 }
 
 TEST_CASE("without another visual the engine is given up", "[desktop][recovery]") {

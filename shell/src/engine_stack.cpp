@@ -90,9 +90,9 @@ bool EngineStack::build_stack(EngineKind kind) {
   return true;
 }
 
-void EngineStack::announce_director() {
-  if (hooks_.on_director) {
-    hooks_.on_director(&session().director());
+void EngineStack::announce_session() {
+  if (hooks_.on_session) {
+    hooks_.on_session(&session());
   }
 }
 
@@ -100,7 +100,7 @@ void EngineStack::start(EngineKind kind) {
   if (!build_stack(kind)) {
     throw std::runtime_error(start_failure_message(kind));
   }
-  announce_director();
+  announce_session();
 }
 
 bool EngineStack::try_start_projectm() {
@@ -112,7 +112,7 @@ bool EngineStack::try_start_projectm() {
     hooks_.log_warning(std::string("ProjectMEngine init failed: ") + error.what());
     return false;
   }
-  announce_director();
+  announce_session();
   return true;
 }
 
@@ -127,8 +127,8 @@ void EngineStack::stop() {
   if (!stack_) {
     return;
   }
-  if (hooks_.on_director) {
-    hooks_.on_director(nullptr);
+  if (hooks_.on_session) {
+    hooks_.on_session(nullptr);
   }
   prior_presets_loaded_ = presets_loaded();
   prior_engine_switches_ = engine_switches();
