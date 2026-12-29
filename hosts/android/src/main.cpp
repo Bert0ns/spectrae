@@ -8,6 +8,7 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 
 #include "adapters/audio_android/android_audio_source.hpp"
+#include "adapters/audio_android/published_audio_source.hpp"
 #include "adapters/engine_native/native_shader_engine.hpp"
 #include "adapters/media_android/android_media_control.hpp"
 #include "adapters/preset_manifest/combined_preset_repository.hpp"
@@ -70,8 +71,8 @@
 
 namespace {
 
-using spectrae::adapters::audio_android::AndroidAudioSource;
 using spectrae::adapters::audio_android::AndroidCaptureMode;
+using spectrae::adapters::audio_android::published_audio_source;
 using spectrae::adapters::preset_manifest::ImportFile;
 using spectrae::adapters::preset_manifest::OwnedFd;
 using spectrae::shell::EngineKind;
@@ -93,9 +94,6 @@ const char* engine_log_name(EngineKind kind) {
   return kind == EngineKind::ProjectM ? "ProjectMEngine" : "NativeShaderEngine";
 }
 
-// Published by SpectraeActivity once AudioCapture.kt has created it. The activity clears and
-// destroys it only after this native thread has ended, so a loaded pointer stays valid.
-std::atomic<AndroidAudioSource*> g_audio{nullptr};
 // Permission updates from SpectraeActivity (UI thread), consumed on the render thread.
 std::atomic<bool> g_audio_permission_granted{true};
 std::atomic<std::uint64_t> g_audio_permission_seq{0};
@@ -378,14 +376,14 @@ std::optional<android::EdgeInsets> read_bars_and_cutout() {
   return found;
 }
 
-// The render side of the capture source; silent until the activity publishes it.
+// The render side of the capture source; silent until AudioCapture.kt creates it.
 class SharedAudioSource final : public spectrae::ports::IAudioSource {
 public:
   [[nodiscard]] spectrae::ports::AudioSourceInfo info() const override {
     return {"android-capture", kSampleRate, kChannels};
   }
   std::size_t read(std::span<float> out) override {
-    AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
+    const auto source = published_audio_source().get();
     const std::size_t count = source != nullptr ? source->read(out) : 0U;
     if (selftest != nullptr) {
       selftest->add_audio(out.first(count), kChannels);
@@ -750,7 +748,7 @@ void refresh_audio_status(App& app) {
     app.controller.set_audio_banner({});
     return;
   }
-  AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
+  const auto source = published_audio_source().get();
   if (source == nullptr) {
     app.controller.set_audio_label("AUDIO: STARTING");
     app.controller.set_audio_banner({});
@@ -768,7 +766,7 @@ void handle_host_request(App& app, shell::HostRequest request) {
   case shell::HostRequest::StartDemoBeat:
     app.demo_audio.set_demo(true);
     // The microphone does not record behind the demo beat.
-    if (AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
+    if (const auto source = published_audio_source().get();
         source != nullptr && source->capture_mode() == AndroidCaptureMode::Microphone) {
       call_activity_void("useDevice");
     }
@@ -811,7 +809,7 @@ void handle_host_request(App& app, shell::HostRequest request) {
 void log_stats(App& app) {
   const spectrae::app::SessionStats stats = app.session().stats();
   const spectrae::core::PresetMetadata* preset = app.session().director().current_preset();
-  AndroidAudioSource* source = g_audio.load(std::memory_order_acquire);
+  const auto source = published_audio_source().get();
   const auto audio =
       source != nullptr ? source->stats() : spectrae::adapters::audio_android::AndroidAudioStats{};
   SDL_Log("spectrae: %s frames=%llu fps=%.1f viewport=%ux%u scale=%.2f "
@@ -998,7 +996,7 @@ SDL_AppResult render_frame(App& app) {
         g_audio_permission_granted.load(std::memory_order_acquire));
   }
   // Capture switches on Android's side and takes a moment, so the overlay follows what it reports.
-  AndroidAudioSource* const audio = g_audio.load(std::memory_order_acquire);
+  const auto audio = published_audio_source().get();
   const AndroidCaptureMode capture_mode =
       audio != nullptr ? audio->capture_mode() : AndroidCaptureMode::None;
   if (capture_mode != app.seen_capture_mode) {
@@ -1073,7 +1071,7 @@ SDL_AppResult render_frame(App& app) {
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(app.window));
     const bool quit = app.selftest->end_frame(
         {.director = app.session().director(),
-         .audio = g_audio.load(std::memory_order_acquire),
+         .audio = audio.get(),
          .engine = shell::engine_kind_name(app.stack.shown_kind()),
          .engine_switches = app.stack.engine_switches(),
          .interval_seconds = interval,
@@ -1096,13 +1094,6 @@ SDL_AppResult fail(const char* what) {
 }
 
 } // namespace
-
-extern "C" JNIEXPORT void JNICALL
-Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioHandle(JNIEnv*, jclass,
-                                                                      jlong handle) {
-  g_audio.store(reinterpret_cast<AndroidAudioSource*>(static_cast<std::intptr_t>(handle)),
-                std::memory_order_release);
-}
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_bert0ns_spectrae_SpectraeActivity_nativeSetAudioPermission(JNIEnv*, jclass,

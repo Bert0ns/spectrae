@@ -1,6 +1,7 @@
 # Portable C++20 so desktop builds test the Android capture logic; only the JNI bridge needs the NDK.
 add_library(spectrae_audio_android STATIC
   src/android_audio_source.cpp
+  src/published_audio_source.cpp
 )
 
 target_include_directories(spectrae_audio_android PUBLIC

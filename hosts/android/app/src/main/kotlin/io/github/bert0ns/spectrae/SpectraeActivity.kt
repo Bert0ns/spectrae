@@ -22,8 +22,7 @@ import org.libsdl.app.SDLActivity
 
 /**
  * SDLActivity running the native host (libspectrae.so). Kotlin only asks for permissions, starts
- * capture, hands the native audio source to the host, and relays the overlay to screen readers
- * ([ScreenReaderBridge]); everything else is C++.
+ * capture, and relays the overlay to screen readers ([ScreenReaderBridge]); everything else is C++.
  *
  * The capture source is "visualizer" (default) or "mic", see [requestedSource]. Besides it, only
  * the user's choice in the app selects the microphone.
@@ -54,7 +53,6 @@ class SpectraeActivity : SDLActivity() {
         }
         val audio = AudioCapture(this)
         capture = audio
-        nativeSetAudioHandle(audio.handle)
 
         // A recreated activity, or one reopened from Recents, gets its old launch intent again:
         // that is not a new choice of source.
@@ -136,15 +134,11 @@ class SpectraeActivity : SDLActivity() {
         val workersStopped = audio?.shutdown() ?: true
         // SDLActivity.onDestroy asks the native thread to quit and waits for it (up to 1 s).
         super.onDestroy()
-        if (audio != null) {
-            if (SDLActivity.mSDLThread?.isAlive == true || !workersStopped) {
-                // The render loop or a capture thread may still use the source: leak it rather
-                // than free it under them.
-                Log.w(TAG, "a thread is still running; keeping the audio source")
-            } else {
-                nativeSetAudioHandle(0)
-                audio.destroyNative()
-            }
+        if (workersStopped) {
+            audio?.destroyNative()
+        } else {
+            // A capture thread may still push into the source: leak it rather than free it there.
+            Log.w(TAG, "a capture thread is still running; keeping the audio source")
         }
     }
 
@@ -424,7 +418,6 @@ class SpectraeActivity : SDLActivity() {
         private const val PREFS_NAME = "spectrae_permissions"
         private const val KEY_ASKED_RECORD_AUDIO = "asked_record_audio"
 
-        @JvmStatic private external fun nativeSetAudioHandle(handle: Long)
         @JvmStatic private external fun nativeSetAudioPermission(granted: Boolean)
         @JvmStatic private external fun nativeOnImportFiles(fds: IntArray, names: Array<String>): Boolean
         @JvmStatic private external fun nativeOnExportFile(fd: Int, document: String): Boolean

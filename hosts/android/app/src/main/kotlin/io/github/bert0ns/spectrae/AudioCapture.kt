@@ -38,8 +38,8 @@ class AudioCapture(private val context: Context) {
         MICROPHONE(2),
     }
 
-    /** The native AndroidAudioSource*, shared with the render thread. */
-    val handle: Long = nativeCreate(SAMPLE_RATE, CHANNELS)
+    /** This side's share of the native source. The render thread takes its own in C++. */
+    private val handle: Long = nativeCreate(SAMPLE_RATE, CHANNELS)
 
     private val pushLock = Any()
     @Volatile private var generation = 0
@@ -122,7 +122,7 @@ class AudioCapture(private val context: Context) {
         return !workerTimedOut
     }
 
-    /** Frees the native source. Only once the render thread has stopped reading it. */
+    /** Lets go of the native source. Only once [shutdown] has returned true. */
     fun destroyNative() {
         nativeDestroy(handle)
     }

@@ -1,13 +1,16 @@
 // JNI bridge for io.github.bert0ns.spectrae.AudioCapture, compiled only for Android.
 //
-// The jlong handle is an AndroidAudioSource*. The native host reads from the same pointer, so call
-// nativeDestroy only after the capture thread and the render loop have both stopped using it.
+// The jlong handle is a SourceHandle*, the capture side's share of the source. The render thread
+// takes its own share from published_audio_source(), so nativeDestroy needs only the capture
+// threads to have stopped.
 
 #include "adapters/audio_android/android_audio_source.hpp"
+#include "adapters/audio_android/published_audio_source.hpp"
 
 #include <jni.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,9 +20,17 @@ namespace {
 using spectrae::adapters::audio_android::AndroidAudioConfig;
 using spectrae::adapters::audio_android::AndroidAudioSource;
 using spectrae::adapters::audio_android::AndroidCaptureMode;
+using spectrae::adapters::audio_android::published_audio_source;
+
+using SourceHandle = std::shared_ptr<AndroidAudioSource>;
+
+SourceHandle* handle_from(jlong handle) {
+  return reinterpret_cast<SourceHandle*>(static_cast<std::intptr_t>(handle));
+}
 
 AndroidAudioSource* source_from(jlong handle) {
-  return reinterpret_cast<AndroidAudioSource*>(static_cast<std::intptr_t>(handle));
+  const SourceHandle* shared = handle_from(handle);
+  return shared != nullptr ? shared->get() : nullptr;
 }
 
 // Elements to copy from a Java array: `count` as returned by AudioRecord.read(), which is negative
@@ -43,7 +54,9 @@ JNIEXPORT jlong JNICALL Java_io_github_bert0ns_spectrae_AudioCapture_nativeCreat
   config.sample_rate = sample_rate > 0 ? static_cast<std::uint32_t>(sample_rate) : 0U;
   config.channels = channels > 0 ? static_cast<std::uint32_t>(channels) : 0U;
   try {
-    return static_cast<jlong>(reinterpret_cast<std::intptr_t>(new AndroidAudioSource(config)));
+    auto handle = std::make_unique<SourceHandle>(std::make_shared<AndroidAudioSource>(config));
+    published_audio_source().publish(*handle);
+    return static_cast<jlong>(reinterpret_cast<std::intptr_t>(handle.release()));
   } catch (...) {
     return 0;
   }
@@ -51,7 +64,10 @@ JNIEXPORT jlong JNICALL Java_io_github_bert0ns_spectrae_AudioCapture_nativeCreat
 
 JNIEXPORT void JNICALL Java_io_github_bert0ns_spectrae_AudioCapture_nativeDestroy(JNIEnv*, jobject,
                                                                                   jlong handle) {
-  delete source_from(handle);
+  const std::unique_ptr<SourceHandle> owned(handle_from(handle));
+  if (owned != nullptr) {
+    published_audio_source().withdraw(owned->get());
+  }
 }
 
 // The push functions copy into a per-thread buffer, which allocates only when a block grows.
