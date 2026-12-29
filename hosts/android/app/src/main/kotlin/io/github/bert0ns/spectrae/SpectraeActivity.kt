@@ -22,8 +22,7 @@ import org.libsdl.app.SDLActivity
 
 /**
  * SDLActivity running the native host (libspectrae.so). Kotlin only asks for permissions, starts
- * capture, hands the native audio source to the host, and relays the overlay to screen readers
- * ([ScreenReaderBridge]); everything else is C++.
+ * capture, and relays the overlay to screen readers ([ScreenReaderBridge]); everything else is C++.
  *
  * The capture source is "visualizer" (default) or "mic", see [requestedSource]. Besides it, only
  * the user's choice in the app selects the microphone.
