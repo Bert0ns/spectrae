@@ -228,6 +228,7 @@ A command with a `surface` other than `kStill` fades in as that surface's entry 
 
 - **Fonts:** four static Archivo subsets (400, 600, and 700 at width 100%, 700 at 115%) in `assets/fonts/`, about 177 KB, covering Basic Latin, Latin-1, Latin Extended-A, and common punctuation. `tools/fonts/build_fonts.py` makes them from a pinned upstream variable font; `fonttools` is needed only to run it. `cmake/EmbedBinary.cmake` compiles the committed files into `spectrae_ui`, which never reads files.
 - **Rasterizer:** `stb_truetype`, pinned by commit in `SPECTRAE_DEPS_CACHE`, draws anti-aliased glyphs at any horizontal and vertical scale, on quarter pixels horizontally and whole pixels vertically. Each thread keeps up to 4 MB of rasterized glyphs.
+- **Measuring:** looking up the kerning of a glyph pair was most of a layout's time, so each thread keeps the last pairs it asked for in a table of 8192 slots, and each font a table of the glyphs of the first 384 code points. Widths, cuts, and glyph positions are the same as without them.
 - **Bad input:** a character the fonts lack and each invalid UTF-8 sequence draw a fallback box.
 - **Long text:** preset names, the audio source, and the banner are cut with `ellipsize()`. Fixed labels are not, so the text-overflow lint still catches one that does not fit.
 

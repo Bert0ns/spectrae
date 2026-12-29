@@ -1,15 +1,21 @@
+#include "ui/glyphs.hpp"
 #include "ui/software_raster.hpp"
 #include "ui/text.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <stb_truetype.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 namespace spectrae {
 namespace {
@@ -238,6 +244,116 @@ TEST_CASE("Text scales to any fraction without gaps", "[ui][text][raster]") {
     CHECK(static_cast<float>(ink.total) ==
           Approx(static_cast<float>(full.total) * scale * scale).epsilon(0.03));
   }
+}
+
+std::string utf8(char32_t code) {
+  std::string out;
+  if (code < 0x80U) {
+    out += static_cast<char>(code);
+  } else if (code < 0x800U) {
+    out += static_cast<char>(0xC0U | (code >> 6U));
+    out += static_cast<char>(0x80U | (code & 0x3FU));
+  } else {
+    out += static_cast<char>(0xE0U | (code >> 12U));
+    out += static_cast<char>(0x80U | ((code >> 6U) & 0x3FU));
+    out += static_cast<char>(0x80U | (code & 0x3FU));
+  }
+  return out;
+}
+
+// Every character of the fonts' ranges, and one that they lack.
+std::vector<char32_t> font_characters() {
+  std::vector<char32_t> codes;
+  for (char32_t code = 0x20; code < 0x180; ++code) {
+    if (code < 0x7F || code >= 0xA0) {
+      codes.push_back(code);
+    }
+  }
+  for (const char32_t code : {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x65E5}) {
+    codes.push_back(code);
+  }
+  return codes;
+}
+
+TEST_CASE("Cached metrics equal the font's own, for every pair of characters", "[ui][text]") {
+  struct FaceCase {
+    const char* file;
+    TextStyle style;
+    float size_dp;
+  };
+  const std::vector<char32_t> codes = font_characters();
+  for (const FaceCase& face : {FaceCase{"Archivo-Regular.ttf", TextStyle::Caption, 14.0F},
+                               FaceCase{"Archivo-SemiBold.ttf", TextStyle::Label, 16.0F},
+                               FaceCase{"Archivo-Bold.ttf", TextStyle::Name, 20.0F},
+                               FaceCase{"Archivo-WideBold.ttf", TextStyle::Title, 28.0F}}) {
+    INFO(face.file);
+    std::ifstream file(std::string(SPECTRAE_UI_FONT_DIR) + "/" + face.file, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    REQUIRE_FALSE(bytes.empty());
+    stbtt_fontinfo info{};
+    REQUIRE(stbtt_InitFont(&info, reinterpret_cast<const unsigned char*>(bytes.data()), 0) != 0);
+    const float density = 2.625F;
+    const float scale =
+        face.size_dp * density / (1.0F / stbtt_ScaleForMappingEmToPixels(&info, 1.0F));
+
+    // The pairs far outnumber the cache's slots, so most of them replace another one. The second
+    // round finds the table full of other pairs.
+    for (int round = 0; round < 2; ++round) {
+      for (const char32_t first : codes) {
+        std::string text;
+        std::vector<ui::PlacedGlyph> expected;
+        int end = 0;
+        int previous = -1;
+        const auto add = [&](char32_t code) {
+          text += utf8(code);
+          const int glyph = stbtt_FindGlyphIndex(&info, static_cast<int>(code));
+          if (previous >= 0) {
+            end += stbtt_GetGlyphKernAdvance(&info, previous, glyph);
+          }
+          expected.push_back({glyph, static_cast<float>(end) * scale});
+          int advance = 0;
+          stbtt_GetGlyphHMetrics(&info, glyph, &advance, nullptr);
+          end += advance;
+          previous = glyph;
+        };
+        for (const char32_t second : codes) {
+          add(first);
+          add(second);
+        }
+        const std::vector<ui::PlacedGlyph> placed = ui::place_glyphs(face.style, text, density);
+        REQUIRE(placed.size() == expected.size());
+        for (std::size_t i = 0; i < placed.size(); ++i) {
+          REQUIRE(placed[i].index == expected[i].index);
+          REQUIRE(placed[i].x == expected[i].x);
+        }
+        REQUIRE(ui::measure_text(face.style, text, density) == static_cast<float>(end) * scale);
+      }
+    }
+  }
+}
+
+TEST_CASE("Widths and cuts do not depend on what a thread measured before", "[ui][text]") {
+  const std::string name = "Rovastar & Geiss - AVAVAV To. Ty. \xC5\x81\xC3\xB3"
+                           "d\xC5\xBA \xE2\x80\x93 Glow Mix";
+  const auto results = [&] {
+    std::vector<std::string> out;
+    for (const TextStyle style : kAllStyles) {
+      const float full = ui::measure_text(style, name, 1.5F);
+      out.push_back(std::to_string(full));
+      for (float limit = 0.0F; limit < full + 2.0F; limit += 7.3F) {
+        out.push_back(ui::ellipsize(style, name, limit, 1.5F));
+      }
+    }
+    return out;
+  };
+  const std::vector<std::string> first = results();
+  CHECK(results() == first);
+  // A new thread starts with an empty cache of its own.
+  std::vector<std::string> elsewhere;
+  std::thread other([&] { elsewhere = results(); });
+  CHECK(results() == first);
+  other.join();
+  CHECK(elsewhere == first);
 }
 
 TEST_CASE("The same text always draws the same pixels", "[ui][text][raster]") {

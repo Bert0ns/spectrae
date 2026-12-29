@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
@@ -66,15 +67,21 @@ StyleSpec style_spec(TextStyle style) noexcept {
   return {Face::Regular, 14.0F, 19.0F};
 }
 
+// Latin-1 and Latin Extended-A: nearly all the text the app draws.
+constexpr std::size_t kGlyphTableSize = 0x180;
+
 struct Font {
   stbtt_fontinfo info{};
+  std::uint32_t cache_id = 0; // Tells the fonts apart in the kerning cache; never 0.
   float units_per_em = 1.0F;
   float ascent = 0.0F;  // Font units above the baseline.
   float descent = 0.0F; // Font units below the baseline, negative.
+  std::array<std::uint16_t, kGlyphTableSize> low_glyphs{}; // Indexed by code point.
 };
 
-Font load_font(std::span<const unsigned char> data) {
+Font load_font(std::span<const unsigned char> data, std::uint32_t cache_id) {
   Font font;
+  font.cache_id = cache_id;
   if (stbtt_InitFont(&font.info, data.data(), 0) == 0) {
     throw std::logic_error("embedded font is not readable");
   }
@@ -85,15 +92,19 @@ Font load_font(std::span<const unsigned char> data) {
   font.units_per_em = 1.0F / stbtt_ScaleForMappingEmToPixels(&font.info, 1.0F);
   font.ascent = static_cast<float>(ascent);
   font.descent = static_cast<float>(descent);
+  for (std::size_t code = 0; code < font.low_glyphs.size(); ++code) {
+    font.low_glyphs[code] =
+        static_cast<std::uint16_t>(stbtt_FindGlyphIndex(&font.info, static_cast<int>(code)));
+  }
   return font;
 }
 
 const Font& font_for(Face face) {
   static const std::array<Font, 4> fonts{
-      load_font(embedded::kArchivoRegular),
-      load_font(embedded::kArchivoSemiBold),
-      load_font(embedded::kArchivoBold),
-      load_font(embedded::kArchivoWideBold),
+      load_font(embedded::kArchivoRegular, 1),
+      load_font(embedded::kArchivoSemiBold, 2),
+      load_font(embedded::kArchivoBold, 3),
+      load_font(embedded::kArchivoWideBold, 4),
   };
   return fonts[static_cast<std::size_t>(face)];
 }
@@ -135,6 +146,29 @@ char32_t next_char(std::string_view text, std::size_t& pos) noexcept {
   return code;
 }
 
+// A screen of text has far fewer pairs than this; more only take each other's slots.
+constexpr int kKerningSlotBits = 13;
+
+// stbtt_GetGlyphKernAdvance() searches the font's GPOS table on each call, which was most of a
+// layout's time (#285). Each thread remembers the pairs it asked for in a table of fixed size,
+// where a new pair replaces the one in its slot.
+int kern_advance(const Font& font, int previous, int glyph) {
+  struct Slot {
+    std::uint64_t key = 0; // 0 while empty, which no pair's key is.
+    int advance = 0;
+  };
+  thread_local std::vector<Slot> slots(std::size_t{1} << kKerningSlotBits);
+  const std::uint64_t key = (std::uint64_t{font.cache_id} << 32U) |
+                            (static_cast<std::uint64_t>(previous) << 16U) |
+                            static_cast<std::uint64_t>(glyph); // Glyph indices have 16 bits.
+  // Fibonacci hashing: the top bits of the product are well mixed.
+  Slot& slot = slots[(key * 0x9E3779B97F4A7C15ULL) >> (64 - kKerningSlotBits)];
+  if (slot.key != key) {
+    slot = {key, stbtt_GetGlyphKernAdvance(&font.info, previous, glyph)};
+  }
+  return slot.advance;
+}
+
 // Walks a line glyph by glyph. Positions stay in whole font units, so measuring, placing, and
 // cutting the same text always agree.
 class Pen {
@@ -142,17 +176,17 @@ public:
   explicit Pen(const Font& font) noexcept : font_(font) {}
 
   // Where `glyph` starts if it comes next.
-  [[nodiscard]] int start_of(int glyph) const noexcept {
-    return previous_ < 0 ? 0 : end_ + stbtt_GetGlyphKernAdvance(&font_.info, previous_, glyph);
+  [[nodiscard]] int start_of(int glyph) const {
+    return previous_ < 0 ? 0 : end_ + kern_advance(font_, previous_, glyph);
   }
 
-  [[nodiscard]] int end_of(int glyph) const noexcept {
+  [[nodiscard]] int end_of(int glyph) const {
     int advance = 0;
     stbtt_GetGlyphHMetrics(&font_.info, glyph, &advance, nullptr);
     return start_of(glyph) + advance;
   }
 
-  void add(int glyph) noexcept {
+  void add(int glyph) {
     end_ = end_of(glyph);
     previous_ = glyph;
   }
@@ -169,7 +203,8 @@ private:
 
 // Glyph 0 is the fallback box.
 int glyph_index(const Font& font, char32_t code) noexcept {
-  return stbtt_FindGlyphIndex(&font.info, static_cast<int>(code));
+  return code < font.low_glyphs.size() ? font.low_glyphs[code]
+                                       : stbtt_FindGlyphIndex(&font.info, static_cast<int>(code));
 }
 
 float pixels_per_unit(const StyleSpec& spec, const Font& font, float density) noexcept {
