@@ -549,22 +549,16 @@ const ui::LayoutResult& Controller::live_layout() {
   return *hold_layout();
 }
 
-std::shared_ptr<const ui::LayoutResult> Controller::hold_layout() {
-  // Between a change of `state_` and the sync() that reports it, the revision is still the old one.
-  // Keep `layout_` intact for sync() to compare against; hold any unsynced layout separately.
-  const bool synced =
-      same_state_inputs(last_synced_, state_, last_synced_visuals_revision_ == visuals_revision_);
-  if (!synced) {
+std::shared_ptr<const ui::LayoutResult> Controller::hold_layout(LayoutSource source) {
+  // Before sync(), keep the cached layout intact for comparison and for outgoing motion.
+  if (source == LayoutSource::Live &&
+      !same_state_inputs(last_synced_, state_,
+                         last_synced_visuals_revision_ == visuals_revision_)) {
     unsynced_layout_ = std::make_shared<const ui::LayoutResult>(
         ui::compute_layout(state_, viewport_, input_mode_));
     return unsynced_layout_;
   }
-  if (!layout_ || layout_revision_ != revision_ || layout_->input_mode != input_mode_ ||
-      layout_->viewport != viewport_) {
-    layout_ = std::make_shared<const ui::LayoutResult>(
-        ui::compute_layout(state_, viewport_, input_mode_));
-    layout_revision_ = revision_;
-  }
+  (void)layout();
   return layout_;
 }
 
@@ -818,7 +812,8 @@ void Controller::set_screen(UiScreen screen) {
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
   const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
-  const float replaced = motion_.prepare_screen_change(state_, screen, *hold_layout());
+  const float replaced =
+      motion_.prepare_screen_change(state_, screen, *hold_layout(LayoutSource::Cached));
   hover({});
   state_.screen = screen;
   state_.library_scroll_offset = 0.0F;
@@ -1672,12 +1667,13 @@ void Controller::sync() {
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   const UiMessage message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
   if (message == UiMessage::None && state_.message != UiMessage::None) {
-    motion_.leave_behind(state_, ui::message_surface(state_.screen), *hold_layout());
+    motion_.leave_behind(state_, ui::message_surface(state_.screen),
+                         *hold_layout(LayoutSource::Cached));
   }
   state_.message = message;
   state_.custom_message = state_.message == message_ ? custom_message_ : std::string{};
   state_.heart = !keep_clean && heart_left_ > 0.0;
-  motion_.update_reveals(state_, viewport_.reduced_motion);
+  motion_.project_to(state_, viewport_.reduced_motion);
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));
   }

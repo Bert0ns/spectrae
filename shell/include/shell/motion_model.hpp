@@ -11,7 +11,7 @@ namespace spectrae::shell {
 class MotionModel {
 public:
   void advance(ui::UiState& state, bool reduced_motion, double dt_seconds);
-  void update_reveals(ui::UiState& state, bool reduced_motion) const;
+  void project_to(ui::UiState& state, bool reduced_motion) const;
   void drop_motion(ui::UiState& state);
 
   void leave_behind(ui::UiState& state, ui::Surface surface, const ui::LayoutResult& current);
@@ -21,6 +21,7 @@ public:
                               const ui::LayoutResult& current);
   void start_replacement(ui::Surface panel, float height_px, float replaced_px);
 
+  // These return true when the reveal needs to be projected into UiState.
   bool grab_drawer(const ui::UiState& state, const ui::LayoutResult& current);
   bool pull_drawer(float distance_px);
   void let_go_of_drawer(bool reduced_motion);

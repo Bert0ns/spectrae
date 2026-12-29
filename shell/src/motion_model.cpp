@@ -39,7 +39,7 @@ void MotionModel::advance(ui::UiState& state, bool reduced_motion, double dt_sec
   }
 }
 
-void MotionModel::update_reveals(ui::UiState& state, bool reduced_motion) const {
+void MotionModel::project_to(ui::UiState& state, bool reduced_motion) const {
   const ui::Surface message_surface = ui::message_surface(state.screen);
   if (state.message != ui::UiMessage::None) {
     state.leaving[message_surface].reset();
