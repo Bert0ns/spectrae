@@ -165,6 +165,8 @@ struct UiActionArgs {
   int fps = 0; // One of core::kFrameLimits.
   std::string output_device{};
   std::size_t license = 0; // Index into AppInfo::licenses.
+
+  bool operator==(const UiActionArgs&) const = default;
 };
 
 // The frame limit buttons of Settings, one for each of core::kFrameLimits and in its order.
@@ -456,6 +458,8 @@ struct UiState {
   Reveals reveals = all_revealed();
   // Pictures of what is on its way out. No widget belongs to them, so nothing on them reacts.
   LeavingSurfaces leaving{};
+
+  bool operator==(const UiState&) const = default;
 
   [[nodiscard]] bool overlay_visible() const {
     return screen != UiScreen::None;

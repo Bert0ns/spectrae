@@ -4624,3 +4624,128 @@ TEST_CASE("leaving full screen changes the controls at once", "[desktop][layout]
   CHECK(controller.revision() == revision + 1U);
   check_layout_is_fresh(controller);
 }
+
+TEST_CASE("changing any field a layout draws bumps the revision", "[desktop][layout]") {
+  std::vector<core::PresetMetadata> presets = numbered_presets(30);
+  presets[0].favorite = true;
+  presets[1].flashes_per_second = 10.0;
+  Rig rig(std::move(presets));
+  contract::FakeMediaControl media;
+  Controller& controller = rig.controller;
+  controller.set_media_control(&media);
+  controller.set_microphone_supported(true);
+  auto info = std::make_shared<ui::AppInfo>();
+  info->version = "1.0";
+  info->licenses.push_back({.title = ui::words::kAbout,
+                            .about = ui::words::kAbout,
+                            .text = std::make_shared<const ui::LongText>(std::string(4000, 'a'))});
+  info->licenses.push_back({.title = ui::words::kSettings,
+                            .about = ui::words::kSettings,
+                            .text = std::make_shared<const ui::LongText>(std::string(4000, 'b'))});
+  controller.set_app_info(info);
+
+  const auto expect_bump = [&controller](std::string_view label, const auto& change) {
+    INFO(label);
+    const std::uint64_t before = controller.revision();
+    change();
+    CHECK(controller.revision() > before);
+    check_layout_is_fresh(controller);
+  };
+
+  // Controls: visual change, like, lock, fullscreen, music state, countdown, message, hover, focus,
+  // language, performance readout.
+  open(controller, UiScreen::Controls);
+  controller.tick(1.0);
+  expect_bump("next visual", [&] { controller.dispatch(UiAction::NextPreset); });
+  expect_bump("like", [&] { controller.dispatch(UiAction::ToggleFavorite); });
+  expect_bump("lock", [&] { controller.dispatch(UiAction::ToggleLock); });
+  expect_bump("fullscreen", [&] { controller.set_fullscreen(!controller.state().fullscreen); });
+  expect_bump("music playing", [&] {
+    media.playing = true;
+    controller.tick(0.6);
+  });
+  expect_bump("status message", [&] { controller.show_status_message("Imported 1 visual"); });
+  expect_bump("focus", [&] { controller.handle_key(Key::Tab); });
+  expect_bump("language", [&] { controller.set_language(ui::Language::Italian); });
+  expect_bump("performance readout", [&] {
+    controller.dispatch(UiAction::ToggleShowPerformance);
+    controller.set_frame_stats(48.0F, 0.75F);
+  });
+  expect_bump("audio source label in readout",
+              [&] { controller.set_audio_label("AUDIO: MICROPHONE"); });
+
+  // Fields not drawn on the current screen do not bump the revision.
+  {
+    controller.dispatch(UiAction::ToggleShowPerformance);
+    const std::uint64_t steady = controller.revision();
+    controller.set_frame_stats(55.0F, 0.50F);
+    CHECK(controller.revision() == steady);
+  }
+
+  // FirstRun: skip_flashing.
+  open(controller, UiScreen::FirstRun);
+  controller.tick(1.0);
+  expect_bump("first-run skip flashing",
+              [&] { controller.dispatch(UiAction::ToggleSkipFlashing); });
+  controller.dispatch(UiAction::AcceptFirstRun);
+
+  // NoSound: audio_permission_missing.
+  open(controller, UiScreen::NoSound);
+  controller.tick(1.0);
+  expect_bump("no-sound permission", [&] { controller.set_audio_permission_granted(false); });
+  controller.set_audio_permission_granted(true);
+
+  // Library: filter, scroll, skip_flashing.
+  open(controller, UiScreen::Library);
+  controller.tick(1.0);
+  expect_bump("library filter", [&] {
+    controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::Liked});
+  });
+  expect_bump("library filter all", [&] {
+    controller.dispatch(UiAction::SetLibraryFilter, {.filter = ui::LibraryFilter::All});
+  });
+  expect_bump("library scroll", [&] { controller.scroll_library(120.0F); });
+  expect_bump("library skip flashing", [&] { controller.dispatch(UiAction::ToggleSkipFlashing); });
+
+  // Mood: pool, interval.
+  open(controller, UiScreen::Mood);
+  controller.tick(1.0);
+  expect_bump("mood pool",
+              [&] { controller.dispatch(UiAction::SetPool, {.pool = core::PlaybackPool::Calm}); });
+  expect_bump("mood pace", [&] { controller.dispatch(UiAction::SetPace, {.seconds = 60}); });
+
+  // Settings: bass reaction, keep screen clean, vsync, frame limit, import supported, audio banner,
+  // scroll.
+  open(controller, UiScreen::Settings);
+  controller.tick(1.0);
+  expect_bump("settings bass",
+              [&] { controller.dispatch(UiAction::SetBassReaction, {.percent = 140}); });
+  expect_bump("settings clean", [&] { controller.dispatch(UiAction::ToggleKeepScreenClean); });
+  expect_bump("settings vsync", [&] { controller.set_vsync_in_use(false); });
+  expect_bump("settings frame limit",
+              [&] { controller.dispatch(UiAction::SetFrameLimit, {.fps = 60}); });
+  expect_bump("settings import", [&] { controller.set_import_supported(false); });
+  controller.set_audio_label("AUDIO: PULSE");
+  expect_bump("settings audio banner", [&] { controller.set_audio_banner("Fallback active"); });
+  expect_bump("settings scroll", [&] { controller.scroll_settings(80.0F); });
+
+  // SoundSource: devices, demo mode.
+  open(controller, UiScreen::SoundSource);
+  controller.tick(1.0);
+  expect_bump("sound source devices", [&] {
+    controller.set_audio_output_devices({{.id = "dev1", .label = "Headphones"}});
+  });
+  expect_bump("sound source label", [&] { controller.set_audio_label("AUDIO: MICROPHONE"); });
+
+  // About & License: scroll, license index.
+  open(controller, UiScreen::About);
+  controller.tick(1.0);
+  expect_bump("about scroll", [&] { controller.scroll_settings(60.0F); });
+  open(controller, UiScreen::License);
+  controller.tick(1.0);
+  expect_bump("license scroll", [&] { controller.scroll_settings(60.0F); });
+  open(controller, UiScreen::About);
+  expect_bump("license switch", [&] {
+    controller.dispatch(UiAction::OpenScreen, {.screen = UiScreen::License, .license = 1});
+  });
+}

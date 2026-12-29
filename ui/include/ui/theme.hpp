@@ -9,6 +9,8 @@ struct ColorRgba {
   std::uint8_t g = 0;
   std::uint8_t b = 0;
   std::uint8_t a = 255;
+
+  bool operator==(const ColorRgba&) const = default;
 };
 
 // The theme table in docs/ui/spec.md. Panels are flat: no borders, blur, gradients, or shadows.

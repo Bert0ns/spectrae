@@ -35,71 +35,25 @@ constexpr double kMusicPollSeconds = 0.5;
 // The faintest an open surface is drawn.
 constexpr double kRevealFloor = 0.05;
 
-// Compares what the layout of the open screen draws. `ring_progress` and `reveals` are left
-// out: renderers read them when they draw. `visuals_same` tracks changes to `state_.visuals`
-// without deep-comparing or copying the vector.
-bool same_overlay_content(const ui::UiState& a, const ui::UiState& b, bool visuals_same) {
-  if (a.language != b.language || a.screen != b.screen || a.message != b.message ||
-      a.custom_message != b.custom_message || a.heart != b.heart || a.start_hint != b.start_hint ||
-      a.focused_id != b.focused_id || a.focus_visible != b.focus_visible ||
-      a.hovered_id != b.hovered_id || a.tooltip != b.tooltip || a.leaving != b.leaving ||
-      a.show_performance != b.show_performance) {
+// Compares all UiState fields except the per-frame animation values (`ring_progress`, `reveals`),
+// which renderers read directly, and the library catalog (`visuals`, `library_cache`), which
+// `visuals_same` tracks without copying or deep-comparing the vector.
+bool same_state_inputs(const ui::UiState& last, ui::UiState& current, bool visuals_same) {
+  if (!visuals_same) {
     return false;
   }
-  if (b.show_performance && !ui::is_sheet(b.screen) &&
-      (a.fps != b.fps || a.internal_scale != b.internal_scale ||
-       a.audio_source_label != b.audio_source_label)) {
-    return false;
-  }
-  if (a.screen == UiScreen::Controls) {
-    return a.visual_id == b.visual_id && a.title == b.title && a.author == b.author &&
-           a.liked == b.liked && a.locked == b.locked && a.pool == b.pool &&
-           a.can_hide == b.can_hide && a.seconds_left == b.seconds_left &&
-           a.fullscreen == b.fullscreen && a.music_controls == b.music_controls &&
-           a.music_playing == b.music_playing;
-  }
-  switch (a.screen) {
-  case UiScreen::None:
-  case UiScreen::Controls:
-    return true;
-  case UiScreen::FirstRun:
-    return a.skip_flashing == b.skip_flashing;
-  case UiScreen::NoSound:
-    return a.audio_permission_missing == b.audio_permission_missing;
-  case UiScreen::Library:
-    return a.visual_id == b.visual_id && visuals_same && a.skip_flashing == b.skip_flashing &&
-           a.library_filter == b.library_filter &&
-           a.library_scroll_offset == b.library_scroll_offset &&
-           a.library_chip_scroll_offset == b.library_chip_scroll_offset &&
-           a.tv_row_columns == b.tv_row_columns && a.tv_row_scroll == b.tv_row_scroll;
-  case UiScreen::Mood:
-    return a.pool == b.pool && a.interval_seconds == b.interval_seconds &&
-           a.mood_thumbnails == b.mood_thumbnails;
-  case UiScreen::Settings:
-    return a.app_info == b.app_info && a.pool == b.pool &&
-           a.interval_seconds == b.interval_seconds && a.hidden_count == b.hidden_count &&
-           a.liked_count == b.liked_count && a.exportable_count == b.exportable_count &&
-           a.import_supported == b.import_supported && a.skip_flashing == b.skip_flashing &&
-           a.keep_screen_clean == b.keep_screen_clean &&
-           a.bass_reaction_percent == b.bass_reaction_percent && a.demo_mode == b.demo_mode &&
-           a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices &&
-           a.audio_permission_missing == b.audio_permission_missing &&
-           a.audio_source_label == b.audio_source_label &&
-           a.audio_status_banner == b.audio_status_banner && a.fps == b.fps &&
-           a.internal_scale == b.internal_scale && a.vsync == b.vsync &&
-           a.vsync_refused == b.vsync_refused && a.frame_limit_fps == b.frame_limit_fps &&
-           a.settings_scroll_offset == b.settings_scroll_offset;
-  case UiScreen::SoundSource:
-    return a.sound_source_scroll_offset == b.sound_source_scroll_offset &&
-           a.audio_source_label == b.audio_source_label && a.demo_mode == b.demo_mode &&
-           a.output_device == b.output_device && a.audio_output_devices == b.audio_output_devices;
-  case UiScreen::About:
-    return a.app_info == b.app_info && a.about_scroll_offset == b.about_scroll_offset;
-  case UiScreen::License:
-    return a.app_info == b.app_info && a.license == b.license &&
-           a.license_scroll_offset == b.license_scroll_offset;
-  }
-  return true;
+  auto visuals = std::move(current.visuals);
+  auto cache = std::move(current.library_cache);
+  const float ring = current.ring_progress;
+  const ui::Reveals reveals = current.reveals;
+  current.ring_progress = last.ring_progress;
+  current.reveals = last.reveals;
+  const bool same = (last == current);
+  current.visuals = std::move(visuals);
+  current.library_cache = std::move(cache);
+  current.ring_progress = ring;
+  current.reveals = reveals;
+  return same;
 }
 
 void copy_without_library_data(ui::UiState& dst, ui::UiState& src) {
@@ -257,6 +211,10 @@ KeyBinding binding_for(Key key) {
 
 Controller::Controller(bool fullscreen) {
   state_.fullscreen = fullscreen;
+  layout_ =
+      std::make_shared<const ui::LayoutResult>(ui::compute_layout(state_, viewport_, input_mode_));
+  layout_revision_ = revision_;
+  copy_without_library_data(last_synced_, state_);
   sync();
 }
 
@@ -581,18 +539,34 @@ void Controller::hover(std::string id) {
 }
 
 const ui::LayoutResult& Controller::layout() const {
-  return *hold_layout();
-}
-
-std::shared_ptr<const ui::LayoutResult> Controller::hold_layout() const {
-  // Between a change of `state_` and the sync() that reports it, the revision is still the old one.
-  const bool synced = same_overlay_content(last_synced_, state_,
-                                           last_synced_visuals_revision_ == visuals_revision_);
-  if (!synced || layout_revision_ != revision_ || layout_->input_mode != input_mode_ ||
+  if (!layout_ || layout_revision_ != revision_ || layout_->input_mode != input_mode_ ||
       layout_->viewport != viewport_) {
     layout_ = std::make_shared<const ui::LayoutResult>(
         ui::compute_layout(state_, viewport_, input_mode_));
-    layout_revision_ = synced ? std::optional(revision_) : std::nullopt;
+    layout_revision_ = revision_;
+  }
+  return *layout_;
+}
+
+const ui::LayoutResult& Controller::live_layout() {
+  return *hold_layout();
+}
+
+std::shared_ptr<const ui::LayoutResult> Controller::hold_layout() {
+  // Between a change of `state_` and the sync() that reports it, the revision is still the old one.
+  // Keep `layout_` intact for sync() to compare against; hold any unsynced layout separately.
+  const bool synced =
+      same_state_inputs(last_synced_, state_, last_synced_visuals_revision_ == visuals_revision_);
+  if (!synced) {
+    unsynced_layout_ = std::make_shared<const ui::LayoutResult>(
+        ui::compute_layout(state_, viewport_, input_mode_));
+    return unsynced_layout_;
+  }
+  if (!layout_ || layout_revision_ != revision_ || layout_->input_mode != input_mode_ ||
+      layout_->viewport != viewport_) {
+    layout_ = std::make_shared<const ui::LayoutResult>(
+        ui::compute_layout(state_, viewport_, input_mode_));
+    layout_revision_ = revision_;
   }
   return layout_;
 }
@@ -614,7 +588,7 @@ bool Controller::scroll_library(float delta_y) {
   if (state_.screen != UiScreen::Library || !std::isfinite(delta_y) || delta_y == 0.0F) {
     return false;
   }
-  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
   const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
   const bool moved = std::abs(next - state_.library_scroll_offset) > 1e-4F;
   state_.library_scroll_offset = next;
@@ -626,7 +600,7 @@ bool Controller::scroll_library_chips(float delta_x) {
   if (state_.screen != UiScreen::Library || !std::isfinite(delta_x) || delta_x == 0.0F) {
     return false;
   }
-  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
   const float next =
       std::clamp(scroll.chips_scroll_offset + delta_x, 0.0F, scroll.chips_max_scroll);
   const bool moved = std::abs(next - state_.library_chip_scroll_offset) > 1e-4F;
@@ -655,7 +629,7 @@ bool Controller::scroll_settings(float delta_y) {
   if (offset == nullptr || !std::isfinite(delta_y) || delta_y == 0.0F) {
     return false;
   }
-  const ui::SettingsScrollInfo scroll = layout().settings_scroll;
+  const ui::SettingsScrollInfo scroll = live_layout().settings_scroll;
   const float next = std::clamp(scroll.scroll_offset + delta_y, 0.0F, scroll.max_scroll);
   const bool moved = std::abs(next - *offset) > 1e-4F;
   *offset = next;
@@ -926,7 +900,7 @@ void Controller::set_screen(UiScreen screen) {
   if (replaced > 0.0F) {
     // From the same upper edge up to its own, or at once where it is lower.
     const ui::Surface panel = ui::panel_surface(screen);
-    const float distance = layout().draw_list.drawers[panel];
+    const float distance = live_layout().draw_list.drawers[panel];
     const double value =
         distance > replaced ? static_cast<double>(replaced) / static_cast<double>(distance) : 1.0;
     motions_[panel] = {
@@ -957,7 +931,7 @@ void Controller::clear_message() {
       // The row it came from, or the next one once that has nothing left to restore.
       state_.focused_id =
           state_.hidden_count > 0U ? "settings_restore_hidden" : "settings_performance";
-      reveal_settings_focus(layout());
+      reveal_settings_focus(live_layout());
     }
   }
 }
@@ -1046,7 +1020,7 @@ void Controller::restore_visual(const std::string& id) {
     if (const std::optional<std::size_t> card = ui::library_card_index(state_.focused_id);
         card && *card >= left) {
       state_.focused_id = left > 0U ? ui::library_card_id(left - 1U) : std::string();
-      reveal_library_focus(layout().library_scroll);
+      reveal_library_focus(live_layout().library_scroll);
     }
   }
   focus_undo();
@@ -1069,7 +1043,7 @@ void Controller::scroll_library_to_current() {
     state_.library_scroll_offset = 0.0F;
     return;
   }
-  const ui::LibraryScrollInfo scroll = layout().library_scroll;
+  const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
   if (scroll.max_scroll <= 0.0F || scroll.row_stride <= 0.0F) {
     state_.library_scroll_offset = 0.0F;
     return;
@@ -1108,7 +1082,7 @@ void Controller::reveal_library_chip(ui::LibraryFilter filter) {
     return;
   }
   const std::string target_id = ui::library_chip_id(filter);
-  const ui::LayoutResult& current = layout();
+  const ui::LayoutResult& current = live_layout();
   const ui::LibraryScrollInfo& scroll = current.library_scroll;
   if (scroll.chips_max_scroll <= 0.0F) {
     state_.library_chip_scroll_offset = 0.0F;
@@ -1218,11 +1192,11 @@ void Controller::settle_tv_library() {
   if (!tv_library()) {
     return;
   }
-  const ui::LayoutResult& current = layout();
+  const ui::LayoutResult& current = live_layout();
   if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current.focused_id)) {
     state_.tv_row_columns[static_cast<std::size_t>(card->row)] = card->column;
   }
-  const ui::LayoutResult& settled = layout();
+  const ui::LayoutResult& settled = live_layout();
   for (std::size_t row = 0; row < ui::kTvRowCount; ++row) {
     if (settled.library_scroll.tv_row_present[row]) {
       state_.tv_row_scroll[row] = settled.library_scroll.tv_row_scroll[row];
@@ -1621,13 +1595,13 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   const ui::LibraryScrollInfo before = library ? layout().library_scroll : ui::LibraryScrollInfo{};
   viewport_ = viewport;
   if (library && before.row_stride > 0.0F) {
-    const ui::LibraryScrollInfo after = layout().library_scroll;
+    const ui::LibraryScrollInfo after = live_layout().library_scroll;
     const float visuals =
         before.scroll_offset / before.row_stride * static_cast<float>(before.columns);
     state_.library_scroll_offset = visuals / static_cast<float>(after.columns) * after.row_stride;
   }
   if (license != nullptr) {
-    const float line = layout().settings_scroll.line_height;
+    const float line = live_layout().settings_scroll.line_height;
     state_.license_scroll_offset = static_cast<float>(license->line_at(place)) * line;
   }
   if (still) {
@@ -1637,12 +1611,12 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
   if (library) {
-    const ui::LibraryScrollInfo scroll = layout().library_scroll;
+    const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
     state_.library_scroll_offset = scroll.scroll_offset;
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
     sync();
   } else if (float* const offset = list_scroll_offset(); changed && offset != nullptr) {
-    const ui::LayoutResult& current = layout();
+    const ui::LayoutResult& current = live_layout();
     *offset = current.settings_scroll.scroll_offset;
     if (current.focus_visible) {
       state_.focused_id = current.focused_id;
@@ -1680,7 +1654,7 @@ void Controller::set_audio_output_devices(std::vector<ui::AudioDeviceOption> dev
   state_.audio_output_devices = std::move(devices);
   if (state_.screen == UiScreen::SoundSource) {
     // A shorter list may end above the old offset, or drop the row that had the focus.
-    const ui::LayoutResult& current = layout();
+    const ui::LayoutResult& current = live_layout();
     state_.sound_source_scroll_offset = current.settings_scroll.scroll_offset;
     if (current.focus_visible) {
       state_.focused_id = current.focused_id;
@@ -1750,7 +1724,7 @@ void Controller::refresh_visuals() {
   ++visuals_revision_;
   rebuild_library_cache();
   if (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F) {
-    const ui::LibraryScrollInfo scroll = layout().library_scroll;
+    const ui::LibraryScrollInfo scroll = live_layout().library_scroll;
     state_.library_scroll_offset = scroll.scroll_offset;
     state_.library_chip_scroll_offset = scroll.chips_scroll_offset;
   }
@@ -1845,9 +1819,16 @@ void Controller::sync() {
       refresh_visuals();
     }
   }
-  if (!same_overlay_content(last_synced_, state_,
-                            last_synced_visuals_revision_ == visuals_revision_)) {
-    ++revision_;
+  if (!same_state_inputs(last_synced_, state_,
+                         last_synced_visuals_revision_ == visuals_revision_)) {
+    auto next = std::make_shared<const ui::LayoutResult>(
+        ui::compute_layout(state_, viewport_, input_mode_));
+    if (!layout_ || *next != *layout_) {
+      ++revision_;
+      layout_ = std::move(next);
+      layout_revision_ = revision_;
+    }
+    unsynced_layout_.reset();
     last_synced_visuals_revision_ = visuals_revision_;
     copy_without_library_data(last_synced_, state_);
   }

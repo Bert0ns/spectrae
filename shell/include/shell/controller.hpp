@@ -243,8 +243,10 @@ public:
   [[nodiscard]] const ui::LayoutResult& layout() const;
 
 private:
-  // layout() for code that still reads it after a change that may lay out again.
-  [[nodiscard]] std::shared_ptr<const ui::LayoutResult> hold_layout() const;
+  // Layout for non-const methods that may have mutated `state_` before calling sync().
+  [[nodiscard]] const ui::LayoutResult& live_layout();
+  // Layout for code that still reads it after a change that may lay out again.
+  [[nodiscard]] std::shared_ptr<const ui::LayoutResult> hold_layout();
   HostRequest go_back();
   HostRequest press(const ui::WidgetBox& widget);
   HostRequest press(const ui::LayoutResult& current, std::string_view widget_id);
@@ -349,8 +351,9 @@ private:
   ui::Viewport viewport_ = ui::desktop_viewport();
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;
-  mutable std::shared_ptr<const ui::LayoutResult> layout_; // The last one computed.
-  mutable std::optional<std::uint64_t> layout_revision_;   // Empty if `state_` was not synced.
+  mutable std::shared_ptr<const ui::LayoutResult> layout_; // The last synced layout.
+  mutable std::optional<std::uint64_t> layout_revision_;
+  std::shared_ptr<const ui::LayoutResult> unsynced_layout_; // Temporary layout before sync().
 };
 
 } // namespace spectrae::shell
