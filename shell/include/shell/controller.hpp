@@ -3,10 +3,10 @@
 #include "app/director.hpp"
 #include "core/user_settings.hpp"
 #include "ports/i_media_control.hpp"
+#include "shell/motion_model.hpp"
 #include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -285,14 +285,6 @@ private:
   [[nodiscard]] float* list_scroll_offset();
   void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
-  // Keeps drawing `surface`, which is about to go, from the current state until it has faded.
-  void leave_behind(ui::Surface surface);
-  // The drawer of `next` takes the place of the drawers in view, which fade where they are.
-  // Returns how many pixels of them show.
-  float replace_drawers(ui::UiScreen next);
-  void drop_motion();
-  void let_go_of_drawer();
-  void advance_motion(double dt_seconds);
   void sync();
   void control_music(ports::MediaCommand command);
   void poll_music(double dt_seconds);
@@ -315,21 +307,7 @@ private:
   double pointer_awake_left_ = 0.0;       // Since the last move, for cursor_visible().
   std::string undo_id_;                   // The visual Undo brings back.
   std::vector<std::string> restored_ids_; // What Undo of Restore all hides again.
-  // The slide and fade of one surface.
-  struct Motion {
-    bool shown = false;
-    double value = 0.0;   // How far it has come in, 0 to 1.
-    double from = 0.0;    // `value` when the running motion began.
-    double time = 1.0;    // How much of that motion has passed, 0 to 1.
-    bool by_hand = false; // A finger set `from`, so `value` is drawn as it is.
-  };
-  // The drawer while a finger holds it.
-  struct DrawerPull {
-    double from = 0.0;     // Its reveal when the finger took it.
-    double distance = 0.0; // How many pixels a reveal of 1 is.
-  };
-  std::optional<DrawerPull> drawer_pull_;
-  std::array<Motion, ui::kSurfaceCount> motions_{}; // By ui::Surface.
+  MotionModel motion_;
   double hover_seconds_ = 0.0;
   bool no_sound_enabled_ = false;
   bool no_sound_shown_ = false;

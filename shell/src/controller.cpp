@@ -22,7 +22,6 @@ using ui::UiScreen;
 
 constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
-constexpr double kMotionSeconds = 0.22;
 constexpr double kTooltipSeconds = 0.5;
 constexpr double kCursorSeconds = 2.0;
 constexpr double kDoublePressSeconds = 0.4;
@@ -32,8 +31,6 @@ constexpr float kChipPeekDp = 36.0F;
 constexpr float kLicenseKeyScroll = 0.5F;
 // Also the time a player gets to follow a press before the button shows its new state.
 constexpr double kMusicPollSeconds = 0.5;
-// The faintest an open surface is drawn.
-constexpr double kRevealFloor = 0.05;
 
 // Compares all UiState fields except the per-frame animation values (`ring_progress`, `reveals`),
 // which renderers read directly, and the library catalog (`visuals`, `library_cache`), which
@@ -700,48 +697,27 @@ bool Controller::can_pull_drawer(float x, float y) const {
 }
 
 void Controller::grab_drawer() {
-  if (!ui::is_drawer(state_.screen, viewport_, input_mode_)) {
-    return;
+  const auto current = hold_layout();
+  if (motion_.grab_drawer(state_, *current)) {
+    sync();
   }
-  const ui::Surface drawer = ui::panel_surface(state_.screen);
-  drawer_pull_ = {.from = static_cast<double>(state_.reveals[drawer]),
-                  .distance = static_cast<double>(layout().draw_list.drawers[drawer])};
-  pull_drawer(0.0F);
 }
 
 void Controller::pull_drawer(float distance) {
-  if (!drawer_pull_ || !(drawer_pull_->distance > 0.0) || !std::isfinite(distance)) {
-    return;
+  if (motion_.pull_drawer(distance)) {
+    sync();
   }
-  const double value = std::clamp(
-      drawer_pull_->from - static_cast<double>(distance) / drawer_pull_->distance, 0.0, 1.0);
-  motions_[ui::panel_surface(state_.screen)] = {
-      .shown = true, .value = value, .from = value, .by_hand = true};
-  sync();
 }
 
 void Controller::release_drawer(bool close) {
-  if (!drawer_pull_) {
+  if (!motion_.holding_drawer()) {
     return;
   }
   if (close) {
     dispatch(UiAction::CloseScreen);
   } else {
-    let_go_of_drawer();
+    motion_.let_go_of_drawer(viewport_.reduced_motion);
     sync();
-  }
-}
-
-// From here on the drawer moves by itself again.
-void Controller::let_go_of_drawer() {
-  if (!std::exchange(drawer_pull_, std::nullopt)) {
-    return;
-  }
-  Motion& motion = motions_[ui::panel_surface(state_.screen)];
-  if (viewport_.reduced_motion) {
-    motion.value = motion.from = 1.0;
-  } else {
-    motion.time = 0.0;
   }
 }
 
@@ -839,31 +815,10 @@ void Controller::set_screen(UiScreen screen) {
   if (screen == state_.screen) {
     return;
   }
-  let_go_of_drawer();
   const bool returning_to_settings =
       screen == UiScreen::Settings && returns_to_settings(state_.screen);
   const bool returning_to_about = screen == UiScreen::About && state_.screen == UiScreen::License;
-  const bool from_drawer = ui::is_drawer(state_.screen, viewport_, input_mode_);
-  const bool to_drawer = ui::is_drawer(screen, viewport_, input_mode_);
-  const float replaced = to_drawer ? replace_drawers(screen) : 0.0F;
-  if (from_drawer && !to_drawer) {
-    // Those that still fade on this one would stay behind while it slides down.
-    for (std::size_t panel = 0; panel < ui::kUiScreenCount; ++panel) {
-      if (panel != ui::panel_surface(state_.screen)) {
-        state_.leaving[panel].reset();
-        motions_[panel] = {};
-      }
-    }
-  }
-  if (!from_drawer || !to_drawer) {
-    leave_behind(ui::panel_surface(state_.screen));
-  }
-  leave_behind(ui::message_surface(state_.screen));
-  state_.leaving[ui::panel_surface(screen)].reset();
-  if (screen == UiScreen::FirstRun) {
-    // The warning about flashing comes before any visual, so nothing may show through it.
-    motions_[ui::panel_surface(screen)] = {.shown = true, .value = 1.0, .from = 1.0};
-  }
+  const float replaced = motion_.prepare_screen_change(state_, screen, *hold_layout());
   hover({});
   state_.screen = screen;
   state_.library_scroll_offset = 0.0F;
@@ -898,13 +853,9 @@ void Controller::set_screen(UiScreen screen) {
     clear_message();
   }
   if (replaced > 0.0F) {
-    // From the same upper edge up to its own, or at once where it is lower.
+    const auto current = hold_layout();
     const ui::Surface panel = ui::panel_surface(screen);
-    const float distance = live_layout().draw_list.drawers[panel];
-    const double value =
-        distance > replaced ? static_cast<double>(replaced) / static_cast<double>(distance) : 1.0;
-    motions_[panel] = {
-        .shown = true, .value = value, .from = value, .time = value < 1.0 ? 0.0 : 1.0};
+    motion_.start_replacement(panel, current->draw_list.drawers[panel], replaced);
   }
 }
 
@@ -1457,77 +1408,6 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   return request;
 }
 
-void Controller::leave_behind(ui::Surface surface) {
-  if (viewport_.reduced_motion || surface == ui::kStill || motions_[surface].value <= 0.0) {
-    return;
-  }
-  std::vector<ui::DrawCmd> commands = layout().draw_list.commands;
-  std::erase_if(commands, [surface](const ui::DrawCmd& command) {
-    return ui::surface_of(command) != surface;
-  });
-  if (!commands.empty()) {
-    state_.leaving[surface] = std::make_shared<const std::vector<ui::DrawCmd>>(std::move(commands));
-  }
-}
-
-float Controller::replace_drawers(UiScreen next) {
-  if (viewport_.reduced_motion) {
-    return 0.0F;
-  }
-  const ui::DrawList& list = layout().draw_list;
-  float shown = 0.0F;
-  for (std::size_t i = 0; i < ui::kUiScreenCount; ++i) {
-    const auto panel = static_cast<ui::Surface>(i);
-    if (list.drawers[panel] <= 0.0F || panel == ui::panel_surface(next)) {
-      continue;
-    }
-    const float offset = ui::reveal_of(panel, state_.reveals, list).offset;
-    shown = std::max(shown, list.drawers[panel] - offset);
-    std::vector<ui::DrawCmd> commands;
-    for (const ui::DrawCmd& command : list.commands) {
-      if (ui::surface_of(command) == panel) {
-        commands.push_back(ui::apply_reveal(command, {.opacity = 1.0F, .offset = offset}));
-      }
-    }
-    state_.leaving[panel] = std::make_shared<const std::vector<ui::DrawCmd>>(std::move(commands));
-    motions_[panel] = {.shown = true, .value = 1.0, .from = 1.0};
-  }
-  return shown;
-}
-
-// What is leaving was drawn for another viewport: everything is at its end at once.
-void Controller::drop_motion() {
-  drawer_pull_.reset();
-  state_.leaving = {};
-  for (Motion& motion : motions_) {
-    motion.value = motion.from = motion.shown ? 1.0 : 0.0;
-    motion.time = 1.0;
-  }
-}
-
-// Eases every surface out to its place, or out of sight, always from where it is now.
-void Controller::advance_motion(double dt_seconds) {
-  const double step = viewport_.reduced_motion ? 1.0 : dt_seconds / kMotionSeconds;
-  const std::size_t panel = ui::panel_surface(state_.screen);
-  const std::size_t message = ui::message_surface(state_.screen);
-  for (std::size_t surface = 0; surface < motions_.size(); ++surface) {
-    Motion& motion = motions_[surface];
-    const bool shown = surface == message ? state_.message != UiMessage::None : surface == panel;
-    if (shown != motion.shown) {
-      motion = {.shown = shown, .value = motion.value, .from = motion.value, .time = 0.0};
-    }
-    if (motion.time < 1.0) {
-      motion.time = std::min(motion.time + step, 1.0);
-      const double left = 1.0 - motion.time;
-      const double target = shown ? 1.0 : 0.0;
-      motion.value = target + (motion.from - target) * left * left * left;
-    }
-    if (!shown && motion.time >= 1.0) {
-      state_.leaving[surface].reset();
-    }
-  }
-}
-
 void Controller::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
@@ -1537,7 +1417,7 @@ void Controller::tick(double dt_seconds) {
     sync(); // The bare visual may not show the message, which must not start to come in then.
   }
   poll_music(dt);
-  advance_motion(dt);
+  motion_.advance(state_, viewport_.reduced_motion, dt);
   if (state_.start_hint) {
     start_hint_left_ -= dt;
     if (start_hint_left_ <= 0.0) {
@@ -1605,7 +1485,7 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
     state_.license_scroll_offset = static_cast<float>(license->line_at(place)) * line;
   }
   if (still) {
-    drop_motion();
+    motion_.drop_motion(state_);
     ++revision_;
   }
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
@@ -1791,25 +1671,13 @@ void Controller::sync() {
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
   const UiMessage message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
-  const ui::Surface message_surface = ui::message_surface(state_.screen);
-  if (message != UiMessage::None) {
-    state_.leaving[message_surface].reset();
-  } else if (state_.message != UiMessage::None) {
-    leave_behind(message_surface);
+  if (message == UiMessage::None && state_.message != UiMessage::None) {
+    motion_.leave_behind(state_, ui::message_surface(state_.screen), *hold_layout());
   }
   state_.message = message;
   state_.custom_message = state_.message == message_ ? custom_message_ : std::string{};
   state_.heart = !keep_clean && heart_left_ > 0.0;
-  for (std::size_t surface = 0; surface < motions_.size(); ++surface) {
-    // Never quite 0 while open, so the first frame already draws something.
-    const bool shown = surface == ui::panel_surface(state_.screen) ||
-                       (surface == message_surface && message != UiMessage::None);
-    const double value = motions_[surface].value;
-    state_.reveals[surface] =
-        static_cast<float>(!shown || motions_[surface].by_hand ? value
-                           : viewport_.reduced_motion          ? 1.0
-                                                               : std::max(value, kRevealFloor));
-  }
+  motion_.update_reveals(state_, viewport_.reduced_motion);
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));
   }
