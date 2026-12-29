@@ -170,7 +170,8 @@ public:
   // True when the library is open and `(x, y)` lies inside its filter chip strip.
   [[nodiscard]] bool is_point_in_library_chips(float x, float y) const;
   // True when a drag down from `(x, y)` pulls the open drawer: from its header at any time, and
-  // from its content while that is at its top. Never where the sheet is no drawer.
+  // from its content while that is at its top. Never where the sheet is no drawer. Also true
+  // anywhere on the controls of a touch screen, which are pulled by the same three calls below.
   [[nodiscard]] bool can_pull_drawer(float x, float y) const;
   // A finger moves the open drawer. grab_drawer() takes it where it is now, pull_drawer() puts
   // it `distance` viewport pixels below that place (above it when negative, up to its full height),

@@ -1142,7 +1142,7 @@ void Controller::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
       auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(messages_.message()) ||
-                              screen_reader_active_)) {
+                              screen_reader_active_ || motion_.holding_drawer())) {
     set_screen(UiScreen::None);
     sync(); // The bare visual may not show the message, which must not start to come in then.
   }

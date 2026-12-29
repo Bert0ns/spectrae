@@ -458,6 +458,8 @@ struct UiState {
   Reveals reveals = all_revealed();
   // Pictures of what is on its way out. No widget belongs to them, so nothing on them reacts.
   LeavingSurfaces leaving{};
+  // A finger took the controls: until they rest or are gone, they slide like a drawer.
+  bool controls_pulled = false;
 
   bool operator==(const UiState&) const = default;
 

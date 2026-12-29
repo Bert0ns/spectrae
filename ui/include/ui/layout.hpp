@@ -153,7 +153,9 @@ struct LayoutResult {
   float focus_outset_px = 0.0F;
   std::string initial_focus_id;
   std::string focused_id;
-  Rect drawer_rect{}; // Of the open drawer, down to the screen's edge. Empty for other sheets.
+  // What a finger can pull down: the open drawer, down to the screen's edge, or the controls on a
+  // touch screen. Empty otherwise.
+  Rect drawer_rect{};
   LibraryScrollInfo library_scroll{};
   SettingsScrollInfo settings_scroll{};
   std::vector<WidgetBox> widgets;

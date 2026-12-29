@@ -1094,6 +1094,203 @@ TEST_CASE("the bass slider keeps its sideways drag inside the drawer", "[android
   CHECK(f.screen() == ui::UiScreen::Controls);
 }
 
+namespace {
+
+constexpr float kControlsSlop = 72.0F; // 24 dp, the tap slop: a slipping tap still presses.
+
+// The controls, open and at rest.
+struct ControlsFingers : Fingers {
+  Controller& controller = rig.controller;
+  std::string playing = rig.current_id();
+
+  explicit ControlsFingers(const ui::Viewport& viewport = ui::mobile_viewport()) {
+    controller.set_viewport(viewport);
+    open();
+  }
+  void open() {
+    controller.dispatch(ui::UiAction::ShowOverlay);
+    controller.tick(0.3);
+  }
+  // Moves the finger there in steps of 10 ms, too slowly at the end to fling.
+  void drag_to(TouchPoint& at, float y) {
+    const float step = (y - at.y) / 10.0F;
+    for (int i = 0; i < 10; ++i) {
+      at.y += step;
+      now_ms += 10;
+      move(at);
+    }
+    now_ms += 200;
+  }
+  // How far the controls are drawn below their place.
+  [[nodiscard]] float offset() const {
+    const ui::UiState& state = rig.controller.state();
+    return ui::reveal_of(ui::panel_surface(ui::UiScreen::Controls), state.reveals,
+                         rig.controller.layout().draw_list)
+        .offset;
+  }
+  // From their upper edge to the bottom of the screen.
+  [[nodiscard]] float height() const {
+    const ui::LayoutResult layout = rig.controller.layout();
+    return static_cast<float>(layout.viewport.height) - layout.drawer_rect.y;
+  }
+};
+
+} // namespace
+
+TEST_CASE("a drag down on the controls follows the finger and closes them", "[android][controls]") {
+  for (const ui::Viewport& viewport :
+       {ui::mobile_viewport(), ui::landscape_phone_viewport(), ui::foldable_viewport(),
+        ui::tablet_viewport(), ui::landscape_tablet_viewport()}) {
+    // On a button, on the name, and on the panel beside them.
+    for (const char* const id : {"next", "preset_title", "transport_dock"}) {
+      INFO(viewport.name << " from=" << id);
+      ControlsFingers f(viewport);
+      const ui::Rect dock = f.controller.layout().drawer_rect;
+      REQUIRE(dock.h > 0.0F);
+      const TouchPoint from = std::string_view(id) == "transport_dock"
+                                  ? TouchPoint{dock.x + 6.0F, dock.y + 6.0F}
+                                  : widget_center(f.controller, id);
+      const float height = f.height();
+
+      TouchPoint at = from;
+      f.down(at);
+      f.drag_to(at, from.y + kControlsSlop + height * 0.3F);
+      CHECK(f.offset() == Catch::Approx(height * 0.3F).margin(1.0F));
+      f.up(at); // Short of a third: back up, and nothing was pressed.
+      f.controller.tick(0.3);
+      CHECK(f.offset() == 0.0F);
+      CHECK(f.screen() == ui::UiScreen::Controls);
+      CHECK(f.rig.current_id() == f.playing);
+
+      at = from;
+      f.down(at);
+      f.drag_to(at, from.y + kControlsSlop + height * 0.4F);
+      f.up(at);
+      CHECK(f.screen() == ui::UiScreen::None);
+      f.controller.tick(0.05); // They slide on down, as a drawer does.
+      CHECK(f.controller.state().has_leaving());
+      CHECK(f.offset() > height * 0.4F);
+      f.controller.tick(0.3);
+      CHECK_FALSE(f.controller.state().has_leaving());
+      CHECK(f.rig.current_id() == f.playing);
+    }
+  }
+}
+
+TEST_CASE("a fling down closes the controls", "[android][controls]") {
+  ControlsFingers f;
+  TouchPoint at = widget_center(f.controller, "next");
+  f.down(at);
+  for (int i = 0; i < 10; ++i) { // 1500 px/s, 500 dp/s.
+    f.now_ms += 10;
+    at.y += 15.0F;
+    f.move(at);
+  }
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::None);
+  CHECK(f.rig.current_id() == f.playing);
+}
+
+TEST_CASE("a tap on a button of the controls still presses it when it slips down",
+          "[android][controls]") {
+  ControlsFingers f;
+  TouchPoint at = widget_center(f.controller, "next");
+  f.down(at);
+  at.y += kControlsSlop - 12.0F;
+  f.now_ms += 20;
+  f.move(at);
+  CHECK(f.offset() == 0.0F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK(f.rig.current_id() != f.playing);
+}
+
+TEST_CASE("only a drag that sets out down on the controls moves them", "[android][controls]") {
+  ControlsFingers f;
+  const TouchPoint button = widget_center(f.controller, "next");
+  for (const TouchPoint to :
+       {TouchPoint{button.x, button.y - 400.0F}, TouchPoint{button.x - 400.0F, button.y + 60.0F}}) {
+    f.stroke(button, to);
+    CHECK(f.screen() == ui::UiScreen::Controls);
+    CHECK(f.offset() == 0.0F);
+  }
+  // On the visual above them a stroke down is nothing.
+  f.stroke(kVisual, {kVisual.x, kVisual.y + 600.0F});
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.rig.current_id() == f.playing);
+}
+
+TEST_CASE("the controls do not hide under a finger that holds them", "[android][controls]") {
+  ControlsFingers f;
+  TouchPoint at = widget_center(f.controller, "next");
+  f.down(at);
+  f.drag_to(at, at.y + kControlsSlop + 100.0F);
+  f.controller.tick(6.0);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+  CHECK(f.offset() == 100.0F);
+  f.up(at);
+  f.controller.tick(0.3);
+  CHECK(f.offset() == 0.0F);
+  // Settled, they hide as before: a short slide with a fade.
+  f.controller.tick(5.1);
+  CHECK(f.screen() == ui::UiScreen::None);
+  CHECK(f.controller.layout().draw_list.drawers[ui::panel_surface(ui::UiScreen::Controls)] == 0.0F);
+}
+
+TEST_CASE("a pull of the controls that is cut short leaves them open", "[android][controls]") {
+  ControlsFingers f;
+  TouchPoint at = widget_center(f.controller, "next");
+  f.down(at);
+  f.drag_to(at, at.y + kControlsSlop + 200.0F);
+  REQUIRE(f.offset() == 200.0F);
+  SECTION("by a second finger") {
+    f.down(kVisual, false, 2);
+    f.up(at);
+    f.up(kVisual, 2);
+  }
+  SECTION("by Android, or because the app leaves the screen") {
+    touch_cancel(f.controller, f.tracker);
+  }
+  f.controller.tick(0.3);
+  CHECK(f.offset() == 0.0F);
+  CHECK(f.screen() == ui::UiScreen::Controls);
+}
+
+TEST_CASE("with reduced motion the controls follow the finger and go at once",
+          "[android][controls]") {
+  ui::Viewport viewport = ui::mobile_viewport();
+  viewport.reduced_motion = true;
+  ControlsFingers f(viewport);
+  const TouchPoint from = widget_center(f.controller, "next");
+  TouchPoint at = from;
+  f.down(at);
+  f.drag_to(at, from.y + kControlsSlop + 100.0F);
+  CHECK(f.offset() == 100.0F);
+  f.up(at);
+  CHECK(f.offset() == 0.0F);
+
+  at = from;
+  f.down(at);
+  f.drag_to(at, from.y + kControlsSlop + f.height() * 0.4F);
+  f.up(at);
+  CHECK(f.screen() == ui::UiScreen::None);
+  CHECK_FALSE(f.controller.state().has_leaving());
+}
+
+TEST_CASE("the controls are not pulled by a mouse or on a television", "[android][controls]") {
+  for (const auto& [viewport, mode] : {std::pair{ui::desktop_viewport(), ui::InputMode::Pointer},
+                                       std::pair{ui::mobile_viewport(), ui::InputMode::Pointer},
+                                       std::pair{ui::tv_viewport(), ui::InputMode::DPad}}) {
+    INFO(viewport.name);
+    ControlsFingers f(viewport);
+    f.controller.set_input_mode(mode);
+    f.controller.tick(0.3);
+    const TouchPoint button = widget_center(f.controller, "next");
+    CHECK_FALSE(f.controller.can_pull_drawer(button.x, button.y));
+  }
+}
+
 TEST_CASE("the library stays a side panel for a mouse, which has no drag", "[android][drawer]") {
   DrawerFingers f(ui::desktop_viewport());
   f.controller.set_input_mode(ui::InputMode::Pointer);

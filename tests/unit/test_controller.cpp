@@ -1827,6 +1827,30 @@ TEST_CASE("a new screen takes input, focus and the visual's cover from its first
   CHECK_FALSE(controller.visual_covered());
 }
 
+TEST_CASE("a pull on the touch controls hides them or lets them back up", "[android][motion]") {
+  Rig rig;
+  Controller& controller = rig.controller;
+  controller.set_viewport(ui::mobile_viewport());
+  controller.set_input_mode(ui::InputMode::Touch);
+  controller.dispatch(UiAction::ShowOverlay);
+  controller.tick(0.3);
+  const ui::Rect panel = controller.layout().drawer_rect;
+  REQUIRE(controller.can_pull_drawer(panel.x + 1.0F, panel.y + 1.0F));
+  CHECK_FALSE(controller.can_pull_drawer(panel.x + 1.0F, panel.y - 1.0F));
+
+  controller.grab_drawer();
+  controller.pull_drawer(100.0F);
+  controller.release_drawer(false);
+  controller.tick(0.3);
+  CHECK(controller.state().screen == UiScreen::Controls);
+  CHECK_FALSE(controller.state().controls_pulled);
+
+  controller.grab_drawer();
+  controller.pull_drawer(100.0F);
+  controller.release_drawer(true);
+  CHECK(controller.state().screen == UiScreen::None);
+}
+
 TEST_CASE("one drawer takes the place of another at the same upper edge", "[desktop][motion]") {
   Rig rig;
   Controller& controller = rig.controller;

@@ -37,6 +37,10 @@ void MotionModel::advance(ui::UiState& state, bool reduced_motion, double dt_sec
       state.leaving[surface].reset();
     }
   }
+  // At rest the controls are an ordinary panel again, which fades when it goes.
+  if (!drawer_pull_ && motions_[ui::panel_surface(ui::UiScreen::Controls)].time >= 1.0) {
+    state.controls_pulled = false;
+  }
 }
 
 void MotionModel::project_to(ui::UiState& state, bool reduced_motion) const {
@@ -131,14 +135,23 @@ void MotionModel::start_replacement(ui::Surface panel, float height_px, float re
   motions_[panel] = {.shown = true, .value = value, .from = value, .time = value < 1.0 ? 0.0 : 1.0};
 }
 
-bool MotionModel::grab_drawer(const ui::UiState& state, const ui::LayoutResult& current) {
-  if (!ui::is_drawer(state.screen, current.viewport, current.input_mode)) {
+bool MotionModel::grab_drawer(ui::UiState& state, const ui::LayoutResult& current) {
+  const bool controls = state.screen == ui::UiScreen::Controls && current.drawer_rect.h > 0.0F;
+  if (!controls && !ui::is_drawer(state.screen, current.viewport, current.input_mode)) {
     return false;
   }
-  const ui::Surface drawer = ui::panel_surface(state.screen);
-  drawer_pull_ = {.panel = drawer,
-                  .from = static_cast<double>(state.reveals[drawer]),
-                  .height_px = static_cast<double>(current.draw_list.drawers[drawer])};
+  const ui::Surface panel = ui::panel_surface(state.screen);
+  auto from = static_cast<double>(state.reveals[panel]);
+  auto height = static_cast<double>(current.draw_list.drawers[panel]);
+  if (controls) {
+    height = static_cast<double>(current.draw_list.height) - current.drawer_rect.y;
+    if (!state.controls_pulled && height > 0.0) {
+      // Still on their way in, they stay where they are.
+      from = 1.0 - (1.0 - from) * current.draw_list.slide_distance / height;
+      state.controls_pulled = true;
+    }
+  }
+  drawer_pull_ = {.panel = panel, .from = from, .height_px = height};
   return pull_drawer(0.0F);
 }
 
@@ -169,6 +182,7 @@ void MotionModel::let_go_of_drawer(bool reduced_motion) {
 void MotionModel::drop_motion(ui::UiState& state) {
   drawer_pull_.reset();
   state.leaving = {};
+  state.controls_pulled = false;
   for (Motion& motion : motions_) {
     motion.value = motion.from = motion.shown ? 1.0 : 0.0;
     motion.time = 1.0;

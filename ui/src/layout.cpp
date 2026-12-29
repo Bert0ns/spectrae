@@ -493,7 +493,8 @@ void add_leaving(DrawList& list, const UiState& state, bool drawer) {
   list.commands = std::move(commands);
 }
 
-// How far every drawer in the list slides: all that shows of it. Its panel is its first command.
+// How far every drawer in the list slides, and pulled controls: all that shows of it. Its panel is
+// its first command.
 void measure_drawers(DrawList& list, const UiState& state, const Viewport& viewport,
                      InputMode input_mode) {
   const bool drawer_open = is_drawer(state.screen, viewport, input_mode);
@@ -505,7 +506,9 @@ void measure_drawers(DrawList& list, const UiState& state, const Viewport& viewp
     const auto screen = static_cast<UiScreen>(surface);
     const bool replaced = drawer_open && screen != state.screen;
     if (const auto* panel = std::get_if<DrawRectCmd>(&command);
-        panel != nullptr && !replaced && is_drawer(screen, viewport, input_mode)) {
+        panel != nullptr && !replaced &&
+        (is_drawer(screen, viewport, input_mode) ||
+         (screen == UiScreen::Controls && state.controls_pulled))) {
       list.drawers[surface] = std::max(0.0F, static_cast<float>(list.height) - panel->rect.y);
     }
   }
