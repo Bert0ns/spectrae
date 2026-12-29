@@ -17,6 +17,7 @@ add_executable(spectrae_unit_tests
   unit/test_ui_draw_list.cpp
   unit/test_ui_language.cpp
   unit/test_ui_layout.cpp
+  unit/test_ui_scroll.cpp
   unit/test_ui_text.cpp
   unit/test_triage_classifier.cpp
   unit/test_triage_flash.cpp

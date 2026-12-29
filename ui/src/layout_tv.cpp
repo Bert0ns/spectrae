@@ -1,4 +1,5 @@
 #include "layout_parts.hpp"
+#include "ui/scroll.hpp"
 
 #include <algorithm>
 #include <array>
@@ -160,12 +161,10 @@ Rect layout_tv_library(Frame& f) {
         i == focus.row ? focus.column : std::min(state.tv_row_columns[row_index], n - 1U);
     const float max_scroll = std::max(0.0F, static_cast<float>(n - 1U) * step + content_x + card_w +
                                                 outset - safe_right);
-    const float need_left = static_cast<float>(column) * step;
-    const float need_right = need_left + content_x + card_w + outset - safe_right;
-    const float base = std::isfinite(state.tv_row_scroll[row_index])
-                           ? std::clamp(state.tv_row_scroll[row_index], 0.0F, max_scroll)
-                           : 0.0F;
-    const float scroll = std::clamp(std::clamp(base, need_right, need_left), 0.0F, max_scroll);
+    const float base = clamp_scroll(state.tv_row_scroll[row_index], max_scroll);
+    const float left_edge = static_cast<float>(column) * step;
+    const float scroll = reveal_scroll(base, max_scroll, {left_edge, left_edge + card_w},
+                                       {base, base + safe_right - outset - content_x});
     scroll_out[row_index] = scroll;
 
     if (row_visible) {

@@ -1,5 +1,7 @@
 #include "shell/scroll_model.hpp"
 
+#include "ui/scroll.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -20,11 +22,6 @@ struct ScrollList {
   float max_scroll;
 };
 
-struct Span {
-  float start;
-  float end;
-};
-
 ScrollList grid_of(ui::UiState& state, const ui::LibraryScrollInfo& library) {
   return {state.library_scroll_offset, library.scroll_offset, library.max_scroll};
 }
@@ -34,7 +31,7 @@ ScrollList chips_of(ui::UiState& state, const ui::LibraryScrollInfo& library) {
 }
 
 void scroll_to(const ScrollList& list, float offset) {
-  list.offset = std::clamp(offset, 0.0F, std::max(list.max_scroll, 0.0F));
+  list.offset = ui::clamp_scroll(offset, list.max_scroll);
 }
 
 bool scroll_by(const ScrollList& list, float delta) {
@@ -46,16 +43,8 @@ bool scroll_by(const ScrollList& list, float delta) {
   return std::abs(list.offset - before) > 1e-4F;
 }
 
-// Scrolls no further than it takes to bring `item` into `view`, both as drawn. An item that is
-// longer than the view shows its start.
-void reveal(const ScrollList& list, Span item, Span view) {
-  float next = list.drawn;
-  if (item.start < view.start || item.end - item.start > view.end - view.start) {
-    next += item.start - view.start;
-  } else if (item.end > view.end) {
-    next += item.end - view.end;
-  }
-  scroll_to(list, next);
+void reveal(const ScrollList& list, ui::ScrollSpan item, ui::ScrollSpan view) {
+  list.offset = ui::reveal_scroll(list.drawn, list.max_scroll, item, view);
 }
 
 } // namespace

@@ -11,6 +11,7 @@ add_library(spectrae_ui STATIC
   src/layout_lint.cpp
   src/long_text.cpp
   src/scene_registry.cpp
+  src/scroll.cpp
   src/software_raster.cpp
   src/text.cpp
 )

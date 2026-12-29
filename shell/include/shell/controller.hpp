@@ -244,11 +244,10 @@ public:
   [[nodiscard]] const ui::LayoutResult& layout() const;
 
 private:
-  // Layout for non-const methods that may have mutated `state_` before calling sync().
-  [[nodiscard]] const ui::LayoutResult& live_layout();
   // Outgoing motion captures the cached drawing before pending state changes reach the screen.
   enum class LayoutSource { Live, Cached };
-  // Layout for code that still reads it after a change that may lay out again.
+  // Layout for non-const methods that may have changed `state_` since the last sync(). The pointer
+  // keeps it alive through further changes, which may lay out again.
   [[nodiscard]] std::shared_ptr<const ui::LayoutResult>
   hold_layout(LayoutSource source = LayoutSource::Live);
   HostRequest go_back();

@@ -542,10 +542,6 @@ const ui::LayoutResult& Controller::layout() const {
   return *layout_;
 }
 
-const ui::LayoutResult& Controller::live_layout() {
-  return *hold_layout();
-}
-
 std::shared_ptr<const ui::LayoutResult> Controller::hold_layout(LayoutSource source) {
   // Before sync(), keep the cached layout intact for comparison and for outgoing motion.
   if (source == LayoutSource::Live &&
@@ -576,7 +572,7 @@ bool Controller::scroll_library(float delta_y) {
   if (state_.screen != UiScreen::Library) {
     return false;
   }
-  const bool moved = scroll().scroll_library(live_layout().library_scroll, delta_y);
+  const bool moved = scroll().scroll_library(hold_layout()->library_scroll, delta_y);
   sync();
   return moved;
 }
@@ -585,7 +581,7 @@ bool Controller::scroll_library_chips(float delta_x) {
   if (state_.screen != UiScreen::Library) {
     return false;
   }
-  const bool moved = scroll().scroll_library_chips(live_layout().library_scroll, delta_x);
+  const bool moved = scroll().scroll_library_chips(hold_layout()->library_scroll, delta_x);
   sync();
   return moved;
 }
@@ -594,7 +590,7 @@ bool Controller::scroll_settings(float delta_y) {
   if (!scroll().list_open()) {
     return false;
   }
-  const bool moved = scroll().scroll_list(live_layout().settings_scroll, delta_y);
+  const bool moved = scroll().scroll_list(hold_layout()->settings_scroll, delta_y);
   sync();
   return moved;
 }
@@ -800,7 +796,7 @@ void Controller::set_screen(UiScreen screen) {
     project_playback();
     refresh_visuals();
     open_library_filter();
-    scroll().show_current_visual(live_layout());
+    scroll().show_current_visual(*hold_layout());
     settle_tv_library();
   }
   if (ui::is_sheet(screen)) {
@@ -836,7 +832,7 @@ void Controller::clear_message() {
       // The row it came from, or the next one once that has nothing left to restore.
       state_.focused_id =
           state_.hidden_count > 0U ? "settings_restore_hidden" : "settings_performance";
-      scroll().reveal_focus(live_layout());
+      scroll().reveal_focus(*hold_layout());
     }
   }
 }
@@ -925,7 +921,7 @@ void Controller::restore_visual(const std::string& id) {
     if (const std::optional<std::size_t> card = ui::library_card_index(state_.focused_id);
         card && *card >= left) {
       state_.focused_id = left > 0U ? ui::library_card_id(left - 1U) : std::string();
-      scroll().reveal_focus(live_layout());
+      scroll().reveal_focus(*hold_layout());
     }
   }
   focus_undo();
@@ -995,11 +991,11 @@ void Controller::settle_tv_library() {
   if (!tv_library()) {
     return;
   }
-  const ui::LayoutResult& current = live_layout();
-  if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current.focused_id)) {
+  const std::shared_ptr<const ui::LayoutResult> current = hold_layout();
+  if (const std::optional<ui::TvCardRef> card = ui::tv_card_ref(current->focused_id)) {
     state_.tv_row_columns[static_cast<std::size_t>(card->row)] = card->column;
   }
-  scroll().settle_tv_rows(live_layout().library_scroll);
+  scroll().settle_tv_rows(hold_layout()->library_scroll);
 }
 
 void Controller::focus_next() {
@@ -1165,7 +1161,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
                                           : std::nullopt;
       rebuild_library_cache(known_counts);
     }
-    scroll().show_filter(live_layout());
+    scroll().show_filter(*hold_layout());
     break;
   case UiAction::ToggleSkipFlashing:
     settings_.skip_flashing = !settings_.skip_flashing;
@@ -1320,10 +1316,12 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   const ui::LibraryScrollInfo before = library ? layout().library_scroll : ui::LibraryScrollInfo{};
   viewport_ = viewport;
   if (library) {
-    scroll().keep_visuals(before, live_layout().library_scroll);
+    scroll().keep_visuals(before, hold_layout()->library_scroll);
   }
   if (license != nullptr) {
-    scroll().show_license_line(license->line_at(place), live_layout().settings_scroll.line_height);
+    // Laying out wraps the text to the new width, so it comes before looking for the line.
+    const std::shared_ptr<const ui::LayoutResult> wrapped = hold_layout();
+    scroll().show_license_line(license->line_at(place), wrapped->settings_scroll.line_height);
   }
   if (still) {
     motion_.drop_motion(state_);
@@ -1332,7 +1330,7 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
   auto_hide_.set_timeout(viewport.is_tv ? ui::OverlayAutoHide::kTvTimeoutSeconds
                                         : ui::OverlayAutoHide::kTimeoutSeconds);
   if (library) {
-    scroll().settle(live_layout());
+    scroll().settle(*hold_layout());
     sync();
   } else if (changed && scroll().list_open()) {
     settle_list();
@@ -1343,11 +1341,11 @@ void Controller::set_viewport(const ui::Viewport& viewport) {
 }
 
 void Controller::settle_list() {
-  const ui::LayoutResult& current = live_layout();
-  scroll().settle(current);
-  if (current.focus_visible) {
-    state_.focused_id = current.focused_id;
-    scroll().reveal_focus(current);
+  const std::shared_ptr<const ui::LayoutResult> current = hold_layout();
+  scroll().settle(*current);
+  if (current->focus_visible) {
+    state_.focused_id = current->focused_id;
+    scroll().reveal_focus(*current);
   }
 }
 
@@ -1441,7 +1439,7 @@ void Controller::refresh_visuals() {
   ++visuals_revision_;
   rebuild_library_cache();
   if (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F) {
-    scroll().settle(live_layout());
+    scroll().settle(*hold_layout());
   }
 }
 

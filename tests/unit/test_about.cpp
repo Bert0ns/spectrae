@@ -273,6 +273,34 @@ TEST_CASE("a license lays out only the lines in view and stays at the same words
   CHECK(after.offset <= before.offset);
 }
 
+TEST_CASE("a scrolled license keeps its words at the top through every new width",
+          "[desktop][about]") {
+  About about;
+  Controller& controller = about.controller;
+  controller.press_widget("about_license_0");
+  const LongText& text = *controller.state().app_info->licenses[0].text;
+  const auto top_line = [&] {
+    const ui::SettingsScrollInfo scroll = controller.layout().settings_scroll;
+    return static_cast<std::size_t>(scroll.scroll_offset / scroll.line_height + 0.1F);
+  };
+  ui::Viewport viewport = controller.viewport();
+  viewport.width = 1200;
+  controller.set_viewport(viewport);
+  controller.scroll_settings(0.5F * controller.layout().settings_scroll.max_scroll);
+
+  std::size_t lines = text.lines().size();
+  for (const int width : {360, 1200, 420}) {
+    CAPTURE(width);
+    const LongText::Place before = text.place_of(top_line());
+    viewport.width = width;
+    controller.set_viewport(viewport);
+    REQUIRE(controller.layout().settings_scroll.max_scroll > 0.0F);
+    REQUIRE(text.lines().size() != lines); // The text wraps elsewhere.
+    lines = text.lines().size();
+    CHECK(top_line() == text.line_at(before));
+  }
+}
+
 TEST_CASE("TalkBack reads About by paragraph and scrolls the licenses", "[android][about]") {
   using hosts::android::accessibility_nodes;
   using hosts::android::AccessibilityAction;
