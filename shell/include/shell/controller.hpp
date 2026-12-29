@@ -3,6 +3,7 @@
 #include "app/director.hpp"
 #include "core/user_settings.hpp"
 #include "ports/i_media_control.hpp"
+#include "shell/message_queue.hpp"
 #include "shell/motion_model.hpp"
 #include "shell/scroll_model.hpp"
 #include "ui/layout.hpp"
@@ -209,7 +210,7 @@ public:
   void show_status_message(const ui::Phrase& text);
   // Goes up with every status message shown, so a repeated one still counts as new.
   [[nodiscard]] std::uint64_t message_serial() const {
-    return message_serial_;
+    return messages_.serial();
   }
 
   [[nodiscard]] const ui::UiState& state() const {
@@ -256,13 +257,11 @@ private:
   void open_screen(ui::UiScreen screen);
   void close_screen();
   void set_screen(ui::UiScreen screen);
-  void show_message(ui::UiMessage message);
   void clear_message();
+  void leave_undo();
   void hide_visual();
   void restore_hidden();
   void restore_visual(const std::string& id);
-  void focus_undo();
-  void set_status_message(std::string text);
   void apply_skip_flashing();
   void apply_bass_reaction();
   void finish_first_run(bool demo);
@@ -301,15 +300,8 @@ private:
   ui::OverlayAutoHide auto_hide_;
   // Where a closing sheet goes: Settings when it was opened from there, else the controls.
   ui::UiScreen return_to_ = ui::UiScreen::Controls;
-  ui::UiMessage message_ = ui::UiMessage::None; // state_.message may suppress it.
-  std::string custom_message_;
-  std::string pending_status_; // A status message that waits for an Undo to end.
-  std::uint64_t message_serial_ = 0;
-  double message_left_ = 0.0;
-  double heart_left_ = 0.0;
-  double pointer_awake_left_ = 0.0;       // Since the last move, for cursor_visible().
-  std::string undo_id_;                   // The visual Undo brings back.
-  std::vector<std::string> restored_ids_; // What Undo of Restore all hides again.
+  MessageQueue messages_;
+  double pointer_awake_left_ = 0.0; // Since the last move, for cursor_visible().
   MotionModel motion_;
   double hover_seconds_ = 0.0;
   bool no_sound_enabled_ = false;

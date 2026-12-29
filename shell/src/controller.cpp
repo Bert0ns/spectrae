@@ -20,11 +20,9 @@ using ui::UiAction;
 using ui::UiMessage;
 using ui::UiScreen;
 
-constexpr double kHeartSeconds = 0.7;
 constexpr double kStartHintSeconds = 8.0;
 constexpr double kTooltipSeconds = 0.5;
 constexpr double kCursorSeconds = 2.0;
-constexpr double kDoublePressSeconds = 0.4;
 // How much of the visible text of a license an arrow key moves.
 constexpr float kLicenseKeyScroll = 0.5F;
 // Also the time a player gets to follow a press before the button shows its new state.
@@ -418,12 +416,7 @@ HostRequest Controller::press(const ui::WidgetBox& widget) {
   }
   // The next visual is under the finger at once, and Undo brings back only the last one: a double
   // tap must not hide or restore two.
-  const auto pressed_twice = [this](UiMessage message) {
-    return message_ == message &&
-           message_left_ > ui::message_seconds(message) - kDoublePressSeconds;
-  };
-  if ((*widget.action == UiAction::HideVisual && pressed_twice(UiMessage::Hidden)) ||
-      (*widget.action == UiAction::RestoreVisual && pressed_twice(UiMessage::Restored))) {
+  if (messages_.blocks_press(*widget.action)) {
     sync(); // The press took the focus ring away.
     return HostRequest::None;
   }
@@ -762,7 +755,7 @@ void Controller::finish_first_run(bool demo) {
   if (viewport_.is_tv) {
     show_start_hint();
   } else {
-    show_message(UiMessage::FirstRunHint);
+    messages_.show(UiMessage::FirstRunHint);
   }
 }
 
@@ -809,55 +802,24 @@ void Controller::set_screen(UiScreen screen) {
   }
 }
 
-void Controller::show_message(UiMessage message) {
-  if (message == UiMessage::Liked) {
-    heart_left_ = kHeartSeconds;
-  }
-  if (ui::offers_undo(message_) && !ui::offers_undo(message)) {
-    return; // Only another Undo takes Undo away before its time is up.
-  }
-  custom_message_.clear();
-  message_ = message;
-  message_left_ = ui::message_seconds(message);
+void Controller::clear_message() {
+  messages_.clear();
+  leave_undo();
 }
 
-void Controller::clear_message() {
-  message_ = UiMessage::None;
-  custom_message_.clear();
-  message_left_ = 0.0;
-  heart_left_ = 0.0;
-  if (state_.focused_id == "undo") {
-    state_.focused_id.clear();
-    if (state_.screen == UiScreen::Settings) {
-      // The row it came from, or the next one once that has nothing left to restore.
-      state_.focused_id =
-          state_.hidden_count > 0U ? "settings_restore_hidden" : "settings_performance";
-      scroll().reveal_focus(*hold_layout());
-    }
+void Controller::leave_undo() {
+  if (MessageQueue::leave_undo(state_)) {
+    scroll().reveal_focus(*hold_layout());
   }
 }
 
 void Controller::show_status_message(std::string text) {
-  if (text.empty()) {
-    return;
-  }
-  if (ui::offers_undo(message_)) {
-    pending_status_ = std::move(text); // sync() shows it after the Undo.
-    return;
-  }
-  set_status_message(std::move(text));
+  messages_.status(std::move(text));
   sync();
 }
 
 void Controller::show_status_message(const ui::Phrase& text) {
   show_status_message(std::string(text.in(state_.language)));
-}
-
-void Controller::set_status_message(std::string text) {
-  custom_message_ = std::move(text);
-  ++message_serial_;
-  message_ = UiMessage::Custom;
-  message_left_ = ui::message_seconds(UiMessage::Custom);
 }
 
 void Controller::hide_visual() {
@@ -866,17 +828,16 @@ void Controller::hide_visual() {
   if (current == nullptr || current->banned) {
     return; // Hidden already, it only plays because nothing else is left.
   }
-  undo_id_ = current->id;
+  const std::string undo_id = current->id;
   const std::string name = title_of(*current);
   director_->ban_current();
   if (ui::is_sheet(state_.screen)) {
     set_screen(UiScreen::Controls);
     restore_focus();
   }
-  show_message(UiMessage::Hidden);
-  custom_message_ = ui::words::kHiddenMessage.in(state_.language, {name});
-  ++message_serial_; // Hiding the next visual is news although the message stays the same kind.
-  focus_undo();
+  messages_.show_undo(UiMessage::Hidden, ui::words::kHiddenMessage.in(state_.language, {name}),
+                      {undo_id});
+  MessageQueue::focus_undo(state_, input_mode_);
 }
 
 void Controller::restore_hidden() {
@@ -892,15 +853,13 @@ void Controller::restore_hidden() {
   if (hidden.empty()) {
     return; // Keeps the Undo of the last time.
   }
-  restored_ids_ = std::move(hidden);
   director_->unhide_all();
-  show_message(UiMessage::Restored);
-  custom_message_ = ui::words::kRestoredCount.in(state_.language, restored_ids_.size());
-  ++message_serial_; // News, also right after a single visual was restored.
+  const auto text = ui::words::kRestoredCount.in(state_.language, hidden.size());
+  messages_.show_undo(UiMessage::Restored, text, std::move(hidden));
   if (state_.focus_visible) {
     state_.focused_id = "undo"; // The button a keyboard just pressed is gone.
   }
-  focus_undo();
+  MessageQueue::focus_undo(state_, input_mode_);
 }
 
 void Controller::restore_visual(const std::string& id) {
@@ -909,11 +868,10 @@ void Controller::restore_visual(const std::string& id) {
   if (preset == nullptr || !preset->banned) {
     return;
   }
-  restored_ids_ = {preset->id};
   director_->unhide(preset->id);
-  show_message(UiMessage::Restored);
-  custom_message_ = ui::words::kRestoredMessage.in(state_.language, {title_of(*preset)});
-  ++message_serial_;
+  messages_.show_undo(UiMessage::Restored,
+                      ui::words::kRestoredMessage.in(state_.language, {title_of(*preset)}),
+                      {preset->id});
   if (state_.screen == UiScreen::Library) {
     // The focus stays where it is, on the next hidden visual, or on the last one.
     refresh_visuals();
@@ -924,14 +882,7 @@ void Controller::restore_visual(const std::string& id) {
       scroll().reveal_focus(*hold_layout());
     }
   }
-  focus_undo();
-}
-
-// A remote gets to a new Undo at once.
-void Controller::focus_undo() {
-  if (input_mode_ == ui::InputMode::DPad) {
-    state_.focused_id = "undo";
-  }
+  MessageQueue::focus_undo(state_, input_mode_);
 }
 
 // The Library opens on the chip of the pool that is playing. A pool whose list is empty (no
@@ -1089,7 +1040,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
       if (current->favorite) {
         director_->unhide(current->id); // Only a last resort can be hidden and still play.
       }
-      show_message(current->favorite ? UiMessage::Liked : UiMessage::Unliked);
+      messages_.show(current->favorite ? UiMessage::Liked : UiMessage::Unliked);
     }
     break;
   }
@@ -1097,15 +1048,15 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
     hide_visual();
     break;
   case UiAction::Undo:
-    if (message_ == UiMessage::Hidden) {
+    if (messages_.message() == UiMessage::Hidden) {
       clear_message();
       if (director_ != nullptr) {
-        director_->unhide(undo_id_);
-        director_->select_preset(undo_id_);
+        director_->unhide(messages_.undo_ids().front());
+        director_->select_preset(messages_.undo_ids().front());
       }
-    } else if (message_ == UiMessage::Restored) {
+    } else if (messages_.message() == UiMessage::Restored) {
       if (director_ != nullptr) {
-        director_->hide(restored_ids_);
+        director_->hide(messages_.undo_ids());
         project_playback(); // The focus goes back to the Hidden visuals row, which needs its
                             // button.
       }
@@ -1134,12 +1085,13 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
     }
     if (director_->set_pool(args.pool)) {
       settings_.pool = args.pool;
-      if (message_ == UiMessage::LikedPoolEmpty || message_ == UiMessage::MoodPoolEmpty) {
+      if (messages_.message() == UiMessage::LikedPoolEmpty ||
+          messages_.message() == UiMessage::MoodPoolEmpty) {
         clear_message();
       }
     } else {
-      show_message(args.pool == core::PlaybackPool::Liked ? UiMessage::LikedPoolEmpty
-                                                          : UiMessage::MoodPoolEmpty);
+      messages_.show(args.pool == core::PlaybackPool::Liked ? UiMessage::LikedPoolEmpty
+                                                            : UiMessage::MoodPoolEmpty);
     }
     break;
   case UiAction::SetPace:
@@ -1252,7 +1204,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
 void Controller::tick(double dt_seconds) {
   const double dt = dt_seconds > 0.0 ? dt_seconds : 0.0; // Also for NaN.
   if (state_.screen != UiScreen::None &&
-      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(message_) ||
+      auto_hide_.tick(dt, ui::is_sheet(state_.screen) || ui::offers_undo(messages_.message()) ||
                               screen_reader_active_)) {
     set_screen(UiScreen::None);
     sync(); // The bare visual may not show the message, which must not start to come in then.
@@ -1269,13 +1221,9 @@ void Controller::tick(double dt_seconds) {
     hover_seconds_ += dt;
     state_.tooltip = hover_seconds_ >= kTooltipSeconds;
   }
-  heart_left_ = std::max(heart_left_ - dt, 0.0);
   pointer_awake_left_ = std::max(pointer_awake_left_ - dt, 0.0);
-  message_left_ -= dt;
-  if (message_ != UiMessage::None && message_left_ <= 0.0) {
-    const double heart_left = heart_left_;
-    clear_message();
-    heart_left_ = heart_left;
+  if (messages_.tick(dt)) {
+    leave_undo();
   }
   const bool has_sound =
       director_ != nullptr && director_->latest_spectrum().rms >= kSilenceRmsThreshold;
@@ -1401,7 +1349,7 @@ void Controller::forget_visuals() {
   if (had_visuals) {
     ++visuals_revision_;
   }
-  if (ui::offers_undo(message_)) {
+  if (ui::offers_undo(messages_.message())) {
     clear_message();
   }
 }
@@ -1491,9 +1439,7 @@ void Controller::project_playback() {
 }
 
 void Controller::sync() {
-  if (message_ == UiMessage::None && !pending_status_.empty()) {
-    set_status_message(std::exchange(pending_status_, {}));
-  }
+  messages_.flush_status();
   state_.show_performance = settings_.show_performance;
   state_.skip_flashing = settings_.skip_flashing;
   state_.keep_screen_clean = settings_.keep_screen_clean;
@@ -1503,14 +1449,15 @@ void Controller::sync() {
   state_.demo_mode = demo_mode_;
   state_.output_device = settings_.output_device;
   const bool keep_clean = settings_.keep_screen_clean && state_.screen == UiScreen::None;
-  const UiMessage message = keep_clean && !ui::offers_undo(message_) ? UiMessage::None : message_;
+  const UiMessage message =
+      keep_clean && !ui::offers_undo(messages_.message()) ? UiMessage::None : messages_.message();
   if (message == UiMessage::None && state_.message != UiMessage::None) {
     motion_.leave_behind(state_, ui::message_surface(state_.screen),
                          *hold_layout(LayoutSource::Cached));
   }
   state_.message = message;
-  state_.custom_message = state_.message == message_ ? custom_message_ : std::string{};
-  state_.heart = !keep_clean && heart_left_ > 0.0;
+  state_.custom_message = state_.message == messages_.message() ? messages_.text() : std::string{};
+  state_.heart = !keep_clean && messages_.heart();
   motion_.project_to(state_, viewport_.reduced_motion);
   if (director_ != nullptr) {
     director_->set_paused(ui::is_sheet(state_.screen));
