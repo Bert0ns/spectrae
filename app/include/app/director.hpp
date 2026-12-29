@@ -113,6 +113,11 @@ public:
   [[nodiscard]] const core::PresetMetadata* current_preset() const;
   [[nodiscard]] const core::SpectrumSnapshot& latest_spectrum() const;
   [[nodiscard]] ResolutionDecision latest_resolution() const;
+  // When the last rendered step crossed a blend boundary, discard any frame timings still
+  // held by the host or in flight on the GPU. Call on the render thread after step().
+  [[nodiscard]] bool frame_cost_invalidated() const {
+    return frame_cost_invalidated_;
+  }
   // The sub-rectangle (from the bottom-left corner) of an output target that step() rendered into
   // at the current scale, so the host can upscale it to the swapchain.
   [[nodiscard]] Dimensions internal_dimensions(std::uint32_t output_w,
@@ -147,9 +152,12 @@ private:
   AdaptiveResolutionGovernor governor_;
 
   std::size_t audio_chunk_frames_ = 1024;
+  double last_render_seconds_ = 0.0;
+  double crossfade_end_seconds_ = 0.0;
   double pending_block_seconds_ = 0.0;
   double pending_cost_ms_ = 0.0; // The highest since the last governor sample.
-  bool catch_up_ = true;         // As the engine knows it.
+  bool frame_cost_invalidated_ = false;
+  bool catch_up_ = true; // As the engine knows it.
   std::uint32_t audio_sample_rate_ = 48000U;
   std::uint32_t audio_channels_ = 2U;
   bool supports_mesh_size_ = false;

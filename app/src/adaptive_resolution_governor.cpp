@@ -85,6 +85,19 @@ void AdaptiveResolutionGovernor::set_frame_limit_fps(int fps) {
   }
 }
 
+bool AdaptiveResolutionGovernor::set_scale_held(bool held) {
+  if (scale_held_ == held) {
+    return false;
+  }
+  scale_held_ = held;
+  count_ = 0;
+  write_index_ = 0;
+  p95_ms_ = 0.0F;
+  over_frames_ = 0;
+  under_frames_ = 0;
+  return true;
+}
+
 ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
   if (!std::isfinite(frame_ms) || frame_ms < 0.0F) {
     return current();
@@ -105,6 +118,9 @@ ResolutionDecision AdaptiveResolutionGovernor::observe(float frame_ms) {
     --cooldown_remaining_;
     over_frames_ = 0;
     under_frames_ = 0;
+    return current();
+  }
+  if (scale_held_) {
     return current();
   }
 
@@ -175,6 +191,7 @@ void AdaptiveResolutionGovernor::reset() {
   over_frames_ = 0;
   under_frames_ = 0;
   cooldown_remaining_ = 0;
+  scale_held_ = false;
   catch_up_ = true;
 }
 

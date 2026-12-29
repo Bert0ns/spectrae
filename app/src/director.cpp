@@ -1,5 +1,7 @@
 #include "app/director.hpp"
 
+#include "app/preset_id.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -116,6 +118,11 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
   }
   leave_stopped_preset();
 
+  frame_cost_invalidated_ = governor_.set_scale_held(time.seconds < crossfade_end_seconds_);
+  if (frame_cost_invalidated_) {
+    // Both the incoming cost and the grouped peak include work from before this boundary.
+    observed_gpu_ms = 0.0;
+  }
   // Above 60 fps only some frames run an animation step, so of the frames that share a sample the
   // dearest counts. A cost of 0 means that the ones before it no longer do.
   pending_cost_ms_ = observed_gpu_ms > 0.0 ? std::max(pending_cost_ms_, observed_gpu_ms) : 0.0;
@@ -140,6 +147,7 @@ StepResult Director::step(const core::FrameTime& time, const ports::RenderTarget
 
   if (engine_ != nullptr) {
     engine_->render_frame(time, internal_target);
+    last_render_seconds_ = time.seconds;
   }
   if (frame_sink_ != nullptr && internal_target.width > 0U && internal_target.height > 0U) {
     const std::size_t expected_bytes = static_cast<std::size_t>(internal_target.width) *
@@ -359,6 +367,14 @@ bool Director::try_load_single(const core::PresetChange& change) {
     if (!engine_->load_preset(ref, transition)) {
       return false;
     }
+    // Native visuals cut even when the scheduler requests a blend. A first load has no
+    // previous visual from the catalog to blend with.
+    const bool crossfading =
+        !active_preset_id_.empty() && !is_native_preset_id(active_preset_id_) &&
+        !is_native_preset_id(preset->id) && std::isfinite(transition.duration_seconds) &&
+        transition.duration_seconds > 0.0;
+    // The blend starts on the engine clock, which stays at the last render while covered.
+    crossfade_end_seconds_ = crossfading ? last_render_seconds_ + transition.duration_seconds : 0.0;
   }
   active_preset_id_ = preset->id;
   ++presets_loaded_;

@@ -56,6 +56,9 @@ public:
   explicit AdaptiveResolutionGovernor(GovernorConfig config = {});
 
   ResolutionDecision observe(float frame_ms);
+  // Hold the resolution and mesh during a crossfade while still measuring catch-up headroom.
+  // Returns true when changing modes discards the old cost history.
+  bool set_scale_held(bool held);
   // The frame limit in use, 0 for none. A limit below 60 fps leaves more time per frame, and GPUs
   // lower their clocks to use it, so the same frame costs more: only a cost that no longer fits
   // that time lowers the scale. The scale still rises only as far as 60 fps would allow, since a
@@ -92,6 +95,7 @@ private:
   std::uint32_t over_frames_ = 0;
   std::uint32_t under_frames_ = 0;
   std::uint32_t cooldown_remaining_ = 0;
+  bool scale_held_ = false;
   bool catch_up_ = true;
 };
 
