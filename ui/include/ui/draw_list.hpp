@@ -21,6 +21,8 @@ struct Rect {
   float y = 0.0F;
   float w = 0.0F;
   float h = 0.0F;
+
+  bool operator==(const Rect&) const = default;
 };
 
 // The files in assets/icons/ui/, then the app logo.
@@ -97,6 +99,8 @@ struct DrawRectCmd {
   float corner_radius = 0.0F;
   bool is_focus_ring = false;
   Surface surface = kStill;
+
+  bool operator==(const DrawRectCmd&) const = default;
 };
 
 // One line of text. `x`, `y` is the top left corner of the line box; a positive `max_width` cuts
@@ -111,6 +115,8 @@ struct DrawTextCmd {
   TextStyle style = TextStyle::Label;
   float density = 1.0F;
   Surface surface = kStill;
+
+  bool operator==(const DrawTextCmd&) const = default;
 };
 
 // An icon as large as fits in `rect`, centered, and moved to whole target pixels.
@@ -120,6 +126,8 @@ struct DrawIconCmd {
   std::optional<Rect> clip_rect;
   ColorRgba tint_rgba{255, 255, 255, 255}; // The logo keeps its colors and takes only the alpha.
   Surface surface = kStill;
+
+  bool operator==(const DrawIconCmd&) const = default;
 };
 
 // An image from the renderer's IImageProvider, cropped around its center to fill `rect`.
@@ -131,6 +139,8 @@ struct DrawImageCmd {
   ColorRgba placeholder_rgba = UiTheme{}.raised; // Fills `rect` while the image is missing.
   float opacity = 1.0F;                          // Of the image; the placeholder has its own alpha.
   Surface surface = kStill;
+
+  bool operator==(const DrawImageCmd&) const = default;
 };
 
 // An arc with round caps that grows clockwise from `start_angle` to a full circle as the value of
@@ -145,6 +155,8 @@ struct DrawArcCmd {
   std::optional<Rect> clip_rect;
   ColorRgba color_rgba{};
   Surface surface = kStill;
+
+  bool operator==(const DrawArcCmd&) const = default;
 };
 
 using DrawCmd = std::variant<DrawRectCmd, DrawTextCmd, DrawIconCmd, DrawImageCmd, DrawArcCmd>;
@@ -159,6 +171,8 @@ struct DrawList {
   // screen without a fade. 0 for every other panel, and for a drawer another one takes the place
   // of, which leaves like a panel.
   std::array<float, kUiScreenCount> drawers{};
+
+  bool operator==(const DrawList&) const = default;
 };
 
 [[nodiscard]] Surface surface_of(const DrawCmd& command) noexcept;

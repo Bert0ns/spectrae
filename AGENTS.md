@@ -44,7 +44,7 @@
 
 1. Add the field, default, and range to `core/include/core/user_settings.hpp` and `validated()`. Store it in `settings_json_store.cpp`: old files must still load. Extend `test_settings_store_contract.cpp`.
 2. If it changes playback, set it on `Director` both in `apply_settings()` (startup) and when the controller handles the action (live).
-3. Add the state and action to `ui_state.hpp`, the row to `layout_sheets.cpp`, and the texts to `words.hpp`. Handle it in `shell/src/controller.cpp` and compare it in `same_overlay_content()`, or the row will not redraw.
+3. Add the state and action to `ui_state.hpp`, the row to `layout_sheets.cpp`, and the texts to `words.hpp`. Handle it in `shell/src/controller.cpp`.
 4. Update the controller tests, the TV focus order in `test_android_tv_input.cpp`, a gallery scene, and the Settings table in `docs/ui/spec.md`.
 
 **Add a UI scene** (example: `settings_scrolled` in `scene_registry.cpp`)

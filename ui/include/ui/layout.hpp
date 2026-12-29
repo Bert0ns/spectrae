@@ -88,6 +88,8 @@ struct WidgetBox {
   std::string focus_owner{};
   // The picture and cards that scroll past the screen edge may reach into the TV overscan area.
   bool overscan_exempt = false;
+
+  bool operator==(const WidgetBox&) const = default;
 };
 
 struct FocusLink {
@@ -96,6 +98,8 @@ struct FocusLink {
   std::string down{};
   std::string left{};
   std::string right{};
+
+  bool operator==(const FocusLink&) const = default;
 };
 
 struct LibraryScrollInfo {
@@ -117,6 +121,8 @@ struct LibraryScrollInfo {
   // TV: where each row (by TvRow) is scrolled to once the focus is in view, and which rows exist.
   std::array<float, kTvRowCount> tv_row_scroll{};
   std::array<bool, kTvRowCount> tv_row_present{};
+
+  bool operator==(const LibraryScrollInfo&) const = default;
 };
 
 // The open list of rows: Settings, Listening to, or About. Or the lines of a license.
@@ -131,6 +137,8 @@ struct SettingsScrollInfo {
   float max_scroll = 0.0F;
   float item_stride = 0.0F;
   float line_height = 0.0F; // Of a license, else 0.
+
+  bool operator==(const SettingsScrollInfo&) const = default;
 };
 
 struct LayoutResult {
@@ -151,6 +159,8 @@ struct LayoutResult {
   std::vector<WidgetBox> widgets;
   std::vector<FocusLink> focus_links;
   DrawList draw_list;
+
+  bool operator==(const LayoutResult&) const = default;
 };
 
 [[nodiscard]] DrawList build_draw_list(const LayoutResult& layout,
