@@ -31,7 +31,10 @@ target_include_directories(spectrae_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_compile_definitions(spectrae_unit_tests PRIVATE
   SPECTRAE_PACK_MANIFEST="${PROJECT_SOURCE_DIR}/hosts/android/app/src/main/assets/presets/manifest.json"
   SPECTRAE_UI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/ui"
+  SPECTRAE_UI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
 )
+# test_ui_text.cpp checks ui/'s cached metrics against stb_truetype, whose code spectrae_ui has.
+target_include_directories(spectrae_unit_tests SYSTEM PRIVATE "${stb_truetype_SOURCE_DIR}")
 
 target_link_libraries(spectrae_unit_tests PRIVATE
   spectrae_warnings
