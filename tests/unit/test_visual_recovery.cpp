@@ -31,6 +31,7 @@ public:
     last_transition_seconds = transition.duration_seconds;
     return true;
   }
+  void prepare_preset(const ports::PresetRef& /*preset*/) override {}
   void render_frame(const core::FrameTime& /*time*/,
                     const ports::RenderTarget& /*target*/) override {
     if (failures > 0) {

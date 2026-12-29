@@ -3,6 +3,7 @@
 #include "core/step_pacer.hpp"
 #include "core/user_settings.hpp"
 #include "frame_blender.hpp"
+#include "preset_preparer.hpp"
 #include "spectrae_gl/gl.hpp"
 
 #include <projectM-4/projectM.h>
@@ -11,11 +12,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
-#include <filesystem>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -64,10 +64,14 @@ struct ProjectMEngine::Impl {
   core::StepPacer pacer;
   FrameBlender blender;
   double step_time = 0.0; // Of the newest step, in seconds.
+  // Created lazily after projectm_create() so the shared worker never starts before libprojectM's
+  // static shaders are initialized. Destroyed without waiting for the worker thread.
+  std::optional<PresetPreparer> preparer;
 
   explicit Impl(ProjectMConfig cfg) : config(std::move(cfg)) {}
 
   ~Impl() {
+    preparer.reset(); // Cancels queued work and detaches immediately; never joins the worker.
     if (handle != nullptr) {
       projectm_destroy(handle);
     }
@@ -76,13 +80,20 @@ struct ProjectMEngine::Impl {
   Impl(const Impl&) = delete;
   Impl& operator=(const Impl&) = delete;
 
-  static void on_load_failed(const char* filename, const char* message, void* user_data) {
-    auto* self = static_cast<Impl*>(user_data);
-    self->load_failed = true;
-    if (self->config.on_preset_error) {
-      self->config.on_preset_error(filename != nullptr ? filename : "",
-                                   message != nullptr ? message : "preset load failed");
+  void report_error(std::string_view preset, std::string_view reason) noexcept {
+    load_failed = true;
+    if (config.on_preset_error) {
+      try {
+        config.on_preset_error(preset, reason);
+      } catch (...) {
+      }
     }
+  }
+
+  static void on_load_failed(const char* filename, const char* message, void* user_data) noexcept {
+    auto* self = static_cast<Impl*>(user_data);
+    self->report_error(filename != nullptr ? filename : "",
+                       message != nullptr ? message : "preset load failed");
   }
 
   // Needs a current GLES 3.0 or OpenGL 3.3 Core context.
@@ -149,14 +160,27 @@ void ProjectMEngine::submit_audio(const core::AudioFrame& frame) {
   }
 }
 
+void ProjectMEngine::prepare_preset(const ports::PresetRef& preset) {
+  Impl& s = *impl_;
+  // The first load creates libprojectM and initializes its static shaders; nothing can be prepared
+  // before that.
+  if (s.handle == nullptr) {
+    return;
+  }
+  if (!s.preparer) {
+    if (preset.path.empty()) {
+      return;
+    }
+    s.preparer.emplace(PrepareHooks{s.config.on_prepare_start, s.config.on_prepare_done});
+  }
+  s.preparer->prepare(preset.path);
+}
+
 bool ProjectMEngine::load_preset(const ports::PresetRef& preset,
                                  const ports::Transition& transition) {
-  std::error_code ec;
   Impl& s = *impl_;
-  if (preset.path.empty() || !std::filesystem::is_regular_file(preset.path, ec)) {
-    if (s.config.on_preset_error) {
-      s.config.on_preset_error(preset.path, "preset file not found");
-    }
+  if (!read_file_stamp(preset.path).valid) {
+    s.report_error(preset.path, "preset file not found");
     return false;
   }
   s.ensure_created();
@@ -165,9 +189,18 @@ bool ProjectMEngine::load_preset(const ports::PresetRef& preset,
   if (smooth) {
     projectm_set_soft_cut_duration(s.handle, transition.duration_seconds);
   }
+  PreparedPreset prepared = s.preparer ? s.preparer->take(preset.path) : nullptr;
+  if (prepared == nullptr) {
+    prepared.reset(projectm_prepare_preset_file(preset.path.c_str()));
+  }
+  if (prepared == nullptr) {
+    s.report_error(preset.path, "out of memory");
+    return false;
+  }
   s.load_failed = false;
+  // Preparing draws no randomness, so what plays does not depend on where it happened.
   std::srand(s.config.rng_seed);
-  projectm_load_preset_file(s.handle, preset.path.c_str(), smooth);
+  projectm_load_prepared_preset(s.handle, prepared.get(), smooth);
   if (!s.load_failed && !smooth) {
     // A cut shows nothing of the old preset, not even mixed into the first frame.
     s.pacer.restart();

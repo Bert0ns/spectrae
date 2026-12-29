@@ -44,6 +44,10 @@ public:
   // Manual skip; works even when locked and restarts the auto-advance timer.
   std::optional<PresetChange> next();
 
+  // The preset that next() or an automatic change would pick now, or empty if nothing may be
+  // picked. Changes nothing, not even the random sequence.
+  [[nodiscard]] std::optional<std::string> peek_next() const;
+
   // Returns to the most recent earlier preset that is still eligible, inside the pool or not.
   // Leaves out flashing presets while they are skipped.
   std::optional<PresetChange> previous();
@@ -116,7 +120,7 @@ public:
 
 private:
   [[nodiscard]] double elapsed_seconds() const;
-  std::optional<std::string> pick();
+  std::optional<std::string> pick(SplitMix64& rng) const;
   void push_history(std::string_view next_id);
   PresetChange switch_to(std::string id);
 

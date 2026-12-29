@@ -167,6 +167,7 @@ public:
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     return text.find(fail_marker_) == std::string::npos;
   }
+  void prepare_preset(const ports::PresetRef&) override {}
   void render_frame(const core::FrameTime&, const ports::RenderTarget&) override {}
   void set_mesh_size(std::uint32_t, std::uint32_t) override {}
   void set_bass_reaction_percent(int) override {}

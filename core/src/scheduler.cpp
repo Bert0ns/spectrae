@@ -26,7 +26,7 @@ std::optional<PresetChange> Scheduler::update(const FrameTime& time) {
 }
 
 std::optional<PresetChange> Scheduler::next() {
-  std::optional<std::string> id = pick();
+  std::optional<std::string> id = pick(rng_);
   if (!id) {
     push_history({});
     current_.clear();
@@ -34,6 +34,11 @@ std::optional<PresetChange> Scheduler::next() {
   }
   push_history(*id);
   return switch_to(std::move(*id));
+}
+
+std::optional<std::string> Scheduler::peek_next() const {
+  SplitMix64 rng = rng_;
+  return pick(rng);
 }
 
 std::optional<PresetChange> Scheduler::select_preset(std::string_view preset_id) {
@@ -109,7 +114,7 @@ double Scheduler::elapsed_seconds() const {
   return paused_elapsed_.value_or(now_seconds_ - last_switch_seconds_);
 }
 
-std::optional<std::string> Scheduler::pick() {
+std::optional<std::string> Scheduler::pick(SplitMix64& rng) const {
   const PlaybackPool pool = has_eligible_in(pool_) ? pool_ : PlaybackPool::Everything;
   std::vector<const PresetMetadata*> candidates = catalog_.eligible_for_tier(config_.max_tier);
   std::erase_if(candidates, [&](const PresetMetadata* p) { return !may_pick(*p, pool); });
@@ -127,7 +132,7 @@ std::optional<std::string> Scheduler::pick() {
   for (const PresetMetadata* candidate : candidates) {
     total += weight(candidate);
   }
-  float target = rng_.next_unit_float() * total;
+  float target = rng.next_unit_float() * total;
   for (const PresetMetadata* candidate : candidates) {
     target -= weight(candidate);
     if (target < 0.0F) {

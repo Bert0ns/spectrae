@@ -13,6 +13,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -415,6 +416,156 @@ TEST_CASE("Director previous_preset restores history and rejects empty history",
   REQUIRE(session.director().previous_preset());
   REQUIRE(session.director().current_preset()->id == first_id);
   REQUIRE_FALSE(session.director().previous_preset());
+}
+
+TEST_CASE("Director tells the engine the next preset ahead", "[app][director][prepare]") {
+  std::vector<core::PresetMetadata> presets;
+  for (int i = 0; i < 8; ++i) {
+    presets.push_back(with_motion("p" + std::to_string(i), i < 4 ? 0.005F : 0.2F));
+  }
+  ports::FixedClock clock(1.0);
+  contract::NullVisualizerEngine engine;
+  MemoryPresetRepository repo(presets);
+  app::DirectorConfig config;
+  config.scheduler.auto_advance_seconds = 10.0;
+  app::Session session(clock, nullptr, &engine, &repo, nullptr, nullptr, config);
+  REQUIRE(session.start());
+  app::Director& director = session.director();
+  const std::vector<std::string>& prepared = engine.prepared_presets();
+
+  REQUIRE(session.tick(kTarget));
+  REQUIRE(prepared.size() == 1U);
+
+  SECTION("for automatic changes, once each") {
+    for (int i = 0; i < 100; ++i) {
+      const std::string expected = prepared.back();
+      const std::size_t loads = engine.loaded_presets().size();
+      REQUIRE(session.tick(kTarget));
+      if (engine.loaded_presets().size() > loads) {
+        REQUIRE(engine.loaded_presets().back() == expected);
+      }
+    }
+    CHECK(engine.loaded_presets().size() > 5U);
+    CHECK(prepared.size() == engine.loaded_presets().size());
+  }
+  SECTION("for Next, and after a visual the user chose") {
+    for (int i = 0; i < 20; ++i) {
+      const std::string expected = prepared.back();
+      REQUIRE(director.next_preset());
+      REQUIRE(engine.loaded_presets().back() == expected);
+      REQUIRE(session.tick(kTarget));
+      REQUIRE(director.select_preset("p" + std::to_string(i % 8)));
+      REQUIRE(session.tick(kTarget));
+    }
+  }
+  SECTION("again when the user's choices change it") {
+    const auto next_is_prepared = [&] {
+      REQUIRE(session.tick(kTarget));
+      const std::string expected = prepared.back();
+      REQUIRE(director.next_preset());
+      return engine.loaded_presets().back() == expected;
+    };
+    REQUIRE(director.set_pool(core::PlaybackPool::Calm));
+    CHECK(next_is_prepared());
+    REQUIRE(session.tick(kTarget));
+    REQUIRE(session.library().set_favorite(prepared.back(), true));
+    CHECK(next_is_prepared());
+    REQUIRE(session.tick(kTarget));
+    const std::array<std::string, 1> hidden{prepared.back()};
+    REQUIRE(session.library().hide(hidden));
+    REQUIRE(session.tick(kTarget));
+    CHECK(prepared.back() != hidden.front());
+    CHECK(next_is_prepared());
+  }
+  SECTION("while an opaque screen covers the visual") {
+    REQUIRE(director.next_preset());
+    const std::size_t before = prepared.size();
+    session.tick_covered();
+    CHECK(prepared.size() == before + 1U);
+  }
+  SECTION("skips unchanged hints on thumbnail updates and clears when nothing is eligible") {
+    const std::size_t count_before_thumb = prepared.size();
+    REQUIRE(session.library().set_preset_thumbnail("p0", "thumbs/p0.png"));
+    REQUIRE(session.tick(kTarget));
+    CHECK(prepared.size() == count_before_thumb);
+
+    // Hide every preset so nothing remains eligible: Director must clear the hint.
+    std::vector<std::string> all_ids;
+    for (int i = 0; i < 8; ++i) {
+      all_ids.push_back("p" + std::to_string(i));
+    }
+    REQUIRE(session.library().hide(all_ids));
+    REQUIRE(session.tick(kTarget));
+    REQUIRE(prepared.size() == count_before_thumb + 1U);
+    CHECK(prepared.back().empty());
+
+    // Subsequent frames while still empty do not repeat the clear.
+    REQUIRE(session.tick(kTarget));
+    CHECK(prepared.size() == count_before_thumb + 1U);
+  }
+  SECTION(
+      "invalidates frame costs at both blend boundaries across hinted crossfades and fallback") {
+    ports::FixedClock blend_clock(0.25);
+    contract::NullVisualizerEngine blend_engine;
+    MemoryPresetRepository blend_repo({
+        {"p1", "Preset 1", "p1.milk", core::PresetTier::TvSafe},
+        {"bad", "Broken", "invalid", core::PresetTier::TvSafe},
+        {"p2", "Preset 2", "p2.milk", core::PresetTier::TvSafe},
+        {"native:bars", "Bars", "native:bars", core::PresetTier::TvSafe},
+    });
+    app::DirectorConfig blend_cfg;
+    blend_cfg.scheduler.auto_advance_seconds = 10.0;
+    blend_cfg.scheduler.transition_seconds = 1.0;
+    app::Session blend_session(blend_clock, nullptr, &blend_engine, &blend_repo, nullptr, nullptr,
+                               blend_cfg);
+    REQUIRE(blend_session.start());
+    app::Director& d = blend_session.director();
+
+    // First visual loads with no crossfade.
+    REQUIRE(blend_session.tick(kTarget, 4.0));
+    CHECK_FALSE(d.frame_cost_invalidated());
+    REQUIRE(d.select_preset("p1"));
+    REQUIRE(blend_session.tick(kTarget, 4.0));
+
+    // Selecting a broken preset falls back to a valid one without losing hint sync.
+    REQUIRE(d.select_preset("bad"));
+    CHECK(d.catalog().find("bad")->broken);
+    REQUIRE(d.current_preset() != nullptr);
+    REQUIRE(d.current_preset()->id != "bad");
+    REQUIRE(blend_session.tick(kTarget, 4.0));
+
+    // Crossfade p1 -> p2 invalidates frame costs on entry, holds scale during blend, and
+    // invalidates again when the blend ends.
+    REQUIRE(d.select_preset("p1"));
+    // Advance past any prior blend so we enter cleanly from non-blending state.
+    for (int i = 0; i < 6; ++i) {
+      REQUIRE(blend_session.tick(kTarget, 4.0));
+    }
+    CHECK_FALSE(d.frame_cost_invalidated());
+
+    REQUIRE(d.select_preset("p2"));
+    REQUIRE(blend_session.tick(kTarget, 24.0));
+    CHECK(d.frame_cost_invalidated()); // Blend start boundary.
+    CHECK(d.latest_resolution().scale == 1.0F);
+
+    bool saw_end_invalidation = false;
+    for (int i = 0; i < 6; ++i) {
+      REQUIRE(blend_session.tick(kTarget, 24.0));
+      if (d.frame_cost_invalidated()) {
+        saw_end_invalidation = true;
+        break;
+      }
+    }
+    CHECK(saw_end_invalidation); // Blend end boundary.
+
+    // Native switch is a hard cut and ends any crossfade hold immediately.
+    REQUIRE(d.select_preset("p1"));
+    REQUIRE(blend_session.tick(kTarget, 24.0));
+    CHECK(d.frame_cost_invalidated());
+    REQUIRE(d.select_preset("native:bars"));
+    REQUIRE(blend_session.tick(kTarget, 24.0));
+    CHECK(d.frame_cost_invalidated());
+  }
 }
 
 TEST_CASE("Director recovers from failed load_preset and stays synced with engine",

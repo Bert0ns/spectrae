@@ -17,10 +17,29 @@ void EngineSwitch::submit_audio(const core::AudioFrame& frame) {
   shown_->submit_audio(frame);
 }
 
+ports::IVisualizerEngine& EngineSwitch::engine_for(const ports::PresetRef& preset) const {
+  return app::is_native_preset_id(preset.id) ? *native_ : *milkdrop_;
+}
+
+void EngineSwitch::prepare_preset(const ports::PresetRef& preset) {
+  if (preset.id.empty() && preset.path.empty()) {
+    if (prepared_ != nullptr) {
+      prepared_->prepare_preset({});
+      prepared_ = nullptr;
+    }
+    return;
+  }
+  ports::IVisualizerEngine* const target = &engine_for(preset);
+  if (prepared_ != nullptr && prepared_ != target) {
+    prepared_->prepare_preset({});
+  }
+  prepared_ = target;
+  target->prepare_preset(preset);
+}
+
 bool EngineSwitch::load_preset(const ports::PresetRef& preset,
                                const ports::Transition& transition) {
-  const bool native = app::is_native_preset_id(preset.id);
-  ports::IVisualizerEngine* const next = native ? native_.get() : milkdrop_.get();
+  ports::IVisualizerEngine* const next = &engine_for(preset);
   if (next == shown_) {
     const bool ok = next->load_preset(preset, transition);
     loaded_ = loaded_ || ok;
@@ -33,7 +52,7 @@ bool EngineSwitch::load_preset(const ports::PresetRef& preset,
     return false;
   }
   shown_ = next;
-  returning_ = !native;
+  returning_ = !native_shown();
   switches_ += loaded_ ? 1U : 0U; // The first preset replaces nothing.
   loaded_ = true;
   return true;

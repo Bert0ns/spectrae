@@ -381,6 +381,31 @@ TEST_CASE("Scheduler picks only inside each pool", "[core][scheduler][pool]") {
   CHECK(played(PlaybackPool::Wild) == std::set<std::string>{"wild-1", "wild-2"});
 }
 
+TEST_CASE("Scheduler peek_next tells the next pick without changing it", "[core][scheduler]") {
+  core::PresetCatalog catalog = make_mood_catalog();
+  core::Scheduler peeked(catalog, {.auto_advance_seconds = 10.0}, 5);
+  core::Scheduler plain(catalog, {.auto_advance_seconds = 10.0}, 5);
+  for (int i = 0; i < 40; ++i) {
+    if (i == 10) {
+      peeked.set_pool(core::PlaybackPool::Liked);
+      plain.set_pool(core::PlaybackPool::Liked);
+    } else if (i == 20) {
+      catalog.set_favorite("flow-1", true);
+    } else if (i == 30) {
+      REQUIRE(peeked.previous()->preset_id == plain.previous()->preset_id);
+    }
+    const std::optional<std::string> expected = peeked.peek_next();
+    REQUIRE(peeked.peek_next() == expected);
+    const std::optional<core::PresetChange> change =
+        i % 2 == 0 ? peeked.update(at(i * 10.0)) : peeked.next();
+    REQUIRE(change->preset_id == expected);
+    REQUIRE((i % 2 == 0 ? plain.update(at(i * 10.0)) : plain.next())->preset_id == expected);
+  }
+
+  const core::PresetCatalog empty;
+  CHECK_FALSE(core::Scheduler(empty, {}, 5).peek_next().has_value());
+}
+
 TEST_CASE("Scheduler falls back to every preset while its pool is empty",
           "[core][scheduler][pool]") {
   core::PresetCatalog catalog = make_mood_catalog();

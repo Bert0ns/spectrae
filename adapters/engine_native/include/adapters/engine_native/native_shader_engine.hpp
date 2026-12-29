@@ -29,6 +29,7 @@ public:
   void submit_audio(const core::AudioFrame& frame) override;
   // Accepts kSpectrumBars and kRadialWave; any other id returns false. Transitions are hard cuts.
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  void prepare_preset(const ports::PresetRef& /*preset*/) override {} // Loading one is quick.
   // Throws std::runtime_error if the shader fails to compile or a GL call fails.
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   // A fullscreen fragment shader has no mesh, so this is ignored.

@@ -34,6 +34,10 @@ public:
     return true;
   }
 
+  void prepare_preset(const ports::PresetRef& preset) override {
+    prepared_presets_.push_back(preset.id);
+  }
+
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override {
     ++frames_rendered_;
     last_frame_time_ = time;
@@ -82,6 +86,10 @@ public:
     return loaded_presets_;
   }
 
+  [[nodiscard]] const std::vector<std::string>& prepared_presets() const {
+    return prepared_presets_;
+  }
+
   [[nodiscard]] double last_transition_seconds() const {
     return last_transition_seconds_;
   }
@@ -115,6 +123,7 @@ private:
   std::vector<float> last_audio_;
   std::uint64_t frames_rendered_ = 0;
   std::vector<std::string> loaded_presets_;
+  std::vector<std::string> prepared_presets_;
   double last_transition_seconds_ = 0.0;
   core::FrameTime last_frame_time_{};
   ports::RenderTarget last_target_{};

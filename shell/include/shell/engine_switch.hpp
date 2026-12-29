@@ -25,6 +25,7 @@ public:
   void submit_audio(const core::AudioFrame& frame) override;
   // A change between the engines is a cut: neither can blend with the other.
   bool load_preset(const ports::PresetRef& preset, const ports::Transition& transition) override;
+  void prepare_preset(const ports::PresetRef& preset) override;
   void render_frame(const core::FrameTime& time, const ports::RenderTarget& target) override;
   void set_mesh_size(std::uint32_t width, std::uint32_t height) override;
   void set_bass_reaction_percent(int percent) override;
@@ -40,9 +41,12 @@ public:
   }
 
 private:
+  [[nodiscard]] ports::IVisualizerEngine& engine_for(const ports::PresetRef& preset) const;
+
   std::unique_ptr<ports::IVisualizerEngine> milkdrop_;
   std::unique_ptr<ports::IVisualizerEngine> native_;
   ports::IVisualizerEngine* shown_;
+  ports::IVisualizerEngine* prepared_ = nullptr;
   std::uint64_t switches_ = 0;
   bool loaded_ = false;
   // The newest audio, for the engine a switch brings back: its first frame would be silent.

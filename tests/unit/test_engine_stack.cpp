@@ -61,6 +61,7 @@ public:
                    const ports::Transition& /*transition*/) override {
     return behavior_.loads;
   }
+  void prepare_preset(const ports::PresetRef& /*preset*/) override {}
   void render_frame(const core::FrameTime& /*time*/,
                     const ports::RenderTarget& /*target*/) override {
     if (!behavior_.renders) {

@@ -139,6 +139,8 @@ private:
   bool try_load_single(const core::PresetChange& change);
   bool apply_preset_change(const core::PresetChange& initial_change,
                            bool fallback_to_previous = false);
+  // Tells the engine which preset comes next if nobody chooses another one.
+  void prepare_next_preset();
   bool sync_mesh_size(const ResolutionDecision& decision);
 
   ports::IAudioSource* audio_source_ = nullptr;
@@ -167,6 +169,9 @@ private:
   std::uint32_t last_mesh_w_ = 0;
   std::uint32_t last_mesh_h_ = 0;
   std::uint64_t presets_loaded_ = 0;
+  bool next_changed_ = false; // The next pick can be another one than the engine was told.
+  std::uint64_t next_catalog_revision_ = 0;
+  std::optional<ports::PresetRef> last_prepared_preset_;
   std::function<void(const core::PresetMetadata&)> on_preset_broken_;
 };
 
