@@ -727,16 +727,15 @@ float layout_tv(Frame& f, FocusRows& rows) {
 } // namespace
 
 float layout_controls(Frame& frame, FocusRows& rows) {
-  switch (frame.form) {
-  case FormFactor::Tv:
+  if (frame.form == FormFactor::Tv) {
     return layout_tv(frame, rows);
-  case FormFactor::Bar:
-    return layout_bar(frame, rows);
-  case FormFactor::WideDock:
-  case FormFactor::Dock:
-    break;
   }
-  return layout_dock(frame, rows);
+  const float top =
+      frame.form == FormFactor::Bar ? layout_bar(frame, rows) : layout_dock(frame, rows);
+  if (frame.result.input_mode == InputMode::Touch) {
+    frame.result.drawer_rect = frame.result.widgets.front().rect; // The panel comes first.
+  }
+  return top;
 }
 
 } // namespace spectrae::ui::detail

@@ -102,3 +102,34 @@ TEST_CASE("motion model fades an outgoing drawer where it was pulled", "[motion_
   CHECK(state.reveals[new_panel] == 1.0F);
   CHECK_FALSE(state.leaving[old_panel]);
 }
+
+TEST_CASE("motion model takes the controls where they are and lets them go again",
+          "[motion_model]") {
+  shell::MotionModel motion;
+  ui::UiState state;
+  state.screen = ui::UiScreen::Controls;
+  const auto panel = ui::panel_surface(ui::UiScreen::Controls);
+  ui::LayoutResult layout;
+  layout.draw_list.height = 1000;
+  layout.draw_list.slide_distance = 40.0F;
+  CHECK_FALSE(motion.grab_drawer(state, layout)); // Nothing a finger can pull.
+
+  layout.drawer_rect = {.y = 600.0F, .w = 100.0F, .h = 380.0F};
+  state.reveals[panel] = 0.5F; // Halfway in: drawn 20 px below its place.
+  REQUIRE(motion.grab_drawer(state, layout));
+  CHECK(state.controls_pulled);
+  motion.project_to(state, false);
+  CHECK(state.reveals[panel] == Catch::Approx(0.95F)); // Still 20 px, of 400.
+
+  REQUIRE(motion.pull_drawer(80.0F));
+  motion.let_go_of_drawer(false);
+  motion.advance(state, false, 0.11);
+  CHECK(state.controls_pulled); // Still on their way back.
+  motion.advance(state, false, 0.22);
+  CHECK_FALSE(state.controls_pulled);
+
+  motion.project_to(state, false);
+  REQUIRE(motion.grab_drawer(state, layout));
+  motion.drop_motion(state);
+  CHECK_FALSE(state.controls_pulled);
+}

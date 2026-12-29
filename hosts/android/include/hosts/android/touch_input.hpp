@@ -31,6 +31,13 @@ enum class TouchTarget : std::uint8_t {
   SettingsSlider, // The bass reaction slider in Settings: drags adjust it live.
 };
 
+// What a stroke that sets out downwards pulls, if it does.
+enum class Pull : std::uint8_t {
+  None,
+  Drawer,
+  Controls, // A button that a tap slips on is still pressed: it takes more than the tap slop.
+};
+
 struct ScrollDelta {
   float dx = 0.0F; // Positive scrolls right to later chips.
   float dy = 0.0F; // Positive scrolls down to later cards/rows.
@@ -100,10 +107,10 @@ struct GestureThresholds {
 class TouchTracker {
 public:
   // A stroke from a system edge is never a swipe: Android's Home and Back gestures start there.
-  // With `pulls_drawer`, a stroke in a sheet that sets out downwards moves the drawer instead
-  // of its content, until the finger lifts.
+  // With `pull`, a stroke that sets out downwards moves the drawer or the controls instead of
+  // what is in them, until the finger lifts.
   void down(std::uint64_t finger, TouchPoint point, std::uint64_t timestamp_ns, TouchTarget target,
-            float density, bool from_system_edge = false, bool pulls_drawer = false,
+            float density, bool from_system_edge = false, Pull pull = Pull::None,
             const GestureThresholds& thresholds = {});
   // Tracks finger movement. Inside the library grid, vertical motion past
   // `library_drag_slop_dp * density` enters grid scrolling; inside the chip strip, horizontal
@@ -187,7 +194,7 @@ private:
   TouchTarget target_ = TouchTarget::Visual;
   bool cancelled_ = false;
   bool from_system_edge_ = false;
-  bool pulls_drawer_ = false;
+  Pull pull_ = Pull::None;
   float drawer_anchor_y_ = 0.0F; // Where the finger was when it took the drawer.
   float drawer_velocity_ = 0.0F;
   bool second_tap_ = false; // This stroke may complete a double tap.

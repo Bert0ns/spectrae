@@ -21,8 +21,9 @@ public:
                               const ui::LayoutResult& current);
   void start_replacement(ui::Surface panel, float height_px, float replaced_px);
 
-  // These return true when the reveal needs to be projected into UiState.
-  bool grab_drawer(const ui::UiState& state, const ui::LayoutResult& current);
+  // These return true when the reveal needs to be projected into UiState. grab_drawer() takes a
+  // drawer, or the controls where `current` lets a finger pull them.
+  bool grab_drawer(ui::UiState& state, const ui::LayoutResult& current);
   bool pull_drawer(float distance_px);
   void let_go_of_drawer(bool reduced_motion);
   [[nodiscard]] bool holding_drawer() const {
