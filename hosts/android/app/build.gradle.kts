@@ -60,6 +60,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep the APK debuggable while optimizing native code like a shipped build, so
+            // ./x hw phone measures real performance instead of unoptimized Debug code (#286).
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+                }
+            }
+        }
         release {
             // SDL and the capture bridge are reached from native code by name.
             isMinifyEnabled = false
