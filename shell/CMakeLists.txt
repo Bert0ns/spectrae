@@ -10,6 +10,7 @@ add_library(spectrae_shell STATIC
   src/host_support.cpp
   src/message_queue.cpp
   src/motion_model.cpp
+  src/playback_projection.cpp
   src/preferences_keeper.cpp
   src/scroll_model.cpp
   src/settings_keeper.cpp

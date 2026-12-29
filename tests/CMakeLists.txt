@@ -61,6 +61,7 @@ if(TARGET spectrae_desktop_lib)
     unit/test_message_queue.cpp
     unit/test_motion_model.cpp
     unit/test_pending_dialogs.cpp
+    unit/test_playback_projection.cpp
     unit/test_preferences_keeper.cpp
     unit/test_scroll_model.cpp
     unit/test_settings_keeper.cpp
