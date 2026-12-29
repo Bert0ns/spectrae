@@ -5,6 +5,7 @@
 #include "ports/i_media_control.hpp"
 #include "shell/message_queue.hpp"
 #include "shell/motion_model.hpp"
+#include "shell/playback_projection.hpp"
 #include "shell/scroll_model.hpp"
 #include "ui/layout.hpp"
 #include "ui/ui_state.hpp"
@@ -285,7 +286,6 @@ private:
   }
   // After the open list of rows changed under its offset and its focus.
   void settle_list();
-  void rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts = std::nullopt);
   void hover(std::string id);
   void sync();
   void control_music(ports::MediaCommand command);
@@ -316,11 +316,8 @@ private:
 
   ui::UiState state_;
   ui::UiState last_synced_; // state_ as of the last revision bump (without visuals/cache).
-  std::uint64_t visuals_revision_ = 0;
+  PlaybackProjection projection_;
   std::uint64_t last_synced_visuals_revision_ = 0;
-  const core::PresetCatalog* visuals_catalog_ = nullptr;
-  std::uint64_t visuals_catalog_revision_ = 0;
-  bool visuals_dirty_ = true;
   ui::Viewport viewport_ = ui::desktop_viewport();
   ui::InputMode input_mode_ = ui::InputMode::Pointer;
   std::uint64_t revision_ = 0;

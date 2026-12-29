@@ -5,7 +5,6 @@
 #include "ui/layout.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <optional>
@@ -63,10 +62,6 @@ bool contains(const ui::Rect& rect, float x, float y) {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
 }
 
-const std::string& title_of(const core::PresetMetadata& preset) {
-  return preset.name.empty() ? preset.id : preset.name;
-}
-
 bool hit_widget(const ui::WidgetBox& widget, float x, float y) {
   if (!widget.visible || widget.passive || !contains(widget.rect, x, y)) {
     return false;
@@ -109,54 +104,6 @@ int clamp_bass_reaction(int percent) {
 // Sheets that Settings links to and that go back to it.
 bool returns_to_settings(UiScreen screen) {
   return screen == UiScreen::Mood || screen == UiScreen::SoundSource || screen == UiScreen::About;
-}
-
-std::string_view preferred_mood_preset(core::Mood mood) {
-  switch (mood) {
-  case core::Mood::Calm:
-    return "Mashup (13)";
-  case core::Mood::Flow:
-    return "Fractical dancer";
-  case core::Mood::Wild:
-    return "maggot filigree";
-  }
-  return "";
-}
-
-bool contains_ci(std::string_view haystack, std::string_view needle) {
-  if (needle.empty()) {
-    return false;
-  }
-  return std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(),
-                     [](char a, char b) {
-                       return std::tolower(static_cast<unsigned char>(a)) ==
-                              std::tolower(static_cast<unsigned char>(b));
-                     }) != haystack.end();
-}
-
-std::string mood_thumbnail_for(const app::Director& source, core::Mood mood) {
-  const std::string_view preferred = preferred_mood_preset(mood);
-  const bool skip_flashing = source.skip_flashing();
-  std::string fallback;
-  for (const core::PresetMetadata* preset :
-       source.catalog().eligible_for_tier(core::PresetTier::DesktopOnly)) {
-    if (core::mood_of(*preset) != mood) {
-      continue;
-    }
-    if (skip_flashing && core::is_flashing(*preset)) {
-      continue;
-    }
-    if (preset->thumbnail.empty()) {
-      continue;
-    }
-    if (contains_ci(preset->name, preferred)) {
-      return preset->thumbnail;
-    }
-    if (fallback.empty()) {
-      fallback = preset->thumbnail;
-    }
-  }
-  return fallback;
 }
 
 } // namespace
@@ -539,7 +486,7 @@ std::shared_ptr<const ui::LayoutResult> Controller::hold_layout(LayoutSource sou
   // Before sync(), keep the cached layout intact for comparison and for outgoing motion.
   if (source == LayoutSource::Live &&
       !same_state_inputs(last_synced_, state_,
-                         last_synced_visuals_revision_ == visuals_revision_)) {
+                         last_synced_visuals_revision_ == projection_.visuals_revision())) {
     unsynced_layout_ = std::make_shared<const ui::LayoutResult>(
         ui::compute_layout(state_, viewport_, input_mode_));
     return unsynced_layout_;
@@ -897,16 +844,8 @@ void Controller::open_library_filter() {
   }
   state_.library_filter = filter;
   if (state_.library_cache == nullptr || state_.library_cache->filter != filter) {
-    const std::optional<ui::LibraryCounts> known_counts =
-        state_.library_cache != nullptr ? std::optional(state_.library_cache->counts)
-                                        : std::nullopt;
-    rebuild_library_cache(known_counts);
+    filter_library(state_);
   }
-}
-
-void Controller::rebuild_library_cache(std::optional<ui::LibraryCounts> known_counts) {
-  state_.library_cache =
-      ui::build_library_cache(state_.visuals, state_.library_filter, known_counts);
 }
 
 void Controller::move_focus(ui::DPadKey direction) {
@@ -1108,10 +1047,7 @@ HostRequest Controller::dispatch(UiAction action, const ui::UiActionArgs& args) 
   case UiAction::SetLibraryFilter:
     if (state_.library_filter != args.filter) {
       state_.library_filter = args.filter;
-      const std::optional<ui::LibraryCounts> known_counts =
-          state_.library_cache != nullptr ? std::optional(state_.library_cache->counts)
-                                          : std::nullopt;
-      rebuild_library_cache(known_counts);
+      filter_library(state_);
     }
     scroll().show_filter(*hold_layout());
     break;
@@ -1338,104 +1274,22 @@ void Controller::set_frame_stats(float fps, float internal_scale) {
 
 // The listed director changed: its ids mean nothing to the next one.
 void Controller::forget_visuals() {
-  const bool had_visuals = !state_.visuals.empty() || state_.library_cache != nullptr;
-  state_.visuals.clear();
-  state_.library_cache.reset();
-  state_.mood_thumbnails = {};
+  projection_.forget_visuals(state_);
   scroll().reset_library();
-  visuals_catalog_ = nullptr;
-  visuals_catalog_revision_ = 0;
-  visuals_dirty_ = true;
-  if (had_visuals) {
-    ++visuals_revision_;
-  }
   if (ui::offers_undo(messages_.message())) {
     clear_message();
   }
 }
 
 void Controller::refresh_visuals() {
-  // All playable visuals and the hidden ones in stable catalog order, so switching between them
-  // never reorders rows or resets the user's scroll position.
-  const app::Director* const source = director_;
-  if (source == nullptr) {
-    return;
-  }
-  const core::PresetCatalog& catalog = source->catalog();
-  if (!visuals_dirty_ && visuals_catalog_ == &catalog &&
-      visuals_catalog_revision_ == catalog.revision()) {
-    return;
-  }
-  visuals_catalog_ = &catalog;
-  visuals_catalog_revision_ = catalog.revision();
-  visuals_dirty_ = false;
-  state_.visuals.clear();
-  for (const core::PresetMetadata& preset : catalog.presets()) {
-    // Every hidden one, as Director::hidden_count() counts them and Restore all restores them.
-    if (!preset.banned && !core::is_eligible(preset, core::PresetTier::DesktopOnly)) {
-      continue;
-    }
-    state_.visuals.push_back({.id = preset.id,
-                              .title = title_of(preset),
-                              .author = preset.author,
-                              .mood = core::mood_of(preset),
-                              .liked = preset.favorite,
-                              .flashing = core::is_flashing(preset),
-                              .hidden = preset.banned,
-                              .thumbnail = preset.thumbnail});
-  }
-  ++visuals_revision_;
-  rebuild_library_cache();
-  if (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F) {
+  if (director_ != nullptr && projection_.project_library(state_, *director_) &&
+      (state_.library_scroll_offset > 0.0F || state_.library_chip_scroll_offset > 0.0F)) {
     scroll().settle(*hold_layout());
   }
 }
 
 void Controller::project_playback() {
-  const core::PresetMetadata* current = nullptr;
-  state_.locked = false;
-  state_.seconds_left.reset();
-  state_.ring_progress = 0.0F;
-  if (director_ != nullptr) {
-    current = director_->current_preset();
-    state_.locked = director_->is_locked();
-    if (const std::optional<double> left = director_->seconds_until_next()) {
-      state_.seconds_left = ui::countdown_seconds(*left);
-      state_.ring_progress = static_cast<float>(1.0 - *left / director_->auto_advance_seconds());
-    }
-  }
-  if (current != nullptr) {
-    state_.visual_id = current->id;
-    state_.title = title_of(*current);
-    state_.author = current->author;
-    state_.liked = current->favorite;
-  } else {
-    state_.visual_id.clear();
-    state_.title.clear();
-    state_.author.clear();
-    state_.liked = false;
-  }
-  state_.can_hide = current != nullptr && !current->banned;
-  if (const app::Director* const source = director_) {
-    state_.pool = source->pool();
-    state_.hidden_count = source->hidden_count();
-    state_.liked_count = source->liked_count();
-    state_.exportable_count = source->exportable_count();
-    if (state_.screen == UiScreen::Mood) {
-      state_.mood_thumbnails = {
-          mood_thumbnail_for(*source, core::Mood::Calm),
-          mood_thumbnail_for(*source, core::Mood::Flow),
-          mood_thumbnail_for(*source, core::Mood::Wild),
-      };
-    }
-  } else {
-    state_.pool = settings_.pool;
-    state_.hidden_count = 0;
-    state_.liked_count = 0;
-    state_.exportable_count = 0;
-    state_.mood_thumbnails = {};
-  }
-  state_.interval_seconds = settings_.auto_advance_seconds;
+  PlaybackProjection::project_playback(state_, director_, settings_);
 }
 
 void Controller::sync() {
@@ -1469,7 +1323,7 @@ void Controller::sync() {
     }
   }
   if (!same_state_inputs(last_synced_, state_,
-                         last_synced_visuals_revision_ == visuals_revision_)) {
+                         last_synced_visuals_revision_ == projection_.visuals_revision())) {
     auto next = std::make_shared<const ui::LayoutResult>(
         ui::compute_layout(state_, viewport_, input_mode_));
     if (!layout_ || *next != *layout_) {
@@ -1478,7 +1332,7 @@ void Controller::sync() {
       layout_revision_ = revision_;
     }
     unsynced_layout_.reset();
-    last_synced_visuals_revision_ = visuals_revision_;
+    last_synced_visuals_revision_ = projection_.visuals_revision();
     copy_without_library_data(last_synced_, state_);
   }
 }
