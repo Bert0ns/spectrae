@@ -156,13 +156,17 @@ TEST_CASE("ProjectMEngine loads .milk presets and rejects missing ones", "[proje
 
 // Anyone can import a preset, so shader identifiers may exceed HLSLTokenizer's fixed 256-byte
 // buffer (which used to overflow without bounds checking).
-TEST_CASE("ProjectMEngine survives overlong identifiers in shaders", "[projectm][prepare]") {
+TEST_CASE("ProjectMEngine handles malformed shaders", "[projectm][prepare]") {
   require_gl();
   const std::string name(20'000, 'n');
   const ScopedTempFile file("spectrae_overlong_shader.milk");
   const std::filesystem::path& path = file.path;
   const std::string body = "`shader_body {\n";
   for (const std::string& code : {
+           // Recursive expansion used to hang both the loader and the preparation worker.
+           "comp_1=`#define foo foo+1\ncomp_2=" + body + "comp_3=`ret = foo; }\n",
+           "comp_1=`#define foo bar\ncomp_2=`#define bar foo\ncomp_3=" + body +
+               "comp_4=`ret = foo; }\n",
            "warp_1=" + body + "warp_2=`float " + name + " = 0.5; ret = " + name + "; }\n",
            "comp_1=" + body + "comp_2=`float " + name + " = 0.5; ret = " + name + "; }\n",
            "comp_1=`#define " + name + " " + name + "\ncomp_2=" + body + "comp_3=`ret = 0.5; }\n",
@@ -177,7 +181,7 @@ TEST_CASE("ProjectMEngine survives overlong identifiers in shaders", "[projectm]
     const Run plain = render_run(core::generate_sine({kRate, 2, 1.0}, 110.0), path.string());
     CHECK_FALSE(plain.frames.back().is_all_black());
 
-    // Also exercise background preparation of the same overlong shader.
+    // Also exercise background preparation of the same malformed shader.
     std::promise<bool> done;
     ProjectMConfig config;
     config.on_prepare_done = [&](std::string_view p, bool ready) {

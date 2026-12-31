@@ -2038,7 +2038,7 @@ index 23d17df..29b5d60 100644
      double m_secondsSinceLastFrame{};
  
 diff --git a/vendor/hlslparser/src/HLSLParser.cpp b/vendor/hlslparser/src/HLSLParser.cpp
-index da708aa..be33056 100644
+index da708aa..135f225 100644
 --- a/vendor/hlslparser/src/HLSLParser.cpp
 +++ b/vendor/hlslparser/src/HLSLParser.cpp
 @@ -3461,7 +3461,7 @@ bool HLSLParser::ParsePreprocessorDefine()
@@ -2059,7 +2059,41 @@ index da708aa..be33056 100644
          {
              const char * start = m_tokenizer.getLastPos(true);
  
-@@ -3618,7 +3618,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
+@@ -3542,4 +3542,5 @@
+     // Second pass, propagate macros definitions across macros values
+     int index = 0;
++    unsigned expansionPasses = 0;
+     while (index <  m_macros.GetSize())
+     {
+@@ -3556,4 +3557,10 @@
+                 if (matchedMacro != NULL)
+                 {
++                    // Preserve identity defines, which do not substitute any text.
++                    if (matchedMacro == macro && !addOriginalSource)
++                    {
++                        m_tokenizer.Error("Recursive macro expansion");
++                        return false;
++                    }
+                     // Check if macro is just an alias
+                     // macros value must be equal to matched macro name
+@@ -3581,4 +3588,10 @@
+         if (valueProcessed != macro->value)
+         {
++            // Bound indirect cycles and repeated doubling before interning each result.
++            if (++expansionPasses > 64 || valueProcessed.size() > 1024 * 1024)
++            {
++                m_tokenizer.Error("Macro expansion limit exceeded");
++                return false;
++            }
+             // Define value referenced another define, it was replaced
+             // try again until there is no replacement
+@@ -3588,4 +3601,5 @@
+         else
+         {
++            expansionPasses = 0;
+             index++;
+         }
+@@ -3618,7 +3632,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
  
          if (m_tokenizer.GetToken() == HLSLToken_PreprocessorIf)
          {
@@ -2068,7 +2102,7 @@ index da708aa..be33056 100644
              {
                  m_tokenizer.Next(false);
              }
-@@ -3650,7 +3650,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
+@@ -3650,7 +3664,7 @@ bool HLSLParser::ApplyPreprocessor(const char* fileName, const char* buffer, siz
          else if (m_tokenizer.GetToken() == HLSLToken_PreprocessorDefine)
          {
              // Skip macros definition
