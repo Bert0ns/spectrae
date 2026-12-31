@@ -185,9 +185,21 @@ index 602e249..3e51e65 100755
  
  } // namespace Audio
 diff --git a/src/libprojectM/MilkdropPreset/BlurTexture.cpp b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
-index daa1033..453aa5c 100644
+index daa1033..7d5670e 100644
 --- a/src/libprojectM/MilkdropPreset/BlurTexture.cpp
 +++ b/src/libprojectM/MilkdropPreset/BlurTexture.cpp
+@@ -15,9 +15,9 @@ BlurTexture::BlurTexture()
+     auto staticShaders = libprojectM::MilkdropPreset::MilkdropStaticShaders::Get();
+
+     // Compile shader sources
+-    m_blur1Shader.CompileProgram(staticShaders->GetBlurVertexShader(),
++    m_blur1Shader.CompileFixed(Renderer::Shader::Fixed::Blur1, staticShaders->GetBlurVertexShader(),
+                                  staticShaders->GetBlur1FragmentShader());
+-    m_blur2Shader.CompileProgram(staticShaders->GetBlurVertexShader(),
++    m_blur2Shader.CompileFixed(Renderer::Shader::Fixed::Blur2, staticShaders->GetBlurVertexShader(),
+                                  staticShaders->GetBlur2FragmentShader());
+
+     m_blurFramebuffer.CreateColorAttachment(0, 0);
 @@ -106,6 +106,13 @@ void BlurTexture::Update(const Renderer::Texture& sourceTexture, const PerFrameC
          return;
      }
@@ -799,9 +811,18 @@ index 4f8165d..611b892 100644
      std::array<float, 4> m_randValues{};               //!< Random values which don't change every frame.
      std::array<glm::vec3, 20> m_randTranslation{};     //!< Random translation vectors which don't change every frame.
 diff --git a/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp b/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
-index d1f0314..6656b5e 100644
+index d1f0314..b5c8c51 100644
 --- a/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
 +++ b/src/libprojectM/MilkdropPreset/PerPixelMesh.cpp
+@@ -24,7 +24,7 @@ PerPixelMesh::PerPixelMesh()
+     RenderItem::Init();
+
+     auto staticShaders = libprojectM::MilkdropPreset::MilkdropStaticShaders::Get();
+-    m_perPixelMeshShader.CompileProgram(staticShaders->GetPresetWarpVertexShader(),
++    m_perPixelMeshShader.CompileFixed(Renderer::Shader::Fixed::Warp, staticShaders->GetPresetWarpVertexShader(),
+                                         staticShaders->GetPresetWarpFragmentShader());
+ }
+
 @@ -60,7 +60,7 @@ void PerPixelMesh::InitVertexAttrib()
      glBindBuffer(GL_ARRAY_BUFFER, 0);
  }
@@ -1123,7 +1144,7 @@ index cd2e006..9f3ee96 100644
       * @brief Parses a single line and stores the result in the value map.
       *
 diff --git a/src/libprojectM/MilkdropPreset/PresetState.cpp b/src/libprojectM/MilkdropPreset/PresetState.cpp
-index 7ff872a..290d7dc 100644
+index 7ff872a..e41f6a5 100644
 --- a/src/libprojectM/MilkdropPreset/PresetState.cpp
 +++ b/src/libprojectM/MilkdropPreset/PresetState.cpp
 @@ -5,6 +5,7 @@
@@ -1134,8 +1155,15 @@ index 7ff872a..290d7dc 100644
  #include <random>
  
  namespace libprojectM {
-@@ -22,8 +23,7 @@ PresetState::PresetState()
-     texturedShader.CompileProgram(staticShaders->GetTexturedDrawVertexShader(),
+@@ -17,13 +18,12 @@ PresetState::PresetState()
+     : globalMemory(projectm_eval_memory_buffer_create())
+ {
+     auto staticShaders = libprojectM::MilkdropPreset::MilkdropStaticShaders::Get();
+-    untexturedShader.CompileProgram(staticShaders->GetUntexturedDrawVertexShader(),
++    untexturedShader.CompileFixed(Renderer::Shader::Fixed::Untextured, staticShaders->GetUntexturedDrawVertexShader(),
+                                     staticShaders->GetUntexturedDrawFragmentShader());
+-    texturedShader.CompileProgram(staticShaders->GetTexturedDrawVertexShader(),
++    texturedShader.CompileFixed(Renderer::Shader::Fixed::Textured, staticShaders->GetTexturedDrawVertexShader(),
                                    staticShaders->GetTexturedDrawFragmentShader());
  
 -    std::random_device randomDevice;
@@ -1286,7 +1314,7 @@ index 2b43630..0205eb5 100644
  
  
 diff --git a/src/libprojectM/ProjectM.cpp b/src/libprojectM/ProjectM.cpp
-index 88fa014..af1e080 100644
+index 88fa014..127fd88 100644
 --- a/src/libprojectM/ProjectM.cpp
 +++ b/src/libprojectM/ProjectM.cpp
 @@ -27,6 +27,8 @@
@@ -1298,7 +1326,15 @@ index 88fa014..af1e080 100644
  #include <Renderer/CopyTexture.hpp>
  #include <Renderer/PresetTransition.hpp>
  #include <Renderer/TextureManager.hpp>
-@@ -66,6 +68,23 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
+@@ -57,6 +59,7 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
+ {
+     try
+     {
++        Renderer::Shader::Scope scope(m_programs);
+         m_textureManager->PurgeTextures();
+         StartPresetTransition(m_presetFactoryManager->CreatePresetFromFile(presetFilename), !smoothTransition);
+     }
+@@ -66,10 +69,29 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
      }
  }
  
@@ -1306,6 +1342,7 @@ index 88fa014..af1e080 100644
 +{
 +    try
 +    {
++        Renderer::Shader::Scope scope(m_programs);
 +        m_textureManager->PurgeTextures();
 +        StartPresetTransition(m_presetFactoryManager->CreatePresetFromPrepared(prepared), !smoothTransition);
 +    }
@@ -1322,7 +1359,12 @@ index 88fa014..af1e080 100644
  void ProjectM::LoadPresetData(std::istream& presetData, bool smoothTransition)
  {
      try
-@@ -90,7 +109,7 @@ void ProjectM::ResetTextures()
+     {
++        Renderer::Shader::Scope scope(m_programs);
+         m_textureManager->PurgeTextures();
+         StartPresetTransition(m_presetFactoryManager->CreatePresetFromStream(".milk", presetData), !smoothTransition);
+     }
+@@ -90,7 +112,7 @@ void ProjectM::ResetTextures()
      m_textureManager = std::make_unique<Renderer::TextureManager>(m_textureSearchPaths);
  }
  
@@ -1331,7 +1373,7 @@ index 88fa014..af1e080 100644
  {
      // Don't render if window area is zero.
      if (m_windowWidth == 0 || m_windowHeight == 0)
-@@ -147,10 +166,11 @@ void ProjectM::RenderFrame()
+@@ -147,10 +169,11 @@ void ProjectM::RenderFrame()
      }
  
      auto renderContext = GetRenderContext();
@@ -1344,7 +1386,7 @@ index 88fa014..af1e080 100644
          {
              m_activePreset = std::move(m_transitioningPreset);
              m_transitioningPreset.reset();
-@@ -166,21 +186,30 @@ void ProjectM::RenderFrame()
+@@ -166,21 +189,30 @@ void ProjectM::RenderFrame()
      // ToDo: Call the to-be-implemented render method in Renderer
      m_activePreset->RenderFrame(audioData, renderContext);
  
@@ -1380,7 +1422,7 @@ index 88fa014..af1e080 100644
      }
      else
      {
-@@ -211,9 +240,6 @@ void ProjectM::Initialize()
+@@ -211,9 +243,6 @@ void ProjectM::Initialize()
  
      m_presetFactoryManager->initialize();
  
@@ -1390,7 +1432,7 @@ index 88fa014..af1e080 100644
      LoadIdlePreset();
  
      m_timeKeeper->StartPreset();
-@@ -264,7 +290,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
+@@ -264,7 +293,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
      {
          m_transitioningPreset = std::move(preset);
          m_timeKeeper->StartSmoothing();
@@ -1399,7 +1441,7 @@ index 88fa014..af1e080 100644
      }
  }
  
-@@ -436,6 +462,16 @@ void ProjectM::TouchDestroyAll()
+@@ -436,6 +465,16 @@ void ProjectM::TouchDestroyAll()
      // UNIMPLEMENTED
  }
  
@@ -1417,10 +1459,18 @@ index 88fa014..af1e080 100644
  {
      Renderer::RenderContext ctx{};
 diff --git a/src/libprojectM/ProjectM.hpp b/src/libprojectM/ProjectM.hpp
-index b84e293..43508aa 100644
+index b84e293..3839f10 100644
 --- a/src/libprojectM/ProjectM.hpp
 +++ b/src/libprojectM/ProjectM.hpp
-@@ -40,6 +40,10 @@ class TextureManager;
+@@ -23,6 +23,7 @@
+ #include <projectM-4/projectM_export.h>
+
+ #include <Renderer/RenderContext.hpp>
++#include <Renderer/Shader.hpp>
+
+ #include <Audio/PCM.hpp>
+
+@@ -40,6 +41,10 @@ class TextureManager;
  class TransitionShaderManager;
  } // namespace Renderer
  
@@ -1431,7 +1481,7 @@ index b84e293..43508aa 100644
  class Preset;
  class PresetFactoryManager;
  class TimeKeeper;
-@@ -76,6 +80,13 @@ public:
+@@ -76,6 +81,13 @@ public:
       */
      void LoadPresetFile(const std::string& presetFilename, bool smoothTransition);
  
@@ -1445,7 +1495,7 @@ index b84e293..43508aa 100644
      /**
       * @brief Loads the given preset data and performs a smooth or immediate transition.
       *
-@@ -101,7 +112,25 @@ public:
+@@ -101,7 +113,25 @@ public:
  
      void ResetTextures();
  
@@ -1472,6 +1522,14 @@ index b84e293..43508aa 100644
  
      void SetBeatSensitivity(float sensitivity);
  
+@@ -207,6 +237,7 @@ private:
+     bool m_presetLocked{false};         //!< If true, the preset change event will not be sent.
+     bool m_presetChangeNotified{false}; //!< Stores whether the user has been notified that projectM wants to switch the preset.
+
++    Renderer::Shader::Cache m_programs;
+     std::unique_ptr<PresetFactoryManager> m_presetFactoryManager; //!< Provides access to all available preset factories.
+
+     Audio::PCM m_audioStorage;                                                    //!< Audio data buffer and analyzer instance.
 diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWrapper.cpp
 index d58f123..0277cde 100644
 --- a/src/libprojectM/ProjectMCWrapper.cpp
@@ -2197,3 +2255,126 @@ index ddd1d82..cc01e88 100644
  }
  
  prjm_eval_function_decl(invsqrt)
+diff --git a/src/libprojectM/Renderer/CopyTexture.cpp b/src/libprojectM/Renderer/CopyTexture.cpp
+index e0401ea..56efdd9 100644
+--- a/src/libprojectM/Renderer/CopyTexture.cpp
++++ b/src/libprojectM/Renderer/CopyTexture.cpp
+@@ -62,7 +62,7 @@ CopyTexture::CopyTexture()
+     vertexShader.append(static_cast<const char*>(CopyTextureVertexShader));
+     fragmentShader.append(static_cast<const char*>(CopyTextureFragmentShader));
+
+-    m_shader.CompileProgram(vertexShader, fragmentShader);
++    m_shader.CompileFixed(Renderer::Shader::Fixed::Copy, vertexShader, fragmentShader);
+ }
+
+ void CopyTexture::InitVertexAttrib()
+diff --git a/src/libprojectM/Renderer/Shader.cpp b/src/libprojectM/Renderer/Shader.cpp
+index 4a64ab9..96761c4 100644
+--- a/src/libprojectM/Renderer/Shader.cpp
++++ b/src/libprojectM/Renderer/Shader.cpp
+@@ -7,22 +7,51 @@
+ namespace libprojectM {
+ namespace Renderer {
+
+-Shader::Shader()
+-    : m_shaderProgram(glCreateProgram())
++thread_local Shader::Cache* Shader::active = nullptr;
++
++Shader::Scope::Scope(Cache& cache) : previous(active)
++{
++    active = &cache;
++}
++
++Shader::Scope::~Scope()
+ {
++    active = previous;
+ }
+
+-Shader::~Shader()
++Shader::Shader() = default;
++Shader::~Shader() = default;
++
++static auto CreateProgram() -> Shader::Program
+ {
+-    if (m_shaderProgram)
++    return Shader::Program(new GLuint(glCreateProgram()), [](const GLuint* id) {
++        if (*id) glDeleteProgram(*id);
++        delete id;
++    });
++}
++
++void Shader::CompileFixed(Fixed key, const std::string& vertex, const std::string& fragment)
++{
++    if (!active)
++    {
++        CompileProgram(vertex, fragment);
++        return;
++    }
++    auto& program = active->fixed[key];
++    if (!program)
+     {
+-        glDeleteProgram(m_shaderProgram);
++        CompileProgram(vertex, fragment);
++        program = m_program; // Only publish successfully linked programs.
+     }
++    m_program = program;
++    m_shaderProgram = *program;
+ }
+
+ void Shader::CompileProgram(const std::string& vertexShaderSource,
+                             const std::string& fragmentShaderSource)
+ {
++    m_program = CreateProgram();
++    m_shaderProgram = *m_program;
+     auto vertexShader = CompileShader(vertexShaderSource, GL_VERTEX_SHADER);
+     auto fragmentShader = CompileShader(fragmentShaderSource, GL_FRAGMENT_SHADER);
+
+diff --git a/src/libprojectM/Renderer/Shader.hpp b/src/libprojectM/Renderer/Shader.hpp
+index e3b0e66..888a9db 100644
+--- a/src/libprojectM/Renderer/Shader.hpp
++++ b/src/libprojectM/Renderer/Shader.hpp
+@@ -13,6 +13,7 @@
+ #include <glm/mat4x4.hpp>
+
+ #include <map>
++#include <memory>
+ #include <string>
+
+ namespace libprojectM {
+@@ -60,6 +61,25 @@ public:
+      */
+     Shader();
+
++    enum class Fixed { Blur1, Blur2, Warp, Textured, Untextured, Copy };
++    using Program = std::shared_ptr<const GLuint>;
++    struct Cache {
++        std::map<Fixed, Program> fixed;
++    };
++
++    // Preset member constructors compile shaders before Initialize gets a RenderContext.
++    // Only the binding is thread-local. The ProjectM instance owns the cache.
++    struct Scope {
++        explicit Scope(Cache& cache);
++        ~Scope();
++        Scope(const Scope&) = delete;
++        Scope& operator=(const Scope&) = delete;
++    private:
++        Cache* previous;
++    };
++
++    void CompileFixed(Fixed key, const std::string& vertex, const std::string& fragment);
++
+     /**
+      * Destructor.
+      */
+@@ -189,7 +209,9 @@ private:
+      */
+     auto CompileShader(const std::string& source, GLenum type) -> GLuint;
+
+-    GLuint m_shaderProgram{}; //!< The program ID.
++    static thread_local Cache* active;
++    Program m_program;
++    GLuint m_shaderProgram{};
+ };
+
+ } // namespace Renderer
