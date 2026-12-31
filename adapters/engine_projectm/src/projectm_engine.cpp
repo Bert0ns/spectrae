@@ -257,6 +257,9 @@ void ProjectMEngine::render_frame(const core::FrameTime& time, const ports::Rend
   if (plan.interpolated) {
     s.blender.draw(plan.blend, target.framebuffer);
   }
+  if (s.preparer) {
+    s.preparer->submit_shaders(s.handle);
+  }
   check_gl("ProjectMEngine::render_frame");
 }
 

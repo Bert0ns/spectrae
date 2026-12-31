@@ -26,6 +26,7 @@ struct PresetPreparer::ClientState {
   std::string ready_path;
   FileStamp ready_stamp;
   PreparedPreset ready_preset;
+  bool submitted = false;
 };
 
 class PresetPreparationWorker {
@@ -155,6 +156,7 @@ private:
               client->ready_path = req.path;
               client->ready_stamp = req.stamp;
               client->ready_preset = std::move(result);
+              client->submitted = false;
               stored = true;
             }
           }
@@ -295,6 +297,19 @@ void PresetPreparer::prepare(const std::string& path) {
       client_->active = false;
     }
   }
+}
+
+void PresetPreparer::submit_shaders(projectm_handle handle) {
+  std::unique_lock lock(client_->mutex, std::try_to_lock);
+  if (!lock || !client_->ready_preset || client_->submitted) {
+    return;
+  }
+  // The worker publishes once per generation. Only this render thread can start another
+  // generation, take the published preset or destroy the client. Keep GL outside the lock.
+  auto* ready = client_->ready_preset.get();
+  client_->submitted = true;
+  lock.unlock();
+  projectm_submit_prepared_shaders(handle, ready);
 }
 
 PreparedPreset PresetPreparer::take(const std::string& path) {
