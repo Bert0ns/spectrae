@@ -376,7 +376,7 @@ TEST_CASE("ProjectMEngine draws the same picture across ready, late, and replace
     }
   };
 
-  enum class Hint : std::uint8_t { None, Ready, Late, Replaced };
+  enum class Hint : std::uint8_t { None, Ready, Late, Replaced, Wrong };
   const auto run = [&](Hint hint) {
     OffscreenFramebuffer fbo(kWidth, kHeight);
     WorkerControl ctrl;
@@ -412,6 +412,11 @@ TEST_CASE("ProjectMEngine draws the same picture across ready, late, and replace
         ctrl.wait_done_count(done_before + 1U);
         std::scoped_lock lock(ctrl.mutex);
         REQUIRE(ctrl.all_done.back() == std::pair<std::string, bool>{next, true});
+      } else if (hint == Hint::Wrong) {
+        // Give the driver four frames to link a different preset's shaders before the switch.
+        engine.prepare_preset({}); // Clear any identical unused hint from the last switch.
+        engine.prepare_preset(preset(next == kShaderGlow ? kNoiseLayers : kShaderGlow));
+        ctrl.wait_done_count(done_before + 1U);
       } else if (hint == Hint::Replaced) {
         // Block the worker on kBassBorder, queue kTrail then `next`, then release.
         // kTrail must be superseded before starting and `next` must become ready.
@@ -455,7 +460,7 @@ TEST_CASE("ProjectMEngine draws the same picture across ready, late, and replace
     return frames;
   };
   const std::vector<ImageBuffer> plain = run(Hint::None);
-  for (const Hint hint : {Hint::Ready, Hint::Late, Hint::Replaced}) {
+  for (const Hint hint : {Hint::Ready, Hint::Late, Hint::Replaced, Hint::Wrong}) {
     INFO("hint " << static_cast<int>(hint));
     const std::vector<ImageBuffer> prepared = run(hint);
     REQUIRE(prepared.size() == plain.size());

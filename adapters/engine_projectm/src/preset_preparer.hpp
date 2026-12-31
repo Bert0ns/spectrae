@@ -60,7 +60,7 @@ public:
   void prepare(const std::string& path);
 
   // Submit a ready translation once, with the GL context current.
-  void submit_shaders(projectm_handle handle);
+  [[nodiscard]] unsigned int submit_shaders(projectm_handle handle);
 
   // Returns the prepared preset if it matches `path` and the file's current version stamp, or
   // null without waiting for the worker. Discards stale results if the file changed.

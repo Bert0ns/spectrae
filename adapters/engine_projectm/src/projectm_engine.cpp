@@ -41,8 +41,7 @@ void drain_gl_errors() {
   }
 }
 
-void check_gl(const char* what) {
-  const GLenum error = glGetError();
+void check_gl(const char* what, GLenum error = glGetError()) {
   if (error != GL_NO_ERROR) {
     throw std::runtime_error(std::format("GL: {} failed (error {:#x})", what, error));
   }
@@ -257,10 +256,10 @@ void ProjectMEngine::render_frame(const core::FrameTime& time, const ports::Rend
   if (plan.interpolated) {
     s.blender.draw(plan.blend, target.framebuffer);
   }
-  if (s.preparer) {
-    s.preparer->submit_shaders(s.handle);
-  }
   check_gl("ProjectMEngine::render_frame");
+  if (s.preparer) {
+    check_gl("ProjectMEngine::submit_shaders", s.preparer->submit_shaders(s.handle));
+  }
 }
 
 void ProjectMEngine::set_catch_up(bool allowed) {

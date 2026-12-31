@@ -1,8 +1,8 @@
 diff --git a/src/api/include/projectM-4/core.h b/src/api/include/projectM-4/core.h
-index 59fc294..1004705 100644
+index 59fc294..9115461 100644
 --- a/src/api/include/projectM-4/core.h
 +++ b/src/api/include/projectM-4/core.h
-@@ -71,6 +71,43 @@ PROJECTM_EXPORT void projectm_destroy(projectm_handle instance);
+@@ -71,6 +71,44 @@ PROJECTM_EXPORT void projectm_destroy(projectm_handle instance);
  PROJECTM_EXPORT void projectm_load_preset_file(projectm_handle instance, const char* filename,
                                                 bool smooth_transition);
  
@@ -21,9 +21,10 @@ index 59fc294..1004705 100644
 + */
 +PROJECTM_EXPORT projectm_prepared_preset_handle projectm_prepare_preset_file(const char* filename);
 +
-+/** Submit speculative shader links with the instance's GL context current. */
-+PROJECTM_EXPORT void projectm_submit_prepared_shaders(projectm_handle instance,
-+                                                      projectm_prepared_preset_handle prepared);
++/** Submit speculative links with a current context and no pending GL errors.
++ * Returns a fatal GL error code, or zero if the caller can keep rendering. */
++PROJECTM_EXPORT unsigned int projectm_submit_prepared_shaders(
++    projectm_handle instance, projectm_prepared_preset_handle prepared);
 +
 +/**
 + * @brief Does the same as projectm_load_preset_file() with a prepared preset, and gives the same result.
@@ -1327,7 +1328,7 @@ index 2b43630..0205eb5 100644
  
  
 diff --git a/src/libprojectM/ProjectM.cpp b/src/libprojectM/ProjectM.cpp
-index 88fa014..f6529de 100644
+index 88fa014..4be7a04 100644
 --- a/src/libprojectM/ProjectM.cpp
 +++ b/src/libprojectM/ProjectM.cpp
 @@ -27,6 +27,8 @@
@@ -1347,14 +1348,38 @@ index 88fa014..f6529de 100644
          m_textureManager->PurgeTextures();
          StartPresetTransition(m_presetFactoryManager->CreatePresetFromFile(presetFilename), !smoothTransition);
      }
-@@ -66,10 +69,35 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
+@@ -66,10 +69,59 @@ void ProjectM::LoadPresetFile(const std::string& presetFilename, bool smoothTran
      }
  }
  
-+void ProjectM::SubmitShaders(const MilkdropPreset::PreparedPreset& prepared)
++unsigned int ProjectM::SubmitShaders(const MilkdropPreset::PreparedPreset& prepared)
 +{
-+    if (prepared.warpShader) prepared.warpShader->Submit(m_programs);
-+    if (prepared.compositeShader) prepared.compositeShader->Submit(m_programs);
++    bool failed = false;
++    try
++    {
++        if (prepared.warpShader) prepared.warpShader->Submit(m_programs);
++        if (prepared.compositeShader) prepared.compositeShader->Submit(m_programs);
++    }
++    catch (...)
++    {
++        failed = true;
++    }
++
++    // The host checked the completed frame before calling us. Disable speculative
++    // linking on driver errors, but surface errors that invalidate GL state.
++    constexpr GLenum contextLost = 0x0507;
++    for (auto error = glGetError(); error != GL_NO_ERROR; error = glGetError())
++    {
++        if (error == GL_OUT_OF_MEMORY || error == contextLost) return error;
++        failed = true;
++    }
++    if (failed)
++    {
++        m_programs.parallel = false;
++        m_programs.checked = true;
++        for (auto& pending : m_programs.pending) pending = {};
++    }
++    return GL_NO_ERROR;
 +}
 +
 +void ProjectM::LoadPreparedPreset(MilkdropPreset::PreparedPreset& prepared, bool smoothTransition)
@@ -1383,7 +1408,7 @@ index 88fa014..f6529de 100644
          m_textureManager->PurgeTextures();
          StartPresetTransition(m_presetFactoryManager->CreatePresetFromStream(".milk", presetData), !smoothTransition);
      }
-@@ -90,7 +118,7 @@ void ProjectM::ResetTextures()
+@@ -90,7 +142,7 @@ void ProjectM::ResetTextures()
      m_textureManager = std::make_unique<Renderer::TextureManager>(m_textureSearchPaths);
  }
  
@@ -1392,7 +1417,7 @@ index 88fa014..f6529de 100644
  {
      // Don't render if window area is zero.
      if (m_windowWidth == 0 || m_windowHeight == 0)
-@@ -147,10 +175,11 @@ void ProjectM::RenderFrame()
+@@ -147,10 +199,11 @@ void ProjectM::RenderFrame()
      }
  
      auto renderContext = GetRenderContext();
@@ -1405,7 +1430,7 @@ index 88fa014..f6529de 100644
          {
              m_activePreset = std::move(m_transitioningPreset);
              m_transitioningPreset.reset();
-@@ -166,21 +195,30 @@ void ProjectM::RenderFrame()
+@@ -166,21 +219,30 @@ void ProjectM::RenderFrame()
      // ToDo: Call the to-be-implemented render method in Renderer
      m_activePreset->RenderFrame(audioData, renderContext);
  
@@ -1441,7 +1466,7 @@ index 88fa014..f6529de 100644
      }
      else
      {
-@@ -211,9 +249,6 @@ void ProjectM::Initialize()
+@@ -211,9 +273,6 @@ void ProjectM::Initialize()
  
      m_presetFactoryManager->initialize();
  
@@ -1451,7 +1476,7 @@ index 88fa014..f6529de 100644
      LoadIdlePreset();
  
      m_timeKeeper->StartPreset();
-@@ -264,7 +299,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
+@@ -264,7 +323,7 @@ void ProjectM::StartPresetTransition(std::unique_ptr<Preset>&& preset, bool hard
      {
          m_transitioningPreset = std::move(preset);
          m_timeKeeper->StartSmoothing();
@@ -1460,7 +1485,7 @@ index 88fa014..f6529de 100644
      }
  }
  
-@@ -436,6 +471,16 @@ void ProjectM::TouchDestroyAll()
+@@ -436,6 +495,16 @@ void ProjectM::TouchDestroyAll()
      // UNIMPLEMENTED
  }
  
@@ -1478,7 +1503,7 @@ index 88fa014..f6529de 100644
  {
      Renderer::RenderContext ctx{};
 diff --git a/src/libprojectM/ProjectM.hpp b/src/libprojectM/ProjectM.hpp
-index b84e293..2731683 100644
+index b84e293..a4d5216 100644
 --- a/src/libprojectM/ProjectM.hpp
 +++ b/src/libprojectM/ProjectM.hpp
 @@ -23,6 +23,7 @@
@@ -1500,22 +1525,24 @@ index b84e293..2731683 100644
  class Preset;
  class PresetFactoryManager;
  class TimeKeeper;
-@@ -76,6 +81,14 @@ public:
+@@ -76,6 +81,16 @@ public:
       */
      void LoadPresetFile(const std::string& presetFilename, bool smoothTransition);
  
++    // Returns a fatal GL error, or zero when submission succeeded or can be skipped.
++    unsigned int SubmitShaders(const MilkdropPreset::PreparedPreset& prepared);
++
 +    /**
 +     * @brief Does the same as LoadPresetFile() with a file that was read ahead of time.
 +     * @param prepared The contents of the file.
 +     * @param smoothTransition See LoadPresetFile().
 +     */
-+    void SubmitShaders(const MilkdropPreset::PreparedPreset& prepared);
 +    void LoadPreparedPreset(MilkdropPreset::PreparedPreset& prepared, bool smoothTransition);
 +
      /**
       * @brief Loads the given preset data and performs a smooth or immediate transition.
       *
-@@ -101,7 +114,25 @@ public:
+@@ -101,7 +116,25 @@ public:
  
      void ResetTextures();
  
@@ -1542,7 +1569,7 @@ index b84e293..2731683 100644
  
      void SetBeatSensitivity(float sensitivity);
  
-@@ -207,6 +238,7 @@ private:
+@@ -207,6 +240,7 @@ private:
      bool m_presetLocked{false};         //!< If true, the preset change event will not be sent.
      bool m_presetChangeNotified{false}; //!< Stores whether the user has been notified that projectM wants to switch the preset.
 
@@ -1551,7 +1578,7 @@ index b84e293..2731683 100644
 
      Audio::PCM m_audioStorage;                                                    //!< Audio data buffer and analyzer instance.
 diff --git a/src/libprojectM/ProjectMCWrapper.cpp b/src/libprojectM/ProjectMCWrapper.cpp
-index d58f123..6049370 100644
+index d58f123..eb63492 100644
 --- a/src/libprojectM/ProjectMCWrapper.cpp
 +++ b/src/libprojectM/ProjectMCWrapper.cpp
 @@ -4,9 +4,16 @@
@@ -1587,7 +1614,7 @@ index d58f123..6049370 100644
          auto projectMInstance = new libprojectM::projectMWrapper();
          return reinterpret_cast<projectm_handle>(projectMInstance);
      }
-@@ -87,6 +103,77 @@ void projectm_load_preset_file(projectm_handle instance, const char* filename,
+@@ -87,6 +103,70 @@ void projectm_load_preset_file(projectm_handle instance, const char* filename,
      projectMInstance->LoadPresetFile(filename, smooth_transition);
  }
  
@@ -1608,18 +1635,11 @@ index d58f123..6049370 100644
 +    }
 +}
 +
-+void projectm_submit_prepared_shaders(projectm_handle instance, projectm_prepared_preset_handle prepared)
++unsigned int projectm_submit_prepared_shaders(projectm_handle instance, projectm_prepared_preset_handle prepared)
 +{
-+    if (!instance || !prepared) return;
-+    try
-+    {
-+        handle_to_instance(instance)->SubmitShaders(
-+            *reinterpret_cast<const libprojectM::MilkdropPreset::PreparedPreset*>(prepared));
-+    }
-+    catch (...)
-+    {
-+        // A speculative failure cannot invalidate the CPU result.
-+    }
++    if (!instance || !prepared) return 0;
++    return handle_to_instance(instance)->SubmitShaders(
++        *reinterpret_cast<const libprojectM::MilkdropPreset::PreparedPreset*>(prepared));
 +}
 +
 +void projectm_load_prepared_preset(projectm_handle instance, projectm_prepared_preset_handle prepared,
@@ -1665,7 +1685,7 @@ index d58f123..6049370 100644
  void projectm_load_preset_data(projectm_handle instance, const char* data,
                                 bool smooth_transition)
  {
-@@ -171,6 +258,36 @@ void projectm_opengl_render_frame(projectm_handle instance)
+@@ -171,6 +251,36 @@ void projectm_opengl_render_frame(projectm_handle instance)
      projectMInstance->RenderFrame();
  }
  
@@ -2303,10 +2323,10 @@ index e0401ea..56efdd9 100644
 
  void CopyTexture::InitVertexAttrib()
 diff --git a/src/libprojectM/Renderer/Shader.cpp b/src/libprojectM/Renderer/Shader.cpp
-index 4a64ab9..68916e8 100644
+index 4a64ab9..35286a1 100644
 --- a/src/libprojectM/Renderer/Shader.cpp
 +++ b/src/libprojectM/Renderer/Shader.cpp
-@@ -2,27 +2,122 @@
+@@ -2,29 +2,137 @@
 
  #include <glm/gtc/type_ptr.hpp>
 
@@ -2371,8 +2391,8 @@ index 4a64ab9..68916e8 100644
 +
 +    Pending next{vertex, fragment, CreateProgram()};
 +    if (!*next.program) return;
-+    auto attach = [&](GLenum type, const std::string& source) {
-+        const auto shader = glCreateShader(type);
++    auto attach = [&](GLenum type, const std::string& source, GLuint& shader) {
++        shader = glCreateShader(type);
 +        if (!shader) return false;
 +        const auto* text = source.c_str();
 +        glShaderSource(shader, 1, &text, nullptr);
@@ -2381,7 +2401,8 @@ index 4a64ab9..68916e8 100644
 +        glDeleteShader(shader); // The attachment keeps it alive through linking.
 +        return true;
 +    };
-+    if (!attach(GL_VERTEX_SHADER, vertex) || !attach(GL_FRAGMENT_SHADER, fragment)) return;
++    if (!attach(GL_VERTEX_SHADER, vertex, next.vertexId) ||
++        !attach(GL_FRAGMENT_SHADER, fragment, next.fragmentId)) return;
 +    glLinkProgram(*next.program); // No status or log queries on the submission path.
 +    pending[warp ? 0 : 1] = std::move(next);
 +}
@@ -2415,14 +2436,17 @@ index 4a64ab9..68916e8 100644
 +
 +            // Both extensions use the same token. Never query LINK_STATUS while busy.
 +            constexpr GLenum completionStatus = 0x91B1;
-+            auto program = std::move(entry.program);
++            auto candidate = std::move(entry);
++            const auto id = *candidate.program;
 +            GLint complete = GL_FALSE;
-+            glGetProgramiv(*program, completionStatus, &complete);
++            glGetProgramiv(id, completionStatus, &complete);
 +            GLint linked = GL_FALSE;
-+            if (complete) glGetProgramiv(*program, GL_LINK_STATUS, &linked);
++            if (complete) glGetProgramiv(id, GL_LINK_STATUS, &linked);
 +            if (linked)
 +            {
-+                m_program = std::move(program);
++                glDetachShader(id, candidate.vertexId);
++                glDetachShader(id, candidate.fragmentId);
++                m_program = std::move(candidate.program);
 +                m_shaderProgram = *m_program;
 +                return;
 +            }
@@ -2432,10 +2456,22 @@ index 4a64ab9..68916e8 100644
 +    m_program = CreateProgram();
 +    m_shaderProgram = *m_program;
      auto vertexShader = CompileShader(vertexShaderSource, GL_VERTEX_SHADER);
-     auto fragmentShader = CompileShader(fragmentShaderSource, GL_FRAGMENT_SHADER);
+-    auto fragmentShader = CompileShader(fragmentShaderSource, GL_FRAGMENT_SHADER);
++    GLuint fragmentShader{};
++    try
++    {
++        fragmentShader = CompileShader(fragmentShaderSource, GL_FRAGMENT_SHADER);
++    }
++    catch (...)
++    {
++        glDeleteShader(vertexShader);
++        throw;
++    }
 
+     glAttachShader(m_shaderProgram, vertexShader);
+     glAttachShader(m_shaderProgram, fragmentShader);
 diff --git a/src/libprojectM/Renderer/Shader.hpp b/src/libprojectM/Renderer/Shader.hpp
-index e3b0e66..3720847 100644
+index e3b0e66..4cbfdeb 100644
 --- a/src/libprojectM/Renderer/Shader.hpp
 +++ b/src/libprojectM/Renderer/Shader.hpp
 @@ -13,6 +13,7 @@
@@ -2446,7 +2482,7 @@ index e3b0e66..3720847 100644
  #include <string>
 
  namespace libprojectM {
-@@ -60,6 +61,34 @@ public:
+@@ -60,6 +61,36 @@ public:
       */
      Shader();
 
@@ -2458,6 +2494,8 @@ index e3b0e66..3720847 100644
 +            std::string vertex;
 +            std::string fragment;
 +            Program program;
++            GLuint vertexId{};
++            GLuint fragmentId{};
 +        };
 +        Pending pending[2];
 +        bool checked = false;
@@ -2481,7 +2519,7 @@ index e3b0e66..3720847 100644
      /**
       * Destructor.
       */
-@@ -189,7 +218,9 @@ private:
+@@ -189,7 +220,9 @@ private:
       */
      auto CompileShader(const std::string& source, GLenum type) -> GLuint;
 
